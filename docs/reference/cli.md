@@ -297,7 +297,8 @@ Run the project locally without Aspire: Postgres in a container (persistent volu
 |---|---|
 | `--no-web` | Don't start the front end. |
 | `--no-seed` | Don't apply the seed plan once the host is ready. |
-| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default 55432). Unused with SQLite storage. |
+| `--reset` | Start from an empty database (losing local users, passkeys and tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; in a pipe or for an agent the flag is the confirmation. |
+| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage. |
 
 ## `aronia discard <ref>`
 

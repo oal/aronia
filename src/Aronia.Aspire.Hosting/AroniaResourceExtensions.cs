@@ -194,6 +194,8 @@ public static class AroniaResourceExtensions
     /// and <c>:PreviewUrl</c>) are the front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs and
     /// previews open there. For a site with a host per locale, name the <paramref name="locale"/> the endpoint serves too
     /// (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c> and <c>:PreviewUrl</c>). Without a site, nothing previews at this front end.
+    /// These variables are set when the AppHost starts: after renaming a model's site, restart the AppHost and update the site
+    /// name here (<c>aronia dev</c> follows the manifest instead).
     /// </summary>
     public static IResourceBuilder<T> WithAronia<T>(this IResourceBuilder<T> frontEnd, AroniaResources aronia, string endpointName = "http",
         IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate", string? site = null, string? locale = null)

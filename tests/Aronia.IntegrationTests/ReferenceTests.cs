@@ -1,5 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Reading;
 
 namespace Aronia.IntegrationTests;
 
@@ -9,10 +12,12 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class ReferenceTests
 {
-    private static JsonObject InternalLink(string target, string text = "the guide") => JsonNode.Parse($$"""
+    private static JsonObject InternalLink(string target, string text = "the guide", string? anchor = null, string? query = null) => JsonNode.Parse($$"""
         { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
-          { "type": "text", "text": "{{text}}", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{target}}" } } } ] } ] } ] }
+          { "type": "text", "text": "{{text}}", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{target}}" }{{(anchor is null ? "" : $", \"anchor\": \"{anchor}\"")}}{{(query is null ? "" : $", \"query\": \"{query}\"")}} } } ] } ] } ] }
         """)!.AsObject();
+
+    private static JsonObject LinkAttrs(JsonNode? body) => (JsonObject)body!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!;
 
     [Fact]
     public async Task A_required_reference_must_point_to_a_live_entry_to_publish()
@@ -192,4 +197,59 @@ public sealed class ReferenceTests
         Assert.True(hero.AsObject().ContainsKey("url"));
         Assert.True(hero.AsObject().ContainsKey("width"));
     }
+
+    [Fact]
+    public async Task A_rich_text_link_with_an_anchor_and_a_query_follows_its_target_over_every_read_and_is_a_reference()
+    {
+        await using var host = await Hosts.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var guide = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", author, parent: root));
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["set"] = new JsonObject { ["body"] = InternalLink(guide, "the guide", "install", "tab=all") } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{root}/publish")).Expect(HttpStatusCode.OK);
+
+        // The authoring read keeps anchor and query, puts the resolved address beside ref and leaves ref.sys.url the target's own.
+        var read = (await host.Authoring.GetJson($"entries/{root}")).Expect(HttpStatusCode.OK).Json;
+        var attrs = LinkAttrs(read["fields"]!["body"]!);
+        Assert.Equal("install", (string?)attrs["anchor"]);
+        Assert.Equal("tab=all", (string?)attrs["query"]);
+        Assert.Equal("/en/guide?tab=all#install", (string?)attrs["url"]);
+        Assert.Equal("/en/guide", (string?)attrs["ref"]!["sys"]!["url"]);
+        // It is in the reference index.
+        var refs = (await host.Authoring.GetJson($"entries/{guide}/references")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Contains(refs, r => (string?)r!["from"]!["id"] == root && (string?)r["kind"] == "richTextLink");
+
+        // The published address reaches REST, GraphQL and an in-process typed read.
+        var rest = (await host.Query.GetJson("sites/docs/resolve?path=/en&select=body")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/en/guide?tab=all#install", (string?)LinkAttrs(rest["entry"]!["fields"]!["body"]!)["url"]);
+        var gql = (await host.Query.PostJson("graphql", new JsonObject { ["query"] = $$"""{ entry(id: "{{root}}", site: "docs") { ... on Article { body { json } } } }""" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(gql["errors"]);
+        Assert.Equal("/en/guide?tab=all#install", (string?)LinkAttrs(gql["data"]!["entry"]!["body"]!["json"]!)["url"]);
+        var site = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "docs", Locale = "en" }, null, ct);
+        var resolved = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en", ct));
+        Assert.Equal("/en/guide?tab=all#install", (string?)LinkAttrs(resolved.Page.Document["fields"]!["body"]!)["url"]);
+
+        // Moving the target changes the address the link resolves to, with no write to the referrer.
+        var section = await Entries.CreateAndPublishAsync(host, Entries.Article("section", "Section", author, parent: root));
+        (await Routes.MoveAsync(host, guide, new JsonObject { ["parent"] = section })).Expect(HttpStatusCode.OK);
+        rest = (await host.Query.GetJson("sites/docs/resolve?path=/en&select=body")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/en/section/guide?tab=all#install", (string?)LinkAttrs(rest["entry"]!["fields"]!["body"]!)["url"]);
+        Assert.Equal("/en/section/guide", (string?)LinkAttrs((await host.Authoring.GetJson($"entries/{root}")).Expect(HttpStatusCode.OK).Json["fields"]!["body"]!)["ref"]!["sys"]!["url"]);
+
+        // A reader who may not see the target gets no address.
+        (await host.Authoring.PostJson($"entries/{guide}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        rest = (await host.Query.GetJson("sites/docs/resolve?path=/en&select=body")).Expect(HttpStatusCode.OK).Json;
+        var hidden = LinkAttrs(rest["entry"]!["fields"]!["body"]!);
+        Assert.Null(hidden["url"]);
+        Assert.Null(hidden["ref"]!["sys"]!["url"]);
+        gql = (await host.Query.PostJson("graphql", new JsonObject { ["query"] = $$"""{ entry(id: "{{root}}", site: "docs") { ... on Article { body { json } } } }""" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(LinkAttrs(gql["data"]!["entry"]!["body"]!["json"]!)["url"]);
+        var token = (string)(await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Front end", ["site"] = "docs", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var member = (await host.Query.GetJson("sites/docs/resolve?path=/en&select=body", r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/en/section/guide?tab=all#install", (string?)LinkAttrs(member["entry"]!["fields"]!["body"]!)["url"]);
+    }
+
 }

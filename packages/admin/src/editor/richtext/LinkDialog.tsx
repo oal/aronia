@@ -13,10 +13,15 @@ import { EntryPicker } from "../Picker.js";
 import type { LinkRef } from "./schema.js";
 
 /** A link mark's attributes, as the format has them. */
-export type LinkAttrs = { kind: "external"; href: string; title?: string } | { kind: "internal"; ref: LinkRef; title?: string };
+export type LinkAttrs =
+  | { kind: "external"; href: string; title?: string | undefined; ref?: undefined; anchor?: undefined; query?: undefined }
+  | { kind: "internal"; ref: LinkRef; title?: string | undefined; anchor?: string | undefined; query?: string | undefined; href?: undefined };
 
 export function linkName(link: LinkAttrs, untitled: string): string {
-  return link.kind === "external" ? link.href : (link.ref.sys?.title ?? untitled);
+  if (link.kind === "external") return link.href;
+  const query = typeof link.query === "string" && link.query.length > 0 ? `?${link.query}` : "";
+  const anchor = typeof link.anchor === "string" && link.anchor.length > 0 ? `#${link.anchor}` : "";
+  return (link.ref.sys?.title ?? untitled) + query + anchor;
 }
 
 export function LinkDialog({
@@ -86,10 +91,13 @@ function LinkForm({
   const [href, setHref] = useState(current?.kind === "external" ? current.href : "");
   const [ref, setRef] = useState<LinkRef | null>(current?.kind === "internal" ? current.ref : null);
   const [title, setTitle] = useState(current?.title ?? "");
+  const [anchor, setAnchor] = useState(current?.kind === "internal" ? (current.anchor ?? "") : "");
+  const [query, setQuery] = useState(current?.kind === "internal" ? (current.query ?? "") : "");
   const [text, setText] = useState("");
   const [picking, setPicking] = useState(false);
   const name = useId();
   const hrefId = useId();
+  const anchorId = useId();
   const titleId = useId();
   const textId = useId();
   const errorId = useId();
@@ -99,8 +107,13 @@ function LinkForm({
   const refType = ref?.type;
   const apply = () => {
     if (!valid) return;
-    const extra = title.trim().length > 0 ? { title: title.trim() } : {};
-    onApply(kind === "external" ? { kind: "external", href: trimmed, ...extra } : { kind: "internal", ref: ref!, ...extra }, needsText ? text.trim() : null);
+    // Attributes the other kind or an earlier value had are cleared with undefined: TipTap's setMark keeps old attrs.
+    const titleValue = title.trim().length > 0 ? title.trim() : undefined;
+    const link: LinkAttrs =
+      kind === "internal"
+        ? { kind: "internal", ref: ref!, title: titleValue, anchor: anchor.length > 0 ? anchor : undefined, query: query.length > 0 ? query : undefined, href: undefined }
+        : { kind: "external", href: trimmed, title: titleValue, ref: undefined, anchor: undefined, query: undefined };
+    onApply(link, needsText ? text.trim() : null);
   };
   return (
     <form
@@ -144,6 +157,14 @@ function LinkForm({
           <Button size="sm" onPress={() => setPicking(true)}>
             {ref ? t("editor.ref.change") : t("editor.ref.choose")}
           </Button>
+          {ref ? (
+            <div className="field">
+              <label className="field-label" htmlFor={anchorId}>
+                {t("editor.link.anchor")}
+              </label>
+              <input id={anchorId} className="input" value={anchor} onChange={(e) => setAnchor(e.target.value)} />
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="field">
@@ -195,6 +216,8 @@ function LinkForm({
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
           setRef({ id: entry.id, type: entry.type, sys: { title: entry.title, url: null } });
+          setAnchor("");
+          setQuery("");
           setKind("internal");
         }}
       />

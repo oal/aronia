@@ -257,16 +257,23 @@ public sealed class RichTextView : ComponentBase
         builder.CloseElement();
     }
 
-    /// <summary>Where a link goes: an internal one's current URL (on its locale's origin, with a host per locale), an external one's own, when it is safe.</summary>
+    /// <summary>Where a link goes: an internal one's current URL with its query and anchor (on its locale's origin, with a host per locale), an external one's own, when it is safe.</summary>
     private string? Href(JsonObject mark)
     {
         if (Type(mark) != "link" || mark["attrs"] is not JsonObject attrs)
         {
             return null;
         }
-        var target = (string?)attrs["kind"] == "internal" ? (attrs["ref"] as JsonObject)?["sys"] as JsonObject : null;
-        var url = target is null ? (string?)attrs["href"] : (string?)target["url"];
-        return url is null || !Markdown.IsSafeHref(url) ? null : target is null ? url : Request.UrlOf(url, (string?)target["locale"]);
+        if ((string?)attrs["kind"] != "internal")
+        {
+            var href = (string?)attrs["href"];
+            return href is null || !Markdown.IsSafeHref(href) ? null : href;
+        }
+        var target = (attrs["ref"] as JsonObject)?["sys"] as JsonObject;
+        var url = attrs.TryGetPropertyValue("url", out var explicitUrl)
+            ? explicitUrl is JsonValue value && value.TryGetValue<string>(out var text) ? text : null
+            : (string?)target?["url"];
+        return url is null || !Markdown.IsSafeHref(url) ? null : Request.UrlOf(url, (string?)target?["locale"]);
     }
 
     private static string? Type(JsonObject node) => (string?)node["type"];

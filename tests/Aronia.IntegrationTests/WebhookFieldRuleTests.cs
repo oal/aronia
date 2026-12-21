@@ -416,7 +416,7 @@ public sealed class WebhookFieldRuleTests
                 "content": { "type": "doc", "content": [
                   { "type": "component", "attrs": { "componentType": "hero", "ref": "{{hidden}}", "sys": { "ref": "{{hidden}}" }, "fields": { "headline": "Shared" } } },
                   { "type": "paragraph", "content": [ { "type": "text", "text": "Read more", "marks": [
-                    { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{hidden}}", "type": "article", "sys": { "title": "Inside", "url": "/inside", "locale": "en" } } } } ] } ] } ] }
+                    { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{hidden}}", "type": "article", "sys": { "title": "Inside", "url": "/inside", "locale": "en" } }, "anchor": "part", "query": "tab=one", "url": "/inside?tab=one#part" } } ] } ] } ] }
               }
             }
             """);
@@ -432,9 +432,15 @@ public sealed class WebhookFieldRuleTests
         Assert.Equal(["s2"], fields["sections"]!.AsArray().Select(s => (string?)s!["key"]));
         var content = fields["content"]!["content"]!.AsArray();
         Assert.Equal("paragraph", (string?)Assert.Single(content)!["type"]);
-        var link = content[0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!;
+        var mark = content[0]!["content"]![0]!["marks"]![0]!;
+        Assert.Equal("link", (string?)mark["type"]);
+        var attrs = mark["attrs"]!;
+        var link = attrs["ref"]!;
         Assert.Equal(hidden, (string?)link["id"]);
         Assert.Equal("""{"title":null,"url":null,"locale":null}""", link["sys"]!.ToJsonString());
+        Assert.Null(attrs["url"]);
+        Assert.Equal("part", (string?)attrs["anchor"]);
+        Assert.Equal("tab=one", (string?)attrs["query"]);
     }
 
     [Fact]

@@ -50,15 +50,23 @@ export const reviewMarks: RichTextMarks = {
         <>{children}</>
       )
     ) : (
-      <InternalLink id={mark.attrs.ref.id}>{children}</InternalLink>
+      <InternalLink id={mark.attrs.ref.id} query={mark.attrs.query} anchor={mark.attrs.anchor}>
+        {children}
+      </InternalLink>
     ),
 };
 
-function InternalLink({ id, children }: { id: string; children: React.ReactNode }) {
+function linkSuffix(query: JsonValue | undefined, anchor: JsonValue | undefined): string {
+  return (typeof query === "string" && query.length > 0 ? `?${query}` : "") + (typeof anchor === "string" && anchor.length > 0 ? `#${anchor}` : "");
+}
+
+function InternalLink({ id, query, anchor, children }: { id: string; query: JsonValue | undefined; anchor: JsonValue | undefined; children: React.ReactNode }) {
   const { t } = useI18n();
+  const suffix = linkSuffix(query, anchor);
   return (
-    <span className="internal-link" title={t("diff.linksTo", { id })}>
+    <span className="internal-link" title={t("diff.linksTo", { id }) + suffix}>
       {children}
+      {suffix ? <span className="muted"> {suffix}</span> : null}
     </span>
   );
 }
@@ -395,11 +403,11 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   if (kind === "link" && isObject(value)) {
     if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{value["href"]}</span>;
     if (value["kind"] === "internal" && isReference(value["ref"])) {
-      const anchor = typeof value["anchor"] === "string" && value["anchor"].length > 0 ? `#${value["anchor"]}` : "";
+      const suffix = linkSuffix(value["query"], value["anchor"]);
       return (
         <span>
           <ReferenceValue value={value["ref"]} titles={titles} model={model} />
-          {anchor ? <span className="muted"> {anchor}</span> : null}
+          {suffix ? <span className="muted"> {suffix}</span> : null}
         </span>
       );
     }

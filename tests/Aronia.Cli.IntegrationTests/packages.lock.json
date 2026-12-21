@@ -610,6 +610,12 @@
           "Testcontainers.PostgreSql": "[4.17.0, )"
         }
       },
+      "aronia.testmodel": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )"
+        }
+      },
       "aronia.teststorage": {
         "type": "Project",
         "dependencies": {
