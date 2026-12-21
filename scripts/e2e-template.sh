@@ -782,6 +782,32 @@ kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop"
 DEV_PID=""
 [[ "$STORAGE" == sqlite || "$("$CONTAINER_CLI" container inspect -f '{{.State.Running}}' "$DEV_CONTAINER")" == "false" ]] || fail "aronia dev left Postgres running"
 ok "Ctrl+C (or SIGTERM) stops the processes and the container, and keeps the volume"
+
+step "aronia dev --reset after renaming the starter's site and page type"
+# The first real model change: replace the starter's site and page type (the old database still has live entries of both).
+sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$PROJECT/Example.Model/StarterModel.cs"
+sed -i 's/\[Page("page")/[Page("article")/' "$PROJECT/Example.Model/StarterModel.cs"
+sed -i 's/site: main/site: shop/g; s/create: page/create: article/g' "$PROJECT/seed/plan.yaml"
+sed -i 's/Types = \["page"\]/Types = ["article"]/' "$PROJECT/Example.Cms/Reactions/PagePublished.cs"
+sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
+sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
+for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
+(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --text) >"$WORK/dev-reset.log" 2>&1 &
+DEV_PID=$!
+for _ in $(seq 1 300); do
+  curl -fsS -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
+  kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-reset.log" >&2; fail "aronia dev --reset exited"; }
+  sleep 1
+done
+expect_contains "$WORK/dev-reset.html" "<h1>Welcome</h1>" "aronia dev --reset empties the database, reseeds the renamed model and serves the page"
+curl -fsS "$CMS/api/query/v1/sites/shop/resolve?path=/" -o "$WORK/shop-home.json"
+[[ "$(json '$.entry.fields.heading' <"$WORK/shop-home.json")" == "Welcome" ]] || fail "the renamed site doesn't serve the seeded page after --reset"
+grep -q "Reset: starting from an empty database" "$WORK/dev-reset.log" || fail "aronia dev --reset didn't say what it loses"
+ok "aronia dev --reset starts over on the renamed site and page type"
+kill -TERM "$DEV_PID"
+for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
+kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev --reset didn't stop"
+DEV_PID=""
 "$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
 

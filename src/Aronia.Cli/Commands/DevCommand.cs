@@ -25,18 +25,22 @@ internal static class DevCommand
     {
         var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
         var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
-        var pgPort = new Option<int>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default 55432). Unused with SQLite storage.", DefaultValueFactory = _ => 55432, HelpName = "port" };
+        var reset = new Option<bool>("--reset")
+        {
+            Description = "Start from an empty database (losing local users, passkeys and tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; in a pipe or for an agent the flag is the confirmation.",
+        };
+        var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
         var command = new Command("dev",
             "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
         {
-            noWeb, noSeed, pgPort,
+            noWeb, noSeed, reset, pgPort,
         };
         command.SetAction((parse, cancellationToken) => CliRunner.RunAsync(output(), () =>
-            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(pgPort), cancellationToken), cancellationToken));
+            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(pgPort), cancellationToken), cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, int pgPort, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, bool reset, int? pgPortOption, CancellationToken cancellationToken)
     {
         // aronia dev is a log for a person whoever runs it (an agent included): its notes and the processes' output go
         // to stderr as text, and only its final result goes to stdout in the output contract.
@@ -50,6 +54,7 @@ internal static class DevCommand
         var web = !noWeb && config.DevWeb is { } w && Directory.Exists(w) ? w : null;
         // SQLite storage is a file the host opens itself: no container, and no runtime to need.
         var runtime = config.Sqlite ? null : ContainerRuntime(context);
+        var pgPort = ResolvePgPort(pgPortOption, config);
         var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
         var baseUrl = url.ToString().TrimEnd('/');
         var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -57,25 +62,203 @@ internal static class DevCommand
         var webUrl = $"http://localhost:{config.DevWebPort}";
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var children = new List<Process>();
+        var allChildren = new List<Process>();
+        var activeChildren = new List<Process>();
+        var hostGate = new object();
+        Process? hostProcess = null;
+        var changeGate = new SemaphoreSlim(1, 1);
+        using var manifestSignal = new SemaphoreSlim(0);
+        FileSystemWatcher? manifestWatcher = null;
+        Task? watcherTask = null;
+        (string Id, string? Locale)? only = null;
         try
         {
             if (runtime is null)
             {
                 log.Note("Database: the host's SQLite file (no container)");
+                if (reset)
+                {
+                    var file = SqliteDatabasePath(context, config);
+                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
+                    ResetSqliteFile(log, file);
+                }
             }
             else
             {
                 log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
                 await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                if (reset)
+                {
+                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
+                    await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                    log.Note("Database: reset to an empty database.");
+                }
             }
 
-            var only = OnlySite(context, config);
-            var hostEnvironment = HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, only?.Id, only?.Locale);
+            only = OnlySite(context, config);
+            Dictionary<string, string> HostEnvironmentFor((string Id, string? Locale)? site) =>
+                HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, site?.Id, site?.Locale);
+
+            void StartHost()
+            {
+                var process = Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, HostEnvironmentFor(only));
+                lock (hostGate)
+                {
+                    hostProcess = process;
+                    activeChildren.Add(process);
+                    allChildren.Add(process);
+                }
+            }
+
+            void StopHost()
+            {
+                Process? process;
+                lock (hostGate)
+                {
+                    process = hostProcess;
+                    hostProcess = null;
+                    if (process is not null)
+                    {
+                        activeChildren.Remove(process);
+                    }
+                }
+                if (process is not null)
+                {
+                    try
+                    {
+                        if (!process.HasExited)
+                        {
+                            process.Kill(entireProcessTree: true);
+                            process.WaitForExit(10_000);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // It exited meanwhile.
+                    }
+                }
+            }
+
+            async Task<bool> ApplyManifestChangeAsync(CancellationToken ct)
+            {
+                await changeGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var next = OnlySite(context, config);
+                    if (Equals(next, only))
+                    {
+                        return false;
+                    }
+                    var previous = only;
+                    only = next;
+                    var reason = previous is null
+                        ? $"the model now has one site ('{next!.Value.Id}')"
+                        : next is null
+                            ? $"the model no longer has one site (it was '{previous.Value.Id}')"
+                            : $"the model's site changed from '{previous.Value.Id}' to '{next.Value.Id}'";
+                    log.Note($"Host: {reason}; restarting it with the new site settings.");
+                    StopHost();
+                    StartHost();
+                    return true;
+                }
+                finally
+                {
+                    changeGate.Release();
+                }
+            }
+
+            async Task DebounceManifestAsync(CancellationToken ct)
+            {
+                await Task.Delay(context.WatchDebounce, ct).ConfigureAwait(false);
+                while (manifestSignal.Wait(0))
+                {
+                }
+            }
+
+            async Task WaitForHostReadyAsync(CancellationToken ct)
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(10);
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (manifestSignal.CurrentCount > 0)
+                    {
+                        await DebounceManifestAsync(ct).ConfigureAwait(false);
+                    }
+                    if (await ApplyManifestChangeAsync(ct).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+                    Process? current;
+                    lock (hostGate)
+                    {
+                        current = hostProcess;
+                    }
+                    if (current is null || current.HasExited)
+                    {
+                        if (await ApplyManifestChangeAsync(ct).ConfigureAwait(false))
+                        {
+                            continue;
+                        }
+                        if (current is not null && current.HasExited)
+                        {
+                            throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {current.ExitCode}) before it was ready.", Hint: "Its output is above."));
+                        }
+                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    try
+                    {
+                        using var response = await http.GetAsync(new Uri(baseUrl + "/health/ready"), ct).ConfigureAwait(false);
+                        if (response.IsSuccessStatusCode)
+                        {
+                            log.Note("Host: ready");
+                            return;
+                        }
+                    }
+                    catch (HttpRequestException)
+                    {
+                        // Not listening yet (it builds first).
+                    }
+                    catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        // Timed out; try again.
+                    }
+                    if (DateTime.UtcNow > deadline)
+                    {
+                        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"The host didn't become ready at {baseUrl}/health/ready."));
+                    }
+                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                }
+            }
+
+            var manifestPath = config.ManifestPath;
+            if (manifestPath is not null && Path.GetDirectoryName(manifestPath) is { } manifestDirectory && Directory.Exists(manifestDirectory))
+            {
+                manifestWatcher = new FileSystemWatcher(manifestDirectory, Path.GetFileName(manifestPath))
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.CreationTime,
+                };
+                void Signal(object? sender, FileSystemEventArgs e)
+                {
+                    try
+                    {
+                        manifestSignal.Release();
+                    }
+                    catch (SemaphoreFullException)
+                    {
+                    }
+                }
+                manifestWatcher.Changed += Signal;
+                manifestWatcher.Created += Signal;
+                manifestWatcher.Renamed += Signal;
+                manifestWatcher.EnableRaisingEvents = true;
+            }
+
             log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
-            children.Add(Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, hostEnvironment));
-            await WaitForHostAsync(baseUrl, children[0], stop.Token).ConfigureAwait(false);
-            log.Note("Host: ready");
+            StartHost();
+            await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
 
             if (!noSeed && File.Exists(config.SeedPlan))
             {
@@ -101,24 +284,113 @@ internal static class DevCommand
                     }
                 }
                 log.Note($"Front end: npm run dev at {webUrl}");
-                children.Add(Start(context, "web", npm, ["run", "dev"], web, WebEnvironment(config.DevWebPort, baseUrl, secret)));
+                var webProcess = Start(context, "web", npm, ["run", "dev"], web, WebEnvironment(config.DevWebPort, baseUrl, secret));
+                lock (hostGate)
+                {
+                    activeChildren.Add(webProcess);
+                    allChildren.Add(webProcess);
+                }
             }
             var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
+            if (manifestWatcher is not null)
+            {
+                watcherTask = Task.Run(async () =>
+                {
+                    while (!stop.Token.IsCancellationRequested)
+                    {
+                        if (await manifestSignal.WaitAsync(TimeSpan.FromSeconds(1), stop.Token).ConfigureAwait(false))
+                        {
+                            await DebounceManifestAsync(stop.Token).ConfigureAwait(false);
+                        }
+                        if (await ApplyManifestChangeAsync(stop.Token).ConfigureAwait(false))
+                        {
+                            await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
+                        }
+                    }
+                }, stop.Token);
+            }
             log.Note("Running. Press Ctrl+C to stop.");
 
             // Until Ctrl+C, or until a child exits on its own (a crash), which stops the rest.
-            var exits = children.Select(c => c.WaitForExitAsync(stop.Token)).ToList();
-            if (codegen is not null)
+            while (!stop.Token.IsCancellationRequested)
             {
-                exits.Add(codegen);
-            }
-            exits.Add(skill);
-            await Task.WhenAny([.. exits, Task.Delay(Timeout.Infinite, stop.Token)]).ConfigureAwait(false);
-            var crashed = children.FirstOrDefault(c => c.HasExited);
-            if (crashed is not null && !cancellationToken.IsCancellationRequested)
-            {
-                throw new CliProblemException(new CliProblem("internal", "processFailed", $"A process aronia dev started exited (exit code {crashed.ExitCode}).",
-                    Hint: "Its output is above."));
+                List<Process> snapshot;
+                lock (hostGate)
+                {
+                    snapshot = [.. activeChildren];
+                }
+                var exits = snapshot.Select(c => c.WaitForExitAsync(stop.Token)).ToList();
+                if (codegen is not null)
+                {
+                    exits.Add(codegen);
+                }
+                exits.Add(skill);
+                if (watcherTask is not null)
+                {
+                    exits.Add(watcherTask);
+                }
+                exits.Add(Task.Delay(Timeout.Infinite, stop.Token));
+                await Task.WhenAny([.. exits]).ConfigureAwait(false);
+                if (stop.Token.IsCancellationRequested)
+                {
+                    break;
+                }
+                if (watcherTask is not null && (watcherTask.IsFaulted || watcherTask.IsCanceled))
+                {
+                    await watcherTask.ConfigureAwait(false);
+                }
+                if (watcherTask is not null && watcherTask.IsCompleted)
+                {
+                    await watcherTask.ConfigureAwait(false);
+                }
+                Process? currentHost;
+                lock (hostGate)
+                {
+                    currentHost = hostProcess;
+                }
+                Process? crashed;
+                lock (hostGate)
+                {
+                    crashed = activeChildren.FirstOrDefault(c =>
+                    {
+                        try
+                        {
+                            return c.HasExited;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            return false;
+                        }
+                    });
+                }
+                if (crashed is not null)
+                {
+                    if (crashed == currentHost && await ApplyManifestChangeAsync(stop.Token).ConfigureAwait(false))
+                    {
+                        await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
+                        continue;
+                    }
+                    lock (hostGate)
+                    {
+                        if (hostProcess != crashed && !activeChildren.Contains(crashed))
+                        {
+                            // The watcher restarted the host as the model changed.
+                            continue;
+                        }
+                    }
+                    throw new CliProblemException(new CliProblem("internal", "processFailed", $"A process aronia dev started exited (exit code {crashed.ExitCode}).",
+                        Hint: "Its output is above."));
+                }
+                if (codegen is not null && codegen.IsCompleted)
+                {
+                    await codegen.ConfigureAwait(false);
+                    throw new CliProblemException(new CliProblem("internal", "processFailed", "codegen --watch exited before aronia dev stopped.", Hint: "Its output is above."));
+                }
+                if (skill.IsCompleted)
+                {
+                    await skill.ConfigureAwait(false);
+                    throw new CliProblemException(new CliProblem("internal", "processFailed", "The skill watcher exited before aronia dev stopped.", Hint: "Its output is above."));
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -128,7 +400,19 @@ internal static class DevCommand
         finally
         {
             await stop.CancelAsync().ConfigureAwait(false);
-            foreach (var child in children)
+            manifestWatcher?.Dispose();
+            if (watcherTask is not null)
+            {
+                try
+                {
+                    await watcherTask.ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is OperationCanceledException or CliProblemException)
+                {
+                    // Stopped.
+                }
+            }
+            foreach (var child in allChildren)
             {
                 try
                 {
@@ -141,6 +425,9 @@ internal static class DevCommand
                 {
                     // It exited meanwhile.
                 }
+            }
+            foreach (var child in allChildren)
+            {
                 child.Dispose();
             }
             if (runtime is not null)
@@ -189,6 +476,175 @@ internal static class DevCommand
         {
             return null;
         }
+    }
+
+    /// <summary>The Postgres port <c>aronia dev</c> uses: <c>--pg-port</c>, else <c>dev.pgPort</c> in aronia.json, else 55432.</summary>
+    internal static int ResolvePgPort(int? option, ProjectConfig config) => option ?? config.DevPgPort ?? 55432;
+
+    /// <summary>Prints what a reset loses and asks on a terminal; in a pipe or for an agent the flag is the confirmation.</summary>
+    private static async Task ConfirmResetAsync(CliContext context, CliOutput log, CancellationToken cancellationToken)
+    {
+        log.Note("Reset: starting from an empty database loses local users, passkeys and tokens; uploaded files stay (blobs.collect removes them later).");
+        if (!context.IsInteractive || context.IsAgent)
+        {
+            return;
+        }
+        context.Error.Write("Reset the database? [y/N] ");
+        var answer = (await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
+        if (answer is not ("y" or "yes"))
+        {
+            throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed."));
+        }
+    }
+
+    /// <summary>Drops and recreates the <c>aronia</c> database inside the project's own container, leaving the container and volume.</summary>
+    internal static async Task ResetPostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
+    {
+        var hostNetwork = await UsesHostNetworkAsync(context, runtime, cancellationToken).ConfigureAwait(false);
+        var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var insidePort = hostNetwork ? portText : "5432";
+        foreach (var (tool, arguments) in new (string, string[])[]
+        {
+            ("dropdb", ["exec", name, "dropdb", "-U", "postgres", "-p", insidePort, "--if-exists", "--force", "aronia"]),
+            ("createdb", ["exec", name, "createdb", "-U", "postgres", "-p", insidePort, "aronia"]),
+        })
+        {
+            var (exit, text) = await RunToEndAsync(runtime, arguments, cancellationToken).ConfigureAwait(false);
+            if (exit != 0)
+            {
+                throw new CliProblemException(new CliProblem("internal", "processFailed", $"Couldn't reset the database in {name} ({tool}): {text.Trim()}"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The host's SQLite file for <c>--reset</c>: named by the host's configuration (<c>ConnectionStrings:aronia</c>, or the
+    /// starter's <c>Data:Root</c> and default), never by aronia.json. Refuses one outside the project and names the file.
+    /// </summary>
+    internal static string SqliteDatabasePath(CliContext context, ProjectConfig config)
+    {
+        var host = config.DevHost ?? config.Directory;
+        string? connection = null;
+        string? dataRoot = null;
+        string? namedIn = null;
+        foreach (var fileName in new[] { "appsettings.Development.json", "appsettings.json" })
+        {
+            var path = Path.Combine(host, fileName);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+            JsonObject? json;
+            try
+            {
+                json = JsonNode.Parse(File.ReadAllText(path), documentOptions: new System.Text.Json.JsonDocumentOptions
+                {
+                    CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true,
+                }) as JsonObject;
+            }
+            catch (System.Text.Json.JsonException e)
+            {
+                throw new CliProblemException(new CliProblem("usage", "badConfig", $"{context.Display(path)} isn't valid: {e.Message}"));
+            }
+            if (connection is null && NestedValue(json, "ConnectionStrings", "aronia") is { Length: > 0 } value)
+            {
+                connection = value;
+                namedIn = path;
+            }
+            if (dataRoot is null && NestedValue(json, "Data", "Root") is { Length: > 0 } root)
+            {
+                dataRoot = root;
+            }
+        }
+        string file;
+        if (connection is not null)
+        {
+            var dataSource = SqliteDataSource(connection);
+            if (dataSource is null)
+            {
+                throw new CliProblemException(new CliProblem("usage", "badConfig",
+                    $"ConnectionStrings:aronia in {context.Display(namedIn!)} names no SQLite file (Data Source). Delete the database file yourself, or give its path there."));
+            }
+            file = Path.GetFullPath(dataSource, host);
+        }
+        else
+        {
+            // The starter's own configuration: Data:Root, else data/aronia.db in the host project.
+            var root = dataRoot is null ? Path.Combine(host, "data") : Path.GetFullPath(dataRoot, host);
+            file = Path.Combine(root, "aronia.db");
+        }
+        var project = Path.GetFullPath(config.Directory);
+        var relative = Path.GetRelativePath(project, file);
+        if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative))
+        {
+            throw new CliProblemException(new CliProblem("usage", "badConfig",
+                $"The host's SQLite database is {file}, outside the project. Delete that file (with its -wal and -shm) yourself, or keep the database under the project."));
+        }
+        if (!File.Exists(file))
+        {
+            throw new CliProblemException(new CliProblem("usage", "notFound",
+                $"There is no SQLite database at {context.Display(file)} to reset. Delete that file (with its -wal and -shm) yourself if it is elsewhere, or check ConnectionStrings:aronia in the host's appsettings files."));
+        }
+        return file;
+    }
+
+    private static string? NestedValue(JsonObject? json, string section, string key)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+        foreach (var (name, value) in json)
+        {
+            if (!name.Equals(section, StringComparison.OrdinalIgnoreCase) || value is not JsonObject nested)
+            {
+                continue;
+            }
+            foreach (var (innerName, inner) in nested)
+            {
+                if (innerName.Equals(key, StringComparison.OrdinalIgnoreCase) && inner is JsonValue scalar && scalar.TryGetValue<string>(out var text))
+                {
+                    return text;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string? SqliteDataSource(string connection)
+    {
+        foreach (var part in connection.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equals = part.IndexOf('=');
+            if (equals < 0)
+            {
+                continue;
+            }
+            var key = part[..equals].Trim();
+            if (!key.Equals("Data Source", StringComparison.OrdinalIgnoreCase) && !key.Equals("DataSource", StringComparison.OrdinalIgnoreCase)
+                && !key.Equals("Filename", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var value = part[(equals + 1)..].Trim();
+            if (value.Length >= 2 && ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+            {
+                value = value[1..^1];
+            }
+            return value.Length > 0 ? value : null;
+        }
+        return null;
+    }
+
+    /// <summary>Deletes a SQLite database file and its <c>-wal</c> and <c>-shm</c> logs; uploaded files stay.</summary>
+    internal static void ResetSqliteFile(CliOutput log, string file)
+    {
+        foreach (var path in new[] { file, file + "-wal", file + "-shm" })
+        {
+            File.Delete(path);
+        }
+        log.Note($"Database: deleted {file} (and its -wal and -shm logs).");
     }
 
     /// <summary>
@@ -404,7 +860,7 @@ internal static class DevCommand
         }
     }
 
-    private static string PortHint(int port) => $"Free port {port}, or use another one: {Invocation.Prefix} dev --pg-port <port>.";
+    private static string PortHint(int port) => $"Free port {port}, or use another one: {Invocation.Prefix} dev --pg-port <port> (or \"dev.pgPort\" in aronia.json).";
 
     private static async Task<bool> IsRunningAsync(string runtime, string name, CancellationToken cancellationToken)
     {
@@ -451,36 +907,6 @@ internal static class DevCommand
             await Task.Delay(500, cancellationToken).ConfigureAwait(false);
         }
         throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready. Its last answer: {answer.Trim()}"));
-    }
-
-    private static async Task WaitForHostAsync(string baseUrl, Process host, CancellationToken cancellationToken)
-    {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-        for (var i = 0; i < 600; i++)
-        {
-            if (host.HasExited)
-            {
-                throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {host.ExitCode}) before it was ready.", Hint: "Its output is above."));
-            }
-            try
-            {
-                using var response = await http.GetAsync(new Uri(baseUrl + "/health/ready"), cancellationToken).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
-                {
-                    return;
-                }
-            }
-            catch (HttpRequestException)
-            {
-                // Not listening yet (it builds first).
-            }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // Timed out; try again.
-            }
-            await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
-        }
-        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"The host didn't become ready at {baseUrl}/health/ready."));
     }
 
     /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name.</summary>

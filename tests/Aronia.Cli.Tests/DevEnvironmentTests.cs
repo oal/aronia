@@ -44,6 +44,101 @@ public sealed class DevEnvironmentTests
     public void A_storage_aronia_dev_doesnt_know_is_refused() =>
         Assert.Contains("neither \"postgres\" nor \"sqlite\"", Assert.Throws<CliProblemException>(() => Load(""", "storage": "mysql" """)).Problem.Message, StringComparison.Ordinal);
 
+    [Theory]
+    [InlineData("""{ "dev": { "host": "Site.Cms" } }""", null, 55432)]
+    [InlineData("""{ "dev": { "host": "Site.Cms", "pgPort": 55440 } }""", null, 55440)]
+    [InlineData("""{ "dev": { "host": "Site.Cms", "pgPort": 55440 } }""", 55441, 55441)]
+    public void Dev_pgPort_is_used_when_pg_port_isnt_given_and_pg_port_wins(string json, int? option, int expected)
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, ProjectConfig.FileName);
+            File.WriteAllText(file, json);
+            var config = ProjectConfig.Load(file, new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder.FullName });
+            Assert.Equal(expected, DevCommand.ResolvePgPort(option, config));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(70000)]
+    public void An_invalid_dev_pgPort_is_badConfig(int port)
+    {
+        var problem = Assert.Throws<CliProblemException>(() => Load($""", "pgPort": {port} """)).Problem;
+        Assert.Equal("badConfig", problem.Reason);
+        Assert.Contains("dev.pgPort", problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void After_the_site_is_renamed_the_host_environment_names_the_new_site_only()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-");
+        try
+        {
+            var config = Config(folder.FullName, "main");
+            Assert.Equal(("main", (string?)null), DevCommand.OnlySite(Context(folder.FullName), config));
+            var before = Environment(config, DevCommand.OnlySite(Context(folder.FullName), config));
+            Assert.Equal("http://localhost:5181", before["Aronia__Sites__main__Origin"]);
+
+            WriteManifest(folder.FullName, "shop");
+            var renamed = DevCommand.OnlySite(Context(folder.FullName), config);
+            Assert.Equal(("shop", (string?)null), renamed);
+            var after = Environment(config, renamed);
+            Assert.Equal("http://localhost:5181", after["Aronia__Sites__shop__Origin"]);
+            Assert.DoesNotContain("Aronia__Sites__main__Origin", after.Keys);
+            Assert.DoesNotContain("Aronia__Sites__main__PreviewUrl", after.Keys);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void After_a_second_site_is_added_the_host_environment_sets_no_sites_address()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-");
+        try
+        {
+            var config = Config(folder.FullName, "main");
+            Assert.NotNull(DevCommand.OnlySite(Context(folder.FullName), config));
+            WriteManifest(folder.FullName, "main", "docs");
+            var sites = DevCommand.OnlySite(Context(folder.FullName), config);
+            Assert.Null(sites);
+            var after = Environment(config, sites);
+            Assert.DoesNotContain(after.Keys, k => k.StartsWith("Aronia__Sites__", StringComparison.Ordinal));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static ProjectConfig Config(string folder, string site)
+    {
+        File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "model": "Model", "dev": { "host": "Site.Cms", "web": "web" } }""");
+        WriteManifest(folder, site);
+        return ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), Context(folder));
+    }
+
+    private static void WriteManifest(string folder, params string[] sites)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(folder, "Model")).FullName;
+        var list = string.Join(", ", sites.Select(s => $$"""{ "id": "{{s}}", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" }"""));
+        File.WriteAllText(Path.Combine(directory, "aronia.schema.json"), $$"""{ "formatVersion": 1, "hash": "sha256:test", "sites": [{{list}}], "types": [] }""");
+    }
+
+    private static CliContext Context(string folder) =>
+        new() { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
+
+    private static Dictionary<string, string> Environment(ProjectConfig config, (string Id, string? Locale)? site) =>
+        DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret", site?.Id, site?.Locale);
+
     private static ProjectConfig Load(string storage)
     {
         var folder = Directory.CreateTempSubdirectory("aronia-dev-");

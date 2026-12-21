@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Aronia.Cli.Commands;
+using Aronia.Cli.Config;
 using Aronia.Cli.Host;
 using Aronia.Cli.Output;
 using Aronia.Cli.Skill;
@@ -116,6 +117,98 @@ public sealed class DevCommandTests
         Assert.Equal("noConfig", (string?)(await cli.RunAsync("skill", "install", "--repo", "--env", "http://localhost")).Problem["reason"]);
         (await cli.RunAsync("skill", "install", "--env", "http://localhost")).Ok();
         Assert.True(File.Exists(Skill(user)));
+    }
+
+    [Fact]
+    public void Dev_reset_deletes_the_hosts_sqlite_database_and_its_logs_and_keeps_uploads()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-reset-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "dev": { "host": "Site.Cms" } }""");
+            var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
+            File.WriteAllText(Path.Combine(host, "appsettings.Development.json"), """
+                { "ConnectionStrings": { "aronia": "Data Source=data/aronia.db" } }
+                """);
+            var data = Directory.CreateDirectory(Path.Combine(host, "data")).FullName;
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                File.WriteAllText(Path.Combine(data, "aronia.db" + suffix), "old");
+            }
+            var upload = Path.Combine(data, "blobs", "kept.bin");
+            Directory.CreateDirectory(Path.GetDirectoryName(upload)!);
+            File.WriteAllText(upload, "kept");
+            var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
+            var config = ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), context);
+
+            var file = DevCommand.SqliteDatabasePath(context, config);
+
+            Assert.Equal(Path.Combine(data, "aronia.db"), file);
+            DevCommand.ResetSqliteFile(CliOutput.Log(context), file);
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                Assert.False(File.Exists(Path.Combine(data, "aronia.db" + suffix)));
+            }
+            Assert.True(File.Exists(upload));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Dev_reset_reads_connectionstrings_aronia_from_appsettings_json_too()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-reset-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "dev": { "host": "Site.Cms" } }""");
+            var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
+            File.WriteAllText(Path.Combine(host, "appsettings.json"), """
+                { "ConnectionStrings": { "aronia": "Data Source=data/site.db" } }
+                """);
+            var data = Directory.CreateDirectory(Path.Combine(host, "data")).FullName;
+            File.WriteAllText(Path.Combine(data, "site.db"), "old");
+            var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
+            var config = ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), context);
+
+            Assert.Equal(Path.Combine(data, "site.db"), DevCommand.SqliteDatabasePath(context, config));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Dev_reset_refuses_a_sqlite_database_outside_the_project_and_names_the_file()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-reset-").FullName;
+        var outside = Directory.CreateTempSubdirectory("aronia-dev-outside-").FullName;
+        try
+        {
+            var database = Path.Combine(outside, "outside.db");
+            File.WriteAllText(database, "old");
+            File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "dev": { "host": "Site.Cms" } }""");
+            var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
+            File.WriteAllText(Path.Combine(host, "appsettings.Development.json"), $$"""
+                { "ConnectionStrings": { "aronia": "Data Source={{database}}" } }
+                """);
+            var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
+            var config = ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), context);
+
+            var problem = Assert.Throws<CliProblemException>(() => DevCommand.SqliteDatabasePath(context, config)).Problem;
+
+            Assert.Equal("badConfig", problem.Reason);
+            Assert.Contains(database, problem.Message, StringComparison.Ordinal);
+            Assert.Contains("Delete that file", problem.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
     }
 
     private static string WithHash(string skillMd, string reference)
