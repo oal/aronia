@@ -403,6 +403,18 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
+- The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
+  `Host` header only for host names matched by `security.allowedDomains`, and otherwise falls back to `localhost`; the
+  `Host` header itself still arrives. When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address)
+  and `Host` names another host, the middleware takes the header's host and port on Astro's scheme; otherwise it keeps
+  Astro's URL, which `allowedDomains` has then validated. That URL is used for the preview routes (GET and HEAD wrap the
+  request with it; other methods keep their request so the page still reads its body, and pass the URL beside it),
+  `siteOfRequest`, the page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with
+  `no-store` on an indexable site, and a probe host still gets the first site. The starter's `astro.config.mjs` sets
+  `security.allowedDomains` from `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default), which still
+  decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
+  proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
+  anyone, and behind a cache keyed on `Host` one visitor could store another host's page.
 - `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
@@ -452,7 +464,10 @@ site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store
 request's client to that site with `cms.forSite(site)`, so a page's own reads (menus, singletons, listings, and
 GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
 (`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
-site as before. A server route outside a page's server function (`/sitemap.xml`, `/robots.txt`) takes a client for its
+site as before. On Astro the request's public URL comes from the `Host` header when Astro's own URL is a probe host
+(the Node adapter's `localhost` without a matching `security.allowedDomains`), so a production build picks each site by
+host too, and an alias on that header redirects to its origin. A server route outside a page's server function
+(`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
 `robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
 site app asks nothing more than before: its client has its site.

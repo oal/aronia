@@ -821,6 +821,13 @@ scheme's default port, `example.com` with `example.com:443` beside `https://`, `
 `Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl` (one preview address for every site, replaced by each site's), a key a site or a locale doesn't take (a typo such as `Orgin`), a locale the site doesn't have, or the keys
 of the other URL strategies (above). The checks are the same for a locale's origin and aliases as for a site's.
 
+Outside development, a host that serves several sites logs one startup warning naming each site (or locale) whose origin
+is missing (`Aronia:Sites:{site}:Origin`, or `Aronia:Sites:{site}:Locales:{locale}:Origin` for a host-per-locale site):
+without one a front end serving several sites can't pick the site by host name, and absolute URLs (canonical links,
+sitemaps) are missing. It warns rather than refuses, since a host that serves only the APIs works without origins. A
+host-per-locale site named under `Aronia:Sites` without every locale's origin is still refused at startup as above; one
+not named there at all gets the warning.
+
 **A host per locale, as built.** The locale prefix is empty, so the root page is at `/` in every locale and two locales
 may share a path. A path alone doesn't say which locale it is in, so everything that takes a path takes the locale with
 it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#resolve)), a URL's host names it, a

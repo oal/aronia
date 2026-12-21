@@ -20,7 +20,7 @@
 #      under aronia dev: the seeded page through the catch-all page, preview (the handshake, the HttpOnly cookie, the
 #      draft with editable attributes, the bridge's stream, exit), no page cache under the dev server, and a publish seen
 #      on the next request; beside it the built server (node dist/server/entry.mjs, production) with a revalidate
-#      webhook of its own: its page cache serves the page until the publish's signed webhook purges it; then under its own AppHost (M10-C2): the seeded page through AddJavaScriptApp.
+#      webhook of its own: its page cache serves the page until the publish's signed webhook purges it, and an alias named by the Host header redirects to the origin; then under its own AppHost (M10-C2): the seeded page through AddJavaScriptApp.
 #   9. The Razor starter (`--frontend razor`, M19-C) with a dotted name, without Node on the PATH: built with zero
 #      warnings (and ARN0034, from the packed analyzer, when a content type loses its template), tested, then under
 #      aronia dev: the seeded page, a 404, preview (the handshake, the cookie, the draft, exit) and a publish seen on
@@ -811,7 +811,9 @@ grep -q "0 errors" "$WORK/astro-web.log" || { tail -20 "$WORK/astro-web.log" >&2
 ok "astro check passes and astro build builds the server (the Node adapter)"
 
 step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
-(cd "$ASTRO_PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
+# A host name the host knows as an alias of main, to check a production build's redirect by the request's Host header.
+ASTRO_ALIAS="alias.example.test"
+(cd "$ASTRO_PROJECT" && exec env "Aronia__Sites__main__Aliases__0=$ASTRO_ALIAS" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
   curl -fsS -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
@@ -871,6 +873,9 @@ curl -fsS -D "$WORK/astro-prod-cached.headers" -o "$WORK/astro-prod-cached.html"
 grep -qi "^x-aronia-cache: hit" "$WORK/astro-prod-cached.headers" || { cat "$WORK/astro-prod-cached.headers" >&2; fail "the Astro production server doesn't cache the page"; }
 grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-prod-cached.html" || fail "the Astro production server's cached page isn't the published one"
 ok "the Astro production server keeps the page in its page cache (a revalidate secret, not development)"
+status="$(curl -sS -o /dev/null -D "$WORK/astro-prod-alias.headers" -w '%{http_code}' -H "Host: $ASTRO_ALIAS" "$ASTRO_PROD/about")"
+[[ "$status" == "308" ]] && grep -qi "^location: $WEB/about" "$WORK/astro-prod-alias.headers" || { cat "$WORK/astro-prod-alias.headers" >&2; fail "the Astro production server answered $status for an alias, without redirecting to the site's origin"; }
+ok "the Astro production server redirects an alias named by the Host header to the site's origin"
 curl -fsS -o /dev/null "$WEB/"
 curl -fsS -D "$WORK/astro-cached.headers" -o /dev/null "$WEB/"
 grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-cached.headers" >&2; fail "the Astro dev server keeps a page cache (a changed template wouldn't show)"; }

@@ -23,6 +23,12 @@ export interface AroniaLocals<S extends SchemaShape> {
    */
   responseHeaders?: Headers;
   /**
+   * The request's public URL, when the middleware worked it out from the `Host` header (the Node adapter's URL can be a
+   * probe host such as `localhost` when `security.allowedDomains` doesn't match): `resolvePage` uses it in place of
+   * `Astro.url`, which Astro still decides. Optional since apps' tests build these locals by hand.
+   */
+  url?: URL;
+  /**
    * Set when the request's host is no site's (an app serving several sites, on an indexable site): `client` isn't bound
    * to a site then, and `resolvePage` answers 404.
    */
