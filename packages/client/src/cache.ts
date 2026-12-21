@@ -123,10 +123,12 @@ function siteOf(tags: readonly string[]): string | null {
  * Applies the tag budget to a page's tags (docs/spec/06-api.md#caching): unchanged up to `max`, else `s:{site}` and
  * `x:{site}` for each site named by the tags' `r:`, `l:`, `s:` and `x:` tags or given in `sites` (the bound client's
  * site). Every publish that can change a site's content emits `x:{site}`, so a collapsed response is still purged.
+ * A `max` below 1 is treated as 1, so a page still carries at least one tag a publish can purge.
  */
 export function budgetTags(tags: readonly string[], sites: readonly string[] = [], max = 200): string[] {
   const distinct = [...new Set(tags)];
-  if (distinct.length <= max) return distinct;
+  const limit = Math.max(1, max);
+  if (distinct.length <= limit) return distinct;
   const touched = new Set<string>();
   const add = (site: string | undefined) => {
     if (site) touched.add(site);
@@ -140,9 +142,9 @@ export function budgetTags(tags: readonly string[], sites: readonly string[] = [
       add(tag.slice(colon + 1).split(":")[0]);
     }
   }
-  // With no site known, keep the first `max` tags rather than an empty header: a publish naming one of them still
+  // With no site known, keep the first `limit` tags rather than an empty header: a publish naming one of them still
   // purges the page.
-  if (touched.size === 0) return distinct.slice(0, Math.max(1, max));
+  if (touched.size === 0) return distinct.slice(0, limit);
   return [...touched].flatMap((site) => [`s:${site}`, `x:${site}`]);
 }
 

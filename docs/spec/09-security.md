@@ -997,8 +997,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
   attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
-  purges the site (`s:{site}` and `x:{site}`, `s:` which the revalidation contract reads as the whole site, and since the
-  M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
+  purges the site (`s:{site}` and `x:{site}`, where `s:` is the revalidation contract's tag for the whole site, and since
+  the M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
   `recomputeVisibility`, `destructive` when it widens.
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group

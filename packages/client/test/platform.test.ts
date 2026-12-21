@@ -165,8 +165,10 @@ describe("the tag cache", () => {
       "s:main", "x:main", "s:docs", "x:docs", "s:hosts", "x:hosts", "s:other", "x:other",
     ]);
     expect(budgetTags(["e:1", "e:2", "e:3"], ["main"], 2)).toEqual(["s:main", "x:main"]);
-    // No site known: keep the first tags rather than collapsing a non-empty set to nothing.
+    // No site known: keep the first tags rather than collapsing a non-empty set to nothing. A budget below 1 keeps one.
     expect(budgetTags(["e:1", "e:2"], [], 1)).toEqual(["e:1"]);
+    expect(budgetTags(["e:1"], ["main"], 0)).toEqual(["e:1"]);
+    expect(budgetTags(["e:1", "e:2"], [], 0)).toEqual(["e:1"]);
   });
 
   it("keeps an e:-only page over the budget purgeable, with the bound site or without one", async () => {

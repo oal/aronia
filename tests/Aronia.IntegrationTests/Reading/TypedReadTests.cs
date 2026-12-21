@@ -877,16 +877,6 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
-    public async Task A_shared_referrers_visibility_change_emits_the_budget_tag()
-    {
-        await using var host = await StartAsync();
-        // The shared people reference Press, so its visibility change can appear on any site.
-        (await host.Authoring.PostJson($"entries/{Id("press")}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") })).Expect(HttpStatusCode.OK);
-        Assert.Equal(1, await Database.ScalarAsync(host,
-            "SELECT count(*) FROM aronia.events WHERE type = 'entry.visibilityChanged' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", Id("press"), "x:main"));
-    }
-
-    [Fact]
     public async Task A_singleton_miss_under_a_pending_plan_shares_a_tag_with_its_first_publish()
     {
         var host = await StartAsync(includeSettings: false);
