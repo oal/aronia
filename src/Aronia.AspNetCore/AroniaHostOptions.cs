@@ -165,15 +165,25 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
     private static AroniaHostOptions Build(IServiceProvider services)
     {
         var options = new AroniaHostOptions();
+        var configuration = services.GetService<IConfiguration>();
         foreach (var configure in services.GetServices<IConfigureOptions<AroniaHostOptions>>())
         {
-            if (configure is IConfigureNamedOptions<AroniaHostOptions> named)
+            try
             {
-                named.Configure(Options.DefaultName, options);
+                if (configure is IConfigureNamedOptions<AroniaHostOptions> named)
+                {
+                    named.Configure(Options.DefaultName, options);
+                }
+                else
+                {
+                    configure.Configure(options);
+                }
             }
-            else
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Failed to convert configuration value", StringComparison.Ordinal))
             {
-                configure.Configure(options);
+                // The full options validation reports the binding failure; the validators that read this view still
+                // need the environment and roles to report their own failures in the same list.
+                ApplyConfigurationFallback(configuration, options);
             }
         }
         foreach (var post in services.GetServices<IPostConfigureOptions<AroniaHostOptions>>())
@@ -186,6 +196,26 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
             options.EnvironmentKind = AroniaHostingExtensions.ResolveKind(options.Environment, environment);
         }
         return options;
+    }
+
+    private static void ApplyConfigurationFallback(IConfiguration? configuration, AroniaHostOptions options)
+    {
+        if (configuration is null)
+        {
+            return;
+        }
+        if (configuration["Aronia:Environment"] is { Length: > 0 } environment)
+        {
+            options.Environment = environment;
+        }
+        if (configuration["Aronia:Roles"] is { Length: > 0 } roles)
+        {
+            options.Roles = roles;
+        }
+        foreach (var role in configuration.GetSection("Aronia:Access:Roles").GetChildren())
+        {
+            options.Access.Roles.TryAdd(role.Key, []);
+        }
     }
 }
 

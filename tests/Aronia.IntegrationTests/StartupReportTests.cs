@@ -53,6 +53,7 @@ public sealed class StartupReportTests
     [Theory]
     [InlineData("Aronia:RateLimits:Window", "not-a-timespan")]
     [InlineData("Aronia:RateLimits:MaxKeys", "many")]
+    [InlineData("Aronia:Worker:RunInterval", "not-a-duration")]
     public async Task An_unparsable_value_is_reported_with_the_other_mistakes(string key, string value)
     {
         var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddMcp(),
