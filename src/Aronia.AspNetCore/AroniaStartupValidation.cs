@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -16,32 +18,73 @@ internal static class AroniaStartupValidation
     private const string ReportedKey = "Aronia.Startup.Reported";
     private const string LoggerKey = "Aronia.Startup.LoggerFactory";
     private static int _handlerInstalled;
+    private static readonly ConditionalWeakTable<IServiceProvider, ValidationState> States = new();
+
+    private sealed class ValidationState
+    {
+        public bool Complete { get; set; }
+
+        public string? Failure { get; set; }
+    }
+
+    /// <summary>Validates the host's configuration before mapping an endpoint surface, or throws one exception that lists every configuration failure.</summary>
+    public static void Validate(IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        Validate(endpoints.ServiceProvider);
+    }
 
     /// <summary>Validates the host's configuration, or throws one exception that lists every configuration failure.</summary>
     public static void Validate(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
         InstallUnhandledHandler();
-        var validator = services.GetService<IStartupValidator>();
-        if (validator is null)
+        var state = States.GetValue(services, static _ => new ValidationState());
+        lock (state)
         {
-            return;
+            // Every map entry point validates, and MapAronia calls the others: once per app is enough, and a repeated call
+            // after a failure throws the same report without logging it a second time.
+            if (state.Complete)
+            {
+                if (state.Failure is { } previous)
+                {
+                    throw CreateError(services, previous, log: false);
+                }
+                return;
+            }
+            var validator = services.GetService<IStartupValidator>();
+            if (validator is null)
+            {
+                state.Complete = true;
+                return;
+            }
+            try
+            {
+                validator.Validate();
+                state.Complete = true;
+            }
+            catch (Exception ex) when (Failures(ex) is { } failures)
+            {
+                var lines = failures.Distinct(StringComparer.Ordinal).ToList();
+                var message = "Aronia can't start: fix these configuration settings:\n" + string.Join("\n", lines.Select(line => "  - " + line));
+                state.Failure = message;
+                state.Complete = true;
+                throw CreateError(services, message, log: true);
+            }
         }
-        try
+    }
+
+    private static AroniaStartupException CreateError(IServiceProvider services, string message, bool log)
+    {
+        var error = new AroniaStartupException(message);
+        error.Data[ReportedKey] = true;
+        var loggerFactory = services.GetService<ILoggerFactory>();
+        error.Data[LoggerKey] = loggerFactory;
+        if (log)
         {
-            validator.Validate();
-        }
-        catch (Exception ex) when (Failures(ex) is { } failures)
-        {
-            var lines = failures.Distinct(StringComparer.Ordinal).ToList();
-            var message = "Aronia can't start: fix these configuration settings:\n" + string.Join("\n", lines.Select(line => "  - " + line));
-            var error = new AroniaStartupException(message);
-            error.Data[ReportedKey] = true;
-            var loggerFactory = services.GetService<ILoggerFactory>();
-            error.Data[LoggerKey] = loggerFactory;
             loggerFactory?.CreateLogger("Aronia.Startup").LogCritical("{Message}", message);
-            throw error;
         }
+        return error;
     }
 
     /// <summary>The failure messages of an options-validation exception (possibly aggregated), or null for another exception.</summary>

@@ -179,9 +179,11 @@ below). The principles below hold in both.
     anonymous requests on the same address, so they need it too: without it every client behind the proxy is one
     network, and since M10-B a loopback request carrying forwarding headers is never exempt. A request whose forwarding
     headers nothing applied (its sender isn't a known proxy, or the header is `Forwarded`, which isn't read) counts as
-    the sender's own network, and the host logs one warning the first time it sees one, naming the address and the key
-    to set: add it to `KnownProxies` (or `KnownNetworks`) if it is the proxy; otherwise a client sent the header itself
-    and it was ignored. The warning isn't repeated, so a visitor can't fill the log by sending the header.
+    the sender's own network. Outside development the host logs one warning the first time it sees such a request (an
+    `X-Forwarded-For`, `X-Forwarded-Proto` or `Forwarded` header still on the request), on any endpoint and whether or
+    not rate limits are enabled, naming the address and the key to set: add it to `KnownProxies` (or `KnownNetworks`)
+    if it is the proxy; otherwise a client sent the header itself and it was ignored. The warning isn't repeated, so a
+    visitor can't fill the log by sending the header.
   - **Upgrading from M7.** Built-in users are on by default (`Aronia:Identity:BuiltInUsers`), so an M7 deployment
     that signed people in through one provider now shows a sign-in page (passkeys, and a button for the provider)
     instead of going straight to the provider, and the recovery page offers the first-administrator path (an address

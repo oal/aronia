@@ -57,8 +57,11 @@ public static class AroniaHostingExtensions
         builder.Configuration.GetSection(AroniaHostOptions.Section).Bind(hostSettings);
         hostSettings.EnvironmentKind = ResolveKind(hostSettings.Environment, environment);
         services.TryAddSingleton(new AroniaHostSettings(hostSettings));
-        // Aronia:ForwardedHeaders: the reverse proxies trusted to name the client's address and scheme.
+        // Aronia:ForwardedHeaders: the reverse proxies trusted to name the client's address and scheme. The warning about
+        // forwarding headers nothing applied runs after that middleware, outside development, whatever rate limits are.
         ForwardedHeadersSetup.Add(services, builder.Configuration);
+        services.TryAddSingleton<UnappliedForwardingHeaders>();
+        services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnappliedForwardingHeadersStartupFilter>();
         // A path the APIs don't have, or a method a path doesn't take, answers as a problem rather than an empty body.
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, ApiFallbackProblems>();
 
@@ -233,7 +236,7 @@ public static class AroniaHostingExtensions
     public static IEndpointRouteBuilder MapAronia(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        AroniaStartupValidation.Validate(endpoints.ServiceProvider);
+        AroniaStartupValidation.Validate(endpoints);
         var services = endpoints.ServiceProvider;
         var surfaces = services.GetServices<IAroniaEndpoints>().ToList();
         var siteOnly = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.SiteOnly;
@@ -269,7 +272,7 @@ public static class AroniaHostingExtensions
     /// <summary>Maps the Authoring API on its own, for example to put it on another host name or port.</summary>
     public static RouteGroupBuilder MapAroniaAuthoring(this IEndpointRouteBuilder endpoints)
     {
-        AroniaStartupValidation.Validate(endpoints.ServiceProvider);
+        AroniaStartupValidation.Validate(endpoints);
         return AuthoringEndpoints.Map(endpoints);
     }
 
@@ -279,6 +282,7 @@ public static class AroniaHostingExtensions
     /// </summary>
     public static IEndpointRouteBuilder MapAroniaHealth(this IEndpointRouteBuilder endpoints)
     {
+        AroniaStartupValidation.Validate(endpoints);
         MapHealth(endpoints, "");
         return endpoints;
     }
@@ -292,7 +296,7 @@ public static class AroniaHostingExtensions
     /// <summary>Maps the Query API on its own.</summary>
     public static RouteGroupBuilder MapAroniaQuery(this IEndpointRouteBuilder endpoints)
     {
-        AroniaStartupValidation.Validate(endpoints.ServiceProvider);
+        AroniaStartupValidation.Validate(endpoints);
         return QueryEndpoints.Map(endpoints);
     }
 

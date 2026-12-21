@@ -1,10 +1,15 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Aronia.Admin;
+using Aronia.AspNetCore;
 using Aronia.Assistant;
 using Aronia.Hosting;
 using Aronia.Mcp;
+using Aronia.Postgres;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -79,6 +84,60 @@ public sealed class StartupReportTests
             ["Aronia:Identity:Issuer"] = "https://cms.example.com",
         }));
         Assert.Contains("Aronia:Module:Max is 0; use at least 1.", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("mcp")]
+    [InlineData("health")]
+    public void Standalone_mapping_entry_points_validate_first_and_log_once(string surface)
+    {
+        var logs = new CapturingLoggerProvider();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders().AddProvider(logs);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "production",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Roles"] = "web,console",
+        });
+        builder.AddAronia(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>()
+            .AddMcp());
+        using var app = builder.Build();
+
+        AroniaStartupException Map(string which)
+        {
+            return Assert.Throws<AroniaStartupException>(() =>
+            {
+                if (which == "mcp")
+                {
+                    app.MapAroniaMcp();
+                }
+                else
+                {
+                    app.MapAroniaHealth();
+                }
+            });
+        }
+
+        var refused = Map(surface);
+        var lines = refused.Message.Split('\n');
+        Assert.StartsWith("Aronia can't start:", lines[0], StringComparison.Ordinal);
+        Assert.Equal(2, lines.Length - 1);
+        Assert.Contains(lines, line => line.Contains("Aronia:Identity:Issuer isn't set, and the environment isn't development", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("Aronia:Roles has 'console'", StringComparison.Ordinal));
+        Assert.Null(refused.InnerException);
+        var critical = Assert.Single(logs.Entries, e => e.Level == LogLevel.Critical);
+        Assert.Equal(refused.Message, critical.Message);
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Error);
+
+        // A second map entry point on the same app sees the same failure, without logging it again.
+        var again = Map(surface == "mcp" ? "health" : "mcp");
+        Assert.Equal(refused.Message, again.Message);
+        Assert.Single(logs.Entries, e => e.Level == LogLevel.Critical);
     }
 
     private sealed class ModuleSettings

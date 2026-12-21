@@ -135,7 +135,11 @@ public static class McpBuilderExtensions
     }
 
     /// <summary>Maps the remote MCP server on its own (<c>MapAronia()</c> maps it when <c>AddMcp()</c> was called).</summary>
-    public static IEndpointConventionBuilder MapAroniaMcp(this IEndpointRouteBuilder endpoints) => McpEndpoints.MapServer(endpoints);
+    public static IEndpointConventionBuilder MapAroniaMcp(this IEndpointRouteBuilder endpoints)
+    {
+        AroniaStartupValidation.Validate(endpoints);
+        return McpEndpoints.MapServer(endpoints);
+    }
 }
 
 /// <summary>

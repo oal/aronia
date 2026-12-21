@@ -226,14 +226,7 @@ public sealed class RateLimiter
 
     public RateLimitOptions Options => _options;
 
-    private int _forwardedWarned;
     private int _anonymousRefusalWarned;
-
-    /// <summary>
-    /// Whether to warn about forwarding headers nothing consumed: true the first time only (a proxy sends them on
-    /// every request; the log shouldn't fill with them, and a visitor can't fill it by sending the header).
-    /// </summary>
-    public bool ShouldWarnUnconsumedForwarding() => Interlocked.Exchange(ref _forwardedWarned, 1) == 0;
 
     /// <summary>Whether to warn about the first refused anonymous Query API reader: true the first time only.</summary>
     public bool ShouldWarnAnonymousRefusal() => Interlocked.Exchange(ref _anonymousRefusalWarned, 1) == 0;
