@@ -57,8 +57,8 @@ app.Run();
 - Configuration lives under the `Aronia` section and is validated at startup. Every map entry point (`MapAronia()`
   and each surface mapped on its own) first runs every options validator registered through `IValidateOptions<T>`
   with `ValidateOnStart()` (hosting, identity, admin, assistant, rate limits, forwarded headers, and a module's own),
-  gathers all the failures into one `AroniaStartupException` listing one failure per line (each with the key and an
-  example), logs the list as one critical message and stops with a non-zero exit code without a stack trace: a
+  gathers all the failures (an unparsable value too: the binder's conversion error becomes one of the lines) into one
+  `AroniaStartupException` listing one failure per line (each with the key and an example), logs the list as one critical message and stops with a non-zero exit code without a stack trace: a
   misconfiguration never limps along and never stops at just the first setting. The validators are the only place a
   rule is written; checks that used to throw from constructing the rate limiter, forwarded-headers setup or site
   origins report failures there too. Outside development, a host logs one warning for what is likely wrong without

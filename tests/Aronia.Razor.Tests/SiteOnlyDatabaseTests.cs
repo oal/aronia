@@ -296,13 +296,13 @@ public sealed class SiteOnlyDatabaseTests
         {
             await OkAsync(app, "/__aronia/health/ready");
         }
-        Assert.DoesNotContain(development.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal));
+        Assert.DoesNotContain(development.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal) || m.Contains("Aronia.ForwardedHeaders", StringComparison.Ordinal));
         var production = new Warnings();
         await using (var app = await StartAsync(host, host.ConnectionString, "production", logs: production))
         {
             await OkAsync(app, "/__aronia/health/ready");
         }
-        Assert.DoesNotContain(production.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal));
+        Assert.DoesNotContain(production.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal) || m.Contains("Aronia.ForwardedHeaders", StringComparison.Ordinal));
     }
 
     private static async Task<(long, long, long, long)> CountsAsync(AroniaTestHost host) =>

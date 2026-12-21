@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
+using Aronia.Hosting;
 using Aronia.TestModel;
 using Aronia.Testing;
 
@@ -30,10 +31,10 @@ public sealed class TestHostConfigurationTests
     [Fact]
     public async Task A_site_in_the_tests_own_configuration_is_still_refused()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() =>
             AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>(),
                 configuration: new Dictionary<string, string?> { ["Aronia:Sites:old:Origin"] = "https://old.example.com" }));
 
-        Assert.Contains("doesn't serve", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sites names 'old', which this host doesn't serve", refused.Message, StringComparison.Ordinal);
     }
 }

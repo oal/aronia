@@ -1,6 +1,11 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Aronia.AspNetCore;
+using Aronia.Hosting;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -20,7 +25,7 @@ public sealed class ForwardedHeaderRateLimitTests
     private static readonly IPAddress Proxy = IPAddress.Parse("10.0.0.10");
 
     private static Task<AroniaTestHost> StartAsync(string? knownProxies = null, string? knownNetworks = null, ILoggerProvider? logs = null,
-        IReadOnlyDictionary<string, string?>? extra = null)
+        IReadOnlyDictionary<string, string?>? extra = null, Action<AroniaBuilder>? configure = null)
     {
         var configuration = new Dictionary<string, string?>
         {
@@ -41,6 +46,7 @@ public sealed class ForwardedHeaderRateLimitTests
         return AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms =>
         {
             cms.AddSite<Example.Model.MainSite>();
+            configure?.Invoke(cms);
             if (logs is not null)
             {
                 cms.Services.AddSingleton(logs);
@@ -270,6 +276,48 @@ public sealed class ForwardedHeaderRateLimitTests
             Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedFor: "192.0.2.20", forwardedProto: "https")).StatusCode);
             Assert.DoesNotContain(known.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task A_host_that_applies_forwarded_headers_itself_isnt_warned_and_doesnt_use_up_the_once_warning()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(logs: logs, configure: cms =>
+        {
+            cms.Services.Configure<ForwardedHeadersOptions>(options =>
+            {
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                options.KnownProxies.Clear();
+                options.KnownProxies.Add(Proxy);
+            });
+            cms.Services.AddSingleton<IStartupFilter>(new SelfForwardedHeadersFilter());
+        });
+        // The host's own middleware (added through AddAronia's configuration callback) applies and removes the headers.
+        host.RemoteAddress = Proxy;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", $"192.0.2.{i + 10}", forwardedProto: "https")).StatusCode);
+        }
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
+
+        // A header from an address the host's middleware doesn't trust still warns once (the latch wasn't consumed above).
+        host.RemoteAddress = Attacker;
+        for (var i = 0; i < 3; i++)
+        {
+            await GetAsync(host.Query, "entries?site=main", forwardedFor: $"192.0.2.{i + 20}");
+        }
+        var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("X-Forwarded-For", StringComparison.Ordinal));
+        Assert.Contains(Attacker.ToString(), warning.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:ForwardedHeaders:KnownProxies", warning.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class SelfForwardedHeadersFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.UseForwardedHeaders();
+            next(app);
+        };
     }
 
     [Fact]

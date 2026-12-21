@@ -50,6 +50,95 @@ public sealed class StartupReportTests
         Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Error);
     }
 
+    [Theory]
+    [InlineData("Aronia:RateLimits:Window", "not-a-timespan")]
+    [InlineData("Aronia:RateLimits:MaxKeys", "many")]
+    public async Task An_unparsable_value_is_reported_with_the_other_mistakes(string key, string value)
+    {
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddMcp(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "production",
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+                ["Aronia:Roles"] = "web,console",
+                [key] = value,
+            }));
+        Assert.Contains(key, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Failed to convert configuration value", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Identity:Issuer isn't set, and the environment isn't development", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Roles has 'console'", refused.Message, StringComparison.Ordinal);
+        Assert.Null(refused.InnerException);
+    }
+
+    [Fact]
+    public void Configuration_added_after_AddAronia_is_seen_by_the_identity_check()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "development",
+        });
+        builder.AddAronia(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>()
+            .AddMcp());
+        // Configuration added after AddAronia switches the host to production.
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "production",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+        });
+        using var app = builder.Build();
+
+        var refused = Assert.Throws<AroniaStartupException>(() => app.MapAroniaHealth());
+        Assert.Contains("Aronia:Identity:Issuer isn't set, and the environment isn't development", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Code_changes_after_AddAronia_are_seen_by_the_identity_and_assistant_checks()
+    {
+        static WebApplication Build(Action<AroniaHostOptions> configure, bool invalidAssistant = false)
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            var configuration = new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "production",
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+            };
+            if (invalidAssistant)
+            {
+                // The CMS host's assistant is misconfigured, but a site-only host doesn't run it.
+                configuration["Aronia:Assistant:MaxStepsPerTurn"] = "0";
+                configuration["Aronia:Assistant:Models:default:Protocol"] = "anthropic";
+            }
+            builder.Configuration.AddInMemoryCollection(configuration);
+            builder.AddAronia(cms => cms
+                .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+                .AddContentModel<Aronia.TestModel.TestModel>()
+                .AddSite<MainSite>()
+                .AddMcp()
+                .AddAssistant());
+            builder.Services.Configure<AroniaHostOptions>(configure);
+            return builder.Build();
+        }
+
+        // Setting development in code avoids the production issuer requirement.
+        using (var development = Build(o => o.Environment = "development"))
+        {
+            development.MapAroniaHealth();
+        }
+        // A site-only host set in code skips the issuer and assistant checks (the CMS host's settings aren't for it).
+        using (var siteOnly = Build(o => o.Roles = "site", invalidAssistant: true))
+        {
+            siteOnly.MapAroniaHealth();
+        }
+    }
+
     [Fact]
     public async Task Assistant_and_admin_settings_are_checked_in_the_same_report()
     {

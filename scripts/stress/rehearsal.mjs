@@ -482,7 +482,7 @@ await step(1, "Startup in Production with environment-only configuration", async
   const boots = logLines("bootstrap").out;
   if (out.some((l) => l.startsWith("fail") || l.startsWith("crit"))) c.bad(`errors in the host's log: ${out.filter((l) => !l.startsWith("warn")).join(" || ")}`);
   for (const l of [...boots.map((x) => `bootstrap: ${x}`), ...out]) c.note(`log: ${l}`);
-  const configWarnings = out.filter((l) => /SiteOriginsWarning|Aronia\.RateLimits/.test(l));
+  const configWarnings = out.filter((l) => /SiteOriginsWarning|Aronia\.RateLimits|Aronia\.ForwardedHeaders/.test(l));
   if (configWarnings.length) c.bad(`warnings for configuration that should be right: ${configWarnings.join(" || ")}`);
   else c.ok("no configuration warnings in the host's startup log");
   if (out.length === 0) c.ok("no warnings or errors in the host's startup log");

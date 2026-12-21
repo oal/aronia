@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Aronia.Schema;
 
@@ -149,11 +152,41 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
 
 /// <summary>
 /// The host's bound settings without invoking their validators, for a validator of another options type that needs
-/// them (the hosting options may be invalid in the same startup report).
+/// them (the hosting options may be invalid in the same startup report). Built lazily from the same configure and
+/// post-configure steps as <see cref="IOptions{AroniaHostOptions}"/>, so configuration or code added after
+/// <c>AddAronia</c> is seen here too.
 /// </summary>
-internal sealed class AroniaHostSettings(AroniaHostOptions value)
+internal sealed class AroniaHostSettings(IServiceProvider services)
 {
-    public AroniaHostOptions Value { get; } = value;
+    private readonly Lazy<AroniaHostOptions> _value = new(() => Build(services), LazyThreadSafetyMode.ExecutionAndPublication);
+
+    public AroniaHostOptions Value => _value.Value;
+
+    private static AroniaHostOptions Build(IServiceProvider services)
+    {
+        var options = new AroniaHostOptions();
+        foreach (var configure in services.GetServices<IConfigureOptions<AroniaHostOptions>>())
+        {
+            if (configure is IConfigureNamedOptions<AroniaHostOptions> named)
+            {
+                named.Configure(Options.DefaultName, options);
+            }
+            else
+            {
+                configure.Configure(options);
+            }
+        }
+        foreach (var post in services.GetServices<IPostConfigureOptions<AroniaHostOptions>>())
+        {
+            post.PostConfigure(Options.DefaultName, options);
+        }
+        if (services.GetService<IHostEnvironment>() is { } environment)
+        {
+            // A later post-configure may have changed Environment after AddAronia's own post-configure resolved the kind.
+            options.EnvironmentKind = AroniaHostingExtensions.ResolveKind(options.Environment, environment);
+        }
+        return options;
+    }
 }
 
 /// <summary>

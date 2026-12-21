@@ -53,10 +53,8 @@ public static class AroniaHostingExtensions
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaHostOptions>, AroniaHostOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaHostOptions>, SiteOriginsOptionsValidator>());
-        var hostSettings = new AroniaHostOptions();
-        builder.Configuration.GetSection(AroniaHostOptions.Section).Bind(hostSettings);
-        hostSettings.EnvironmentKind = ResolveKind(hostSettings.Environment, environment);
-        services.TryAddSingleton(new AroniaHostSettings(hostSettings));
+        services.Replace(ServiceDescriptor.Singleton(typeof(IOptionsFactory<>), typeof(SafeOptionsFactory<>)));
+        services.TryAddSingleton<AroniaHostSettings>();
         // Aronia:ForwardedHeaders: the reverse proxies trusted to name the client's address and scheme. The warning about
         // forwarding headers nothing applied runs after that middleware, outside development, whatever rate limits are.
         ForwardedHeadersSetup.Add(services, builder.Configuration);

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
 using Aronia.Storage;
 
 namespace Aronia.Assistant;
@@ -145,11 +146,16 @@ public sealed class AssistantOptions
 }
 
 /// <summary>Checks <c>Aronia:Assistant</c> at startup (docs/spec/02-architecture.md, 08's assistant).</summary>
-internal sealed class AssistantOptionsValidator(IServiceProvider services) : IValidateOptions<AssistantOptions>
+internal sealed class AssistantOptionsValidator(IServiceProvider services, AroniaHostSettings host) : IValidateOptions<AssistantOptions>
 {
     public ValidateOptionsResult Validate(string? name, AssistantOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // A site-only host serves pages and runs no CMS surface: the CMS host's assistant settings aren't for it.
+        if (host.Value.SiteOnly)
+        {
+            return ValidateOptionsResult.Success;
+        }
         var failures = options.Problems(model => services.GetKeyedService<IChatClient>(model) is not null).ToList();
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
