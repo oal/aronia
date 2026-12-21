@@ -3,8 +3,9 @@
 The client for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET.
 It reads the Query API (zero dependencies, `fetch`-based) typed by the module `aronia codegen` writes, and calls the
 Authoring API from `@aronia-cms/client/authoring`, typed from the operation catalog's OpenAPI document. It also has
-image URLs and `srcset`s, SEO helpers, the navigation tree, typed problems, revalidation webhooks and a tag-indexed page
-cache.
+image URLs and `srcset`s, SEO helpers, the navigation tree, typed problems, revalidation webhooks, a tag-indexed page
+cache, and what a site counts for the optional statistics module (`@aronia-cms/client/statistics` in the browser,
+`@aronia-cms/client/collector` on the site's server).
 
 ```sh
 npm install @aronia-cms/client
