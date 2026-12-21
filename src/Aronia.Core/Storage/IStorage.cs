@@ -568,10 +568,12 @@ public interface IContentStore
     /// <summary>
     /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
-    /// rewrites their published documents' <c>sys.url</c>. Returns the entries whose canonical routes moved.
+    /// rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of an entry in
+    /// <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish decides them).
+    /// Returns the entries whose canonical routes moved.
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, CancellationToken cancellationToken);
+        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
     /// <summary>The full-path canonical routes of a tree page's published descendants in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken cancellationToken);

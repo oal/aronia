@@ -826,10 +826,11 @@ internal static class Routing
     public sealed record RouteChanges(IReadOnlyList<Guid> Moved, IReadOnlyList<string> CacheTags);
 
     /// <summary>
-    /// Writes an entry's routes: removes the ones it no longer has, inserts the new ones, keeps each changed or removed
-    /// canonical path as a redirect for the retention period, and moves a tree page's descendants with it. With
-    /// <paramref name="earlier"/> (<see cref="EntryPlan.EarlierPaths"/>) the redirect is from where the page was before its
-    /// prefix moved: <paramref name="existing"/> has it below the prefix's new path, where it never was.
+    /// Writes an entry's own routes: removes the ones it no longer has, inserts the new ones, keeps each changed or removed
+    /// canonical path as a redirect for the retention period. With <paramref name="earlier"/>
+    /// (<see cref="EntryPlan.EarlierPaths"/>) the redirect is from where the page was before its prefix moved:
+    /// <paramref name="existing"/> has it below the prefix's new path, where it never was. Descendant routes move
+    /// together for the whole publish (<see cref="Publisher"/>).
     /// </summary>
     public static async ValueTask<RouteChanges> WriteRoutesAsync(OperationContext ctx, LoadedEntry after, IReadOnlyList<RouteRow> planned, IReadOnlyList<RouteRow> existing,
         CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null)
@@ -839,7 +840,6 @@ internal static class Routing
             a.SiteId == b.SiteId && a.Locale == b.Locale && a.Kind == b.Kind && a.Path == b.Path && a.AnchorKey == b.AnchorKey && a.AnchorEntryId == b.AnchorEntryId &&
             a.Status == b.Status;
         var tags = new List<string>();
-        var moved = new HashSet<Guid>();
         var expiry = RedirectExpiry(ctx);
 
         foreach (var old in existing.Where(e => !planned.Any(p => Same(p, e))))
@@ -877,14 +877,8 @@ internal static class Routing
             {
                 tags.Add($"r:{key.SiteId}:{key.Locale}");
             }
-            if (after.Type.IsTreePage && oldPath is not null && newPath is not null && oldPath != newPath)
-            {
-                moved.UnionWith(await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entryId, oldPath, newPath, ctx.Now, expiry, ct).ConfigureAwait(false));
-            }
         }
-        // Descendants whose URLs moved changed their published documents too.
-        tags.AddRange(moved.Order().Select(id => $"e:{id}"));
-        return new RouteChanges([.. moved.Order()], tags);
+        return new RouteChanges([], tags);
     }
 
     /// <summary>

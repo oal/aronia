@@ -1017,7 +1017,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, CancellationToken ct)
+        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // Postgres does this in one statement whose parts write; here each part is a statement, over the rows the first one finds.
         var oldPrefix = oldPath == "/" ? "" : oldPath;
@@ -1027,11 +1027,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """
             SELECT r.id, r.path, r.kind, r.entry_id FROM routes r
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
-              AND r.entry_id IN (SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0')
+              AND r.entry_id IN (
+                SELECT p.entry_id FROM placements p, placements t
+                WHERE t.entry_id = $3 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0'
+                  AND p.entry_id NOT IN (SELECT value FROM json_each($5))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM json_each($5) ex JOIN placements ep ON ep.entry_id = ex.value
+                      WHERE p.tree_path > ep.tree_path || '/' AND p.tree_path < ep.tree_path || '0'))
               AND substr(r.path, 1, length($4) + 1) = $4 || '/'
             """,
             r => (Id: r.GetGuid(0), Path: r.GetString(1), Kind: r.GetString(2), Entry: r.GetGuid(3)), ct,
-            Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix)).ConfigureAwait(false);
+            Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.UuidArray(excludingSubtrees)).ConfigureAwait(false);
         var moved = new List<Guid>();
         foreach (var row in rows)
         {

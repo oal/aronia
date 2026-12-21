@@ -827,15 +827,22 @@ internal sealed partial class PostgresContentStore
     }
 
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, CancellationToken ct)
+        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // The root page's path is the locale prefix ('/' without one), which its children's paths extend.
         var oldPrefix = oldPath == "/" ? "" : oldPath;
         var newPrefix = newPath == "/" ? "" : newPath;
+        var excluded = excludingSubtrees.ToList();
         var moved = await ListAsync(
             $$"""
             WITH descendants AS (
-                SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
+                SELECT p.entry_id FROM placements p, placements t
+                WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
+                  AND p.entry_id <> ALL($8::uuid[])
+                  AND NOT EXISTS (
+                      SELECT 1 FROM unnest($8::uuid[]) AS ex(entry_id)
+                      JOIN placements ep ON ep.entry_id = ex.entry_id
+                      WHERE p.tree_path LIKE ep.tree_path || '/%')
             ), old AS (
                 SELECT r.id, r.path, r.kind FROM routes r
                 WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
@@ -862,7 +869,8 @@ internal sealed partial class PostgresContentStore
             SELECT entry_id FROM moved WHERE kind = 'canonical'
             """,
             r => r.GetGuid(0),
-            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix), Sql.Time(redirectExpiry), Sql.Time(now),
+            Sql.UuidArray(excluded)).ConfigureAwait(false);
         if (moved.Count > 0)
         {
             // Redirects from history at the paths the descendants moved to are superseded by them.
