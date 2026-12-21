@@ -451,5 +451,7 @@ function moveSelected(editor: Editor, direction: -1 | 1): boolean {
 function InternalTarget({ link, untitled }: { link: Extract<LinkAttrs, { kind: "internal" }>; untitled: string }) {
   const { t } = useI18n();
   const read = useEntryTitle(link.ref.sys?.title ? null : link.ref.id);
-  return <>{t("rt.link.toEntry", { title: link.ref.sys?.title ?? read ?? untitled })}</>;
+  const query = typeof link.query === "string" && link.query.length > 0 ? `?${link.query}` : "";
+  const anchor = typeof link.anchor === "string" && link.anchor.length > 0 ? `#${link.anchor}` : "";
+  return <>{t("rt.link.toEntry", { title: (link.ref.sys?.title ?? read ?? untitled) + query + anchor })}</>;
 }

@@ -1,0 +1,71 @@
+{
+  "description": "Internal links with an anchor, a query and both; stored without the server's resolved url.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "a",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "type": "article"
+                  },
+                  "anchor": "install"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "type": "article"
+                  },
+                  "query": "tag=news"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "c",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "type": "article"
+                  },
+                  "anchor": "install",
+                  "query": "tag=news"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "html": "<p>abc</p>",
+  "text": "abc",
+  "markdown": "abc"
+}

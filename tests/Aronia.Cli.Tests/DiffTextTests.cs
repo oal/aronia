@@ -58,7 +58,7 @@ public sealed class DiffTextTests
                     Change("heading", "Hello", "Hello, world"),
                     Change("summary", "Short", longText),
                     Change("body", Doc("Why Aronia matters"), Doc("Why Aronia really matters")),
-                    Change("sections[k:start].callToAction", new JsonObject { ["kind"] = "internal", ["ref"] = Ref(Home, "landingPage") }, null, "hero"),
+                    Change("sections[k:start].callToAction", new JsonObject { ["kind"] = "internal", ["ref"] = Ref(Home, "landingPage"), ["anchor"] = "top", ["query"] = "tab=1" }, null, "hero"),
                     Change("sections[k:new]", null, new JsonObject { ["type"] = "quote", ["key"] = "new", ["fields"] = new JsonObject() }),
                     Change("sections#order", new JsonArray(), new JsonArray())),
                 Part("nb", Change("heading", "Hei", "Hei, verden")),
@@ -78,7 +78,7 @@ public sealed class DiffTextTests
         Assert.Contains("\n  [en] heading: \"Hello\" → \"Hello, world\"\n", text, StringComparison.Ordinal);
         Assert.Contains($"\n  [en] summary: \"Short\" → \"{new string('x', DiffText.ValueLength)}…\"\n", text, StringComparison.Ordinal);
         Assert.Contains("\n  [en] body: rich text changed (+7/−0 chars)\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n  [en] sections[k:start].callToAction: link to Home → (none)\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n  [en] sections[k:start].callToAction: link to Home?tab=1#top → (none)\n", text, StringComparison.Ordinal);
         Assert.Contains("\n  [en] sections[k:new]: added (quote)\n", text, StringComparison.Ordinal);
         Assert.Contains("\n  [en] sections: reordered\n", text, StringComparison.Ordinal);
         Assert.EndsWith("\n  [nb] heading: \"Hei\" → \"Hei, verden\"", text, StringComparison.Ordinal);

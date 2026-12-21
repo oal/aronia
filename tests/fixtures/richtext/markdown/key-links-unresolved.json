@@ -1,6 +1,6 @@
 {
-  "description": "Key links the keys don't resolve keep their text (keyLink): a key the plan lacks, an anchor (not taken yet), a key with a space; one in inline code stays code.",
-  "markdown": "[Routes](aronia:$routes), [missing](aronia:$nowhere), [an anchor](aronia:$routes#collections), [spaced](<aronia:$a b>) and `[code](aronia:$routes)`.",
+  "description": "Key links the keys don't resolve keep their text (keyLink): a key the plan lacks, a key with a space, a malformed anchor; one in inline code stays code.",
+  "markdown": "[Routes](aronia:$routes), [missing](aronia:$nowhere), [spaced](<aronia:$a b>), [bad anchor](aronia:$routes#a#b) and `[code](aronia:$routes)`.",
   "keys": {
     "routes": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
   },
@@ -30,7 +30,7 @@
           },
           {
             "type": "text",
-            "text": ", missing, an anchor, spaced and "
+            "text": ", missing, spaced, bad anchor and "
           },
           {
             "type": "text",
@@ -68,7 +68,7 @@
     {
       "kind": "keyLink",
       "line": 1,
-      "column": 96,
+      "column": 80,
       "block": 0
     }
   ],

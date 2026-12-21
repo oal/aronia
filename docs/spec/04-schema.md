@@ -478,7 +478,7 @@ that uses none of them has the same manifest as before.
 | `date` | `"YYYY-MM-DD"` | |
 | `time` | `"HH:mm:ss"` | Fractions only when present (`"09:30:15.5"`). `"HH:mm"` is accepted as input. |
 | `instant` | `"2027-03-01T09:30:00Z"` | Input needs an offset; it is stored and returned in UTC with `Z` |
-| `richText` | ProseMirror-shaped document | [07 Frontend](07-frontend.md#rich-text). Internal links store `{ "ref": { "id", "type" } }`. |
+| `richText` | ProseMirror-shaped document | [07 Frontend](07-frontend.md#rich-text). Internal links store `{ "ref": { "id", "type" } }` with optional `anchor` and `query` (no `#`, whitespace, control characters, `(`, `)`, `<` or `>`, and no `#` or `?` prefix); reads add a resolved `url` beside `ref`, ignored on input. |
 | `ref`, `asset` | `{ "id": "…", "type": "author" }` | Input also accepts a plain id or a returned stub (`sys` is ignored). Returned as a [stub](06-api.md#entries-components-and-references-on-the-wire). |
 | `refs` | a list of references | Never null; `[]` when empty |
 | `link` | `{ "kind": "internal", "ref": {…}, "anchor": null, "query": null }` or `{ "kind": "external", "href": "https://…" }` | Returned with a resolved `url` (and the internal link's `ref` as a stub); `url` is ignored on input |

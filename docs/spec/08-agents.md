@@ -407,10 +407,13 @@ publish: true
 - **Key links.** In a plan's `$markdown` (inline, or the file `@texts/hello.md` the CLI reads), `[the routes
   guide](aronia:$routes)` links to the entry the plan names `routes`, forward or backward, as `{ $key: routes }` does: the
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
-  link like `aronia:<id>` (in the reference index, follows moves; never a required reference). A key no entry has is the
+  link like `aronia:<id>` (in the reference index, follows moves; never a required reference). An anchor may follow the
+  key: `[the routes guide](aronia:$routes#intro)`. A query belongs to the id form,
+  `[the routes guide](aronia:<id>?<query>#<anchor>)`, because a plan key may hold `?`: a key link is split at `#` only.
+  A key no entry has is the
   write's own refusal, pointing into the Markdown (`validation`/`fieldInvalid`, `… doesn't exist (Markdown line 3, column
-  7, aronia:$routes)`); a key link that can't name a key (an anchor, `aronia:$routes#intro`, a key with a space or a `|`; escaped
-  as `aronia:\$routes#intro` it is the same link) is `usage`/`badInput`, before any step runs, naming the step, the
+  7, aronia:$routes)`); a key link that can't name a key (a key with a space or a `|`; escaped
+  as `<aronia:\$a b>` it is the same link) is `usage`/`badInput`, before any step runs, naming the step, the
   field and its line and column (`Step 1 (create 'team'): 'body' has a key link at Markdown line 1, column 5 that can't
   name a key`). A plan reads each `$markdown` value's key links once, for creating entries first and for its steps alike. Outside a plan nothing resolves keys: an `entries.update` (`aronia set
   id body=@file.md`, MCP) keeps the link's text and warns (`markdownUnsupported`, `keyLink`).
@@ -459,7 +462,8 @@ publish: true
   plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,
-  `aronia:$key`, to an entry the plan has a key for (new entries' keys included), else as `aronia:` refs,
+  `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys included),
+  else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`,
   components as directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten
   only when what it says changed: another table separator, or a directive without the key its component has in that
   place, is the same), inline otherwise, and JSON when Markdown can't say it. Values are written as a write takes
