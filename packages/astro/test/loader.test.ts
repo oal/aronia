@@ -100,6 +100,16 @@ describe("aroniaLoader", () => {
     expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/old"]);
   });
 
+  it("does not retry a latest request that failed for another usage reason", async () => {
+    const cms = site();
+    cms.latestSupported = false;
+    cms.latestErrorReason = "badCursor";
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context } = contextFor();
+    await expect(loader.load(context)).rejects.toMatchObject({ code: "usage", reason: "badCursor" });
+    expect(cms.requests.filter((r) => r.startsWith("/api/query/v1/feed"))).toHaveLength(1);
+  });
+
   it("falls back to draining the feed when the host doesn't know latest", async () => {
     const cms = site();
     cms.latestSupported = false;

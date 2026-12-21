@@ -416,6 +416,11 @@ public sealed class CliCommandTests
         Assert.Empty(cleared.Data!["headers"]!.AsArray());
         Assert.Null(await StoredHeaderAsync(host, id, "Authorization"));
 
+        var deduped = (await cli.RunAsync("webhooks", "update", id, "--header", "Authorization: Bearer one", "--header", "authorization: Bearer two")).Ok();
+        var headerName = Assert.Single(deduped.Data!["headers"]!.AsArray().Select(h => (string)h!));
+        Assert.Equal("Bearer two", await StoredHeaderAsync(host, id, headerName));
+        (await cli.RunAsync("webhooks", "update", id, "--no-headers")).Ok();
+
         var refused = await cli.RunAsync("webhooks", "update", id, "--header", "Content-Type: text/plain; secret-value");
         Assert.Equal(1, refused.Exit);
         Assert.Equal("usage", (string?)refused.Problem["code"]);

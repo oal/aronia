@@ -312,6 +312,10 @@ public sealed partial class EventHandlers(
         {
             return;
         }
+        if (registry is null && _handlers.Any(h => h.Definition.Kinds.Count > 0))
+        {
+            throw new InvalidOperationException("Aronia: an event handler filters on Kinds, but no schema registry is registered. Register AddAronia's schema services or remove the handler's Kinds.");
+        }
         WarnUnknownTypes();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         foreach (var handler in _handlers)
@@ -328,12 +332,14 @@ public sealed partial class EventHandlers(
         {
             return;
         }
-        var schema = registry.View.Schema;
+        var view = registry.View;
+        var schema = view.Schema;
+        var stored = view.StoredSchema;
         foreach (var handler in _handlers)
         {
             foreach (var key in handler.Definition.Types)
             {
-                if (schema.FindTypeOrAlias(key) is null && _warnedUnknownTypes.TryAdd((handler.Definition.Name, key), true))
+                if (schema.FindTypeOrAlias(key) is null && stored.FindTypeOrAlias(key) is null && _warnedUnknownTypes.TryAdd((handler.Definition.Name, key), true))
                 {
                     LogUnknownType(logger, handler.Definition.Name, key);
                 }
@@ -616,6 +622,10 @@ public sealed partial class EventHandlers(
             return false;
         }
         var view = registry?.View;
+        if (definition.Kinds.Count > 0 && view is null)
+        {
+            throw new InvalidOperationException($"Aronia: the event handler '{definition.Name}' filters on Kinds, but no schema registry is registered.");
+        }
         return EventFilters.Matches(definition.Events, definition.Sites, definition.Types, definition.Locales, e.Event, definition.Kinds,
             key => (view?.Schema.FindTypeOrAlias(key) ?? view?.StoredSchema.FindTypeOrAlias(key))?.Manifest.Kind);
     }

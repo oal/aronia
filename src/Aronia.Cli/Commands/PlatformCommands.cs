@@ -392,6 +392,11 @@ internal static class PlatformCommands
                 throw new CliProblemException(new CliProblem("usage", "badInput", "--header needs a header name before the colon.",
                     Hint: "Pass the header name, a colon and the value, like 'Authorization: Bearer …'."));
             }
+            // Header names aren't case-sensitive: a repeated --header with another case replaces the earlier value.
+            foreach (var existing in headers.Select(item => item.Key).Where(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                headers.Remove(existing);
+            }
             headers[name] = value;
         }
         return headers;

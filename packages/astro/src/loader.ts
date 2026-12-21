@@ -147,7 +147,7 @@ export function aroniaLoader<S extends SchemaShape, const X extends Select<S, Pa
     try {
       ({ next } = await drain("latest"));
     } catch (error) {
-      if (!isAroniaError(error, "usage")) throw error;
+      if (!isAroniaError(error, "usage") || error.reason !== "badInput") throw error;
       ({ next } = await drain(undefined));
     }
     const routes: { path: string; id: string; locale: string; type: string }[] = [];

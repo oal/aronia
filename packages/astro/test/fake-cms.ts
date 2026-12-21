@@ -27,6 +27,8 @@ export class FakeCms {
   epoch = "a";
   /** Whether it knows `since=latest`; an older host refuses it as an unknown parameter (usage/badInput). */
   latestSupported = true;
+  /** The reason a host that doesn't know `latest` answers (a test can make it another usage error). */
+  latestErrorReason = "badInput";
   /**
    * The most entries a feed response names (besides `limit`): the host names a large event's entries over several
    * responses, its cursor resuming inside the event.
@@ -92,7 +94,7 @@ export class FakeCms {
       const since = url.searchParams.get("since");
       let from = 0;
       if (since === "latest") {
-        if (!this.latestSupported) return Response.json({ code: "usage", reason: "badInput", title: "Bad input", status: 400 }, { status: 400 });
+        if (!this.latestSupported) return Response.json({ code: "usage", reason: this.latestErrorReason, title: "Bad input", status: 400 }, { status: 400 });
         from = this.log.length;
         return Response.json({ items: [], next: `${this.epoch}${from}`, more: false });
       }
