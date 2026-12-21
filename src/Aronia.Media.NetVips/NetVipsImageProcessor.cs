@@ -55,7 +55,7 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         }
         catch (VipsException ex)
         {
-            throw new InvalidImageException(ex.Message.Split('\n')[0], ex);
+            throw Invalid(ex, path);
         }
     }
 
@@ -63,8 +63,12 @@ public sealed class NetVipsImageProcessor : IImageProcessor
     {
         try
         {
-            using var source = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
-            using var upright = source.Autorot();
+            // Sequential access decodes rows top to bottom once, so rotating or flipping needs random access instead.
+            using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
+            using Image? reopened = Orientation(header) is >= 3 and <= 8
+                ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
+                : null;
+            using var upright = (reopened ?? header).Autorot();
             switch (mediaType)
             {
                 case "image/jpeg":
@@ -86,7 +90,7 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         }
         catch (VipsException ex)
         {
-            throw new InvalidImageException(ex.Message.Split('\n')[0], ex);
+            throw Invalid(ex, path, outputPath);
         }
     }
 
@@ -113,7 +117,7 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         }
         catch (VipsException ex)
         {
-            throw new InvalidImageException(ex.Message.Split('\n')[0], ex);
+            throw Invalid(ex, path);
         }
     }
 
@@ -215,8 +219,21 @@ public sealed class NetVipsImageProcessor : IImageProcessor
     /// <summary>The displayed size: EXIF orientations 5–8 turn the image a quarter.</summary>
     private static (int Width, int Height) Oriented(Image image)
     {
-        var orientation = image.Contains("orientation") ? (int)image.Get("orientation") : 1;
+        var orientation = Orientation(image);
         return orientation is >= 5 and <= 8 ? (image.Height, image.Width) : (image.Width, image.Height);
+    }
+
+    private static int Orientation(Image image) => image.Contains("orientation") ? (int)image.Get("orientation") : 1;
+
+    /// <summary>libvips' message with every non-empty line kept, and a staged file's path left out.</summary>
+    private static InvalidImageException Invalid(VipsException ex, params string[] paths)
+    {
+        var message = string.Join(": ", ex.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        foreach (var path in paths.Where(p => p.Length > 0).OrderByDescending(p => p.Length))
+        {
+            message = message.Replace(path, "the file", StringComparison.Ordinal);
+        }
+        return new InvalidImageException(message, ex);
     }
 }
 

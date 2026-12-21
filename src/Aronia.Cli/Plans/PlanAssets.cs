@@ -20,28 +20,66 @@ internal static class PlanAssets
 
     // The values PlanFile resolved from a file reference, by object identity: a marker JSON input can't forge, so only a
     // path PlanFile checked stays inside the plan's folder is ever uploaded.
-    private static readonly ConditionalWeakTable<JsonObject, string> LocalFiles = [];
+    private sealed record LocalFile(string Path, string Relative);
 
-    /// <summary>Marks <paramref name="value"/> as standing for the local file <paramref name="path"/> (already checked).</summary>
-    public static JsonObject Local(JsonObject value, string path)
+    private static readonly ConditionalWeakTable<JsonObject, LocalFile> LocalFiles = [];
+
+    /// <summary>Marks <paramref name="value"/> as standing for the local file <paramref name="path"/> (already checked), inside <paramref name="folder"/>.</summary>
+    public static JsonObject Local(JsonObject value, string path, string folder)
     {
-        LocalFiles.AddOrUpdate(value, path);
+        LocalFiles.AddOrUpdate(value, new LocalFile(path, Path.GetRelativePath(folder, path).Replace('\\', '/')));
         return value;
     }
 
     public static async Task UploadAsync(Connection connection, JsonNode? node, CancellationToken cancellationToken)
     {
         var uploaded = new Dictionary<string, string>(StringComparer.Ordinal);
+        var refused = new List<(string Path, string Code, string Reason, string Message)>();
+        var refusedPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var asset in Find(node))
         {
-            var path = LocalFiles.TryGetValue(asset, out var local) ? local : throw new InvalidOperationException("Not a local file.");
-            if (!uploaded.TryGetValue(path, out var sha))
+            var file = LocalFiles.TryGetValue(asset, out var local) ? local : throw new InvalidOperationException("Not a local file.");
+            if (refusedPaths.Contains(file.Path))
             {
-                sha = await EnsureUploadedAsync(connection, path, cancellationToken).ConfigureAwait(false);
-                uploaded[path] = sha;
+                continue;
+            }
+            if (!uploaded.TryGetValue(file.Path, out var sha))
+            {
+                try
+                {
+                    sha = await EnsureUploadedAsync(connection, file.Path, cancellationToken).ConfigureAwait(false);
+                }
+                catch (CliProblemException e) when (e.Problem.Code == "usage" && e.Problem.Reason is "badUpload" or "uploadTooLarge" or "imageTooLarge")
+                {
+                    refusedPaths.Add(file.Path);
+                    refused.Add((file.Relative, e.Problem.Code, e.Problem.Reason, e.Problem.Message));
+                    continue;
+                }
+                uploaded[file.Path] = sha;
             }
             asset["sha256"] = sha;
         }
+        if (refused.Count > 0)
+        {
+            throw Refused(refused);
+        }
+    }
+
+    private static CliProblemException Refused(List<(string Path, string Code, string Reason, string Message)> refused)
+    {
+        var named = string.Join("; ", refused.Take(10).Select(f => $"{f.Path}: {f.Message}"));
+        var more = refused.Count > 10 ? $"; and {refused.Count - 10} more" : "";
+        var message = $"{refused.Count} of the plan's files {(refused.Count == 1 ? "was" : "were")} refused: {named}{more}";
+        var details = new JsonObject
+        {
+            ["files"] = new JsonArray([.. refused.Select(f => (JsonNode)new JsonObject
+            {
+                ["path"] = f.Path,
+                ["reason"] = f.Reason,
+                ["message"] = f.Message,
+            })]),
+        };
+        return new CliProblemException(new CliProblem(refused[0].Code, refused[0].Reason, message, Details: details));
     }
 
     private static IEnumerable<JsonObject> Find(JsonNode? node)

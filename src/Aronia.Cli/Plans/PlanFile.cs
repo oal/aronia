@@ -68,14 +68,14 @@ internal static class PlanFile
                 var path = ResolveReference(local, folder, display);
                 var copy = new JsonObject(o.Where(p => p.Key != "$blob").Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
                 copy["name"] ??= Path.GetFileName(path);
-                return PlanAssets.Local(copy, path);
+                return PlanAssets.Local(copy, path, folder);
             }
             case JsonObject o when o["$asset"] is JsonValue asset && asset.TryGetValue<string>(out var file) && file.Length > 1 && file[0] == '@':
             {
                 // The file is uploaded when the plan is applied (PlanAssets); until then it is a local path.
                 var copy = new JsonObject(o.Where(p => p.Key != "$asset").Select(p => KeyValuePair.Create(p.Key, ResolveFiles(p.Value, folder, display))));
                 var path = ResolveReference(file, folder, display);
-                copy["$asset"] = PlanAssets.Local(new JsonObject { ["name"] = Path.GetFileName(path) }, path);
+                copy["$asset"] = PlanAssets.Local(new JsonObject { ["name"] = Path.GetFileName(path) }, path, folder);
                 return copy;
             }
             case JsonObject o:

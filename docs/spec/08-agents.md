@@ -486,7 +486,11 @@ publish: true
   resolves the path with the file-reference rule (relative, inside the plan's folder, symbolic links included), hashes
   the file, uploads it unless `uploads.get` finds its blob (also by the uploaded file's hash when the host stored it
   with its location stripped, so applying again uploads nothing), and sends `{ "$asset": { "sha256", "name" }, alt }`
-  with the stored blob's hash. Only values the CLI resolved from a file reference are uploaded (marked by object
+  with the stored blob's hash. Files the host refuses as uploads (`usage`/`badUpload`, `uploadTooLarge` or
+  `imageTooLarge`) don't stop the rest from being tried: afterwards the CLI fails before `plans.apply` with one `usage`
+  problem (the first refusal's reason) naming the refused files relative to the plan's folder (at most ten in the
+  message; `details.files` lists every one with `path`, `reason` and `message`). Files already uploaded stay on the
+  host, so applying again doesn't send them again. Only values the CLI resolved from a file reference are uploaded (marked by object
   identity, never by a key a plan could write; a plan with `$localFile` is `usage`/`badPlan`). The
   domain core upserts one asset entry per blob (id UUIDv5(namespace, `asset:{sha256}`), so applying the plan again
   updates it; the plan needs a namespace), of the type named or the built-in type of the blob's kind (image, video,

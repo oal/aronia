@@ -44,22 +44,42 @@ public sealed class MediaTests : IDisposable
         ? Directory.GetFiles(Path.Combine(root, "blobs", sha[..2], sha[2..4]), sha + "*") : [];
 
     /// <summary>A JPEG of <paramref name="width"/>×<paramref name="height"/>: a gradient, so crops differ.</summary>
-    internal static byte[] Jpeg(int width = 1200, int height = 800, bool gps = false)
+    internal static byte[] Jpeg(int width = 1200, int height = 800, bool gps = false, int? orientation = null)
     {
         using var x = Image.Xyz(width, height);
         using var band = x[0] * (255.0 / width);
         using var other = x[1] * (255.0 / height);
         using var rgb = band.Bandjoin(other, band).Cast(Enums.BandFormat.Uchar);
-        if (!gps)
+        if (!gps && orientation is null)
         {
             return rgb.JpegsaveBuffer(q: 85);
         }
-        using var tagged = rgb.Mutate(m =>
-        {
-            m.Set(GValue.GStrType, "exif-ifd3-GPSLatitudeRef", "N");
-            m.Set(GValue.GStrType, "exif-ifd3-GPSLatitude", "59/1 54/1 0/1");
-        });
+        using var tagged = rgb.Mutate(m => Tag(m, gps, orientation));
         return tagged.JpegsaveBuffer(q: 85);
+    }
+
+    /// <summary>A PNG of <paramref name="width"/>×<paramref name="height"/> with a gradient, location data and an orientation.</summary>
+    internal static byte[] Png(int width, int height, bool gps, int? orientation = null)
+    {
+        using var x = Image.Xyz(width, height);
+        using var band = x[0] * (255.0 / width);
+        using var other = x[1] * (255.0 / height);
+        using var rgb = band.Bandjoin(other, band).Cast(Enums.BandFormat.Uchar);
+        using var tagged = rgb.Mutate(m => Tag(m, gps, orientation));
+        return tagged.PngsaveBuffer();
+    }
+
+    private static void Tag(MutableImage image, bool gps, int? orientation)
+    {
+        if (orientation is { } degrees)
+        {
+            image.Set(GValue.GIntType, "orientation", degrees);
+        }
+        if (gps)
+        {
+            image.Set(GValue.GStrType, "exif-ifd3-GPSLatitudeRef", "N");
+            image.Set(GValue.GStrType, "exif-ifd3-GPSLatitude", "59/1 54/1 0/1");
+        }
     }
 
     private static (int Width, int Height, string Loader) Decode(byte[] bytes)
@@ -286,6 +306,101 @@ public sealed class MediaTests : IDisposable
         Assert.StartsWith("attachment", served.Response.Content.Headers.ContentDisposition?.ToString() ?? "", StringComparison.Ordinal);
         Assert.Equal("sandbox", string.Join("", served.Response.Headers.GetValues("Content-Security-Policy")));
         (await host.Query.GetJson($"/api/query/v1/assets/{logo}/logo.svg?w=640")).Problem(HttpStatusCode.BadRequest, "usage", "badTransform");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public async Task Large_rotated_jpegs_with_a_location_upload_upright_and_stripped(int orientation)
+    {
+        await using var host = await StartAsync();
+        var jpeg = Jpeg(6000, 4000, gps: true, orientation: orientation);
+        var uploaded = (await UploadAsync(host, jpeg, $"photo-{orientation}.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        var (width, height) = orientation is >= 5 and <= 8 ? (4000, 6000) : (6000, 4000);
+        Assert.Equal(width, (int)uploaded["width"]!);
+        Assert.Equal(height, (int)uploaded["height"]!);
+        var stored = Assert.Single(StoredFiles((string)uploaded["sha256"]!));
+        var info = new NetVipsImageProcessor().Probe(stored);
+        Assert.False(info.HasLocation);
+        Assert.Equal((width, height), (info.Width, info.Height));
+    }
+
+    [Fact]
+    public async Task A_large_rotated_png_with_a_location_uploads_upright_and_stripped()
+    {
+        await using var host = await StartAsync();
+        var png = Png(4000, 3000, gps: true, orientation: 6);
+        var uploaded = (await UploadAsync(host, png, "photo.png", "image/png")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        Assert.Equal(3000, (int)uploaded["width"]!);
+        Assert.Equal(4000, (int)uploaded["height"]!);
+        var stored = Assert.Single(StoredFiles((string)uploaded["sha256"]!));
+        var info = new NetVipsImageProcessor().Probe(stored);
+        Assert.False(info.HasLocation);
+        Assert.Equal((3000, 4000), (info.Width, info.Height));
+    }
+
+    [Fact]
+    public async Task A_rotated_photo_is_turned_upright_when_its_location_is_stripped()
+    {
+        await using var host = await StartAsync();
+        using var black = Image.Black(4000, 3000, bands: 3);
+        using var marked = black.Mutate(m => m.DrawRect([255, 0, 0], 0, 0, 240, 240, fill: true));
+        using var tagged = marked.Mutate(m => Tag(m, gps: true, orientation: 6));
+        var jpeg = tagged.JpegsaveBuffer(q: 95);
+        var uploaded = (await UploadAsync(host, jpeg, "turned.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        var stored = File.ReadAllBytes(Assert.Single(StoredFiles((string)uploaded["sha256"]!)));
+        using var upright = Image.NewFromBuffer(stored);
+        Assert.Equal((3000, 4000), (upright.Width, upright.Height));
+        double Red(int x, int y)
+        {
+            using var patch = upright.Crop(x, y, 24, 24);
+            return patch[0].Avg();
+        }
+        // Orientation 6 turns the raw top-left quarter clockwise into the displayed top-right.
+        Assert.True(Red(3000 - 48, 0) > 180, $"the marker is in the top-right corner: {Red(3000 - 48, 0)}");
+        Assert.True(Red(0, 0) < 60, $"the top-left corner is black: {Red(0, 0)}");
+    }
+
+    [Fact]
+    public async Task A_broken_images_error_keeps_libvips_detail_and_no_staging_path()
+    {
+        var staging = Directory.CreateTempSubdirectory("aronia-staging-").FullName;
+        try
+        {
+            await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Media:StagingDirectory"] = staging });
+            var refused = (await UploadAsync(host, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3], "broken.jpg")).Problem(HttpStatusCode.BadRequest, "usage", "badUpload");
+            var detail = (string)refused["detail"]!;
+            Assert.Contains("premature end of JPEG image", detail, StringComparison.Ordinal);
+            Assert.Contains(": ", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain(staging, detail, StringComparison.Ordinal);
+            Assert.DoesNotContain(".upload", detail, StringComparison.Ordinal);
+
+            // A loader error that names the file shows "the file" in place of the staged path.
+            var processor = new NetVipsImageProcessor();
+            var junk = Path.Combine(staging, "unknown.upload");
+            File.WriteAllText(junk, "not an image");
+            var invalid = Assert.Throws<InvalidImageException>(() => processor.Probe(junk));
+            Assert.Contains("not a known file format", invalid.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("the file", invalid.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(staging, invalid.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("unknown.upload", invalid.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     [Fact]
