@@ -561,6 +561,8 @@ export interface AroniaClient<S extends SchemaShape> {
    * null on a schema with several sites (queries then name theirs, or go through `forSite`).
    */
   readonly siteId: SiteOf<S> | null;
+  /** The hash of the generated `schema` given to `createClient`, or null when none was given. */
+  readonly schemaHash: string | null;
   /** Sends a query. */
   run<T>(query: Query<T>, options?: RequestOptions): Promise<T>;
   /**
@@ -1172,6 +1174,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       return makeClient<S>(config, inFlight, { ...scope, visitor: visitor !== undefined ? visitorHeader(visitor) : null }, sitesKept);
     },
     siteId: config.site as SiteOf<S> | null,
+    schemaHash: config.schema?.hash ?? null,
     forSite(site) {
       if (typeof site !== "string" || site.length === 0) throw new TypeError("forSite needs a site id.");
       if (config.schema !== undefined && !Object.hasOwn(config.schema.sites, site)) {

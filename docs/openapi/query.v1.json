@@ -540,7 +540,7 @@
     "/feed": {
       "get": {
         "operationId": "feed",
-        "summary": "The change feed: { items, next, more } with an upsert per locale where a changed entry is live and a remove where it isn't, since the cursor. Poll with next.",
+        "summary": "The change feed: { items, next, more } with an upsert per locale where a changed entry is live and a remove where it isn't, since the cursor. Names the descendants and anchored pages whose URLs moved and the entries that refer to a changed entry when its title or URL changed. Poll with next.",
         "parameters": [
           {
             "name": "site",

@@ -36,6 +36,63 @@ public sealed class QueryApiTests
 
     private static List<string> Ids(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
 
+    /// <summary>Reads the feed from the start until <paramref name="marker"/> is in it and the feed has ended; returns its cursor.</summary>
+    private static async Task<string> FeedCursorAfterAsync(AroniaTestHost host, string site, string marker)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            string? next = null;
+            var seen = false;
+            do
+            {
+                var feed = (await host.Query.GetJson($"feed?site={site}&limit=500{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
+                seen |= feed["items"]!.AsArray().Any(i => (string?)i!["id"] == marker);
+                next = (string)feed["next"]!;
+                if (!(bool)feed["more"]!)
+                {
+                    break;
+                }
+            }
+            while (true);
+            if (seen)
+            {
+                return next!;
+            }
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+        throw new InvalidOperationException("The feed didn't reach the marker.");
+    }
+
+    /// <summary>Reads the feed from a cursor until <paramref name="until"/> is in it and the feed has ended; all its items.</summary>
+    private static async Task<List<JsonNode>> FeedItemsUntilAsync(AroniaTestHost host, string site, string since, string until)
+    {
+        var items = new List<JsonNode>();
+        var next = since;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var seen = false;
+            do
+            {
+                var feed = (await host.Query.GetJson($"feed?site={site}&limit=500&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
+                var page = feed["items"]!.AsArray().Select(i => i!.DeepClone()).ToList();
+                items.AddRange(page);
+                seen |= page.Any(i => (string?)i!["id"] == until);
+                next = (string)feed["next"]!;
+                if (!(bool)feed["more"]!)
+                {
+                    break;
+                }
+            }
+            while (true);
+            if (seen)
+            {
+                return items;
+            }
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+        throw new InvalidOperationException("The feed didn't reach the marker.");
+    }
+
     [Fact]
     public async Task Listings_filter_sort_and_page_with_keyset_cursors_across_ties()
     {
@@ -455,6 +512,107 @@ public sealed class QueryApiTests
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
         Assert.True(removed);
+    }
+
+    [Fact]
+    public async Task The_feed_names_entries_whose_reference_goes_live_or_whose_stub_changes()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        // A published article with an optional reference to a page that isn't live yet: its stored answer has no stub
+        // for it, so when the target goes live the feed must name the article too (or a static build keeps it without
+        // its reference).
+        var target = await Entries.CreateAsync(host, Entries.Article("target", "Target", author, parent: root));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("early", "Early", author, parent: root, extra: new JsonObject { ["related"] = target }));
+        var since = await FeedCursorAfterAsync(host, "docs", article);
+
+        // The target goes live: the article's reference goes from null to a stub, so the article is named too.
+        (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
+        var seen = await M10C2FixTests.FeedUntilAsync(host, "docs", since, [article]);
+        Assert.Contains(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+
+        // A new title changes the stub the article shows: the article is named again.
+        since = await FeedCursorAfterAsync(host, "docs", target);
+        (await host.Authoring.PatchJson($"entries/{target}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Target renamed" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
+        seen = await M10C2FixTests.FeedUntilAsync(host, "docs", since, [article]);
+        Assert.Contains(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+
+        // A field the stub doesn't show (the target's summary) changes no stub: the article is not named. A marker
+        // published after it shows the feed has read past both events.
+        since = await FeedCursorAfterAsync(host, "docs", article);
+        (await host.Authoring.PatchJson($"entries/{target}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["summary"] = "Changed summary" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
+        var marker = await Entries.CreateAndPublishAsync(host, Entries.Author("Marker"));
+        seen = await FeedItemsUntilAsync(host, "docs", since, marker);
+        Assert.DoesNotContain(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
+    }
+
+    [Fact]
+    public async Task The_feed_never_upserts_a_referrer_the_reader_cant_see()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var target = await Entries.CreateAsync(host, Entries.Article("target", "Target", author, parent: root));
+        var body = Entries.Article("members", "Members", author, parent: root, extra: new JsonObject { ["related"] = target });
+        body["visibility"] = new JsonArray("members");
+        var article = await Entries.CreateAndPublishAsync(host, body);
+        var since = await FeedCursorAfterAsync(host, "docs", article);
+
+        // The target going live changes the hidden article's stub, but an anonymous reader cannot see the article: a remove, never an upsert.
+        (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
+        var seen = await FeedItemsUntilAsync(host, "docs", since, target);
+        Assert.Contains(seen, i => (string?)i["id"] == target && (string?)i["kind"] == "upsert");
+        Assert.DoesNotContain(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
+        Assert.Contains(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "remove");
+    }
+
+    [Fact]
+    public async Task The_feed_pages_a_heavily_referenced_entry_a_response_at_a_time()
+    {
+        await using var host = await StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Popular"));
+        var articles = new List<string>();
+        for (var i = 0; i < 12; i++)
+        {
+            articles.Add(await Entries.CreateAndPublishAsync(host, Entries.Article($"post-{i}", $"Post {i}", author, parent: root)));
+        }
+        var since = await FeedCursorAfterAsync(host, "docs", articles[^1]);
+
+        // Renaming the author names it and its twelve referrers: thirteen entries over responses of four.
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Popular Name" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        const int limit = 4;
+        var expected = articles.Append(author).ToHashSet(StringComparer.Ordinal);
+        var pages = new List<List<JsonNode>>();
+        var next = since;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var feed = (await host.Query.GetJson($"feed?site=docs&limit={limit}&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
+            var page = feed["items"]!.AsArray().Select(i => i!.DeepClone()).ToList();
+            if (page.Count > 0)
+            {
+                pages.Add(page);
+            }
+            next = (string)feed["next"]!;
+            var named = pages.SelectMany(p => p).Select(i => (string)i!["id"]!).ToHashSet(StringComparer.Ordinal);
+            if (expected.IsSubsetOf(named) && !(bool)feed["more"]!)
+            {
+                break;
+            }
+            Assert.True(attempt < 99, "The feed didn't name every referrer.");
+            if (page.Count == 0)
+            {
+                await Task.Delay(100, TestContext.Current.CancellationToken);
+            }
+        }
+        Assert.All(pages, p => Assert.True(p.Select(i => (string)i!["id"]!).Distinct().Count() <= limit));
+        Assert.True(pages.Count >= (expected.Count + limit - 1) / limit, $"Expected several responses, got {pages.Count}.");
+        var all = pages.SelectMany(p => p).ToList();
+        Assert.Equal(all.Count, all.Select(i => ((string)i!["id"]!, (string)i!["locale"]!)).Distinct().Count());
+        Assert.All(articles, a => Assert.Contains(all, i => (string?)i["id"] == a && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en"));
+        Assert.Contains(all, i => (string?)i["id"] == author && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
     }
 
     [Fact]

@@ -13,7 +13,7 @@ export async function getStaticPaths() {
 }
 
 const { page } = Astro.props;
-const fields = page.entry.fields as { heading: string; author: { sys: { title: string | null } } | null; body: never; hero: never };
+const fields = page.entry.fields as { heading: string; author: { sys: { title: string | null }; fields: { name: string | null } } | null; body: never; hero: never };
 ---
 <html lang="en">
   <head>
@@ -23,7 +23,7 @@ const fields = page.entry.fields as { heading: string; author: { sys: { title: s
   </head>
   <body>
     <h1>{fields.heading}</h1>
-    {fields.author && <p class="author">{fields.author.sys.title}</p>}
+    {fields.author && <p class="author">{fields.author.fields.name}</p>}
     <RichText value={fields.body} class="body" nodes={{ codeBlock: CodeBlock }} />
     <Image asset={fields.hero} sizes="50vw" data-aronia="fixture:en:hero" />
     <AroniaPreview session={null} />

@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, expectTypeOf, it } from "vitest";
 import type { LoaderContext } from "astro/loaders";
 import { createClient, type Entry } from "@aronia-cms/client";
+import { defineTemplates, type ResolvedPage, type TemplateProps } from "../src/index.js";
 import { aroniaLoader, type AroniaPage } from "../src/loader.js";
 import { FakeCms } from "./fake-cms.js";
 
@@ -13,6 +14,18 @@ interface Schema {
   types: { landingPage: Page };
   pageTypes: "landingPage";
   sites: { main: { locales: "en" } };
+}
+
+/** The runtime schema the generated module exports, with a hash the fingerprint can notice changing. */
+function schemaFor(hash: string) {
+  return {
+    hash,
+    sites: { main: { locales: ["en"], defaultLocale: "en" } },
+    types: {
+      landingPage: { kind: "page", fields: { heading: { kind: "text" }, author: { kind: "ref", targets: ["author"] } } },
+      author: { kind: "entry", fields: { name: { kind: "text" } } },
+    },
+  };
 }
 
 /** The store and meta Astro keeps between builds, in memory. */
@@ -36,7 +49,7 @@ function contextFor() {
     generateDigest: (data: unknown) => JSON.stringify(data).length,
   } as unknown as LoaderContext;
   const pages = () => [...entries.values()].map((e) => e.data as unknown as AroniaPage<Schema>);
-  return { context, pages, logs };
+  return { context, pages, logs, meta };
 }
 
 function site(): FakeCms {
@@ -144,6 +157,79 @@ describe("aroniaLoader", () => {
     await loader.load(context);
     expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about"]);
     expect(logs.some((l) => l.includes("refused the stored cursor"))).toBe(true);
+  });
+
+  it("resolves every page with the loader's select, in full and incremental loads", async () => {
+    const cms = site();
+    const select = { heading: true } as const;
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch, schema: schemaFor("sha256:a") });
+    const loader = aroniaLoader({ client, select });
+    const { context, pages } = contextFor();
+    await loader.load(context);
+    const selects = () =>
+      cms.requests
+        .filter((r) => r.includes("/resolve"))
+        .map((r) => new URL(r, "https://cms.example.com").searchParams.get("select"));
+    expect(selects()).toHaveLength(3);
+    expect(selects().every((s) => s === "heading")).toBe(true);
+    expect(pages()).toHaveLength(3);
+
+    cms.requests.length = 0;
+    cms.put({ id: "0195-about", path: "/about", heading: "About us" });
+    await loader.load(context);
+    expect(selects().length).toBeGreaterThan(0);
+    expect(selects().every((s) => s === "heading")).toBe(true);
+    expect(pages().find((p) => p.path === "/about")?.page.entry.fields.heading).toBe("About us");
+  });
+
+  it("reads every route again when the select or schema hash changes, and only then", async () => {
+    const cms = site();
+    const select = { heading: true } as const;
+    const { context, logs, meta } = contextFor();
+    const client = (hash: string) =>
+      createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch, schema: schemaFor(hash) });
+    const routesRead = () => cms.requests.some((r) => r.includes("/routes"));
+
+    await aroniaLoader({ client: client("sha256:a"), select }).load(context);
+    cms.requests.length = 0;
+    // The same select and schema: the feed is enough.
+    await aroniaLoader({ client: client("sha256:a"), select }).load(context);
+    expect(routesRead()).toBe(false);
+
+    // A different select.
+    cms.requests.length = 0;
+    await aroniaLoader({ client: client("sha256:a"), select: { "*": true } as const }).load(context);
+    expect(routesRead()).toBe(true);
+    expect(logs.some((l) => l.includes("select, types, locale or schema changed"))).toBe(true);
+
+    // A different schema hash.
+    cms.requests.length = 0;
+    await aroniaLoader({ client: client("sha256:b"), select: { "*": true } as const }).load(context);
+    expect(routesRead()).toBe(true);
+
+    // A store written by an older version has the feed cursor but no fingerprint: one full load, then incremental.
+    for (const key of [...meta.keys()]) {
+      if (!key.startsWith("feed:")) meta.delete(key);
+    }
+    cms.requests.length = 0;
+    logs.length = 0;
+    await aroniaLoader({ client: client("sha256:b"), select: { "*": true } as const }).load(context);
+    expect(routesRead()).toBe(true);
+    expect(logs.some((l) => l.includes("no loader fingerprint"))).toBe(true);
+    cms.requests.length = 0;
+    await aroniaLoader({ client: client("sha256:b"), select: { "*": true } as const }).load(context);
+    expect(routesRead()).toBe(false);
+  });
+
+  it("types the stored page as the select returns it, for templates declared with that select", () => {
+    const pageSelect = { heading: true } as const;
+    const templates = defineTemplates<Schema, typeof pageSelect>()({
+      landingPage: {
+        component: (props: TemplateProps<Schema, "landingPage", typeof pageSelect>) => props.entry.fields.heading,
+      },
+    });
+    expectTypeOf<AroniaPage<Schema, typeof pageSelect>["page"]>().toEqualTypeOf<ResolvedPage<Schema, typeof pageSelect>>();
+    expectTypeOf<AroniaPage<Schema, typeof pageSelect>["page"]>().toEqualTypeOf<Parameters<typeof templates.landingPage.component>[0]["page"]>();
   });
 });
 

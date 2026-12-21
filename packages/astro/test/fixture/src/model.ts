@@ -1,9 +1,34 @@
-import type { Component, Entry } from "@aronia-cms/client";
+import type { AssetStub, Component, Entry, RefStub } from "@aronia-cms/client";
 import type { RichText } from "@aronia-cms/richtext";
 
 export type Quote = Component<"quote", { text: string }>;
 export type Hero = Component<"hero", { headline: string; inner: Quote[] }>;
 export type Article = Entry<"article", { sections: (Hero | Quote)[]; box: Quote | null; body: RichText<Quote> }>;
+export type Author = Entry<"author", { name: string | null }>;
+export type LandingPage = Entry<"landingPage", { heading: string; author: RefStub<"author"> | null; body: RichText<Quote>; hero: AssetStub<"image"> | null }>;
+
+export interface Schema {
+  types: { landingPage: LandingPage; author: Author };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" } };
+}
+
+export const schema = {
+  hash: "sha256:fixture",
+  sites: { main: { locales: ["en"], defaultLocale: "en" } },
+  types: {
+    landingPage: {
+      kind: "page",
+      fields: {
+        heading: { kind: "text" },
+        author: { kind: "ref", targets: ["author"] },
+        body: { kind: "richText", components: ["quote"] },
+        hero: { kind: "asset", targets: ["image"] },
+      },
+    },
+    author: { kind: "entry", fields: { name: { kind: "text" } } },
+  },
+} as const;
 
 const quote = (key: string, sys: Quote["sys"] = { ref: null }): Quote => ({ key, type: "quote", sys, fields: { text: "So" } });
 const hero = (key: string, headline: string, inner: Quote[]): Hero => ({ key, type: "hero", sys: { ref: null }, fields: { headline, inner } });

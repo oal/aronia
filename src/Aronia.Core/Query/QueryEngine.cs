@@ -665,11 +665,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// commits late) and reports, for each entry of the site (or shared and allowed in it) whose published state changed,
     /// its state now in the site: an <c>upsert</c> per locale where it is live (and the reader may see it), a
     /// <c>remove</c> per site locale where it isn't. An event names its entry, the descendants whose URLs moved with it,
-    /// a changeset's entries, and every page below an anchor it moved. A response names at most <c>limit</c> entries: an
-    /// event naming more is reported over several responses (the cursor resumes inside it, after the last entry named,
-    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A cursor read
-    /// before a <c>content.reset</c> (<c>system.reset</c>) is refused with <c>badCursor</c>: the reader starts over. A
-    /// preview stack has no feed (it lists published changes).
+    /// a changeset's entries, every page below an anchor it moved, and the entries that refer to it when its title or URL
+    /// changed (including going live), so a reader refreshes their answers too. A response names at most <c>limit</c>
+    /// entries: an event naming more is reported over several responses (the cursor resumes inside it, after the last
+    /// entry named, in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A
+    /// cursor read before a <c>content.reset</c> (<c>system.reset</c>) is refused with <c>badCursor</c>: the reader starts
+    /// over. A preview stack has no feed (it lists published changes).
     /// </summary>
     public async ValueTask<QueryResult> FeedAsync(ReadScope scope, string? since, int? limit, CancellationToken ct)
     {
@@ -771,9 +772,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// The entries a feed event names after <paramref name="after"/>, in id order: its entry, the descendants whose URLs
-    /// moved with it, a changeset's entries, and the pages below the anchors it moved. Those are read at most
-    /// <paramref name="room"/> + 1 at a time; when more remain, <c>Through</c> is the last one read (the entries past it
-    /// are left out, for the next response).
+    /// moved with it, a changeset's entries, the pages below the anchors it moved, and the entries that refer to it whose
+    /// stub it changed (its <c>e:</c> tags). Those are read at most <paramref name="room"/> + 1 at a time; when more
+    /// remain, <c>Through</c> is the last one read (the entries past it are left out, for the next response).
     /// </summary>
     private async ValueTask<(List<Guid> Ids, Guid? Through)> FeedEntriesAsync(SiteDefinition site, EventRecord logged, Guid? after, int room, CancellationToken ct)
     {
@@ -807,6 +808,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             .Where(a => a != Guid.Empty)
             .Distinct()
             .ToList();
+        // The entries whose published answer showed this entry's stub or URL: a title or URL change (or going live) changed how they read.
+        named.UnionWith(logged.CacheTags
+            .Where(t => t.StartsWith("e:", StringComparison.Ordinal))
+            .Select(t => Guid.TryParse(t.AsSpan(2), out var referrer) ? referrer : Guid.Empty)
+            .Where(id => id != Guid.Empty));
         Guid? through = null;
         if (anchors.Count > 0)
         {
