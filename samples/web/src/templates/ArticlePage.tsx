@@ -1,8 +1,8 @@
 import { createContext, useContext } from "react";
-import { presetOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
+import type { JsonLdContext, JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
 import { ComponentItem, Image, RichText, stegaClean, useEditable, type ComponentViewProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
-import { schema, type Article, type Quote, type Schema } from "../aronia.gen";
+import type { Article, Quote, Schema } from "../aronia.gen";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FactBox } from "../components/FactBox";
 import { PageLocale } from "../components/locale";
@@ -10,6 +10,7 @@ import { Sections } from "../components/Sections";
 import { AuthorCard, type ArticleDetailsResult } from "../graphql/article";
 import { readFragment } from "../graphql";
 import { formatDate, wordsOf } from "../i18n";
+import { presets } from "../presets";
 
 /** The article's author and tags, read through GraphQL by the route (null while it has none). */
 export const ArticleDetailsContext = createContext<ArticleDetailsResult | null>(null);
@@ -50,7 +51,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
       {hero !== null && (
         <figure className="lead-image" {...editable(entry, "hero")}>
           {/* The card preset, scaled through the width buckets: unsigned URLs, never larger than the file. */}
-          <Image asset={hero} preset={presetOf(schema, "card")} sizes="(min-width: 72rem) 70rem, 100vw" className="hero-image" priority />
+          <Image asset={hero} preset={presets.card} sizes="(min-width: 72rem) 70rem, 100vw" className="hero-image" priority />
         </figure>
       )}
       <div className={factBox !== null ? "article-layout has-aside" : "article-layout"}>

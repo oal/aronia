@@ -59,6 +59,12 @@ export function imageUrl(asset: ImageSource | null | undefined, options: ImageUr
   if (options.format !== undefined) params.push(["fmt", options.format]);
   if (options.dpr !== undefined && options.dpr !== 1) params.push(["dpr", String(options.dpr)]);
   if (params.length === 0) return url;
+  return withTransform(url, params);
+}
+
+/** Appends a transform's parameters to an asset URL. */
+function withTransform(url: string, params: readonly [string, string][]): string {
+  if (params.length === 0) return url;
   const query = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   return url + (url.includes("?") ? "&" : "?") + query;
 }
@@ -123,6 +129,64 @@ export function presetOf<S extends { readonly presets: { readonly [name: string]
   const preset = schema.presets[name];
   if (!preset) throw new TypeError(`There is no preset '${name}'.`);
   return { ...preset, name };
+}
+
+/** Every preset of the generated `schema` constant by name: `presetsOf(schema).card`. Unknown names are compile errors. */
+export type PresetsOf<S extends { readonly presets: { readonly [name: string]: PresetInfo } }> = {
+  readonly [N in keyof S["presets"] & string]: NamedPreset<N>;
+};
+
+/**
+ * Every preset of the generated `schema` constant by name, once: `const presets = presetsOf(schema)`, then
+ * `<Image preset={presets.card} />`. An unknown name is a compile error.
+ */
+export function presetsOf<S extends { readonly presets: { readonly [name: string]: PresetInfo } }>(schema: S): PresetsOf<S> {
+  const presets: Record<string, NamedPreset> = {};
+  for (const [name, preset] of Object.entries(schema.presets)) presets[name] = { ...preset, name };
+  return presets as PresetsOf<S>;
+}
+
+/** A page's share image for the head (`pageHead`'s and `seoHead`'s `image`; its URL is made absolute on the site's origin). */
+export interface ShareImage {
+  readonly url: string;
+  readonly alt?: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+/**
+ * A page's share image (Open Graph's `og:image`) from an asset stub and an optional preset: a URL in JPEG or PNG, since
+ * not every reader of those tags takes AVIF or WebP, with the rendered size and the asset's alternative text. Any
+ * other file (an SVG, a video) gives null. A preset that can't render JPEG or PNG gives null too: pass one that can,
+ * or none. Spread over `TemplateHead`'s `image`.
+ */
+export function shareImageOf(asset: (ImageSource & { alt?: string | null }) | null | undefined, preset?: NamedPreset): ShareImage | null {
+  const url = asset?.url;
+  if (!url || !isTransformable(asset?.mediaType)) return null;
+  let box: PresetInfo;
+  const params: [string, string][] = [];
+  if (preset) {
+    const formats = preset.formats && preset.formats.length > 0 ? preset.formats : ["webp", "jpeg"];
+    const format = formats.includes("jpeg") ? "jpeg" : formats.includes("png") ? "png" : null;
+    if (format === null) return null;
+    box = preset;
+    params.push(["preset", preset.name], ["fmt", format]);
+  } else {
+    // An unsigned transform without a preset needs a width bucket: take the largest one up to a share card's width,
+    // or the file's own when it is smaller (the server never enlarges, and `imageSize` shrinks the size to match).
+    const limit = asset.width != null && asset.width > 0 ? Math.min(asset.width, 1200) : 1200;
+    const chosen = srcSetWidths({ ...asset, width: limit });
+    const width = chosen[chosen.length - 1]!;
+    box = { width, height: null };
+    params.push(["w", String(width)], ["fmt", "jpeg"]);
+  }
+  const { width, height } = imageSize(asset, box);
+  return {
+    url: withTransform(url, params),
+    ...(asset.alt ? { alt: asset.alt } : {}),
+    ...(width !== null ? { width } : {}),
+    ...(height !== null ? { height } : {}),
+  };
 }
 
 /** What a `<picture>` (or a plain `<img>`) is built from: see `pictureOf`. */

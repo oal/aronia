@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createClient, RestrictedError, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
-import { seoHead } from "../src/index.js";
+import { defineTemplates, pageHead, seoHead, type Template } from "../src/index.js";
 
 const headers = new Map<string, string>();
 let status = 200;
@@ -512,6 +512,54 @@ describe("seoHead", () => {
     const graph = head.meta.flatMap((m) => ("script:ld+json" in m ? m["script:ld+json"]["@graph"] : []));
     expect(graph.find((node) => node["@type"] === "WebPage")).toMatchObject({ url: "https://www.example.com/?after=x" });
     expect(seoHead(page, { baseUrl: "https://www.example.com", canonical: null })).toEqual(own);
+  });
+
+  it("passes the template head's noIndex, canonical URL and share image on, and only ever adds noindex", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true };
+    const template: Template<Schema, "landingPage"> = Object.assign(() => null, {
+      head: () => ({
+        title: "Titled",
+        description: "About",
+        noIndex: true,
+        canonical: "?after=x",
+        image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 },
+      }),
+    });
+    const templates = defineTemplates<Schema>()({ landingPage: template });
+    const head = seoHead(page, { ...pageHead<Schema>(templates, page), site, jsonLd: false });
+    expect(head.meta).toContainEqual({ title: "Titled" });
+    expect(head.meta).toContainEqual({ name: "description", content: "About" });
+    expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
+    expect(head.meta).toContainEqual({ property: "og:image", content: "https://www.example.com/share.jpg" });
+    expect(head.meta).toContainEqual({ property: "og:image:alt", content: "A lake" });
+    expect(head.meta).toContainEqual({ property: "og:image:width", content: "1200" });
+    expect(head.meta).toContainEqual({ property: "og:image:height", content: "800" });
+    expect(head.meta).toContainEqual({ name: "twitter:card", content: "summary_large_image" });
+    expect(head.links[0]).toEqual({ rel: "canonical", href: "https://www.example.com/?after=x" });
+    // A template saying false never makes a preview or a non-indexable site indexable; a route's preview noindex wins.
+    const indexable: Template<Schema, "landingPage"> = Object.assign(() => null, { head: () => ({ noIndex: false }) });
+    const off = defineTemplates<Schema>()({ landingPage: indexable });
+    expect(seoHead(page, { ...pageHead<Schema>(off, page), site }).meta).not.toContainEqual({ name: "robots", content: "noindex" });
+    expect(seoHead(page, { ...pageHead<Schema>(off, page), site: { ...site, indexable: false } }).meta).toContainEqual({ name: "robots", content: "noindex" });
+    expect(seoHead(page, { ...pageHead<Schema>(off, page), noIndex: true }).meta).toContainEqual({ name: "robots", content: "noindex" });
+  });
+
+  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
+    expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).meta).toEqual([
+      { title: "Home" },
+      { property: "og:image", content: "https://www.example.com/share.jpg" },
+      { property: "og:image:alt", content: "A lake" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "800" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ]);
+    expect(seoHead(page, { jsonLd: false, image: { url: "/share.jpg", alt: "A lake" } }).meta).toEqual([{ title: "Home" }]);
+    expect(seoHead(page, { site: { origin: null, origins: {} }, jsonLd: false, image: { url: "/share.jpg" } }).meta).toEqual([{ title: "Home" }]);
+    const mark = "⁤​⁠​​⁤";
+    expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "/share.jpg", alt: `A lake${mark}`, height: 10 } }).meta).toContainEqual({ property: "og:image:alt", content: "A lake" });
   });
 });
 

@@ -66,8 +66,8 @@ export { AroniaError, RestrictedError, isAroniaError, isRestrictedError, problem
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";
 export { snippetParts } from "./search.js";
-export { DEFAULT_WIDTHS, presetOf, imageUrl, imageSrcSet, imageSize, srcSetWidths, isTransformable, focalPosition, pictureOf } from "./media.js";
-export type { ImageFormat, ImageSource, ImageUrlOptions, NamedPreset, PictureImg, PictureOptions, PresetInfo } from "./media.js";
+export { DEFAULT_WIDTHS, presetOf, presetsOf, shareImageOf, imageUrl, imageSrcSet, imageSize, srcSetWidths, isTransformable, focalPosition, pictureOf } from "./media.js";
+export type { ImageFormat, ImageSource, ImageUrlOptions, NamedPreset, PictureImg, PictureOptions, PresetInfo, PresetsOf, ShareImage } from "./media.js";
 export { verifyWebhook, signWebhook, parseRevalidation, handleRevalidate, createRevalidateHandler, createReplayGuard, WebhookVerificationError } from "./revalidate.js";
 export type { ReplayGuard } from "./revalidate.js";
 export type { RevalidatePayload, RevalidateHandlerOptions, VerifyOptions } from "./revalidate.js";

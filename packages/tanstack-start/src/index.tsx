@@ -3,12 +3,12 @@
 
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, type ReactNode } from "react";
-import { alternateLinks, canonicalUrl, jsonLd, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, jsonLd, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
 export { ComponentItem, ComponentList, defineTemplates, Image, PageProvider, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePage, usePreview } from "@aronia-cms/react";
-export type { ComponentItemProps, ComponentListProps, ComponentViewProps, ComponentViews, Edit, Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export type { ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViewProps, ComponentViewPropsOption, ComponentViews, Edit, Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
 export type { PreviewSession } from "@aronia-cms/preview";
 
 /**
@@ -33,7 +33,7 @@ export type AroniaJsonLd = JsonLdGraph & Record<string, any>;
 /** What `seoHead` returns: TanStack Router's `head()` shape. */
 export interface AroniaHead {
   // The router types `meta` as <meta> attributes: `title` lets the structured data's entry through as one.
-  meta: ({ title: string } | { name: string; content: string } | { "script:ld+json": AroniaJsonLd; title?: never })[];
+  meta: ({ title: string } | { name: string; content: string } | { property: string; content: string } | { "script:ld+json": AroniaJsonLd; title?: never })[];
   links: { rel: string; href: string; hrefLang?: string }[];
 }
 
@@ -64,6 +64,8 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
+    /** The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`. */
+    image?: ShareImage | null;
     /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;
     /** Who publishes the site: the structured data's `Organization` (or `Person`). */
@@ -78,6 +80,16 @@ export function seoHead(
   if (title) meta.push({ title });
   if (description) meta.push({ name: "description", content: description });
   if ((options.noIndex ?? false) || options.site === null || options.site?.indexable === false) meta.push({ name: "robots", content: "noindex" });
+  const origin = options.baseUrl ?? (options.site ? (siteOrigin(options.site, page.entry.locale) ?? undefined) : undefined);
+  const ownImage = options.image ? stegaClean(options.image) : null;
+  if (ownImage?.url && origin !== undefined) {
+    const url = /^[a-z][a-z0-9+.-]*:/i.test(ownImage.url) ? ownImage.url : origin.replace(/\/+$/, "") + (ownImage.url.startsWith("/") ? ownImage.url : `/${ownImage.url}`);
+    meta.push({ property: "og:image", content: url });
+    if (ownImage.alt) meta.push({ property: "og:image:alt", content: ownImage.alt });
+    if (ownImage.width !== undefined) meta.push({ property: "og:image:width", content: String(ownImage.width) });
+    if (ownImage.height !== undefined) meta.push({ property: "og:image:height", content: String(ownImage.height) });
+    meta.push({ name: "twitter:card", content: "summary_large_image" });
+  }
   const links: AroniaHead["links"] = [];
   const baseOptions: BaseOptions = {
     ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),

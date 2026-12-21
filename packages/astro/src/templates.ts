@@ -1,4 +1,4 @@
-import type { JsonLdContext, JsonLdPieces, PageKeyOf, ResolvedEntry, SchemaShape, Selected } from "@aronia-cms/client";
+import type { JsonLdContext, JsonLdPieces, PageKeyOf, ResolvedEntry, SchemaShape, Selected, ShareImage } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
@@ -12,6 +12,12 @@ export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"], 
 export interface TemplateHead {
   title?: string;
   description?: string | null;
+  /** Ask search engines not to index the page. A page in preview, or of a site that isn't indexable, is `noindex` anyway. */
+  noIndex?: boolean;
+  /** A canonical URL in place of the page's own (a paged list's), as `seoHead` takes it. */
+  canonical?: string | null;
+  /** The image a link to the page shows (`shareImageOf(asset, preset)`): `og:image` with its alt text and size, and a large Twitter card. */
+  image?: ShareImage | null;
 }
 
 /**
@@ -55,6 +61,9 @@ export function templateFor<S extends SchemaShape, X = undefined>(templates: Tem
 export interface PageHead {
   title: string | null;
   description: string | null;
+  noIndex?: boolean;
+  canonical?: string | null;
+  image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
 }
@@ -71,7 +80,13 @@ export function pageHead<S extends SchemaShape, X = undefined>(
   const entry = page.entry as Selected<S, S["pageTypes"], X>;
   const own = template.head?.(entry) ?? {};
   return {
-    ...stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null }),
+    ...stegaClean({
+      title: own.title ?? page.entry.sys.title,
+      description: own.description ?? null,
+      ...(own.noIndex !== undefined ? { noIndex: own.noIndex } : {}),
+      ...(own.canonical !== undefined ? { canonical: own.canonical } : {}),
+      ...(own.image !== undefined ? { image: own.image } : {}),
+    }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(entry, context) } : {}),
   };
 }

@@ -1,5 +1,13 @@
-import { alternateLinks, canonicalUrl, jsonLd, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, jsonLd, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
+
+/** The page's share image in the head: `og:image` and its alt, size and Twitter card. */
+export interface AroniaHeadImage {
+  url: string;
+  alt: string | null;
+  width: number | null;
+  height: number | null;
+}
 
 /** What `seoHead` returns, and `SeoHead.astro` renders: the head's title, description, links and structured data. */
 export interface AroniaHead {
@@ -8,8 +16,16 @@ export interface AroniaHead {
   noIndex: boolean;
   canonical: string | null;
   alternates: { hreflang: string; href: string }[];
+  /** The share image, absolute on the site's origin (left out without one). */
+  image?: AroniaHeadImage | null;
   /** The page's structured data (docs/spec/07-frontend.md#structured-data). */
   jsonLd?: JsonLdGraph | null;
+}
+
+/** A URL on the site's origin; an absolute URL as it is. */
+function onOrigin(url: string, origin: string): string {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
+  return origin.replace(/\/+$/, "") + (url.startsWith("/") ? url : `/${url}`);
 }
 
 /**
@@ -39,6 +55,8 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
+    /** The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`. */
+    image?: ShareImage | null;
     /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;
     /** Who publishes the site: the structured data's `Organization` (or `Person`). */
@@ -54,12 +72,19 @@ export function seoHead(
   const noIndex = (options.noIndex ?? false) || options.site === null || options.site?.indexable === false;
   const title = stegaClean(options.title ?? page.entry.sys.title);
   const description = stegaClean(options.description ?? null);
+  const origin = options.baseUrl ?? (options.site ? (siteOrigin(options.site, page.entry.locale) ?? undefined) : undefined);
+  const ownImage = options.image ? stegaClean(options.image) : null;
+  const image: AroniaHeadImage | null =
+    ownImage?.url && origin !== undefined
+      ? { url: onOrigin(ownImage.url, origin), alt: ownImage.alt ?? null, width: ownImage.width ?? null, height: ownImage.height ?? null }
+      : null;
   return {
     title,
     description,
     noIndex,
     canonical: canonicalUrl(page, { ...baseOptions, canonical: options.canonical }),
     alternates: alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) }),
+    ...(image ? { image } : {}),
     jsonLd: options.jsonLd === false ? null : jsonLd(page, {
       ...baseOptions,
       canonical: options.canonical,

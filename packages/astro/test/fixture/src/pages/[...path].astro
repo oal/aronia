@@ -25,7 +25,7 @@ const fields = page.entry.fields as { heading: string; author: { sys: { title: s
     <h1>{fields.heading}</h1>
     {fields.author && <p class="author">{fields.author.fields.name}</p>}
     <RichText value={fields.body} class="body" nodes={{ codeBlock: CodeBlock }} />
-    <Image asset={fields.hero} sizes="50vw" data-aronia="fixture:en:hero" />
+    <Image asset={fields.hero} sizes="50vw" pictureClass="hero-picture" data-aronia="fixture:en:hero" />
     <AroniaPreview session={null} />
   </body>
 </html>

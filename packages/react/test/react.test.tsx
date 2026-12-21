@@ -90,6 +90,14 @@ describe("Image", () => {
     );
   });
 
+  it("puts pictureClassName on the <picture> and className on the <img>; a plain <img> has no <picture>", () => {
+    const html = renderToStaticMarkup(<Image asset={hero} className="img" pictureClassName="frame" widths={[640]} />);
+    expect(html).toContain('<picture class="frame">');
+    expect(html).toMatch(/<img [^>]*class="img"/);
+    const svg = renderToStaticMarkup(<Image asset={{ ...hero, mediaType: "image/svg+xml" }} className="img" pictureClassName="frame" />);
+    expect(svg).toBe(`<img class="img" alt="A lake at dawn" width="800" height="600" loading="lazy" decoding="async" style="object-position:20% 50%" src="${hero.url!.replace(/&/g, "&amp;")}"/>`);
+  });
+
   it("offers AVIF with a preset only when the preset lists it", () => {
     const withAvif = { presets: { hero: { width: 1200, height: 600, fit: "cover", formats: ["avif", "webp", "jpeg"] } } } as const;
     const html = renderToStaticMarkup(<Image asset={hero} preset={presetOf(withAvif, "hero")} widths={[640]} />);

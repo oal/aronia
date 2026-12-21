@@ -574,6 +574,54 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { baseUrl: "https://www.example.com", canonical: null })).toEqual(own);
   });
 
+  it("passes the template head's noIndex, canonical URL and share image on, and only ever adds noindex", () => {
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true };
+    const templates = defineTemplates<Schema>()({
+      landingPage: {
+        component: () => null,
+        head: () => ({
+          title: "Titled",
+          description: "About",
+          noIndex: true,
+          canonical: "?after=x",
+          image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 },
+        }),
+      },
+    });
+    const head = seoHead(home, { ...pageHead<Schema>(templates, home), site, jsonLd: false });
+    expect(head).toMatchObject({
+      title: "Titled",
+      description: "About",
+      noIndex: true,
+      canonical: "https://www.example.com/?after=x",
+      image: { url: "https://www.example.com/share.jpg", alt: "A lake", width: 1200, height: 800 },
+    });
+    // A template saying false never makes a preview or a non-indexable site indexable; a route's preview noindex wins.
+    const indexable = defineTemplates<Schema>()({ landingPage: { component: () => null, head: () => ({ noIndex: false }) } });
+    expect(seoHead(home, { ...pageHead<Schema>(indexable, home), site }).noIndex).toBe(false);
+    expect(seoHead(home, { ...pageHead<Schema>(indexable, home), site: { ...site, indexable: false } }).noIndex).toBe(true);
+    expect(seoHead(home, { ...pageHead<Schema>(indexable, home), noIndex: true }).noIndex).toBe(true);
+  });
+
+  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+    const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
+    expect(seoHead(home, { site: origin, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).image).toEqual({
+      url: "https://www.example.com/share.jpg",
+      alt: "A lake",
+      width: 1200,
+      height: 800,
+    });
+    expect(seoHead(home, { image: { url: "/share.jpg", alt: "A lake" } }).image).toBeUndefined();
+    expect(seoHead(home, { site: { origin: null, origins: {} }, image: { url: "/share.jpg" } }).image).toBeUndefined();
+    const mark = "⁤​⁠​​⁤";
+    expect(seoHead(home, { site: origin, image: { url: "/share.jpg", alt: `A lake${mark}`, width: 10 } }).image).toEqual({
+      url: "https://www.example.com/share.jpg",
+      alt: "A lake",
+      width: 10,
+      height: null,
+    });
+  });
+
   it("cuts rich text into toHtml's markup around embedded components", () => {
     type Hero = { type: "hero"; fields: { headline: string } };
     const doc: RichText<Hero> = {

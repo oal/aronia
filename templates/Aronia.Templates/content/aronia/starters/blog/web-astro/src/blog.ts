@@ -1,5 +1,5 @@
 import type { TemplateProps } from "@aronia-cms/astro";
-import { presetOf, type Selected } from "@aronia-cms/client";
+import { presetsOf, type Selected } from "@aronia-cms/client";
 import { schema, type Schema } from "./aronia.gen";
 
 // What the pages share. The blog has one locale; with more, pass `locale` to each read (client.entries, tree, search).
@@ -15,5 +15,5 @@ export const cardSelect = { heading: true, summary: true, hero: true, publishedO
 
 export type PostCard = Selected<Schema, "post", typeof cardSelect>;
 
-/** The model's crop for photos, in the sizes browsers want. */
-export const photo = presetOf(schema, "photo");
+/** The model's presets by name: the photo crop, in the sizes browsers want. */
+export const presets = presetsOf(schema);
