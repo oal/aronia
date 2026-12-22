@@ -167,6 +167,15 @@ public sealed class SiteOnlyDatabaseTests
         var draft = await OkAsync(app, entered.Header("Location")!, ("Cookie", cookies));
         Assert.Contains("Drafted", draft.Text, StringComparison.Ordinal);
         Assert.Contains("Labelled", draft.Text, StringComparison.Ordinal);
+        // The page's position is the one its stream starts at, read here without the CMS's host.
+        using (var streaming = new HttpClient(app.GetTestServer().CreateHandler()))
+        using (var request = new HttpRequestMessage(HttpMethod.Get, Www + "/__aronia/preview/stream"))
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookies);
+            using var response = await streaming.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
+            Assert.Equal(PreviewSiteTests.Position(draft.Text), await PreviewSiteTests.ReadyAsync(reader));
+        }
         await OkAsync(app, WebUtility.HtmlDecode(Regex.Match(draft.Text, "<img [^>]*src=\"([^\"]+)\"").Groups[1].Value), ("Cookie", cookies));
 
         // A form: its token is protected with the key the host with the CMS made, so any host of the site takes it.

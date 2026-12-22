@@ -26,7 +26,7 @@ import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type Ma
 import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
 import type { PreviewSession } from "./server.js";
-import { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withoutSlotParam } from "./slot.js";
+import { claimPreviewSlot, installSlotTransport, keepRefreshedPosition, readRefreshedPosition, readSlotState, reloadPreview, withoutSlotParam } from "./slot.js";
 import {
   GESTURE_MS,
   REFERENCE_LINE,
@@ -47,6 +47,11 @@ import {
 export interface BridgeOptions {
   /** The adapter's proxied stream. Default `/__aronia/preview/stream`. */
   streamUrl?: string;
+  /**
+   * The event the page was rendered at (the session's `position`). A stream that starts at a later one missed a change,
+   * and the page refreshes once. Without it (an older CMS) the page counts as current when the stream starts.
+   */
+  position?: number | undefined;
   /** Asks the framework to re-render with the new drafts (`router.invalidate()`, `router.refresh()`, a reload). */
   refresh: () => void | Promise<void>;
   /** Called when the token expired (the stream says so). Default: reload (naming the frame's slot), which shows published content. */
@@ -64,6 +69,10 @@ export interface BridgeOptions {
  * does every request a refresh makes (fetches with the slot header, a reload with the slot parameter: see
  * `installSlotTransport`), so the frame keeps reading its own layer when another tab previews another one
  * (docs/spec/07-frontend.md#the-admin-preview-pane).
+ *
+ * The stream sends only what happens after it opened, so its `ready` says where it starts: later than what the page
+ * shows (the page's `position`, then the newest event the bridge saw) means a change was missed, before the first
+ * connection or while a dropped one was away (docs/spec/07-frontend.md#a-change-the-stream-missed).
  */
 export function startPreviewBridge(options: BridgeOptions): () => void {
   const Source = options.EventSource ?? globalThis.EventSource;
@@ -76,6 +85,7 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   if (isStatic(doc)) return uninstall;
   const base = options.streamUrl ?? "/__aronia/preview/stream";
   const source = new Source(slot !== null ? `${base}${base.includes("?") ? "&" : "?"}slot=${slot}` : base, { withCredentials: true });
+  const win = doc?.defaultView;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const debounce = options.debounceMs ?? 150;
   const later = (ms: number) => {
@@ -83,10 +93,33 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
     timer = setTimeout(() => {
       // A region is being edited in place: the refresh waits until the edit ends (then runs once).
       if (hold && hold.count > 0) hold.pending = true;
-      else void options.refresh();
+      else {
+        // Kept as the refresh starts: what it asks for now is at least this new.
+        if (win && seen !== undefined) keepRefreshedPosition(win, seen);
+        void options.refresh();
+      }
     }, ms);
   };
-  source.addEventListener("change", () => later(debounce));
+  // The newest event the page shows, or has a refresh on its way for.
+  let seen = options.position;
+  let opened = false;
+  source.addEventListener("ready", (event) => {
+    const position = positionOf(event);
+    if (position === undefined) return;
+    const missed = seen !== undefined && position > seen;
+    const first = !opened;
+    opened = true;
+    seen = position;
+    if (!missed) return;
+    // A reload starts a new bridge, so the frame remembers which position it reloaded for: a page that is behind again
+    // (served from a cache, say) stays as it is until something else is written, as does one in a frame that can't remember.
+    const refreshed = first && win ? readRefreshedPosition(win) : 0;
+    if (refreshed !== null && position > refreshed) later(debounce);
+  });
+  source.addEventListener("change", (event) => {
+    seen = positionOf(event) ?? seen;
+    later(debounce);
+  });
   // After an edit in place the held refresh runs, a moment later, so the commit's own write (its change event resets
   // the timer) is one refresh with it.
   const released = () => later(Math.max(debounce, RELEASE_MS));
@@ -101,6 +134,16 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
     source.close();
     uninstall();
   };
+}
+
+/** The event log position a stream event carries (`{"position":42}`), or undefined. */
+function positionOf(event: Event | undefined): number | undefined {
+  try {
+    const { position } = JSON.parse((event as MessageEvent<string>).data) as { position?: unknown };
+    return Number.isSafeInteger(position) ? (position as number) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the frame was loaded static (`static=1` in the preview link's fragment): no stream, no overlay (M24). */

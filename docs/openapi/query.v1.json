@@ -2830,6 +2830,10 @@
             ],
             "description": "A published changeset's version overlay the token reads (M24-B), or null."
           },
+          "position": {
+            "type": "integer",
+            "description": "The newest event of the token's stack, as the stream's `ready` reports it."
+          },
           "expiresAt": {
             "type": [
               "string",
@@ -2850,6 +2854,7 @@
           "shared",
           "published",
           "versions",
+          "position",
           "expiresAt",
           "adminOrigin"
         ]

@@ -25,3 +25,14 @@ describe("a version overlay's preview session (M24-B)", () => {
     expect(odd.versions).toBeUndefined();
   });
 });
+
+describe("the position a preview session was checked at", () => {
+  it("is kept, 0 included, and absent from an older CMS or when it isn't one", async () => {
+    const check = async (extra: object) => (await checkPreviewToken("arp_x", { baseUrl: "https://cms.example.com", fetch: answering({ ...base, ...extra }) })).position;
+    expect(await check({ position: 42 })).toBe(42);
+    expect(await check({ position: 0 })).toBe(0);
+    expect(await check({})).toBeUndefined();
+    expect(await check({ position: "42" })).toBeUndefined();
+    expect(await check({ position: -1 })).toBeUndefined();
+  });
+});

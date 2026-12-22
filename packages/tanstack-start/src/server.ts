@@ -3,7 +3,7 @@
 // preview routes and the revalidate endpoint, and keeps a page cache that a publish purges by tag.
 
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
-import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
+import { getRequest, getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import {
   AroniaError,
   ORIGIN_HEADER,
@@ -132,6 +132,24 @@ function namesHost(text: string, baseUrl: string): boolean {
   return new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);
 }
 
+type CheckedPreview = Awaited<ReturnType<typeof previewSessionOf>>;
+
+const checkedPreviews = new WeakMap<Request, Map<string, Promise<CheckedPreview>>>();
+
+/**
+ * The request's preview, checked once per request and CMS: the loaders of a page rendered on the server share it, so its
+ * `position` is from before any of them read content, and an edit between two of them isn't lost
+ * (docs/spec/07-frontend.md#a-change-the-stream-missed).
+ */
+function sessionOfRequest(baseUrl: string, check: () => Promise<CheckedPreview>): Promise<CheckedPreview> {
+  const request = getRequest();
+  let checks = checkedPreviews.get(request);
+  if (!checks) checkedPreviews.set(request, (checks = new Map()));
+  let checked = checks.get(baseUrl);
+  if (!checked) checks.set(baseUrl, (checked = check()));
+  return checked;
+}
+
 /**
  * Runs server-side reads for the current request: the client is bound to the request's preview token (from the
  * HttpOnly cookie, checked with the CMS) and a tag collector, and the response gets the collected `Cache-Tag` header
@@ -151,7 +169,7 @@ export async function withRequest<S extends SchemaShape, T>(
   // The selector cookie only for a load into a frame (a tab of the site's own isn't in a frame's preview).
   const selector = readsPreviewSelector(request);
   const baseUrl = cmsUrl(options);
-  const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl, slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) }).catch((error: unknown) => {
+  const preview = await sessionOfRequest(baseUrl, () => previewSessionOf(getRequestHeader("cookie"), { baseUrl, slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) })).catch((error: unknown) => {
     throw withoutAddress(error, baseUrl);
   });
   const tags = createTagCollector();

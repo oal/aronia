@@ -48,6 +48,35 @@ export const PREVIEW_SLOT_STORAGE = "aronia:preview";
  */
 export const PREVIEW_SLOT_WINDOW_NAME = "aronia:preview=";
 
+/** The prefix of the sessionStorage key where a frame keeps the event position it last refreshed for, before its slot. */
+const PREVIEW_REFRESHED_STORAGE = "aronia:preview-refreshed:";
+
+/**
+ * The event position the frame last refreshed for: 0 before it has, null when the frame can't keep one (storage is
+ * blocked). It outlives a reload, so a page that is still behind after one doesn't reload again for the same position.
+ */
+export function readRefreshedPosition(win: Window): number | null {
+  try {
+    const key = PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? "");
+    const kept = win.sessionStorage.getItem(key);
+    // Written back, so storage that reads but doesn't write counts as blocked.
+    win.sessionStorage.setItem(key, kept ?? "0");
+    const position = Number(kept ?? 0);
+    return Number.isSafeInteger(position) ? position : 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the event position the frame refreshes for. */
+export function keepRefreshedPosition(win: Window, position: number): void {
+  try {
+    win.sessionStorage.setItem(PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? ""), String(position));
+  } catch {
+    // Storage is blocked: `readRefreshedPosition` says so too.
+  }
+}
+
 /** The cookie that holds a slot's token. */
 export function slotCookieName(slot: string): string {
   return `${PREVIEW_COOKIE}_s_${slot}`;

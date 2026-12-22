@@ -79,6 +79,11 @@ export interface PreviewSession {
    * know it previews the same pages, since reads go by the token.
    */
   versions?: PreviewVersions;
+  /**
+   * The newest event of the stack when the session was checked, before the page's content was read. The bridge compares
+   * it with the position its stream starts at. Optional: an older CMS doesn't send it.
+   */
+  position?: number;
   expiresAt: string | null;
   /**
    * The admin's origin (`https://cms.example.com`): from `checkPreviewToken`, the one the CMS serves its admin at (its
@@ -194,9 +199,14 @@ export async function checkPreviewToken(token: string, options: Pick<PreviewOpti
     shared: session.shared === true,
     ...(session.published === true ? { published: true } : {}),
     ...(versionsOf(session.versions) ?? {}),
+    ...(isPosition(session.position) ? { position: session.position } : {}),
     expiresAt: session.expiresAt ?? null,
     adminOrigin: normalizeOrigin(session.adminOrigin),
   };
+}
+
+function isPosition(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 function versionsOf(value: unknown): { versions: PreviewVersions } | null {

@@ -227,6 +227,28 @@ public sealed class PreviewSiteTests
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
         Assert.Equal((HttpStatusCode.OK, "text/event-stream"), (response.StatusCode, response.Content.Headers.ContentType?.MediaType));
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
-        Assert.NotNull(await reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+        var ready = await ReadyAsync(reader);
+        // The page carries the position it was rendered at, so the overlay sees that a draft was saved before its stream opened.
+        async Task<long> RenderedAtAsync() => Position((await host.GetAsync("/en/jam?aronia_slot=" + Slot, headers: ("Cookie", $"aronia_preview_s_{Slot}={token}"))).Text);
+        Assert.Equal(ready, await RenderedAtAsync());
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
+        Assert.True(await RenderedAtAsync() > ready);
+    }
+
+    /// <summary>The event position the page's overlay is given.</summary>
+    internal static long Position(string html) =>
+        (long)JsonNode.Parse(WebUtility.HtmlDecode(Regex.Match(html, "<aronia-preview data-session=\"([^\"]+)\">").Groups[1].Value))!["position"]!;
+
+    /// <summary>The event position a preview stream says it starts at.</summary>
+    internal static async Task<long> ReadyAsync(StreamReader reader)
+    {
+        while (await reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken) is { } line)
+        {
+            if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                return (long)JsonNode.Parse(line["data: ".Length..])!["position"]!;
+            }
+        }
+        throw new InvalidOperationException("The stream ended.");
     }
 }

@@ -17,7 +17,7 @@ export function definePreviewElement(): void {
       const streamUrl = this.dataset["streamUrl"];
       const unmount = mountPreviewOverlay({ session, ...(exitUrl ? { exitUrl } : {}) });
       // A full reload (naming the admin pane's slot): the server renders the page (server islands included) with the new draft.
-      const stop = startPreviewBridge({ refresh: () => reloadPreview(), ...(streamUrl ? { streamUrl } : {}) });
+      const stop = startPreviewBridge({ position: session.position, refresh: () => reloadPreview(), ...(streamUrl ? { streamUrl } : {}) });
       this.#stop = () => {
         stop();
         unmount();

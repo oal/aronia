@@ -105,21 +105,24 @@ internal static class QueryEndpoints
     /// The preview handshake's check (docs/spec/07-frontend.md#preview): a framework adapter's preview route sends the
     /// token from the link's fragment here before it sets its cookie, and gets what the token shows (its site, the
     /// changesets of its stack, whether shared drafts are under them, whether it reads what is published only, or a published changeset's
-    /// version overlay), when it expires, and the origin the host serves
+    /// version overlay), its stack's newest event (<c>position</c>, which the bridge compares with the stream's), when it expires, and the origin the host serves
     /// its admin at (<see cref="IPreviewAdminOrigin"/>; the adapter keeps a link's admin origin only when it is this one);
     /// an unknown, expired or revoked token, or one that isn't a preview token, is refused like on every Query endpoint.
     /// </summary>
     internal static async Task PreviewSessionAsync(HttpContext context)
     {
         var row = await PreviewTokenAsync(context, BearerToken(context)).ConfigureAwait(false);
-        var session = PreviewSessionJson(row, context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context));
+        var session = PreviewSessionJson(row, context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context), await LatestStackEventAsync(context, row).ConfigureAwait(false));
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(session.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }
 
-    /// <summary>What a preview token shows, as the check answers it and the overlay reads it.</summary>
-    internal static JsonObject PreviewSessionJson(Aronia.Storage.TokenRow row, string? adminOrigin) => new()
+    /// <summary>
+    /// What a preview token shows, as the check answers it and the overlay reads it. <paramref name="position"/> is its stack's
+    /// newest event, read before the page's content: whatever is written while the page renders is newer.
+    /// </summary>
+    internal static JsonObject PreviewSessionJson(Aronia.Storage.TokenRow row, string? adminOrigin, long position) => new()
     {
         ["kind"] = "preview",
         ["site"] = row.SiteId,
@@ -131,13 +134,22 @@ internal static class QueryEndpoints
         ["versions"] = row.Details["versions"] is JsonObject versions
             ? new JsonObject { ["changeset"] = versions["changeset"]?.DeepClone(), ["side"] = versions["side"]?.DeepClone() }
             : null,
+        ["position"] = position,
         ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
         ["adminOrigin"] = adminOrigin,
     };
 
+    /// <summary>The position of the newest event that can change what a preview token shows: what its stream reports, and its check.</summary>
+    internal static async Task<long> LatestStackEventAsync(HttpContext context, Aronia.Storage.TokenRow row)
+    {
+        var changesets = (row.Details["changesets"] as JsonArray ?? []).Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
+        await using var session = await context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().BeginReadAsync(context.RequestAborted).ConfigureAwait(false);
+        return await session.Platform.LatestStackEventAsync(changesets, context.RequestAborted).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The preview bridge's feed (docs/spec/07-frontend.md#preview): server-sent events for a preview token, a
-    /// <c>ready</c> event, then a <c>change</c> event (with the event log position) whenever shared drafts, publishing or
+    /// <c>ready</c> event with the stack's position (a page rendered at an earlier one missed a change), then a <c>change</c> event (with the event log position) whenever shared drafts, publishing or
     /// one of the stack's changesets record an event, so the front end re-renders with the new drafts; comments keep the
     /// connection open, and <c>expired</c> ends it when the token does. The adapter proxies it to the browser (an
     /// HttpOnly cookie can't be read by EventSource, and the token never reaches client-readable storage).
@@ -151,21 +163,14 @@ internal static class QueryEndpoints
         var limits = context.RequestServices.GetRequiredService<PreviewStreamLimits>();
         using var lease = limits.TryAcquire(row.Id) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
             "Too many preview streams are open (for this preview token, or on this host).", "Close other preview tabs, or try again shortly.");
-        var changesets = (row.Details["changesets"] as JsonArray ?? []).Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
-        var storage = context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>();
         var clock = context.RequestServices.GetRequiredService<TimeProvider>();
         var signals = context.RequestServices.GetRequiredService<Aronia.Storage.IWakeSignals>();
         var authenticator = context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>();
-        async Task<long> LatestAsync()
-        {
-            await using var session = await storage.BeginReadAsync(context.RequestAborted).ConfigureAwait(false);
-            return await session.Platform.LatestStackEventAsync(changesets, context.RequestAborted).ConfigureAwait(false);
-        }
         var response = context.Response;
         response.Headers.CacheControl = "private, no-store";
         response.Headers["X-Accel-Buffering"] = "no";
         response.ContentType = "text/event-stream; charset=utf-8";
-        var last = await LatestAsync().ConfigureAwait(false);
+        var last = await LatestStackEventAsync(context, row).ConfigureAwait(false);
         await response.WriteAsync($"retry: 3000\nevent: ready\ndata: {{\"position\":{last}}}\n\n", context.RequestAborted).ConfigureAwait(false);
         await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
         var quietSince = clock.GetUtcNow();
@@ -209,7 +214,7 @@ internal static class QueryEndpoints
                 if (woken || now - queriedAt >= PreviewStreamLimits.Fallback)
                 {
                     queriedAt = now;
-                    var latest = await LatestAsync().ConfigureAwait(false);
+                    var latest = await LatestStackEventAsync(context, row).ConfigureAwait(false);
                     if (latest > last)
                     {
                         last = latest;

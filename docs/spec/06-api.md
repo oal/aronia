@@ -1454,8 +1454,10 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - `select` presets (`hero:card:wide`) add `presets: { card, wide }` with each preset's URL (the file's URL with
   `&preset=card`), `null` when the file isn't an image transforms render (SVG, video, no file).
 - `GET /preview` (with `Authorization: Bearer arp_…`) is the preview handshake's check for framework adapters:
-  `{ kind: "preview", site, changesets, shared, expiresAt }`, `private, no-store`; a missing, unknown, expired or
-  revoked token, or another kind of token, is `unauthenticated` with its reason.
+  `{ kind: "preview", site, changesets, shared, position, expiresAt }`, `private, no-store`; a missing, unknown, expired or
+  revoked token, or another kind of token, is `unauthenticated` with its reason. `position` is the event log position the
+  stream below would start at now: an adapter checks the token before it reads the page's content, and the bridge compares
+  the two ([07](07-frontend.md#a-change-the-stream-missed)).
 - `GET /preview/stream` (M6-B, same token) is the preview bridge's feed as server-sent events (`text/event-stream`,
   `private, no-store`): `ready` with the event log position, then `change` whenever an event is recorded for shared
   drafts or publishing (no changeset) or one of the token's changesets (the event log is queried when `LISTEN/NOTIFY`

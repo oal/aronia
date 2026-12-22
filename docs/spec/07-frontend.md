@@ -1203,7 +1203,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   tool) makes the token and the link: the host puts the token in the site's preview address (`url`, from
   `Aronia:Sites:{site}:PreviewUrl` or the site's origin, [03](03-content-model.md#sites)). The adapter's route validates the token it was
   posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
-  shared, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
+  shared, position, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
   then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
   send the cookie's token as the bearer token.
 - As built (M6-B), `@aronia-cms/preview` (framework-free, Request in and Response out) with `handlePreviewRequest(request,
@@ -1225,6 +1225,28 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   burst of changes (and reloads when the token expires); `mountPreviewOverlay({ session })` shows the badge (the stack,
   "shared drafts + 1 changeset", the expiry, and an Exit link) and outlines editable regions. `@aronia-cms/react`'s
   `PreviewBridge` mounts both in preview.
+
+### A change the stream missed
+
+The stream sends what happens after it opened. A draft saved after the page's content was read and before that (an autosave
+while the page reloads) would send nothing, and the page would show the old content until the next change. So the page and the
+stream both say where they are in the event log:
+
+- **The page's position** is `position` in the preview session: the newest event of the token's stack (shared drafts, publishing
+  and its changesets), read with the token's check, *before* the page's content. `GET /api/query/v1/preview` answers it,
+  `checkPreviewToken` and `previewSessionOf` pass it on, and `Aronia.Razor` reads it in process. The loaders of a page that
+  TanStack Start renders on the server share one check per request, so it is older than what any of them read.
+- **The stream's position** is in `ready`, by the same rule for the same stack.
+- **The rule** (`startPreviewBridge({ position, refresh })`): when `ready` reports a later position than the page's, the page
+  refreshes once, as after a `change`. From then on the bridge follows the stream's own positions, so a page updated in place
+  moves along with it. When the stream drops and opens again, its new `ready` is compared the same way with the last position
+  the bridge saw.
+- **No loops.** A frame remembers the position it last refreshed for (`sessionStorage`, per slot), and a page that is still
+  behind after reloading (a cache in between, say) isn't reloaded for the same position again; a frame that can't store it
+  doesn't refresh on the first `ready`. A change to an entry the page doesn't show is one refresh, as it is from `change`, and a
+  series of autosaves at most one for each.
+- **Older versions.** Without a position on the page (an older host) the first `ready` is where the page is taken to be, as
+  before; an older `@aronia-cms/preview` ignores the field.
 
 ### The admin preview pane
 
@@ -1256,7 +1278,7 @@ admin's origin and the site must let the admin frame it.
   in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
   headers; a site that adds them adds the admin's origin.
 - **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
-  session changes), so no `change` event is lost between renders.
+  session changes in more than its position), so no `change` event is lost between renders.
 
 *As built (M14-A)*: the carry-overs from M13-B's verification.
 

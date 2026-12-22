@@ -59,6 +59,47 @@ public sealed class PreviewStreamTests
     }
 
     [Fact]
+    public async Task The_check_answers_the_position_the_stream_starts_at_for_each_stack()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var (mine, other) = (await Cs.CreateAsync(host), await Cs.CreateAsync(host));
+        var tokens = new Dictionary<string, string>
+        {
+            ["shared"] = await PreviewTests.PreviewTokenAsync(host, "main", shared: true),
+            ["mine"] = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, mine),
+            ["stack"] = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, mine, other),
+        };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+
+        async Task<Dictionary<string, long>> PositionsAsync()
+        {
+            var positions = new Dictionary<string, long>();
+            foreach (var (name, token) in tokens)
+            {
+                var position = (long)(await host.Query.GetJson("preview", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["position"]!;
+                var response = await OpenAsync(host, token, timeout.Token);
+                using var stream = new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token)), timeout.Token);
+                var ready = await stream.NextAsync();
+                Assert.Equal(("ready", position), (ready.Name, (long)JsonNode.Parse(ready.Data)!["position"]!));
+                positions[name] = position;
+            }
+            return positions;
+        }
+
+        var before = await PositionsAsync();
+        // A draft in one changeset is later for the stacks it is in, and nothing to the others.
+        (await Cs.PatchAsync(host, pages[0], other, new JsonObject { ["heading"] = "Theirs" })).Expect(HttpStatusCode.OK);
+        var theirs = await PositionsAsync();
+        Assert.Equal((before["shared"], before["mine"]), (theirs["shared"], theirs["mine"]));
+        Assert.True(theirs["stack"] > before["stack"]);
+        // A shared draft is later for all of them.
+        (await Cs.PatchAsync(host, pages[0], null, new JsonObject { ["heading"] = "Shared" })).Expect(HttpStatusCode.OK);
+        Assert.All(await PositionsAsync(), p => Assert.True(p.Value > theirs[p.Key]));
+    }
+
+    [Fact]
     public async Task A_shared_drafts_preview_stream_sends_a_change_for_a_draft_write_as_the_admins_pane_needs()
     {
         await using var host = await Hosts.StartAsync();
