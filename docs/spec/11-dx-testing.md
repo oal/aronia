@@ -279,7 +279,9 @@ As built (M6-B):
   `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
   touching the container or files; in a pipe or for an agent the flag confirms.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
-  while it waits for the first start. Child output is prefixed (`[host]`,
+  while it waits for the first start. A build that is running ends before the host is stopped, and an apphost that an
+  interrupted build (Ctrl+C in the middle of one) left empty in the host project's `obj` is removed before the host starts:
+  a later build would take it as up to date and the host could never start. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
