@@ -8,6 +8,7 @@ const none = { entrance: false, referrer: null, source: null };
 let sent: Record<string, unknown>[];
 let fetched: ReturnType<typeof vi.fn>;
 let navigation: string;
+let loadedAt: string;
 let listeners: [EventTarget, string, EventListenerOrEventListenerObject][];
 
 /** A page load: the module fresh, as the browser shows the address. */
@@ -17,6 +18,7 @@ async function load(path: string, options: { referrer?: string; type?: string; v
   document.body.innerHTML = "";
   history.replaceState(null, "", path);
   navigation = options.type ?? "navigate";
+  loadedAt = location.href;
   set("referrer", options.referrer ?? "");
   set("visibilityState", options.visibility ?? "visible");
   set("prerendering", options.prerendering ?? false);
@@ -37,7 +39,7 @@ beforeEach(() => {
     return new Response(null, { status: 204 });
   });
   vi.stubGlobal("fetch", fetched);
-  vi.spyOn(performance, "getEntriesByType").mockImplementation(() => [{ type: navigation }] as never);
+  vi.spyOn(performance, "getEntriesByType").mockImplementation(() => [{ type: navigation, name: loadedAt }] as never);
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target) as EventTarget["addEventListener"];
     vi.spyOn(target, "addEventListener").mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions) => {
@@ -175,6 +177,55 @@ describe("countSearches", () => {
       { type: "search", term: "leave", locale: "en", results: 0, click: null },
       { type: "searchClick", term: "leave", locale: "en", entry: a.entry },
     ]);
+  });
+
+  it("counts a page of results when it was navigated to, not when it is reloaded or gone back to", async () => {
+    const leave = { ...search("leave"), settled: true };
+    const counted = { type: "search", term: "leave", locale: "en", results: 3, click: null };
+    let searches = (await load("/search?q=leave", { type: "reload" })).countSearches();
+    searches.results(leave);
+    expect(sent).toEqual([]);
+    searches.clicked(a.entry);
+    expect(sent.splice(0)).toEqual([{ type: "searchClick", term: "leave", locale: "en", entry: a.entry }]);
+
+    // Gone back to from the result that was opened: another one opened isn't a click of its own.
+    searches = (await load("/search?q=leave", { type: "back_forward" })).countSearches();
+    searches.results(leave);
+    searches.clicked(b.entry);
+    expect(sent).toEqual([]);
+    // What is searched for from there is a search.
+    history.pushState(null, "", "/search?q=pay");
+    searches.results({ ...search("pay"), settled: true });
+    history.pushState(null, "", "/search?q=leave");
+    searches.results(leave);
+    expect(sent.splice(0)).toEqual([{ ...counted, term: "pay" }, counted]);
+
+    // The page that was loaded wasn't the results.
+    searches = (await load("/", { type: "reload" })).countSearches();
+    history.pushState(null, "", "/search?q=leave");
+    searches.results(leave);
+    expect(sent).toEqual([counted]);
+  });
+
+  it("counts results a client-side router goes back to once", async () => {
+    const { countSearches } = await load("/search?q=leave");
+    const entry = { key: "1" };
+    (window as { navigation?: unknown }).navigation = { currentEntry: entry };
+    try {
+      countSearches().results({ ...search("leave"), settled: true });
+      entry.key = "2";
+      history.pushState(null, "", "/a");
+      entry.key = "1";
+      const back = countSearches();
+      back.results({ ...search("leave"), settled: true });
+      expect(sent).toHaveLength(1);
+      back.clicked(a.entry);
+      expect(sent.slice(1)).toEqual([{ type: "searchClick", term: "leave", locale: "en", entry: a.entry }]);
+      back.results({ ...search("pay"), settled: true });
+      expect(sent).toHaveLength(3);
+    } finally {
+      delete (window as { navigation?: unknown }).navigation;
+    }
   });
 
   it("puts a click before it settled in the same event", async () => {

@@ -75,6 +75,9 @@ let landing: { entrance: boolean; referrer: string | null; source: string | null
 
 const within = (value: string | null, max: number): string | null => (value !== null && value !== "" && value.length <= max ? value : null);
 
+/** The page load: its address, and whether it was navigated to, reloaded or gone back to. */
+const pageLoad = () => performance.getEntriesByType("navigation")[0] as { type?: string; name?: string } | undefined;
+
 function readLanding(): { entrance: boolean; referrer: string | null; source: string | null } {
   let referrer: URL | null = null;
   try {
@@ -82,8 +85,7 @@ function readLanding(): { entrance: boolean; referrer: string | null; source: st
   } catch {
     // No referrer.
   }
-  const type = (performance.getEntriesByType("navigation")[0] as { type?: string } | undefined)?.type;
-  if (type !== "navigate" || referrer?.host === location.host) return { entrance: false, referrer: null, source: null };
+  if (pageLoad()?.type !== "navigate" || referrer?.host === location.host) return { entrance: false, referrer: null, source: null };
   return {
     entrance: true,
     referrer: within(referrer?.hostname.toLowerCase() ?? null, MAX_REFERRER),
@@ -113,6 +115,35 @@ export function countMissing(): void {
   });
 }
 
+interface Search {
+  key: string;
+  term: string;
+  locale: string;
+  results: number;
+  sent: boolean;
+  clicked: boolean;
+}
+
+/**
+ * The settled searches counted since the page load, by the history entry their results are at: going back to one within a
+ * client-side router is the same search. A browser without the Navigation API has no such name for the entry, and counts it again.
+ */
+const settledAt = new Map<string, Search>();
+
+const historyEntry = (): string | undefined => (window as { navigation?: { currentEntry?: { key?: string } | null } }).navigation?.currentEntry?.key;
+
+let loaded = false;
+
+/** How the page load brought back the first results shown at its address, if they were here before. */
+function broughtBack(): "reload" | "back_forward" | undefined {
+  if (loaded) return undefined;
+  loaded = true;
+  const load = pageLoad();
+  const address = (url: string) => url.split("#")[0];
+  if (address(load?.name ?? "") !== address(location.href)) return undefined;
+  return load?.type === "reload" || load?.type === "back_forward" ? load.type : undefined;
+}
+
 /** Counts one search box's searches. */
 export interface SearchCounter {
   /** Each time results are shown. `settled` for a search that was submitted (a page of results), rather than typed. */
@@ -124,11 +155,12 @@ export interface SearchCounter {
 /**
  * One per search box. A search counts when it settles: after `settleMs` (2 000) without another term, when it was
  * submitted, when a result is opened or when the page is left; so what somebody types on the way to a term never does.
- * It counts once until the term changes, with at most one click.
+ * It counts once until the term changes, with at most one click. A page of results (`settled`) that is reloaded or gone
+ * back to was counted when it was navigated to, and isn't again.
  */
 export function countSearches(options: { settleMs?: number } = {}): SearchCounter {
   const settleMs = options.settleMs ?? 2000;
-  let search: { key: string; term: string; locale: string; results: number; sent: boolean; clicked: boolean } | undefined;
+  let search: Search | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function rest(): void {
@@ -144,6 +176,12 @@ export function countSearches(options: { settleMs?: number } = {}): SearchCounte
     post({ type: "search", term: search.term, locale: search.locale, results: search.results, click });
   }
 
+  /** The same search, counted at this history entry before. */
+  function earlier(key: string, locale: string): Search | undefined {
+    const known = settledAt.get(historyEntry() ?? "");
+    return known?.key === key && known.locale === locale ? known : undefined;
+  }
+
   const onLeave = (): void => quietly(() => send(null));
 
   return {
@@ -156,7 +194,18 @@ export function countSearches(options: { settleMs?: number } = {}): SearchCounte
           rest();
           search = undefined;
           if (key === "" || trimmed.length > MAX_TERM) return;
+          search = settled ? earlier(key, locale) : undefined;
+          if (search !== undefined) return;
           search = { key, term: trimmed, locale, results: count, sent: false, clicked: false };
+          const at = settled ? historyEntry() : undefined;
+          if (at !== undefined) settledAt.set(at, search);
+          const back = settled ? broughtBack() : undefined;
+          if (back !== undefined) {
+            // From its results somebody mostly goes back after opening one, and a search has one click at most.
+            search.sent = true;
+            search.clicked = back === "back_forward";
+            return;
+          }
           timer = setTimeout(onLeave, settleMs);
           window.addEventListener("pagehide", onLeave);
         }
