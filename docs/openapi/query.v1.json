@@ -872,7 +872,7 @@
             "name": "since",
             "in": "query",
             "required": false,
-            "description": "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it.",
+            "description": "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it. One this host can't read, or longer than 1000 characters, is refused (badCursor).",
             "schema": {
               "type": "string"
             }

@@ -1473,7 +1473,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - `GET /preview/stream` (M6-B, same token) is the preview bridge's feed as server-sent events (`text/event-stream`,
   `private, no-store`): `ready` with the event log position and `changed`, whether the stack has events since the cursor the
   request names (`?since=`, the page's; or `Last-Event-ID`, which goes first: each event's `id` is a cursor, so a browser that
-  connects again says where it left off; without one, or with one the storage didn't make, `changed` is false), then `change` whenever an event is recorded for shared
+  connects again says where it left off; without one `changed` is false, and one the host can't read, or longer than 1000 characters, is refused with `badCursor`), then `change` whenever an event is recorded for shared
   drafts or publishing (no changeset) or one of the token's changesets (the event log is queried when `LISTEN/NOTIFY`
   wakes the stream, and every 10 seconds without a wake-up), a keep-alive comment every 15 seconds, and `expired` when
   the token does, or when the token is found revoked (it is authenticated again every 30 seconds; `data` names the

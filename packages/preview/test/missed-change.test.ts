@@ -143,7 +143,20 @@ describe("a change the stream missed", () => {
     expect(settled()).toBe(0);
   });
 
-  it("names the page's cursor in the stream's address, encoded", () => {
+  it("refreshes a page once where so many transactions run that two reads have the same cursor", () => {
+    // The host left some of them out, so it says "changed" for the same cursor again.
+    const again = () => FakeSource.last.listeners.get("ready")!({ data: JSON.stringify({ position: 9, changed: FakeSource.last.at !== null }), lastEventId: "10" });
+    load(10);
+    again();
+    expect(settled()).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      load(10);
+      again();
+      expect(settled()).toBe(0);
+    }
+  });
+
+  it("names the page's cursor in the stream's address", () => {
     const urls: string[] = [];
     class Recording extends FakeSource {
       constructor(url: string) {
@@ -151,9 +164,9 @@ describe("a change the stream missed", () => {
         urls.push(url);
       }
     }
-    startPreviewBridge({ cursor: "1240:1235,1238", refresh: () => {}, EventSource: Recording as unknown as typeof EventSource })();
+    startPreviewBridge({ cursor: "1240-5-2", refresh: () => {}, EventSource: Recording as unknown as typeof EventSource })();
     startPreviewBridge({ refresh: () => {}, EventSource: Recording as unknown as typeof EventSource })();
-    expect(urls).toEqual(["/__aronia/preview/stream?since=1240%3A1235%2C1238", "/__aronia/preview/stream"]);
+    expect(urls).toEqual(["/__aronia/preview/stream?since=1240-5-2", "/__aronia/preview/stream"]);
   });
 
   it("does as before with an older CMS: no cursor on the page, or none in the stream", () => {

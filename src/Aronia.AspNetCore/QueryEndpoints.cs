@@ -167,13 +167,18 @@ internal static class QueryEndpoints
         var clock = context.RequestServices.GetRequiredService<TimeProvider>();
         var signals = context.RequestServices.GetRequiredService<Aronia.Storage.IWakeSignals>();
         var authenticator = context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>();
+        // An EventSource that connects again names the last id it got; its URL still has the cursor it was opened with.
+        var since = context.Request.Headers["Last-Event-ID"].FirstOrDefault() is { Length: > 0 } left ? left
+            : context.Request.Query["since"].FirstOrDefault() is { Length: > 0 } opened ? opened : null;
+        if (since?.Length > Aronia.Storage.StackEvents.MaxCursorLength)
+        {
+            throw Aronia.Storage.StackEvents.BadCursor();
+        }
+        var seen = await StackEventsAsync(context, row, since).ConfigureAwait(false);
         var response = context.Response;
         response.Headers.CacheControl = "private, no-store";
         response.Headers["X-Accel-Buffering"] = "no";
         response.ContentType = "text/event-stream; charset=utf-8";
-        // An EventSource that connects again names the last id it got; its URL still has the page's cursor.
-        var since = context.Request.Headers["Last-Event-ID"].FirstOrDefault() is { Length: > 0 } left ? left : context.Request.Query["since"].FirstOrDefault();
-        var seen = await StackEventsAsync(context, row, since).ConfigureAwait(false);
         await response.WriteAsync($"retry: 3000\nid: {seen.Cursor}\nevent: ready\ndata: {{\"position\":{seen.Position},\"changed\":{(seen.Changed ? "true" : "false")}}}\n\n", context.RequestAborted).ConfigureAwait(false);
         await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
         var quietSince = clock.GetUtcNow();
@@ -217,7 +222,7 @@ internal static class QueryEndpoints
                 if (woken || now - queriedAt >= PreviewStreamLimits.Fallback)
                 {
                     queriedAt = now;
-                    seen = await StackEventsAsync(context, row, seen.Cursor).ConfigureAwait(false);
+                    seen = await StackEventsAsync(context, row, seen.Exact).ConfigureAwait(false);
                     if (seen.Changed)
                     {
                         await response.WriteAsync($"id: {seen.Cursor}\nevent: change\ndata: {{\"position\":{seen.Position}}}\n\n", context.RequestAborted).ConfigureAwait(false);
@@ -935,7 +940,7 @@ internal static class QueryApi
             ResultDescription = "The token's preview session (Cache-Control: private, no-store).",
         },
         new("preview.stream", "preview/stream", "The preview bridge's feed, as server-sent events for a preview token (Authorization: Bearer arp_…): ready, then change (with the event log position) whenever shared drafts, publishing or the stack's changesets record an event; expired when the token does. Adapters proxy it to the browser.",
-            [new("since", "query", "string", "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it.")], "EventStream", QueryEndpoints.PreviewStreamAsync)
+            [new("since", "query", "string", "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it. One this host can't read, or longer than 1000 characters, is refused (badCursor).")], "EventStream", QueryEndpoints.PreviewStreamAsync)
         {
             ResultContentType = "text/event-stream", ResultDescription = "An event stream (Cache-Control: private, no-store).",
         },

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Operations;
+using Aronia.Problems;
 
 namespace Aronia.Storage;
 
@@ -156,9 +157,23 @@ public static class DeliveryStates
 
 /// <summary>What <see cref="IPlatformStore.GetStackEventsAsync"/> read of a preview stack's events.</summary>
 /// <param name="Position">The highest position among them, 0 when there is none. A write can commit after one with a higher position, so this alone doesn't tell what is new.</param>
-/// <param name="Cursor">Which events the read could see, for a later read to compare with; opaque outside the storage.</param>
+/// <param name="Cursor">
+/// Which events the read could see, for a later read to compare with; opaque outside the storage. It goes in URLs, so it is made of
+/// characters they take as they are, and is never longer than <see cref="MaxCursorLength"/>: where it would be, it counts some events the
+/// read saw as new to it, never the other way round.
+/// </param>
 /// <param name="Changed">Whether there are events the read at the given cursor couldn't see; false without one.</param>
-public sealed record StackEvents(long Position, string Cursor, bool Changed);
+/// <param name="Exact">The cursor without that bound, for a reader that keeps it to itself.</param>
+public sealed record StackEvents(long Position, string Cursor, bool Changed, string Exact)
+{
+    /// <summary>The longest cursor a read gives out, and takes from outside.</summary>
+    public const int MaxCursorLength = 1000;
+
+    /// <summary>What a storage answers a cursor it can't read.</summary>
+    public static ProblemException BadCursor() =>
+        Fail.Usage(UsageReason.BadCursor, "'since' (or Last-Event-ID) isn't a cursor this host's preview gave out.",
+            "Pass the preview session's cursor, or the id of the stream's last event, unchanged. Without one the stream starts now.");
+}
 
 /// <summary>What the platform keeps besides content: blobs, derived images, jobs, webhooks and their deliveries, and retention.</summary>
 public interface IPlatformStore
@@ -170,7 +185,7 @@ public interface IPlatformStore
     /// <summary>
     /// The events that can change what a preview stack shows: shared drafts and publishing (no changeset) or one of the
     /// stack's changesets. <paramref name="since"/> is the <see cref="StackEvents.Cursor"/> of an earlier read, and what this
-    /// answers as changed is what that read couldn't see, however its events are numbered. One the storage didn't make counts as none.
+    /// answers as changed is what that read couldn't see, however its events are numbered. One the storage can't read is refused (<c>badCursor</c>).
     /// </summary>
     ValueTask<StackEvents> GetStackEventsAsync(IReadOnlyCollection<Guid> changesets, string? since, CancellationToken ct);
 

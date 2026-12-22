@@ -29,7 +29,7 @@ describe("a version overlay's preview session (M24-B)", () => {
 describe("the cursor a preview session was checked at", () => {
   it("is kept as it is, and absent from an older CMS or when it isn't one", async () => {
     const check = async (extra: object) => (await checkPreviewToken("arp_x", { baseUrl: "https://cms.example.com", fetch: answering({ ...base, ...extra }) })).cursor;
-    expect(await check({ cursor: "1240:1235,1238" })).toBe("1240:1235,1238");
+    expect(await check({ cursor: "1240-5-2" })).toBe("1240-5-2");
     expect(await check({ cursor: "0" })).toBe("0");
     expect(await check({})).toBeUndefined();
     expect(await check({ cursor: 42 })).toBeUndefined();

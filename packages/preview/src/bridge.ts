@@ -54,7 +54,7 @@ export interface BridgeOptions {
   cursor?: string | undefined;
   /** Asks the framework to re-render with the new drafts (`router.invalidate()`, `router.refresh()`, a reload). */
   refresh: () => void | Promise<void>;
-  /** Called when the token expired (the stream says so). Default: reload (naming the frame's slot), which shows published content. */
+  /** Called when the token stopped working: the stream says it expired, or a stream that ended is answered with 401. Default: reload (naming the frame's slot), which shows published content. */
   onExpired?: () => void;
   /** Changes closer together than this are one refresh. Default 150 ms. */
   debounceMs?: number;
@@ -70,9 +70,12 @@ export interface BridgeOptions {
  * `installSlotTransport`), so the frame keeps reading its own layer when another tab previews another one
  * (docs/spec/07-frontend.md#the-admin-preview-pane).
  *
- * The stream sends only what happens after it opened, so it is told where the page is (the page's `cursor`; a dropped
- * stream's reconnect names the last event it got, which the browser does itself), and its `ready` says whether a change
- * was missed (docs/spec/07-frontend.md#a-change-the-stream-missed).
+ * The stream sends only what happens after it opened, so it is told where the page is: the page's `cursor`, then the last
+ * event a stream sent. Its `ready` says whether a change was missed (docs/spec/07-frontend.md#a-change-the-stream-missed).
+ *
+ * The browser opens a dropped stream again by itself, but gives up for good on any answer that isn't a stream (the 502 of
+ * a front end whose CMS is restarting). The bridge then asks why, and opens a new one later unless the answer is final
+ * (docs/spec/07-frontend.md#a-stream-that-ended).
  */
 export function startPreviewBridge(options: BridgeOptions): () => void {
   const Source = options.EventSource ?? globalThis.EventSource;
@@ -86,11 +89,19 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   const base = options.streamUrl ?? "/__aronia/preview/stream";
   const win = doc?.defaultView;
   const page = options.cursor;
-  const since = page && win ? refreshedCursor(win, page) : page;
-  const query = [...(slot !== null ? [`slot=${slot}`] : []), ...(since ? [`since=${encodeURIComponent(since)}`] : [])].join("&");
-  const source = new Source(query ? `${base}${base.includes("?") ? "&" : "?"}${query}` : base, { withCredentials: true });
+  // Where the page is: what it was rendered at, then the last cursor a stream sent (each event's id), which the page shows
+  // or has a refresh on its way for. A stream the bridge opens itself is new to the browser, so only its address says this.
+  let at = (page && win ? refreshedCursor(win, page) : page) ?? undefined;
+  // The cursor of the last change the page was behind, kept when it refreshes for it.
+  let changed: string | undefined;
+  let source: EventSource;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const debounce = options.debounceMs ?? 150;
+  // When the last refresh for a change started, and when the stream ended (until the next `ready`).
+  let refreshedAt = -Infinity;
+  let endedAt: number | undefined;
+  // Whether the refresh on its way is only to make up for one that may have failed.
+  let again = false;
   const later = (ms: number) => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -98,35 +109,116 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
       if (hold && hold.count > 0) hold.pending = true;
       else {
         // Kept as the refresh starts: what it asks for now is at least this new.
-        if (win && page && seen) keepRefreshedCursor(win, page, seen);
+        if (win && page && changed) keepRefreshedCursor(win, page, changed);
+        refreshedAt = again ? -Infinity : Date.now();
+        again = false;
         void options.refresh();
       }
     }, ms);
   };
-  // The last cursor the stream sent (each event's id): the page shows what was there then, or has a refresh on its way.
-  let seen: string | undefined;
-  source.addEventListener("ready", (event) => {
-    seen = idOf(event) ?? seen;
-    if (missedChange(event)) later(debounce);
-  });
-  source.addEventListener("change", (event) => {
-    seen = idOf(event) ?? seen;
+  const behind = () => {
+    changed = at;
+    again = false;
     later(debounce);
-  });
+  };
+  // Whether a stream ever started on this page, and what a failed one waits before the next.
+  let started = false;
+  let delay = RETRY_MS;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  // The host couldn't read the cursor it was given, so it can't say what the page missed.
+  let unread = false;
+  const stopped = new AbortController();
+  const ready = (event: Event) => {
+    started = true;
+    delay = RETRY_MS;
+    at = idOf(event) ?? at;
+    // The CMS may have gone while a refresh was asking it for a change the stream had already sent.
+    const doubtful = endedAt !== undefined && refreshedAt >= endedAt - DOUBT_MS;
+    endedAt = undefined;
+    if (missedChange(event) || unread) behind();
+    else if (doubtful) {
+      again = true;
+      later(debounce);
+    }
+    unread = false;
+  };
+  const expired = () => {
+    source.close();
+    (options.onExpired ?? (() => reloadPreview(doc)))();
+  };
+  const connect = () => {
+    const query = [...(slot !== null ? [`slot=${slot}`] : []), ...(at ? [`since=${encodeURIComponent(at)}`] : [])].join("&");
+    const url = query ? `${base}${base.includes("?") ? "&" : "?"}${query}` : base;
+    source = new Source(url, { withCredentials: true });
+    source.addEventListener("ready", ready);
+    source.addEventListener("change", (event) => {
+      at = idOf(event) ?? at;
+      behind();
+    });
+    source.addEventListener("expired", expired);
+    source.addEventListener("error", () => void failed(url));
+  };
+  const failed = async (url: string) => {
+    endedAt ??= Date.now();
+    // Otherwise the connection dropped, and the browser is opening it again.
+    if (source.readyState !== CLOSED) return;
+    const status = await streamStatus(url, stopped.signal);
+    if (stopped.signal.aborted) return;
+    // The token stopped working while the stream was away. On a page whose stream never started a reload could go on
+    // forever, so there nothing happens.
+    if (status === 401) return started ? expired() : undefined;
+    if (status === 400 && at) {
+      // Not a cursor this host reads (its database was moved, say): the next stream starts without one.
+      at = undefined;
+      unread = true;
+    }
+    // Nothing here is a stream: a site without the preview routes. One that did stream is behind a proxy that has lost it for now.
+    else if (!started && status >= 200 && status < 500 && status !== 408 && status !== 429) return;
+    retry = setTimeout(connect, delay);
+    delay = Math.min(delay * 2, MAX_RETRY_MS);
+  };
+  connect();
   // After an edit in place the held refresh runs, a moment later, so the commit's own write (its change event resets
   // the timer) is one refresh with it.
   const released = () => later(Math.max(debounce, RELEASE_MS));
   hold?.listeners.add(released);
-  source.addEventListener("expired", () => {
-    source.close();
-    (options.onExpired ?? (() => reloadPreview(doc)))();
-  });
   return () => {
     clearTimeout(timer);
+    clearTimeout(retry);
+    stopped.abort();
     hold?.listeners.delete(released);
     source.close();
     uninstall();
   };
+}
+
+/** `EventSource.CLOSED`: the browser won't open the stream again. */
+const CLOSED = 2;
+
+/** How long the bridge waits before it opens a stream the browser gave up on: this, then twice as long each time, up to the most. */
+const RETRY_MS = 2000;
+const MAX_RETRY_MS = 30_000;
+
+/** A refresh that started this shortly before its stream ended, or while it was away, may have asked a CMS that was gone. */
+const DOUBT_MS = 10_000;
+
+/**
+ * What the stream's address answers, which an EventSource doesn't say: the status, 0 when nothing answers, or 503 for a
+ * stream (it is there again; the caller opens it after its wait, when this one's place is free).
+ */
+async function streamStatus(url: string, signal: AbortSignal): Promise<number> {
+  const asked = new AbortController();
+  const abort = () => asked.abort();
+  signal.addEventListener("abort", abort);
+  try {
+    const response = await fetch(url, { headers: { Accept: "text/event-stream" }, credentials: "include", cache: "no-store", signal: asked.signal });
+    return response.ok && response.headers.get("content-type")?.startsWith("text/event-stream") ? 503 : response.status;
+  } catch {
+    return 0;
+  } finally {
+    signal.removeEventListener("abort", abort);
+    abort();
+  }
 }
 
 function idOf(event: Event | undefined): string | undefined {

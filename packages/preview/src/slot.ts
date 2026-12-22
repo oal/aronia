@@ -54,7 +54,8 @@ const PREVIEW_REFRESHED_STORAGE = "aronia:preview-refreshed:";
 /**
  * Where a frame's page is, for its stream: the cursor it was rendered at, or, when the frame already refreshed that page
  * and got it back as it was (from a cache, say), the later cursor it refreshed for. So it isn't reloaded for the same change
- * over and over. Null when the frame can't remember (storage is blocked).
+ * over and over. Null when the stream shouldn't say what the page missed: the frame can't remember (storage is blocked), or
+ * it refreshed for this very cursor, which so many transactions were running at that the host left some out.
  */
 export function refreshedCursor(win: Window, page: string): string | null {
   try {
@@ -63,7 +64,8 @@ export function refreshedCursor(win: Window, page: string): string | null {
     // Written back, so storage that reads but doesn't write counts as blocked.
     win.sessionStorage.setItem(key, kept);
     const [from, to] = kept.split(" ");
-    return from === page && to ? to : page;
+    if (from !== page || !to) return page;
+    return to === page ? null : to;
   } catch {
     return null;
   }

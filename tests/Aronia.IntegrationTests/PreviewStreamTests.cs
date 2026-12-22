@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.Postgres;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
@@ -108,14 +110,60 @@ public sealed class PreviewStreamTests
         // A shared draft changes all of them.
         (await Cs.PatchAsync(host, pages[0], null, new JsonObject { ["heading"] = "Shared" })).Expect(HttpStatusCode.OK);
         Assert.Equal("shared,mine,stack", await ChangedAsync(theirs));
-        // Without a cursor, or with one the storage didn't make, the stream starts now.
-        foreach (var since in new[] { null, "", "nonsense", "1:x", "-1:", "1:2:3", "99999999999999999999999:" })
-        {
-            Assert.False((await ReadyAsync(host, tokens["shared"], since, timeout.Token)).Changed);
-        }
+        // Without a cursor the stream starts now.
+        Assert.False((await ReadyAsync(host, tokens["shared"], null, timeout.Token)).Changed);
+        Assert.False((await ReadyAsync(host, tokens["shared"], "", timeout.Token)).Changed);
         // Where a dropped stream left off goes before the page's cursor, which its address still has.
         Assert.False((await ReadyAsync(host, tokens["shared"], before["shared"], timeout.Token, lastEventId: await CursorAsync(host, tokens["shared"]))).Changed);
         Assert.True((await ReadyAsync(host, tokens["shared"], null, timeout.Token, lastEventId: before["shared"])).Changed);
+    }
+
+    [Fact]
+    public async Task A_cursor_the_host_cannot_read_is_a_typed_problem()
+    {
+        await using var host = await Hosts.StartAsync();
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        foreach (var cursor in new[] { "nonsense", "1:2", "-1", "1-2", "1-", "1-0x1", "١", "\0", new string('9', 23), new string('1', 1001), "5000" + string.Concat(Enumerable.Repeat("-1", 500)) })
+        {
+            (await host.Query.GetJson("preview/stream?since=" + Uri.EscapeDataString(cursor), PreviewTests.With(token))).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        }
+        (await host.Query.GetJson("preview/stream", request =>
+        {
+            PreviewTests.With(token)(request);
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", new string('1', 1001));
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        // A refused stream holds no place: the token's four are free.
+        using var response = await OpenAsync(host, token, Ct, await CursorAsync(host, token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>
+    /// The transactions running at a read are listed in its cursor, which goes in a URL: past its bound the oldest are listed, and
+    /// everything from the first that isn't counts as unseen, so nothing is missed.
+    /// </summary>
+    [Fact]
+    public void A_cursor_of_many_running_transactions_is_bounded_and_misses_none()
+    {
+        ulong[] running = [.. Enumerable.Range(0, 600).Select(i => 9_000_000_000UL + ((ulong)i * 7))];
+        var next = running[^1] + 5;
+        Assert.Equal("1240-5-2", PostgresPlatformStore.SnapshotCursor(1240, [1235, 1238], 1000));
+        Assert.Equal("1240", PostgresPlatformStore.SnapshotCursor(1240, [], 1000));
+
+        var exact = PostgresPlatformStore.ParseSnapshot(PostgresPlatformStore.SnapshotCursor(next, running, int.MaxValue))!.Value;
+        Assert.Equal((next, string.Join(',', running)), (exact.Next, string.Join(',', exact.Running)));
+
+        var text = PostgresPlatformStore.SnapshotCursor(next, running, StackEvents.MaxCursorLength);
+        Assert.InRange(text.Length, 800, StackEvents.MaxCursorLength);
+        Assert.Equal(text, Uri.EscapeDataString(text));
+        var bounded = PostgresPlatformStore.ParseSnapshot(text)!.Value;
+        Assert.InRange(bounded.Running.Length, 150, 599);
+        for (var id = running[0] - 10; id < next + 10; id++)
+        {
+            var (unseen, counted) = (id >= next || running.Contains(id), id >= bounded.Next || bounded.Running.Contains(id));
+            // What the read couldn't see is new to it, and before the bound nothing else is.
+            Assert.True(counted || !unseen, $"{id} would be missed");
+            Assert.True(id >= bounded.Next || counted == unseen, $"{id}");
+        }
     }
 
     /// <summary>

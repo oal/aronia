@@ -426,11 +426,18 @@ export async function previewStream(request: Request, options: PreviewOptions): 
   // Where the page is (the bridge's `since`), and where a dropped stream left off (the browser's own header).
   const since = params.get("since");
   const left = request.headers.get("last-event-id");
-  const upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream${since ? `?since=${encodeURIComponent(since)}` : ""}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream", ...(left ? { "Last-Event-ID": left } : {}) },
-    signal: request.signal,
-  });
-  if (!upstream.ok || !upstream.body) return problemResponse(upstream.status === 401 ? 401 : 502, "The preview stream isn't available.");
+  let upstream: Response | null;
+  try {
+    upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream${since ? `?since=${encodeURIComponent(since)}` : ""}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream", ...(left ? { "Last-Event-ID": left } : {}) },
+      signal: request.signal,
+    });
+  } catch {
+    // The CMS is away: the bridge asks again later, so this isn't an error of the site's to log each time.
+    upstream = null;
+  }
+  // A 401 is final for the bridge, and a 400 is about its cursor, which it then leaves out; anything else it takes as passing.
+  if (!upstream?.ok || !upstream.body) return problemResponse(upstream?.status === 401 || upstream?.status === 400 ? upstream.status : 502, "The preview stream isn't available.");
   return new Response(upstream.body, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": NO_STORE, "X-Accel-Buffering": "no" },
   });
