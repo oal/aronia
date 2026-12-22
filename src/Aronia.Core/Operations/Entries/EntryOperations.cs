@@ -405,6 +405,7 @@ public sealed record ResolveConflicts : IOperation<EntryWriteResult>, IValidatab
 }
 
 /// <summary>How to resolve one field's conflict: <c>mine</c>, <c>theirs</c>, or <c>value</c> with a new value.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConflictResolution(string Field, string Take, JsonNode? Value = null);
 
 /// <summary>
@@ -412,6 +413,7 @@ public sealed record ConflictResolution(string Field, string Take, JsonNode? Val
 /// or at the end), <c>move</c> the item with a key (after or before another, or to the end), <c>remove</c> the item
 /// with a key. The path names a component list or a list of plain objects, nested by key like a set path.
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FieldOp(
     [property: Description("insert, move or remove."), AllowedValues("insert", "move", "remove")] string Op,
     [property: Description("The list, written as in set: a field (sections) or a list in a component by its key (sections[k:faq].items).")] string Path,
