@@ -195,6 +195,21 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
     }
 
+    private static JsonObject SetManyBody(SetMany s) => new()
+    {
+        ["locale"] = NoteModel.PartLocales[s.Part],
+        ["set"] = new JsonObject(s.Values.Select(v => KeyValuePair.Create(v.Field, (JsonNode?)v.Value))),
+    };
+
+    /// <summary>A write that succeeded says <c>unchanged</c> exactly when the model saves nothing.</summary>
+    private static void CheckUnchanged(Command command, NoteModel model, JsonObject? answer)
+    {
+        if (answer is not null && (bool)answer["unchanged"]! == model.Saved)
+        {
+            throw new PropertyFailure($"{command} answered unchanged: {answer["unchanged"]}; the model says it {(model.Saved ? "saves" : "doesn't save")} a draft.");
+        }
+    }
+
     private static NoteModel.Draft? Conflicted(NoteModel model, ResolveAll r)
     {
         var part = model.Entries[r.Entry].Parts[r.Part];
@@ -336,6 +351,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     private static int? SlotOf(Command command) => command switch
     {
         Set s => s.Slot,
+        SetMany s => s.Slot,
         PublishChangeset p => p.Slot,
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
@@ -385,6 +401,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
         return command switch
         {
+            SetMany s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, SetManyBody(s))),
             Set s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, s.Part > 0
                 ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
                 : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
@@ -416,6 +433,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             case Set s:
                 return model.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value);
+            case SetMany s:
+                return model.Patch(s.Slot, s.Entry, s.Values);
             case PublishEntry p:
                 return model.PublishEntry(p.Entry);
             case PublishChangeset p:
@@ -477,7 +496,15 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 }
                 Target(s.Slot, body);
                 var reason = model.Write(m => m.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value), out var leased);
-                await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased);
+                CheckUnchanged(s, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased));
+                break;
+            }
+            case SetMany s:
+            {
+                var body = SetManyBody(s);
+                Target(s.Slot, body);
+                var reason = model.Write(m => m.Patch(s.Slot, s.Entry, s.Values), out var leased);
+                CheckUnchanged(s, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased));
                 break;
             }
             case PublishEntry p:
@@ -626,7 +653,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var body = new JsonObject();
                 Target(v.Slot, body);
                 var reason = model.Write(m => m.RestoreVersion(v.Slot, v.Entry, v.Part, values), out var leased);
-                await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased);
+                CheckUnchanged(v, model, await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased));
                 break;
             }
             case Schedule s:

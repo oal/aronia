@@ -475,7 +475,19 @@ comes due.
   changesets that key has had, so a dry run of the write that creates it reports the id the real call will use. Every write result says which target it used. Writing into a changeset
   needs it `open` (or `in_review`/`approved`); otherwise the write is `conflict`/`changesetNotOpen`.
 - **Forking.** The first write to a part in a changeset forks it from the published version; a part that was never
-  published forks from the shared draft, since there is nothing published to start from. `changesets.addEntry` forks
+  published (or isn't any more) forks from the shared draft, since there is nothing published to start from.
+  - **What a changeset shows.** A part it has no draft of shows what is published, else the version it was last published
+    as, else its defaults; never the shared draft, which `entries.get` with `changeset` doesn't lay over it.
+  - **What a write is compared with.** Once the changeset drafts any part of the entry, a write into it is compared with
+    what the changeset shows. A write equal to that is `unchanged` and saves nothing. Any other value is a change, also
+    when the shared draft has the same one: it forks the part, and publishing the changeset publishes it. The fork
+    takes the part's other fields from the shared draft; the fields the write names are as it gives them (a list
+    operation or a nested path starts from what the changeset shows), with `changes` and `undo` relative to that view.
+    A part the write names but leaves as shown isn't forked. While the changeset drafts no part of the entry, a write
+    to a part that isn't published is compared with the shared draft, which it would fork.
+  - The comparison is the core's, so patches, whole-part replacements, `entries.restoreVersion` and plan steps share it.
+
+  `changesets.addEntry` forks
   explicitly (`parts`: `invariant` and locale codes; `from`: `published` or `shared`), and `discardShared: true` moves
   the shared draft into the changeset. A changeset draft stays in the changeset even when it changes nothing, until
   `changesets.removeEntry` takes it out.

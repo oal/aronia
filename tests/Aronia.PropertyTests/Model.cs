@@ -210,6 +210,9 @@ public sealed class NoteModel
     /// <summary>The parts a write saved or discarded, by layer, while <see cref="Write"/> traces one.</summary>
     private List<LeaseKey>? _writes;
 
+    /// <summary>Whether the last <see cref="Write"/> saved anything: a write equal to what it is compared with answers <c>unchanged</c>.</summary>
+    public bool Saved { get; private set; }
+
     private void Wrote(int entry, int part, int? slot) => _writes?.Add(new LeaseKey(entry, part, slot));
 
     private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State == SlotState.Open;
@@ -227,6 +230,7 @@ public sealed class NoteModel
         var trial = Clone();
         trial._writes = [];
         var reason = write(trial);
+        Saved = trial._writes.Count > 0;
         if (reason is null && trial._writes.Any(w => Foreign.Contains(w.Entry)))
         {
             leasedBy = false;
@@ -357,7 +361,15 @@ public sealed class NoteModel
 
     // Draft writes.
 
-    public string? Set(int? slot, int entry, int part, string field, string? value)
+    public string? Set(int? slot, int entry, int part, string field, string? value) => Patch(slot, entry, [(part, field, value)]);
+
+    /// <summary>
+    /// entries.update with values for one or more fields, of one part or of the invariant part and a variant. A write to the
+    /// shared draft is compared with it. A write to a changeset is compared with the shared draft of a part not published now
+    /// while the changeset drafts no part of the entry; once it drafts one, with what its own view shows, and a part the write
+    /// changes nothing in stays as it is.
+    /// </summary>
+    public string? Patch(int? slot, int entry, IReadOnlyList<(int Part, string Field, string? Value)> given)
     {
         if (slot is { } c && Slots[c].State != SlotState.Open)
         {
@@ -373,67 +385,69 @@ public sealed class NoteModel
             // A changeset can't both draft a part and take it down.
             return "badInput";
         }
-        var p = e.Parts[part];
-        var baseValues = BaseOf(p, part);
-        Draft? fork = null;
-        if (slot is { } forking && !p.Changesets.ContainsKey(forking))
+        var written = slot is { } writing && e.Parts.Any(p => p.Changesets.ContainsKey(writing));
+        var parts = new List<(int Index, Draft? Fork, List<(string Field, string? Value)> Changes)>();
+        foreach (var fields in given.GroupBy(g => g.Part))
         {
-            // A part not published now forks from the shared draft; a published one from the published version.
-            fork = p.Published is null && p.Shared is not null ? p.Shared.Clone() : new Draft();
+            var p = e.Parts[fields.Key];
+            Draft? fork = null;
+            if (slot is { } forking && !p.Changesets.ContainsKey(forking))
+            {
+                // A part not published now forks from the shared draft; a published one from the published version.
+                fork = p.Published is null && p.Shared is not null ? p.Shared.Clone() : new Draft();
+                foreach (var field in written ? fields.Select(f => f.Field) : [])
+                {
+                    fork.Changed.Remove(field);
+                    fork.Conflicts.Remove(field);
+                }
+            }
+            var view = View(entry, fields.Key, slot);
+            foreach (var (f, v) in fork?.Changed ?? [])
+            {
+                view[f] = v;
+            }
+            parts.Add((fields.Key, fork, [.. fields.Where(f => view[f.Field] != f.Value).Select(f => (f.Field, f.Value))]));
         }
-        var view = View(entry, part, slot);
-        foreach (var (f, v) in fork?.Changed ?? [])
-        {
-            view[f] = v;
-        }
-        if (view[field] == value)
+        if (parts.All(p => p.Changes.Count == 0))
         {
             // An unchanged write saves nothing, not even the fork.
             return null;
         }
-        Wrote(entry, part, slot);
-        p.Exists = true;
-        Draft draft;
-        if (slot is { } s)
+        foreach (var (index, fork, changes) in parts)
         {
-            draft = fork ?? p.Changesets[s];
-            p.Changesets[s] = draft;
-        }
-        else
-        {
-            draft = p.Shared ??= new Draft();
-        }
-        if (baseValues[field] == value)
-        {
-            draft.Changed.Remove(field);
-            draft.Conflicts.Remove(field);
-        }
-        else
-        {
-            draft.Changed[field] = value;
-        }
-        if (slot is null && draft.Changed.Count == 0 && p.Published is not null)
-        {
-            p.Shared = null;
-        }
-        return null;
-    }
-
-    /// <summary>
-    /// entries.restoreVersion: an earlier version's values written into a layer as one patch of the part's fields, which
-    /// is the same as setting them one after another (each set forks, merges and drops identical values the same way).
-    /// </summary>
-    public string? RestoreVersion(int? slot, int entry, int part, IReadOnlyDictionary<string, string?> values)
-    {
-        foreach (var field in FieldsOf(part))
-        {
-            if (Set(slot, entry, part, field, values[field]) is { } reason)
+            // The first write to the entry in a changeset takes along what the shared draft has of every part it names.
+            if (changes.Count == 0 && (written || fork is not { Changed.Count: > 0 }))
             {
-                return reason;
+                continue;
+            }
+            var p = e.Parts[index];
+            var baseValues = BaseOf(p, index);
+            Wrote(entry, index, slot);
+            p.Exists = true;
+            var draft = slot is { } s ? p.Changesets[s] = fork ?? p.Changesets[s] : p.Shared ??= new Draft();
+            foreach (var (field, value) in changes)
+            {
+                if (baseValues[field] == value)
+                {
+                    draft.Changed.Remove(field);
+                    draft.Conflicts.Remove(field);
+                }
+                else
+                {
+                    draft.Changed[field] = value;
+                }
+            }
+            if (slot is null && draft.Changed.Count == 0 && p.Published is not null)
+            {
+                p.Shared = null;
             }
         }
         return null;
     }
+
+    /// <summary>entries.restoreVersion: an earlier version's values written into a layer as one patch of the part's fields.</summary>
+    public string? RestoreVersion(int? slot, int entry, int part, IReadOnlyDictionary<string, string?> values) =>
+        Patch(slot, entry, [.. FieldsOf(part).Select(f => (part, f, values[f]))]);
 
     public string? Resolve(int? slot, int entry, int part, bool mine)
     {

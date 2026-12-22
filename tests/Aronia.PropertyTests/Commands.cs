@@ -8,6 +8,12 @@ public abstract record Command;
 /// <summary>A patch of one field of a part (0: invariant, 1: en, 2: nb), in the shared draft (Slot null) or a changeset.</summary>
 public sealed record Set(int? Slot, int Entry, int Part, string Field, string? Value) : Command;
 
+/// <summary>A patch of the tagline and a variant's (Part 1: en, 2: nb) heading and summary at once, as a form sent whole does.</summary>
+public sealed record SetMany(int? Slot, int Entry, int Part, string? Tagline, string? Heading, string? Summary) : Command
+{
+    public IReadOnlyList<(int Part, string Field, string? Value)> Values => [(0, "tagline", Tagline), (Part, "heading", Heading), (Part, "summary", Summary)];
+}
+
 /// <summary>entries.publish of an entry's shared drafts.</summary>
 public sealed record PublishEntry(int Entry) : Command;
 
@@ -137,8 +143,14 @@ public static class Programs
     private static readonly Gen<Command> SetCommand =
         Gen.Select(Layer, Entry, Part).SelectMany(t => FieldValue(t.Item3).Select(fv => (Command)new Set(t.Item1, t.Item2, t.Item3, fv.Field, fv.Value)));
 
+    /// <summary>The defaults are among the values: a changeset shows them for a part never published that it doesn't draft.</summary>
+    private static readonly Gen<Command> SetManyCommand =
+        Gen.Select(Layer, Entry, Variant, Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], (c, e, p, tagline, heading, summary) =>
+            (Command)new SetMany(c, e, p, tagline < Texts.Length ? Texts[tagline] : "Welcome", heading < Texts.Length ? Texts[heading] : null, summary < Texts.Length ? Texts[summary] : null));
+
     public static readonly Gen<Command> Command = Gen.Frequency(
         (9, SetCommand),
+        (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
@@ -173,6 +185,7 @@ public static class Programs
     /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(
         (9, SetCommand),
+        (2, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
