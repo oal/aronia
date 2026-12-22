@@ -911,6 +911,8 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await a.page.locator('[data-path="summary"] textarea').focus();
   await saved(a.page, "the new fact box");
   await a.page.locator('[data-path="factBox.facts"]').getByRole("button", { name: "Add an item" }).click();
+  // The editor moves focus into the new item a moment later: typing before that would have it take the next field's text.
+  await a.page.waitForFunction(() => [...document.querySelectorAll('[data-path="factBox.facts"] .item-card')].at(-1)?.contains(document.activeElement), null, { timeout: 5_000 });
   await a.page.locator('[data-path="factBox.facts"] .item-card').last().locator("input").first().fill("Apples and pears: November to March");
   await a.page.locator('[data-path="factBox.source.name"] input').fill("The head gardener");
   await a.page.locator('[data-path="factBox.title"] input').fill("Winter pruning at a glance");
@@ -6518,5 +6520,236 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`write mode is axe and CSP clean in English and Norwegian, light and dark, desktop and phone; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * Statistics (13-admin.md#statistics) on a real host with the module on, its counts posted the way a site's server posts
+ * them (a token that may only collect): what the section says before anything is counted; the findings in To do, one
+ * dismissed and brought back; a redirect made from an address that leads nowhere, and off the list once it is published;
+ * a page started from a search that finds nothing; Pages with a page's numbers and its chart by keyboard and as a table;
+ * Searches opened to the pages chosen; people's and bots' missing pages; Sources; Home's Worth a look; the editor's
+ * numbers and what unpublishing says; All sites; terms and addresses strangers made long or put markup in; Norwegian and
+ * dark, 320 px and phone. Counts are of today only: a finding that needs older ones (changed since AI search fetched it,
+ * not updated in a year) is in the unit tests and the demonstration.
+ */
+export async function statisticsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open: openWith, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  // The section is about one site: a tab here has chosen Example, as the switcher would.
+  const open = async ({ chosen = "main", ...options } = {}) => {
+    const opened = await openWith({ storageState, ...options });
+    if (chosen) await opened.context.addInitScript((id) => sessionStorage.getItem("aronia:site") === null && sessionStorage.setItem("aronia:site", id), chosen);
+    return opened;
+  };
+  const site = "main";
+  const home = (await asDev("GET", `sites/${site}/tree?limit=1`)).items[0]?.id ?? fail("the site has no front page");
+  const make = async (slug, heading) => {
+    const { id } = (await asDev("POST", "entries", { type: "landingPage", site, parent: home, locale: "en", target: "shared", fields: { slug, heading } })).entry;
+    await asDev("POST", `entries/${id}/publish`, { locales: ["en"] });
+    return id;
+  };
+  const sizes = await make("size-guide", "Find your size");
+  const returns = await make("returns", "Returns and exchanges");
+  const long = await make("vedlikehold-av-skalljakker", "Vedlikeholdsinstruksjoner for skalljakker, fjellstøvler og friluftslivsutstyr til vinterfjellet");
+
+  // 1. Before anything is counted: what to do, in three lines.
+  const a = await open();
+  await a.page.goto(`${host}/admin/statistics`);
+  await a.page.getByTestId("stats-setup").waitFor({ timeout: 15_000 }).catch(async () => fail(`before any count the section doesn't say how to begin: ${await a.page.locator("main").innerText()}`));
+  await check(a.page, a.errors, "Statistics before anything is counted (en, light, desktop)", { strict: true });
+  await shoot(a.page, "setup-en-light-desktop");
+  ok("Statistics says how to begin before anything is counted");
+
+  // 2. The counts, posted by a token that may only collect; an administrator's own is refused.
+  const { secret } = await asDev("POST", "tokens", { kind: "service", name: "Website statistics", scopes: ["statistics:collect"], roles: ["viewer"] });
+  const collect = (token, events) =>
+    fetch(`${host}/api/authoring/v1/statistics/collect`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ events }) });
+  const times = (n, event) => Array.from({ length: n }, () => event);
+  const at = { site, host: "example.com" };
+  const view = (entry, entrance, referrer = null, source = null) => ({ type: "view", ...at, entry, locale: "en", entrance, referrer, source });
+  const search = (term, results) => ({ type: "search", ...at, term, locale: "en", results, click: null });
+  const GPT = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.4; +https://openai.com/gptbot)";
+  const SEARCHBOT = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot";
+  const LONG_TERM = "arbeidsmarkedsintegreringstiltaksrefusjonsordning for friluftslivsorganisasjoner i kommunen";
+  const LONG_PATH = `/arkiv/2019/${"en-svaert-lang-adresse-uten-mellomrom-".repeat(4)}slutt`;
+  const events = [
+    ...times(64, view(sizes, true, "www.google.com")), ...times(31, view(sizes, false)), ...times(9, view(sizes, true, "chatgpt.com", "chatgpt.com")),
+    ...times(27, view(returns, true)), ...times(12, view(returns, false)), ...times(6, view(home, true)), ...times(4, view(long, true)),
+    ...times(24, { type: "fetch", ...at, userAgent: GPT, entry: sizes, locale: "en" }), ...times(11, { type: "fetch", ...at, userAgent: SEARCHBOT, entry: sizes, locale: "en" }), ...times(7, { type: "fetch", ...at, userAgent: SEARCHBOT, entry: returns, locale: "en" }),
+    ...times(41, search("gift card", 0)), ...times(26, search("size chart", 7)), ...times(8, search(LONG_TERM, 0)), ...times(5, search("<b>free</b> tent", 0)),
+    ...times(2, { type: "searchClick", ...at, term: "size chart", locale: "en", entry: sizes }),
+    ...times(22, { type: "missing", ...at, path: "/help/size-guide" }), ...times(9, { type: "missing", ...at, path: "/jobs" }), ...times(4, { type: "missing", ...at, path: LONG_PATH }),
+    ...times(12, { type: "fetch", ...at, userAgent: GPT, path: "/catalogue/2024" }),
+  ];
+  const refused = await collect(dev, events.slice(0, 1));
+  if (refused.status !== 403) fail(`a developer's token may collect: ${refused.status}`);
+  for (let i = 0; i < events.length; i += 100) {
+    const res = await collect(secret, events.slice(i, i + 100));
+    if (res.status !== 204) fail(`the collect endpoint answered ${res.status}: ${await res.text()}`);
+  }
+  const findings = async () => (await asDev("GET", `statistics/findings?site=${site}`)).items;
+  let counted = [];
+  await until(() => `the findings after collecting are ${JSON.stringify(counted.map((f) => [f.kind, f.term ?? f.path]))}`, async () => {
+    counted = await findings();
+    return ["searchWithoutResults", "searchFewClicks", "missingPage", "missingForAi"].every((kind) => counted.some((f) => f.kind === kind)) && counted.find((f) => f.term === "gift card")?.count === 41;
+  });
+  ok("counts posted with a token that may only collect are counted, and the core makes findings of them");
+
+  // 3. To do: every finding the core gives, in its groups, with the numbers beside them; Dismiss and Undo.
+  await a.page.reload();
+  const rows = a.page.getByTestId("finding");
+  await rows.first().waitFor({ timeout: 15_000 });
+  if ((await rows.count()) !== counted.length) fail(`To do lists ${await rows.count()} findings, the core has ${counted.length}`);
+  for (const heading of ["People can't find it", "AI may be out of date", "Read by people", "Fetched by AI", "Most read"]) await a.page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: 10_000 });
+  if ((await a.page.locator("main b, main script").count()) > 0) fail("a term somebody typed became markup");
+  await check(a.page, a.errors, "Statistics, To do (en, light, desktop)", { strict: true });
+  await shoot(a.page, "todo-en-light-desktop", { fullPage: true });
+  await a.page.getByRole("button", { name: "Dismiss: gift card" }).click();
+  const toast = a.page.getByTestId("toast");
+  await toast.waitFor({ timeout: 10_000 });
+  await until("the dismissed finding is still the core's", async () => !(await findings()).some((f) => f.term === "gift card"));
+  await rows.filter({ hasText: "gift card" }).waitFor({ state: "detached", timeout: 10_000 });
+  await check(a.page, a.errors, "a finding dismissed (en, light, desktop)", { strict: true });
+  await shoot(a.page, "dismissed-en-light-desktop");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await until("Undo didn't bring the finding back", async () => (await findings()).some((f) => f.term === "gift card"));
+  await rows.filter({ hasText: "gift card" }).waitFor({ timeout: 10_000 });
+  ok("To do lists the core's findings; Dismiss takes one off for everyone and Undo brings it back");
+
+  // 4. A page for a search that finds nothing: Content's own step, titled with the search.
+  await a.page.getByRole("button", { name: "Create a page: gift card" }).click();
+  await a.page.getByTestId("new-entry-types").getByText("Landing page", { exact: true }).click();
+  await a.page.getByTestId("new-entry-types").locator("button[type=submit]").click();
+  const step = a.page.getByTestId("create-step");
+  await until(async () => `the new page isn't titled with the search: ${await step.innerText()}`, async () => (await step.getByRole("textbox").first().inputValue().catch(() => "")) === "gift card");
+  await check(a.page, a.errors, "a page from a search (en, light, desktop)", { strict: true });
+  await shoot(a.page, "create-page-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await step.waitFor({ state: "detached", timeout: 5_000 }).catch(async () => a.page.getByRole("button", { name: "Cancel" }).click());
+  ok("Create a page opens Content's own step, titled with the search");
+
+  // 5. Missing pages; then, from To do, a redirect to the page the core suggests: an ordinary draft to publish.
+  await a.page.getByRole("navigation", { name: "Statistics sections" }).getByRole("link", { name: "Missing pages" }).click();
+  await a.page.getByRole("button", { name: "Create redirect: /jobs" }).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Statistics, Missing pages (en, light, desktop)", { strict: true });
+  await shoot(a.page, "missing-en-light-desktop", { fullPage: true });
+  await a.page.getByRole("navigation", { name: "Statistics sections" }).getByRole("link", { name: "To do" }).click();
+  await a.page.getByRole("button", { name: "Create redirect: /help/size-guide" }).click({ timeout: 15_000 });
+  const dialog = a.page.getByTestId("redirect-dialog");
+  await dialog.getByTestId("redirect-to").filter({ hasText: "Find your size" }).waitFor({ timeout: 10_000 });
+  await check(a.page, a.errors, "the redirect dialog (en, light, desktop)", { strict: true });
+  await shoot(a.page, "redirect-en-light-desktop");
+  await dialog.getByRole("button", { name: "Create redirect" }).click();
+  await a.page.waitForURL(/\/admin\/entries\/[0-9a-f-]+/, { timeout: 15_000 });
+  const redirect = new URL(a.page.url()).pathname.split("/").pop();
+  const made = await asDev("GET", `entries/${redirect}`);
+  if (made.fields.from !== "/help/size-guide" || made.fields.to?.ref?.id !== sizes || made.sys.status !== "unpublished") fail(`the redirect made is ${JSON.stringify({ fields: made.fields, status: made.sys.status })}`);
+  await asDev("POST", `entries/${redirect}/publish`, {});
+  await until("the address is still a missing page after its redirect was published", async () => !(await asDev("GET", `statistics/missing?site=${site}`)).items.some((m) => m.path === "/help/size-guide"));
+  ok("an address that leads nowhere became a redirect to the page the core suggests, and left the list once published");
+
+  // 6. Pages: the list with a page's own numbers beside it; its chart a day at a time by keyboard, and as a table.
+  await a.page.goto(`${host}/admin/statistics/pages`);
+  const panel = a.page.getByTestId("stats-page-panel");
+  await panel.getByRole("heading", { name: "Find your size" }).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Statistics, Pages (en, light, desktop)", { strict: true });
+  await shoot(a.page, "pages-en-light-desktop", { fullPage: true });
+  const chart = panel.getByTestId("chart").first();
+  await chart.getByRole("application").focus();
+  await a.page.keyboard.press("End");
+  await until(async () => `the chart's last day reads “${await chart.getByRole("status").innerText()}”`, async () => /104 views/.test(await chart.getByRole("status").innerText()));
+  await shoot(a.page, "chart-keyboard-en-light-desktop");
+  await chart.getByRole("button", { name: "Show as table" }).click();
+  await chart.getByRole("table").waitFor({ timeout: 5_000 });
+  await check(a.page, a.errors, "a chart as a table (en, light, desktop)", { strict: true });
+  await shoot(a.page, "chart-table-en-light-desktop");
+  await a.page.getByRole("button", { name: "Never fetched by AI search" }).click();
+  await a.page.waitForURL(/filter=neverFetchedByAiSearch/, { timeout: 5_000 });
+  ok("Pages shows a page's own numbers beside the list, its chart by keyboard and as a table, and filters in the address");
+
+  // 7. Searches, opened to the pages people chose; Sources, people and bots apart.
+  await a.page.goto(`${host}/admin/statistics/searches?term=size+chart`);
+  await a.page.getByTestId("stats-opened").getByText("Find your size").waitFor({ timeout: 15_000 });
+  if ((await a.page.locator("main table b, main script").count()) > 0) fail("a term somebody typed became markup in Searches");
+  await check(a.page, a.errors, "Statistics, Searches (en, light, desktop)", { strict: true });
+  await shoot(a.page, "searches-en-light-desktop", { fullPage: true });
+  await a.page.goto(`${host}/admin/statistics/sources`);
+  await a.page.getByText("GPTBot").first().waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Statistics, Sources (en, light, desktop)", { strict: true });
+  await shoot(a.page, "sources-en-light-desktop", { fullPage: true });
+  ok("Searches opens to the pages people chose, and Sources keeps people and bots apart");
+
+  // 8. Home's Worth a look, the editor's numbers, and what unpublishing says of the page's use.
+  await a.page.goto(`${host}/admin/`);
+  const look = a.page.getByTestId("home-findings");
+  await look.waitFor({ timeout: 15_000 });
+  if ((await look.getByRole("listitem").count()) !== 4) fail(`Home shows ${await look.getByRole("listitem").count()} findings, not the first four`);
+  await check(a.page, a.errors, "Home with Worth a look (en, light, desktop)");
+  await shoot(a.page, "home-en-light-desktop", { fullPage: true });
+  await a.page.goto(`${host}/admin/entries/${sizes}?locale=en`);
+  await a.page.getByRole("tab", { name: "Details" }).click({ timeout: 15_000 });
+  const numbers = a.page.getByRole("region", { name: "Statistics" }).or(a.page.locator('section:has(#stats-entry), #stats-entry')).first();
+  await numbers.getByText(/104/).first().waitFor({ timeout: 15_000 }).catch(async () => fail(`the editor's Details don't show the page's numbers: ${await a.page.locator("main").innerText()}`));
+  await numbers.scrollIntoViewIfNeeded();
+  await check(a.page, a.errors, "the editor's Details with the page's numbers (en, light, desktop)");
+  await shoot(a.page, "editor-en-light-desktop");
+  await a.page.goto(`${host}/admin/content`);
+  const row = a.page.locator(`[role="row"][data-key="${returns}"]`);
+  await a.page.locator(`[role="row"][data-key="${home}"]`).waitFor({ timeout: 15_000 });
+  if ((await row.count()) === 0) await a.page.locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click();
+  await row.getByRole("button", { name: /^Actions for/ }).click({ timeout: 15_000 });
+  await a.page.getByRole("menuitem", { name: /Unpublish/ }).click();
+  const unpublish = a.page.getByRole("alertdialog");
+  await unpublish.getByTestId("entry-action-use").filter({ hasText: "39 views and 7 fetches by AI" }).waitFor({ timeout: 10_000 }).catch(async () => fail(`unpublishing doesn't say how much the page is used: ${await unpublish.innerText()}`));
+  await check(a.page, a.errors, "Unpublish with the page's use (en, light, desktop)");
+  await shoot(a.page, "unpublish-en-light-desktop");
+  await unpublish.getByRole("button", { name: "Cancel" }).click();
+  await a.context.close();
+  ok("Home says what is worth a look, the editor shows the page's numbers, and unpublishing says how much it is used");
+
+  // 9. Under All sites the section asks which one, since a site's numbers are its own.
+  const every = await open({ chosen: null });
+  await every.page.goto(`${host}/admin/statistics`);
+  await every.page.getByTestId("stats-sites").waitFor({ timeout: 15_000 });
+  await check(every.page, every.errors, "Statistics under All sites (en, light, desktop)", { strict: true });
+  await shoot(every.page, "all-sites-en-light-desktop");
+  await every.page.getByTestId("stats-sites").getByRole("button").first().click();
+  await every.page.getByTestId("finding").first().waitFor({ timeout: 15_000 });
+  await every.context.close();
+  ok("under All sites Statistics asks for a site, and goes on with the one chosen");
+
+  // 10. Every tab in Norwegian and dark, at a phone's width and at 320 px: long terms, addresses and titles stay inside.
+  const tabs = [["todo", "", '[data-testid="finding"]'], ["pages", "/pages", "main table"], ["searches", "/searches", "main table"], ["missing", "/missing", "main table"], ["sources", "/sources", "main section"]];
+  for (const v of [
+    { lang: "nb", theme: "dark", device: "desktop" },
+    { lang: "en", theme: "light", device: "phone" },
+    { lang: "nb", theme: "dark", device: "phone" },
+    { lang: "nb", theme: "light", viewport: { width: 320, height: 720 }, label: "nb-light-320" },
+  ]) {
+    const label = v.label ?? `${v.lang}-${v.theme}-${v.device}`;
+    const b = await open(v);
+    for (const [name, path, ready] of tabs) {
+      await b.page.goto(`${host}/admin/statistics${path}`);
+      await b.page.locator(ready).first().waitFor({ timeout: 15_000 });
+      await b.page.waitForLoadState("networkidle").catch(() => {});
+      const cut = await b.page.locator('.tabs [aria-current="page"]').evaluate((el) => el.getBoundingClientRect().right - el.parentElement.getBoundingClientRect().right);
+      if (cut > 1) fail(`Statistics, ${name} (${label}): its own tab is cut by ${Math.round(cut)}px`);
+      await noSidewaysScroll(b.page, `Statistics, ${name} (${label})`);
+      await check(b.page, b.errors, `Statistics, ${name} (${label})`, { strict: true });
+      await shoot(b.page, `${name}-${label}`, { fullPage: true });
+    }
+    // Where there is no room beside the list, a page's numbers open over it.
+    if (v.device !== "desktop") {
+      await b.page.goto(`${host}/admin/statistics/pages?entry=${sizes}&locale=en`);
+      await b.page.getByRole("dialog").getByTestId("stats-page-panel").waitFor({ timeout: 15_000 });
+      await check(b.page, b.errors, `a page's numbers (${label})`, { strict: true });
+      await shoot(b.page, `page-${label}`);
+    }
+    await b.context.close();
+  }
+  ok(`Statistics is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
   return written;
 }

@@ -139,7 +139,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
-- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039; the admin isn't built).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039, done).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
   `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
   `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
   Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with
@@ -150,6 +150,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   all operations add `AddStatistics()` to their hosts. The site's side is `packages/client`'s `statistics.ts` and `collector.ts`, and `Aronia.Razor`'s
   `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`).
   `StatisticsBenchmark` (`ARONIA_PERF=1`) holds `statistics.pages` to 300 ms at 100 000 pages.
+  The admin's side ([13](docs/spec/13-admin.md#statistics)) is `packages/admin/src/pages/statistics` with `model/statistics.ts`: no rule of its own, not even
+  which findings there are, and nothing on a host without the operations. `components/Charts.tsx` draws with SVG attributes (no `style`), people in
+  `--chart-people` and AI in `--chart-ai`, never in one chart. Stories, tests and the demonstration share one made-up host, `testing/statisticsFixtures.ts`
+  (`demo/statistics.ts`; scenes `statistics` and `statistics-pages`). `E2E_ONLY=statistics` runs its browser flow on counts it posts to the collect
+  endpoint (screenshots in `artifacts/admin-shots/statistics/`): the admin's E2E host counts, so Home there can show findings.
 
 ## Build and test
 
