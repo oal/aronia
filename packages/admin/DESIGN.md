@@ -31,6 +31,8 @@ colors:
   agent-soft: "#f8e7ef"
   agent-ink: "#7c1c4a"
   person-caret: "#1f6aa6"
+  chart-people: "#4a40b4"
+  chart-ai: "#6a688a"
   site-1: "#e3edf9"
   site-1-ink: "#1d4f86"
   site-2: "#e6f0dc"
@@ -221,6 +223,11 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
   tile, an `-ink` for its letters at 4.5:1 or more, and a brighter `-rail` tile under `--rail` letters for the sidebar;
   dark values for `-soft` and `-ink`): a site's letter tile when its favicon doesn't load (`components/SiteMark.tsx`),
   picked from the site's id. Never teal or magenta. `test/tokens.test.ts` holds each pair at AA in both themes.
+
+### Charts
+- **People Violet** (`--chart-people`, #4a40b4; dark #aeb3f7) and **AI Grey** (`--chart-ai`, #6a688a; dark #9496b6): the
+  marks of a chart in Statistics, 3:1 or more on every ground they are drawn on. One series per chart: the two are never in the
+  same chart or total, and each chart's heading says whose numbers it holds.
 
 ### State
 - **Attention Amber** (`--attn` #8f5200, `--attn-soft`, `--attn-line`; `--warning*` name the same): a conflict to
@@ -515,6 +522,22 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   between; the labels as the route's (Before a dashed `--attn` on `--attn-soft`, After `--on-cs` on `--cs`). The whole pair is one
   link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
   `--surface-2` box.
+
+### Charts (Statistics)
+`components/Charts.tsx`, drawn as SVG attributes and classes (never a `style`), in one tone (`.chart-people`, `.chart-ai`).
+- **The line** (`LineChart`): a 2 px line over a faint fill, three hairline gridlines with whole numbers in `--text-3`, three or four
+  dates, the last day a dot. A day a page was published is a dashed upright with its word above. The pointer or the arrow keys
+  choose a day, read out in words; **Show as table** under it swaps the drawing for the days in a table.
+- **The spark** (`Spark`): the same line without axes, in a list's row; `aria-hidden`, with the change in words beside it.
+- **The bars** (`Bars`): a name, what it means in `--text-3`, its number at the end, and an 8 px bar on `--surface-3`.
+- **A figure** (`.stats-figure`): one large number in tabular figures, its unit in words, and the change under or beside it, neutral
+  whichever way it goes: a fall isn't an error.
+- **A finding** (`.stats-finding`): its count with the unit under it, what it is and why, then one secondary button and a quiet **Dismiss**; on
+  a phone the buttons go under the words.
+
+### The toast
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the content (above the phone's tab bar): what was just done, **Undo**, and a
+close button. It never leaves by itself and there is one at a time; use it only where there is something to take back.
 
 ### Diffs (M24-C)
 - **Rich text inline** (`.rich-diff`): one column on `--surface`. Inserted words are `<ins>` on `--added`, underlined in
