@@ -81,6 +81,19 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task A_plan_file_with_a_key_a_step_does_not_take_is_refused_with_the_key_named()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, "version: 1\nnamespace: 6f1d2c3b-4a5e-4f70-8a9b-0c1d2e3f4a5b\nchangeset:\n  title: Authors\nsteps:\n  - create: author\n    key: kari\n    field:\n      name: Kari Nordmann\n");
+        var refused = await cli.RunAsync("apply", plan);
+        Assert.Equal(("usage", "badInput"), ((string?)refused.Problem["code"], (string?)refused.Problem["reason"]));
+        Assert.Contains("/plan/steps/0/field 'field' isn't a property here (properties: create, set,", refused.Problem.ToJsonString(Aronia.Json.AroniaJson.Options), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task No_publish_keeps_the_seed_plans_changeset_open_where_publishing_needs_an_approval()
     {
         // #4 of the v1 stress tests' open findings: a plan with publish: true can't run where publishing needs a person's

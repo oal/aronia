@@ -304,6 +304,60 @@ internal static class Routing
         return routes;
     }
 
+    /// <summary>What to do about a retired field or type a route needs (ARN0040 when the model is built).</summary>
+    private const string RetiredHint = "take it out of the route pattern in the model, or remove [Retired].";
+
+    /// <summary>What to do when a site has no page to mount a collection under, and what being retired leaves nobody able to do.</summary>
+    private static string MountHint(ContentSchema schema, RouteToken mount)
+    {
+        var settings = schema.FindType(mount.SettingsType!);
+        var field = settings?.FindField(mount.Field!);
+        var set = $"Publish the site's '{mount.SettingsType}' with '{mount.Field}' set to a published page.";
+        if (settings is { Retired: true })
+        {
+            return $"{set} '{settings.Key}' is retired, so if there is none nobody can create one: {RetiredHint}";
+        }
+        if (field is { Retired: true })
+        {
+            return $"Publish the site's '{mount.SettingsType}' and the page '{mount.Field}' points to. The field is retired, so if it is empty nobody can set it: {RetiredHint}";
+        }
+        return RetiredNeeds.AllRetired(schema, field) is { Count: > 0 } pages
+            ? $"{set} {Retired(pages.Select(p => p.Key))}, so if there is none nobody can create one: {RetiredHint}"
+            : set;
+    }
+
+    /// <summary>
+    /// What to do when a page's reference gives its route no segment. The reference can be retired, and so can the field the
+    /// segment comes from, on each type the reference can point to.
+    /// </summary>
+    private static string ReferenceHint(ContentSchema schema, ContentTypeSchema type, RouteToken reference)
+    {
+        var own = type.FindField(reference.Field!);
+        var segments = (own?.Targets ?? [])
+            .Where(t => schema.FindType(t)?.FindField(reference.TargetField!) is { Retired: true })
+            .Select(t => $"{t}.{reference.TargetField}")
+            .ToList();
+        List<string> retired = [];
+        if (own is { Retired: true })
+        {
+            retired.Add($"{Retired([$"{type.Key}.{own.Key}"])}, so if it is empty nobody can set it");
+        }
+        if (segments.Count > 0)
+        {
+            retired.Add($"{Retired(segments)}, so an entry without one can't get it");
+        }
+        var set = own is { Retired: true }
+            ? $"Publish the entry '{reference.Field}' points to with a '{reference.TargetField}'."
+            : $"Set '{reference.Field}' to a published entry with a '{reference.TargetField}'.";
+        return retired.Count == 0 ? set : $"{set} {string.Join(", and ", retired)}: {RetiredHint}";
+    }
+
+    private static string Retired(IEnumerable<string> keys)
+    {
+        var names = keys.Select(k => $"'{k}'").ToList();
+        return $"{string.Join(" and ", names)} {(names.Count == 1 ? "is" : "are")} retired";
+    }
+
     /// <summary>
     /// A page's path in a locale, from its values in <paramref name="valuesLocale"/> (the locale itself, or the live
     /// fallback a fallback route serves). For a fallback route a missing parent or mount means no route; for a canonical
@@ -349,7 +403,7 @@ internal static class Routing
                 return fallback ? null : throw Fail.Validation(ValidationReason.MountNotLive, "The entry can't be published",
                     $"'{type.Key}' pages are mounted under the page '{mount.SettingsType}.{mount.Field}' points to in '{site.Id}', and in '{locale}' there is none " +
                     "(the setting is empty or not published, or its page isn't published in the locale).",
-                    $"Publish the site's '{mount.SettingsType}' with '{mount.Field}' set to a published page.",
+                    MountHint(ctx.Schema, mount),
                     [new ProblemError("/sys/url", "mountNotLive", $"No mount page in '{locale}'")]);
             }
             anchorPath = mounted.Value.Path;
@@ -362,7 +416,7 @@ internal static class Routing
             {
                 return fallback ? null : throw Fail.Validation(ValidationReason.RequiredRefNotLive, "The entry can't be published",
                     $"The route of '{entry.Id}' takes '{reference.TargetField}' from the entry '{reference.Field}' points to, which has none in '{locale}'.",
-                    $"Set '{reference.Field}' to a published entry with a '{reference.TargetField}'.",
+                    ReferenceHint(ctx.Schema, type, reference),
                     [new ProblemError("/fields/" + reference.Field, "requiredRefNotLive", $"No '{reference.TargetField}' in '{locale}'")]);
             }
         }
@@ -384,7 +438,10 @@ internal static class Routing
                     {
                         return fallback ? null : throw Fail.Validation(ValidationReason.RequiredMissing, "The entry can't be published",
                             $"The route of '{entry.Id}' takes a segment from '{token.Field}', which has no value that can be part of a path in '{valuesLocale}'.",
-                            $"Set '{token.Field}'.", [new ProblemError("/fields/" + token.Field, "requiredMissing", "Needed for the URL")]);
+                            type.FindField(token.Field!) is { Retired: true }
+                                ? $"'{token.Field}' is retired, so nobody can set it: {RetiredHint}"
+                                : $"Set '{token.Field}'.",
+                            [new ProblemError("/fields/" + token.Field, "requiredMissing", "Needed for the URL")]);
                     }
                     rest.Add(segment);
                     break;
