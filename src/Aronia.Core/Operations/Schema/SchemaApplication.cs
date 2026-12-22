@@ -167,10 +167,10 @@ internal static class SchemaAnalysis
 
     private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
-        if (step.Object is { } objectName)
+        if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
-            var anyNested = await HasNestedAsync(ctx, applied, null, objectName, step.Field!, ct).ConfigureAwait(false);
+            var anyNested = await HasNestedAsync(ctx, applied, null, step.StoredObject, step.Field!, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
         }
         if (step.Check == SchemaCheck.GroupInUse)

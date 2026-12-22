@@ -323,4 +323,120 @@ public sealed class SchemaPlannerTests
             article.FindField("card")!.UpgradeValue(JsonNode.Parse("""{ "key": "c1", "type": "card", "fields": { "status": "live" } }"""))!.ToJsonString());
         Assert.Equal("""{"status":"published"}""", article.FindField("seo")!.UpgradeValue(JsonNode.Parse("""{ "status": "live" }"""))!.ToJsonString());
     }
+
+    /// <summary>
+    /// The test manifest with an article whose fields hold plain objects (<paramref name="held"/>, a key and an object type each) and
+    /// those types: a field is <c>key</c>, <c>key&lt;earlier</c>, <c>key:Object</c> or <c>key=enum</c> (of <paramref name="members"/>).
+    /// </summary>
+    private static ContentSchema Holding(string held, string objects, string members = "draft live")
+    {
+        static JsonObject Field(string spec)
+        {
+            var names = spec.Split('<');
+            var parts = names[0].Split(':', '=');
+            var field = new JsonObject { ["key"] = parts[0], ["kind"] = "text", ["nullable"] = true };
+            if (names.Length > 1)
+            {
+                field["renamedFrom"] = new JsonArray([.. names[1].Split('|').Select(k => (JsonNode)k)]);
+            }
+            if (parts.Length > 1)
+            {
+                field["kind"] = names[0].Contains('=') ? "enum" : "object";
+                field[names[0].Contains('=') ? "enum" : "object"] = names[0].Contains('=') ? "Mood" : parts[1];
+            }
+            return field;
+        }
+        var manifest = JsonNode.Parse(WithEnums(renamed: false, ownFields: false).Json)!;
+        manifest["hash"] = $"sha256:{held}/{objects}/{members}";
+        var fields = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "seo"));
+        foreach (var field in held.Split(' '))
+        {
+            fields.Add(Field(field));
+        }
+        manifest["objects"] = new JsonArray([.. objects.Split("; ").Select(o => o.Split(' ')).Select(o => new JsonObject
+        {
+            ["name"] = o[0], ["fields"] = new JsonArray([.. o.Skip(1).Select(Field)]),
+        })]);
+        manifest["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Mood", ["values"] = new JsonArray([.. members.Split(' ').Select(m => (JsonNode)m)]) });
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    private static SchemaStep[] ObjectSteps(ContentSchema from, ContentSchema to) => [.. SchemaPlanner.Plan(from, to).Steps.Where(s => s.Object is not null)];
+
+    private static string[] Named(IEnumerable<SchemaStep> steps) => [.. steps.Select(s => $"{s.Kind} {s.Object}.{s.Field}{(s.From is null ? "" : $" from {s.From}")}")];
+
+    private static SchemaHistoryData History(params ContentSchema[] models)
+    {
+        var history = new SchemaHistoryData();
+        for (var i = 0; i < models.Length; i++)
+        {
+            history = SchemaHistory.Fold(history, i == 0 ? null : models[i - 1], models[i], i + 1);
+        }
+        return history;
+    }
+
+    [Theory]
+    // On a field of the type, and inside another object, whose class is renamed or not.
+    [InlineData("a:Link", "Link label note", "a:Nav", "Nav caption<label")]
+    [InlineData("a:Seo", "Seo link:Link; Link label note", "a:Seo", "Seo link:Nav; Nav caption<label")]
+    [InlineData("a:Seo", "Seo link:Link; Link label note", "a:Meta", "Meta to:Nav<link; Nav caption<label")]
+    // The earlier class stays where another field holds it, and its name may go to another class.
+    [InlineData("a:Link b:Link", "Link label note", "a:Nav b:Link", "Nav caption<label; Link label note")]
+    [InlineData("a:Link", "Link label note", "a:Nav c:Link", "Nav caption<label; Link words")]
+    public void A_plain_objects_class_and_fields_change_in_one_deploy(string held, string objects, string heldNow, string objectsNow)
+    {
+        var all = ObjectSteps(Holding(held, objects), Holding(heldNow, objectsNow));
+        var steps = all.Where(s => s.Object == "Nav").ToList();
+
+        Assert.Equal(["Rename Nav.caption from label", "Prune Nav.note"], Named(steps));
+        Assert.Equal([(SchemaActionKind.RebuildDocuments, "article")], steps[0].Actions.Select(a => (a.Kind, a.Type!)));
+        Assert.Equal([(SchemaActionKind.RewriteDrafts, "article"), (SchemaActionKind.RebuildDocuments, "article")], steps[1].Actions.Select(a => (a.Kind, a.Type!)));
+        Assert.True(steps[1] is { Destructive: true, ConsumerSafe: false });
+        Assert.All(steps, s => Assert.False(s.ExpandCompatible));
+        Assert.DoesNotContain(all, s => s.Object == "Link");
+    }
+
+    [Fact]
+    public void Plain_objects_are_paired_by_the_fields_that_hold_them_and_never_by_what_they_look_like()
+    {
+        // Two classes that swap names: each field's values keep their own class's fields.
+        Assert.Equal(["Rename Link.heading from title", "Rename Card.caption from label"],
+            Named(ObjectSteps(Holding("a:Link b:Card", "Link label; Card title"), Holding("a:Card b:Link", "Link heading<title; Card caption<label"))));
+
+        // A class on a new field holds nothing of one whose field went, however alike they are.
+        Assert.Empty(ObjectSteps(Holding("a:Link", "Link label"), Holding("b:Nav", "Nav caption<label")));
+
+        // Two classes become one: each keeps what it has under its own key, and what the class doesn't name goes from each.
+        Assert.Equal(["Rename Nav.caption from label", "Prune Nav.note", "Rename Nav.caption from title", "Prune Nav.note"],
+            Named(ObjectSteps(Holding("a:Link b:Card", "Link label note; Card title note"), Holding("a:Nav b:Nav", "Nav caption<label|title"))));
+    }
+
+    [Fact]
+    public void The_key_history_follows_a_plain_object_to_its_new_class()
+    {
+        // Renamed, no longer named and pruned under the earlier class; then the class is renamed, with another field.
+        var history = History(Holding("a:Seo", "Seo link:Link; Link label note title"), Holding("a:Seo", "Seo link:Link; Link caption<label title"), Holding("a:Seo", "Seo link:Link; Link caption title"),
+            Holding("a:Seo", "Seo link:Nav; Nav words<caption"));
+
+        Assert.Equal(new Dictionary<string, string> { ["label"] = "words", ["caption"] = "words" }, history.ObjectFields!["Nav"]);
+        Assert.Equal(new Dictionary<string, int> { ["note"] = 2, ["title"] = 4 }, history.ObjectPruned!["Nav"]);
+
+        // A field added under the pruned key in the deploy that renames the class doesn't take the old values.
+        history = History(Holding("a:Link", "Link label note"), Holding("a:Link", "Link label"), Holding("a:Nav", "Nav label note"));
+        Assert.Equal(new Dictionary<string, int> { ["note"] = 3 }, history.ObjectValidFrom!["Nav"]);
+    }
+
+    [Fact]
+    public void The_key_history_of_two_classes_that_become_one_reads_no_key_as_the_wrong_field()
+    {
+        // 'text' was the caption in one and the title in the other, and 'note' was pruned from one alone.
+        var history = History(Holding("a:Link b:Card", "Link text note; Card text note"), Holding("a:Link b:Card", "Link caption<text more note; Card title<text note"),
+            Holding("a:Link b:Card", "Link caption; Card title note"), Holding("a:Nav b:Nav", "Nav caption title note"));
+
+        Assert.False(history.ObjectFields?.ContainsKey("Nav") ?? false);
+        Assert.Contains("text", history.ObjectPruned!["Nav"].Keys);
+        // The other's notes were its own all along.
+        Assert.False(history.ObjectValidFrom?.ContainsKey("Nav") ?? false);
+    }
 }
