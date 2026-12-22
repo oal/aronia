@@ -1011,7 +1011,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   adds one prefix redirect. A change that would leave pages mounted under nothing is refused (`mountInUse`).
 - **Reference prefixes.** The anchor row of `products/{category.slug}` is keyed by the anchor key and the category, and
   is created with the first route below it. Publishing the category with a new slug updates the row (one prefix
-  redirect); an anchor nothing is below any more is removed, and its prefix redirects become fixed ones to its last
+  redirect; a row and a prefix redirect per page type with pages below the category, however many pages there are); an anchor nothing is below any more is removed, and its prefix redirects become fixed ones to its last
   path (where each route that was below it left a redirect of its own), so old URLs keep working for the retention
   period. Two prefixes of one key can't share a path (two categories with one slug would share their products' URLs):
   a publish that would move an anchor onto another's path, or publish a route below a prefix another category holds,
@@ -1029,9 +1029,17 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
   does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
   reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
-  too, unless another page is there or was there later, or a manual redirect covers that whole prefix (one row per move, dated and expiring as that move's prefix
+  too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
+  below (one row per move, dated and expiring as that move's prefix
   redirect): a prefix redirect only leads below the prefix's present path, where the page's old path is unknown once the
-  prefix moves again. A publish works these out once for all its pages.
+  prefix moves again. A path's prefix redirects from history lead to one place, so another mount or reference prefix that comes to the
+  path, or leaves it, takes the place of the earlier one's: each page still below the earlier prefix that was there with it then
+  gets the same kind of redirect of its own. Prefixes that are at one path and move together (two page types with the same pattern up to the
+  reference segment, below one category, or two mounts at one page) don't take each other's place: each keeps a prefix redirect of its own from there, and none of
+  their pages needs one. When a schema plan or a setting parts them, the pages of the one that moves get redirects of their own
+  from the paths they shared, and the other's prefix redirects stay. A URL so leads to the page that had it last, whichever prefixes have been at
+  its path since. A publish works these out once for all its pages, and a schema plan does the same. A preview leads each old URL
+  to the page that publishing the preview's changes would.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a

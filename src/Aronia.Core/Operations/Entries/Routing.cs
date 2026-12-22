@@ -931,10 +931,10 @@ internal static class Routing
     /// there the publish replaces (#201). Only the anchor's prefix redirects know those URLs, and they lead below the anchor's
     /// present path: after the anchor's next move they would miss the redirect at the path a page left. Each page gets a
     /// redirect of its own below every path the anchor left while the page was there, dated and ending as that prefix redirect
-    /// is; not where an editor's own prefix redirect answers instead. Read before the publish moves any anchor, written by
-    /// <see cref="KeepEarlierPathsAsync"/>: an anchor that moves back over an earlier path removes the prefix redirect there.
+    /// is. Read before the publish moves any anchor, written by <see cref="KeepEarlierPathsAsync"/>: an anchor that moves back
+    /// over an earlier path removes the prefix redirect there.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<RouteRow>> EarlierPathsAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes,
+    public static async ValueTask<List<RouteRow>> EarlierPathsAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes,
         IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var left = outcomes
@@ -947,24 +947,70 @@ internal static class Routing
         var prefixes = (await ctx.Content.GetPrefixRedirectsAsync([.. left.Select(r => r.AnchorRouteId!.Value).Distinct()], ct).ConfigureAwait(false)).ToLookup(p => p.AnchorId);
         return [.. left
             .SelectMany(route => prefixes[route.AnchorRouteId!.Value].Where(p => p.CreatedAt > route.CreatedAt).Select(p =>
-                new RouteRow(route.SiteId, route.Locale, RouteRow.Join(p.Path, route.StoredPath), route.EntryId, RouteRow.Redirect, p.CreatedAt) { Status = 301, ExpiresAt = p.ExpiresAt }))
-            .GroupBy(r => (r.SiteId, r.Locale, r.Path))
-            .Select(g => g.MaxBy(r => r.CreatedAt)!)];
+                new RouteRow(route.SiteId, route.Locale, RouteRow.Join(p.Path, route.StoredPath), route.EntryId, RouteRow.Redirect, p.CreatedAt)
+                {
+                    AnchorPath = p.Path, Status = 301, ExpiresAt = p.ExpiresAt,
+                }))];
     }
 
     /// <summary>
-    /// Writes <see cref="EarlierPathsAsync"/>'s redirects: one step for the whole publish, after its routes are written and before
-    /// anchors that nothing is below any more are removed. A path that another page has now, or left since, is that page's.
+    /// Writes the redirects from <see cref="EarlierPathsAsync"/> and <see cref="MoveAnchorAsync"/>: one step for the whole
+    /// publish, once all its routes and anchors are where it leaves them. A path that another page has now, or left since (by
+    /// itself or with its anchor), is that page's, and one below an editor's own prefix redirect is the editor's.
     /// </summary>
-    public static async ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    public static async ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<RouteRow> earlier, CancellationToken ct)
     {
-        if (redirects.Count == 0)
+        if (earlier.Count == 0)
         {
             return;
         }
+        var redirects = earlier.GroupBy(r => (r.SiteId, r.Locale, r.Path)).Select(g => g.MaxBy(r => r.CreatedAt)!).ToList();
         var holders = await ctx.Content.FindRouteHoldersAsync([.. redirects.Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
         await ctx.Content.InsertEarlierRedirectsAsync([.. redirects.Where((_, i) => holders[i].Count == 0)], ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Writes an anchor at its path (<paramref name="current"/> is its stored row, null for a new one). The move removes the
+    /// prefix redirects that other anchors left at the path it takes and at the path it leaves (#278): the URLs that only
+    /// those knew, of the pages still below the other anchors, are added to <paramref name="earlier"/> for
+    /// <see cref="KeepEarlierPathsAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// Two types can have one prefix (<c>a/{category.slug}</c> in both patterns): two anchors at one path. Each has a prefix redirect
+    /// of its own from every path they left together, which lead to the same place while they stay together, so a rename of the
+    /// category writes nothing per page. When they part (a schema plan gives one another pattern), only one keeps its prefix
+    /// redirects from those paths: the pages below the one that moves first get redirects of their own.
+    /// </remarks>
+    /// <param name="beside">The other anchors that may be or have been at one path with this one (the same entry's, or the site's other mounts, in the locale).</param>
+    /// <param name="own">Whether to add the URLs behind the anchor's own prefix redirect at the path it takes too: for a schema plan, which moves
+    /// its anchors before <see cref="EarlierPathsAsync"/> reads them.</param>
+    public static async ValueTask MoveAnchorAsync(OperationContext ctx, RouteRow? current, RouteRow anchor, IEnumerable<AnchorMove> beside, List<RouteRow> earlier, CancellationToken ct,
+        bool own = false)
+    {
+        var others = beside.ToLookup(b => b.Path == anchor.Path, b => b.Anchor.Id!.Value);
+        List<Guid> along = [.. others[true]], apart = [.. others[false]];
+        if (current?.Path != anchor.Path)
+        {
+            IReadOnlyList<string> paths = current is null ? [anchor.Path] : [anchor.Path, current.Path];
+            earlier.AddRange(await ctx.Content.GetPathsBehindPrefixRedirectsAsync(anchor.SiteId, anchor.Locale, paths,
+                own || current is null ? along : [.. along, current.Id!.Value], ctx.Now, ct).ConfigureAwait(false));
+            if (current is not null && apart.Count > 0)
+            {
+                var prefixes = (await ctx.Content.GetPrefixRedirectsAsync([current.Id!.Value, .. apart], ct).ConfigureAwait(false)).ToLookup(p => p.AnchorId == current.Id, p => p.Path);
+                var shared = prefixes[true].Intersect(prefixes[false], StringComparer.Ordinal).ToList();
+                if (shared.Count > 0)
+                {
+                    // Those of the anchors that go along are each dealt with as they move.
+                    earlier.AddRange(await ctx.Content.GetPathsBehindPrefixRedirectsAsync(anchor.SiteId, anchor.Locale, shared, [.. along, .. apart], ctx.Now, ct).ConfigureAwait(false));
+                    await ctx.Content.DeletePrefixRedirectsAsync(current.Id.Value, shared, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        await ctx.Content.SetAnchorAsync(anchor, along, RedirectExpiry(ctx), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A stored anchor, and the path where the publish or plan leaves it.</summary>
+    public sealed record AnchorMove(RouteRow Anchor, string Path);
 
     /// <summary>
     /// Removes the mounts stored under keys the model no longer has, which a schema plan leaves when it renames a mount's
@@ -987,13 +1033,13 @@ internal static class Routing
     /// <summary>
     /// Brings the anchors in line with what was just written: each site's mounts (one row per mount key and locale, moved
     /// in place with one prefix redirect, removed when nothing is below them), and the reference prefixes keyed by the
-    /// given entries. Returns the anchors that were there and moved, at their new paths.
+    /// given entries. Returns the anchors that were there and moved, at their new paths, and adds to <paramref name="earlier"/>
+    /// what <see cref="MoveAnchorAsync"/> finds.
     /// </summary>
     public static async ValueTask<IReadOnlyList<RouteRow>> SyncAnchorsAsync(OperationContext ctx, IReadOnlyCollection<string> siteIds, IReadOnlyCollection<Guid> entries,
-        IReadOnlyCollection<(string Site, string Locale, string Key, Guid Entry)> released, CancellationToken ct)
+        IReadOnlyCollection<(string Site, string Locale, string Key, Guid Entry)> released, List<RouteRow> earlier, CancellationToken ct)
     {
         var state = new FutureState(ctx);
-        var expiry = RedirectExpiry(ctx);
         var moved = new List<RouteRow>();
         var mounts = ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => (Key: t.Route!.AnchorKey!, Token: t.Route.Mount!)).DistinctBy(m => m.Key).ToList();
         foreach (var site in siteIds.Select(id => ctx.Schema.FindSite(id)).OfType<SiteDefinition>())
@@ -1003,16 +1049,26 @@ internal static class Routing
                 continue;
             }
             var stored = await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false);
-            foreach (var (key, token) in mounts)
+            foreach (var locale in site.Locales)
             {
-                foreach (var locale in site.Locales)
+                var desiredOf = new Dictionary<string, (string Path, Guid Page)>(StringComparer.Ordinal);
+                foreach (var (key, token) in mounts)
                 {
-                    var current = stored.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == key && a.Locale == locale);
-                    if (await state.MountAsync(site, locale, token.SettingsType!, token.Field!, ct).ConfigureAwait(false) is { } desired)
+                    if (await state.MountAsync(site, locale, token.SettingsType!, token.Field!, ct).ConfigureAwait(false) is { } mount)
                     {
-                        var was = await ctx.Content.SetAnchorAsync(new RouteRow(site.Id, locale, desired.Path, desired.Page, RouteRow.Mount, ctx.Now) { AnchorKey = key }, expiry, ct)
-                            .ConfigureAwait(false);
-                        if (current is not null && was != desired.Path)
+                        desiredOf[key] = (mount.Path, mount.Page);
+                    }
+                }
+                var there = stored.Where(a => a.Kind == RouteRow.Mount && a.Locale == locale)
+                    .Select(a => new AnchorMove(a, desiredOf.TryGetValue(a.AnchorKey!, out var to) ? to.Path : a.Path)).ToList();
+                foreach (var (key, _) in mounts)
+                {
+                    var current = there.FirstOrDefault(m => m.Anchor.AnchorKey == key)?.Anchor;
+                    if (desiredOf.TryGetValue(key, out var desired))
+                    {
+                        await MoveAnchorAsync(ctx, current, new RouteRow(site.Id, locale, desired.Path, desired.Page, RouteRow.Mount, ctx.Now) { AnchorKey = key },
+                            there.Where(m => m.Anchor.AnchorKey != key), earlier, ct).ConfigureAwait(false);
+                        if (current is not null && current.Path != desired.Path)
                         {
                             moved.Add(current with { Path = desired.Path });
                         }
@@ -1027,17 +1083,23 @@ internal static class Routing
         var anchorsOf = entries.Count == 0 ? null : await ctx.Content.GetAnchorsOfEntriesAsync([.. entries.Distinct()], ct).ConfigureAwait(false);
         foreach (var entryId in entries)
         {
+            var there = new List<(RouteRow Anchor, string? Desired)>();
             foreach (var anchor in anchorsOf![entryId])
             {
                 var site = ctx.Schema.FindSite(anchor.SiteId);
-                var desired = site is null ? null : await ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entryId, ct).ConfigureAwait(false);
+                there.Add((anchor, site is null ? null : await ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entryId, ct).ConfigureAwait(false)));
+            }
+            foreach (var (anchor, desired) in there)
+            {
                 if (desired is null)
                 {
                     await ctx.Content.DeleteAnchorIfUnusedAsync(anchor.SiteId, anchor.Locale, RouteRow.Anchor, anchor.AnchorKey!, entryId, ct).ConfigureAwait(false);
                 }
                 else if (desired != anchor.Path)
                 {
-                    await ctx.Content.SetAnchorAsync(anchor with { Path = desired, CreatedAt = ctx.Now }, expiry, ct).ConfigureAwait(false);
+                    await MoveAnchorAsync(ctx, anchor, anchor with { Path = desired, CreatedAt = ctx.Now },
+                        there.Where(o => o.Anchor.Id != anchor.Id && o.Anchor.SiteId == anchor.SiteId && o.Anchor.Locale == anchor.Locale)
+                            .Select(o => new AnchorMove(o.Anchor, o.Desired ?? o.Anchor.Path)), earlier, ct).ConfigureAwait(false);
                     moved.Add(anchor with { Path = desired });
                 }
             }

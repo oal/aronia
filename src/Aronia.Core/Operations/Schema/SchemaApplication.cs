@@ -511,7 +511,9 @@ internal static class SchemaApplication
             if (reroutes.Any(a => a.Kind == SchemaActionKind.RerouteType))
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
-                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
+                var behind = new List<RouteRow>();
+                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], behind, ct).ConfigureAwait(false);
+                await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
                 // And one it names anew leaves nothing under the earlier key, published or in a layer (#191).
                 await Routing.PruneMountsAsync(ctx, ct).ConfigureAwait(false);
             }
@@ -927,7 +929,8 @@ internal static class SchemaApplication
     }
 
     /// <summary>A reference prefix's path before and after its pattern's literals changed.</summary>
-    private sealed record PrefixMove(RouteRow Anchor, string Path);
+    /// <param name="Beside">The same entry's other prefixes in the site and locale, where the plan leaves them.</param>
+    private sealed record PrefixMove(RouteRow Anchor, string Path, IReadOnlyList<Routing.AnchorMove> Beside);
 
     /// <summary>
     /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>), or
@@ -941,13 +944,17 @@ internal static class SchemaApplication
         var keys = types.Select(ctx.Schema.FindType).Where(t => t?.Route?.Reference is not null).Select(t => t!.Route!.AnchorKey!).ToHashSet(StringComparer.Ordinal);
         foreach (var site in ctx.Schema.Sites.Where(s => keys.Count > 0 || sites.Contains(s.Id)))
         {
-            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && (keys.Contains(a.AnchorKey!) || sites.Contains(site.Id))))
+            var anchors = (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a is { Kind: RouteRow.Anchor, AnchorEntryId: not null });
+            foreach (var group in anchors.GroupBy(a => (a.Locale, a.AnchorEntryId!.Value)))
             {
-                if (anchor.AnchorEntryId is { } entry &&
-                    await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
+                var there = new List<Routing.AnchorMove>();
+                foreach (var anchor in group)
                 {
-                    moves.Add(new PrefixMove(anchor, desired));
+                    var desired = keys.Contains(anchor.AnchorKey!) || sites.Contains(site.Id)
+                        ? await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, group.Key.Value, ct).ConfigureAwait(false) : null;
+                    there.Add(new Routing.AnchorMove(anchor, desired ?? anchor.Path));
                 }
+                moves.AddRange(there.Where(m => m.Path != m.Anchor.Path).Select(m => new PrefixMove(m.Anchor, m.Path, [.. there.Where(o => o != m)])));
             }
         }
         return moves;
@@ -989,6 +996,7 @@ internal static class SchemaApplication
 
         var moves = await PrefixMovesAsync(ctx, types, [.. actions.Select(a => a.Site).OfType<string>()], ct).ConfigureAwait(false);
         var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
+        var behind = new List<RouteRow>();
         var earlierFallbacks = new Dictionary<Guid, Dictionary<(string, string), string>>();
         if (moves.Count > 0)
         {
@@ -1015,9 +1023,9 @@ internal static class SchemaApplication
                     }
                 }
             }
-            foreach (var (anchor, path) in moves)
+            foreach (var (anchor, path, beside) in moves)
             {
-                await ctx.Content.SetAnchorAsync(anchor with { Path = path, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
+                await Routing.MoveAnchorAsync(ctx, anchor, anchor with { Path = path, CreatedAt = ctx.Now }, beside, behind, ct, own: true).ConfigureAwait(false);
                 tags.Add($"a:{anchor.Id}");
                 tags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
             }
@@ -1036,10 +1044,11 @@ internal static class SchemaApplication
         }
         if (plans.Count > 0)
         {
-            await Publisher.RunAsync(ctx, plans, ct, rerouted).ConfigureAwait(false);
+            await Publisher.RunAsync(ctx, plans, ct, rerouted, behind).ConfigureAwait(false);
         }
         else
         {
+            await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
             // Nothing live moves, but a scheduled changeset's pages do.
             var state = new FutureState(ctx);
             await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);

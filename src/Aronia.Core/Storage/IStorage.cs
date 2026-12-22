@@ -569,8 +569,21 @@ public interface IContentStore
     ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Inserts redirects of route history (one per path) for paths other pages may have left since: one already there is newer
-    /// and stays, unlike with <see cref="InsertRedirectAsync"/>.
+    /// The URLs that only the prefix redirects from route history at <paramref name="paths"/> know: for each page still below an anchor (other than
+    /// <paramref name="exceptAnchors"/>) that left one of the paths while the page was there, a redirect to the page from its URL then
+    /// (<see cref="RouteRow.AnchorPath"/> is the path left), dated and ending as the prefix redirect is.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>Removes the prefix redirects that follow an anchor from these of its earlier paths.</summary>
+    ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Inserts redirects of route history (one per path, below the earlier path of an anchor that <see cref="RouteRow.AnchorPath"/>
+    /// names) for paths other pages may have left since. Unlike with <see cref="InsertRedirectAsync"/>, one already there is newer and
+    /// stays. None is inserted either where a page left the path later together with its own anchor (that one's prefix redirect
+    /// answers), or below an editor's prefix redirect at the anchor's earlier path or longer.
     /// </summary>
     ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken cancellationToken);
 
@@ -607,11 +620,15 @@ public interface IContentStore
 
     /// <summary>
     /// Writes an anchor (a mount or a reference prefix) in place: when its path changes, one prefix redirect from the old
-    /// path follows it. Returns the path it had (null when new).
+    /// path follows it. The prefix redirects from history at the path it leaves and the one it takes are removed, except those that
+    /// follow <paramref name="along"/>: the anchors that the same publish leaves at the same path. Returns the path it had (null when new).
     /// </summary>
-    ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken cancellationToken);
+    ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken cancellationToken);
 
-    /// <summary>Removes an anchor (and prefix redirects to it) when no route is stored below it; false when one is.</summary>
+    /// <summary>
+    /// Removes an anchor when no route is stored below it; false when one is. Its prefix redirects become fixed ones to its last
+    /// path, but for those from a path that another anchor left along with it, whose own prefix redirect answers there.
+    /// </summary>
     ValueTask<bool> DeleteAnchorIfUnusedAsync(string siteId, string locale, string kind, string key, Guid? anchorEntry, CancellationToken cancellationToken);
 
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>

@@ -24,7 +24,8 @@ Every route that isn't a tree page's is stored relative to an **anchor**: the an
 A pattern has at most one anchor, and the analyzer reports patterns with two (`ARN0009`). Resolving a path matches
 the longest anchor prefix, then looks up the rest. Moving or renaming an anchor (a mount page's path, or a category's
 slug) updates one row and adds one **prefix redirect**. It never rewrites every dependent route in the publish
-transaction.
+transaction. (Only when another prefix comes to a path that one left does each page the first took from there get a
+redirect of its own: [03](../spec/03-content-model.md).)
 
 The first version of this ADR applied this only to mounts, and recomputed every route that used a referenced
 entry's slug inside the publish. Renaming a category with 10,000 products would then have rewritten 10,000 routes

@@ -323,7 +323,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 |---|---|
 | Published versions | Forever |
 | Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
-| Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end with those paths' prefix redirects) |
+| Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end when those paths' prefix redirects do, or would have if another anchor hadn't come to the path) |
 | Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
 | Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
 | Webhook deliveries | 30 days |

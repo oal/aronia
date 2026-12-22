@@ -26,7 +26,7 @@ public sealed class EarlierPrefixRedirectTests
         await Routes.PublishAsync(host, entry);
     }
 
-    private static async Task<string> UrlAsync(AroniaTestHost host, string entry)
+    internal static async Task<string> UrlAsync(AroniaTestHost host, string entry)
     {
         await using var connection = await TestDb.OpenAsync(host);
         await using var command = connection.Command(
@@ -35,12 +35,12 @@ public sealed class EarlierPrefixRedirectTests
     }
 
     /// <summary>The entry a URL leads to through its redirects; the last status and reason when it leads to none.</summary>
-    private static async Task<string> FollowAsync(AroniaTestHost host, string url)
+    internal static async Task<string> FollowAsync(AroniaTestHost host, string url, string? preview = null)
     {
         for (var hop = 0; ; hop++)
         {
             Assert.True(hop < 6, $"'{url}' keeps redirecting");
-            var reply = await Routes.ResolveAsync(host, url);
+            var reply = await host.Query.GetJson($"sites/main/resolve?path={Uri.EscapeDataString(url)}", preview is null ? null : PreviewTests.With(preview));
             if (reply.Status != HttpStatusCode.OK)
             {
                 return $"{(int)reply.Status} {(string?)reply.Json["reason"]}";
@@ -288,5 +288,266 @@ public sealed class EarlierPrefixRedirectTests
                 Assert.Equal(product, (string?)resolved["entry"]?["id"]);
             }
         }
+    }
+
+    // A prefix that moves onto a path another prefix left (#278).
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_url_from_before_a_prefix_left_its_path_survives_another_prefix_there(bool oneChangeset, bool otherFirst)
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var shared = await Entries.CreateAndPublishAsync(host, Product("shared", bikes));
+        var van = await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        var other = await Entries.CreateAndPublishAsync(host, Product("shared", cars));
+        var (roadsterUrl, sharedUrl, vanUrl) = (await UrlAsync(host, roadster), await UrlAsync(host, shared), await UrlAsync(host, van));
+        if (oneChangeset)
+        {
+            await MoveTogetherAsync(host, otherFirst ? [(cars, "bikes"), (bikes, "cycles")] : [(bikes, "cycles"), (cars, "bikes")]);
+        }
+        else
+        {
+            await SetAsync(host, bikes, "slug", "cycles", "en");
+            await SetAsync(host, cars, "slug", "bikes", "en");
+        }
+
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+        Assert.Equal(van, await FollowAsync(host, vanUrl));
+        // The other category's page has the URL now, and keeps it once its category moves on.
+        Assert.Equal(sharedUrl, await UrlAsync(host, other));
+        Assert.Equal(other, await FollowAsync(host, sharedUrl));
+        await SetAsync(host, cars, "slug", "trucks", "en");
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+        Assert.Equal(other, await FollowAsync(host, sharedUrl));
+        Assert.Equal(van, await FollowAsync(host, vanUrl));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND entry_id = $1::uuid", shared));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prefixes_that_swap_paths_and_swap_back_keep_every_url(bool otherFirst)
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var van = await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        var (roadsterUrl, vanUrl) = (await UrlAsync(host, roadster), await UrlAsync(host, van));
+        foreach (var (first, second) in new[] { ("cars", "bikes"), ("bikes", "cars"), ("cycles", "trucks") })
+        {
+            await MoveTogetherAsync(host, otherFirst ? [(cars, second), (bikes, first)] : [(bikes, first), (cars, second)]);
+            foreach (var slug in new[] { "bikes", "cars" })
+            {
+                Assert.Equal(roadster, await FollowAsync(host, roadsterUrl.Replace("bikes", slug, StringComparison.Ordinal)));
+                Assert.Equal(van, await FollowAsync(host, vanUrl.Replace("cars", slug, StringComparison.Ordinal)));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_preview_of_another_prefixs_move_leads_an_old_url_where_publishing_it_does()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var first = await Entries.CreateAndPublishAsync(host, Product("shared", bikes));
+        await Entries.CreateAndPublishAsync(host, Product("shared", cars));
+        var url = await UrlAsync(host, first);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        // The other category takes the path that the first one's prefix redirect leads to.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, bikes, changeset, new JsonObject { ["slug"] = "wheels" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, cars, changeset, new JsonObject { ["slug"] = "cycles" }, "en")).Expect(HttpStatusCode.OK);
+        var token = (string)(await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(changeset) }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+
+        Assert.Equal(first, await FollowAsync(host, url, token));
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(first, await FollowAsync(host, url));
+    }
+
+    [Fact]
+    public async Task A_prefix_that_returns_to_its_path_after_another_was_there_finds_both_ones_pages()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var shared = await Entries.CreateAndPublishAsync(host, Product("shared", bikes));
+        var van = await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        await Entries.CreateAndPublishAsync(host, Product("shared", cars));
+        var (roadsterUrl, sharedUrl) = (await UrlAsync(host, roadster), await UrlAsync(host, shared));
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        await SetAsync(host, cars, "slug", "bikes", "en");
+        var vanUrl = await UrlAsync(host, van);
+        await SetAsync(host, cars, "slug", "trucks", "en");
+        await SetAsync(host, bikes, "slug", "bikes", "en");
+
+        Assert.Equal(roadsterUrl, await UrlAsync(host, roadster));
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+        Assert.Equal(shared, await FollowAsync(host, sharedUrl));
+        Assert.Equal(van, await FollowAsync(host, vanUrl));
+        await SetAsync(host, bikes, "slug", "wheels", "en");
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+        Assert.Equal(shared, await FollowAsync(host, sharedUrl));
+        Assert.Equal(van, await FollowAsync(host, vanUrl));
+    }
+
+    [Fact]
+    public async Task A_new_category_that_was_at_an_old_prefix_and_moved_on_leaves_the_urls_from_before_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var shared = await Entries.CreateAndPublishAsync(host, Product("shared", bikes));
+        var (roadsterUrl, sharedUrl) = (await UrlAsync(host, roadster), await UrlAsync(host, shared));
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        var next = await CategoryAsync(host, "bikes");
+        var second = await Entries.CreateAndPublishAsync(host, Product("shared", next));
+        await SetAsync(host, next, "slug", "wheels", "en");
+
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+        Assert.Equal(second, await FollowAsync(host, sharedUrl));
+        // Also when the first category's page leaves its path afterwards.
+        await SetAsync(host, shared, "slug", "alone");
+        Assert.Equal(second, await FollowAsync(host, sharedUrl));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_page_that_leaves_as_another_prefix_arrives_is_known_at_its_first_url(bool unpublish)
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        var url = await UrlAsync(host, roadster);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, cars, changeset, new JsonObject { ["slug"] = "bikes" }, "en")).Expect(HttpStatusCode.OK);
+        (unpublish ? await host.Authoring.PostJson($"entries/{roadster}/unpublish", new JsonObject { ["changeset"] = changeset })
+            : await Cs.PatchAsync(host, roadster, changeset, new JsonObject { ["slug"] = "racer" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(unpublish ? "404 gone" : roadster, await FollowAsync(host, url));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_mount_that_comes_to_a_categorys_old_path_leaves_its_products_urls(bool newMount)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var products = await Routes.PageAsync(host, "products", root);
+        var news = await Routes.PageAsync(host, "news", products);
+        if (!newMount)
+        {
+            await Routes.SettingsAsync(host, news);
+        }
+        var bikes = await CategoryAsync(host, "bikes");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var roadsterUrl = await UrlAsync(host, roadster);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        await SetAsync(host, news, "slug", "bikes");
+        if (newMount)
+        {
+            await Routes.SettingsAsync(host, news);
+        }
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var storyUrl = await UrlAsync(host, story);
+        Assert.StartsWith("/products/bikes/", storyUrl, StringComparison.Ordinal);
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+
+        // And a category that comes to the mount's.
+        await SetAsync(host, news, "slug", "archive");
+        await SetAsync(host, bikes, "slug", "bikes", "en");
+        Assert.Equal(story, await FollowAsync(host, storyUrl));
+        Assert.Equal(roadster, await FollowAsync(host, roadsterUrl));
+    }
+
+    [Theory]
+    [InlineData("/news/*")]
+    [InlineData("/news/2027/*")]
+    [InlineData("/news/2027/told")]
+    public async Task An_editors_redirect_below_an_old_prefix_still_answers_after_a_mounted_page_below_it_moves(string from)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var url = await UrlAsync(host, story);
+        Assert.Equal("/news/2027/told", url);
+        await SetAsync(host, news, "slug", "stories");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/old" } },
+        });
+        await SetAsync(host, story, "slug", "retold");
+        Assert.StartsWith("https://example.com/old", (string?)(await Routes.ResolveAsync(host, url)).Expect(HttpStatusCode.OK).Json["location"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_editors_redirect_of_an_old_prefix_still_answers_when_another_prefix_comes_there_and_goes()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        var url = await UrlAsync(host, roadster);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = url[..url.LastIndexOf('/')] + "/*", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/old-bikes" } },
+        });
+        foreach (var slug in new[] { "bikes", "trucks" })
+        {
+            await SetAsync(host, cars, "slug", slug, "en");
+            Assert.StartsWith("https://example.com/old-bikes", (string?)(await Routes.ResolveAsync(host, url)).Expect(HttpStatusCode.OK).Json["location"], StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_redirects_end_when_the_prefix_redirect_they_replace_would_have()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cars = await CategoryAsync(host, "cars");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        await Entries.CreateAndPublishAsync(host, Product("van", cars));
+        var url = await UrlAsync(host, roadster);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        host.Clock.Advance(TimeSpan.FromDays(2 * 365));
+        await SetAsync(host, cars, "slug", "bikes", "en");
+        Assert.Equal(roadster, await FollowAsync(host, url));
+        host.Clock.Advance(TimeSpan.FromDays(364));
+        Assert.Equal(roadster, await FollowAsync(host, url));
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal("404 route", await FollowAsync(host, url));
+    }
+
+    private static async Task MoveTogetherAsync(AroniaTestHost host, IReadOnlyList<(string Category, string Slug)> moves)
+    {
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var changeset = await Cs.CreateAsync(host);
+        foreach (var (category, slug) in moves)
+        {
+            (await Cs.PatchAsync(host, category, changeset, new JsonObject { ["slug"] = slug }, "en")).Expect(HttpStatusCode.OK);
+        }
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
     }
 }
