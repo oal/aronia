@@ -8,10 +8,10 @@ COPY packages/ packages/
 RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..."
 RUN pnpm --filter "@aronia-cms/admin..." build
 
-# The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.15
+# The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.16
 # now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
 # (10.0.1xx) that has no image of this runtime.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 # NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
 # The admin is built in the stage above, so this one needs no Node.
