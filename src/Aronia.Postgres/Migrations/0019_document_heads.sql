@@ -7,6 +7,10 @@
 -- This rewrites the three tables of documents, their indexes included, once: it reads and writes about their size, needs that
 -- much free disk beside them until it commits, and holds them exclusively meanwhile (reads wait).
 
+-- All three at once, in the order the reads of a preview take them: a host of the version before may be reading meanwhile. Taken one by
+-- one as the script goes, drafts would be held while published documents are waited for, and a reader the other way round.
+LOCK TABLE published_documents, draft_documents, overlay_documents IN ACCESS EXCLUSIVE MODE;
+
 -- Null, not left out, where there is no file or text, as a stub shows them. jsonb_build_object isn't immutable, which a generated column needs.
 CREATE FUNCTION document_head(doc jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
@@ -39,6 +43,16 @@ BEGIN
             EXECUTE format('ALTER TABLE %I %s', documents, head);
         END;
     END LOOP;
+END $$;
+
+-- A table written anew has no visibility map, which index-only scans (the tree's) need, and its new column no statistics. Autovacuum
+-- counts changes since, so it wouldn't come for long. VACUUM can't run here: the migrator does it when it finds this, however
+-- often it was stopped before it had. A new database gets neither: statistics taken of empty tables would plan for empty ones.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM published_documents) OR EXISTS (SELECT 1 FROM draft_documents) OR EXISTS (SELECT 1 FROM overlay_documents) THEN
+        COMMENT ON FUNCTION document_head(jsonb) IS 'vacuum pending';
+    END IF;
 END $$;
 
 CREATE INDEX draft_documents_parent ON draft_documents (((head -> 'sys') ->> 'parent'));
