@@ -235,9 +235,11 @@ export class EditorSession {
 
   /**
    * What Undo changes tracks, while a field is open over the page: where, by top field what it would hold without the
-   * person's changes (`was`) and what it showed last, and the places with something unsaved from before.
+   * person's changes (`was`) and what it showed last, the places with something unsaved from before, and the draft
+   * before what is read next (with the person's batch in it once that is written). `others` is `was` told by the drafts
+   * alone, which a conflict goes by: a change both made is the person's to undo in `was`, someone else's in `others`.
    */
-  private undoing: { paths: readonly string[]; fields: Map<string, { was: JsonValue | undefined; last: JsonValue | undefined }>; unsaved: ReadonlySet<string>; draft: JsonObject } | null = null;
+  private undoing: { paths: readonly string[]; fields: Map<string, { was: JsonValue | undefined; others: JsonValue | undefined; last: JsonValue | undefined }>; unsaved: ReadonlySet<string>; draft: JsonObject } | null = null;
 
   /**
    * Starts (or, with the field widened to what is around it, goes on) keeping what Undo changes takes back, at these
@@ -256,23 +258,30 @@ export class EditorSession {
       paths,
     };
     const { fields } = this.undoing;
-    for (const top of paths.map(topOf)) if (!fields.has(top)) fields.set(top, { was: this.values[top], last: this.values[top] });
+    for (const top of paths.map(topOf)) if (!fields.has(top)) fields.set(top, { was: this.values[top], others: this.values[top], last: this.values[top] });
     this.changed();
   }
 
   /** What changed that isn't the person's (another's save read, a refused change from before) goes into what Undo goes back to. */
   private followOthers(): void {
     if (this.undoing === null) return;
-    const { paths, fields, unsaved } = this.undoing;
+    const { paths, fields, unsaved, draft } = this.undoing;
     const { values } = this;
     // Only those from before: what was refused since isn't in `was` to begin with.
     const refused = this.buffer.held.filter((h) => !h.change.back && unsaved.has(pathOf(h.change)) && paths.some((p) => isWithin(pathOf(h.change), p)));
     const without = refused.length > 0 ? this.buffer.withoutHeld(new Set(refused)) : null;
     for (const [top, f] of fields) {
       // Others' changes come with a newer draft; without one, the form only sorted its own changes again.
-      if (this.buffer.server !== this.undoing.draft) f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs");
+      if (this.buffer.server !== draft) {
+        // Theirs in what the person put in themselves goes back to the draft: what they typed there since isn't in it.
+        f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs", false, this.buffer.server[top]);
+        f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
+      }
       f.last = values[top];
-      if (without) f.was = merge(this.buffer.shape, top, f.last, f.was, without[top], "ours");
+      if (without) {
+        f.was = merge(this.buffer.shape, top, f.last, f.was, without[top], "ours");
+        f.others = merge(this.buffer.shape, top, f.last, f.others, without[top], "ours");
+      }
     }
     this.undoing.draft = this.buffer.server;
   }
@@ -287,8 +296,15 @@ export class EditorSession {
   /** The batch was answered: what the core made of the values in it is still the person's, not another's change. */
   private ownAnswered(sent: readonly Change[], answer: JsonObject): void {
     if (this.undoing === null) return;
-    const view = applyChanges(answer, [...this.buffer.held.map((h) => h.change), ...this.buffer.pending], this.buffer.shape);
+    const view = this.buffer.over(answer);
     const written = sent.filter((c) => c.kind !== "op" || c.op.op === "insert").map(pathOf);
+    // The batch is in the draft now, its values as the core made them: only what differs from that is others'.
+    let draft = applyChanges(this.undoing.draft, sent, this.buffer.shape);
+    for (const path of written) {
+      const value = getAt(answer, path, this.buffer.shape);
+      if (value !== undefined) draft = setAt(draft, path, value, this.buffer.shape);
+    }
+    this.undoing.draft = draft;
     for (const [top, f] of this.undoing.fields) {
       // Only what the batch wrote: the rest of the answer may hold someone else's changes.
       let now: JsonObject = { [top]: f.last ?? null };
@@ -297,6 +313,7 @@ export class EditorSession {
         if (topOf(path) === top && value !== undefined) now = setAt(now, path, value, this.buffer.shape);
       }
       f.was = merge(this.buffer.shape, top, f.last, f.was, now[top], "ours");
+      f.others = merge(this.buffer.shape, top, f.last, f.others, now[top], "ours");
       f.last = now[top];
     }
   }
@@ -625,7 +642,7 @@ export class EditorSession {
         return index === i || (path !== null && (isWithin(path, at) || isWithin(at, path) || (c.kind === "op" && c.op.path === path))) ? [i] : [];
       });
       // A value refused in an item isn't about where the item was moved to: with the change that wrote it held, the move
-      // goes on. Held, it would come after the moves placed by it, and the form would show another order.
+      // goes on.
       const moveOnly = (i: number) => {
         const c = changes[i]!;
         return path !== null && c.kind === "op" && c.op.op === "move" && isInside(path, pathOf(c));
@@ -657,14 +674,15 @@ export class EditorSession {
   }
 
   private noteConflicts(conflicts: readonly FieldConflict[]): void {
-    // Where a change met someone else's, what there is without the person's is theirs.
     this.followOthers();
+    // Where a change met someone else's, what there is without the person's is theirs, without what the person saved
+    // there before: the draft holds that too (a fact taken out of a component they then replaced).
     for (const c of conflicts) {
-      const f = this.undoing?.fields.get(topOf(c.path));
+      const top = topOf(c.path);
+      const f = this.undoing?.fields.get(top);
       if (!f || c.gone || c.theirs === undefined) continue;
-      // Theirs is the draft's, which holds what an Undo still to be saved takes back.
-      const back = this.buffer.pending.filter((p) => p.back && isWithin(pathOf(p), c.path));
-      f.was = applyChanges(setAt({ [topOf(c.path)]: f.was ?? null }, c.path, c.theirs, this.buffer.shape), back, this.buffer.shape)[topOf(c.path)];
+      const theirs = getAt({ [top]: f.others ?? null }, c.path, this.buffer.shape) ?? c.theirs;
+      f.was = setAt({ [top]: f.was ?? null }, c.path, theirs, this.buffer.shape)[top];
     }
     if (conflicts.length === 0) return;
     this.changed();

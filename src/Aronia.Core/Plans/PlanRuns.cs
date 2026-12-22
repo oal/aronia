@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Runs;
 using Aronia.Problems;
 using Aronia.Storage;
@@ -60,6 +61,7 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
         }
+        PlanExecutor.ValidatePublishedTimes(plan, new PlanNames(plan));
         var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
         var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
@@ -264,7 +266,7 @@ internal static class PlanRuns
         catch (ProblemException ex)
         {
             // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
-            await FailAsync(executor, run, JsonSerializer.SerializeToNode(ex.Problem, AroniaJson.Context.Problem)!.AsObject(), clock, ct).ConfigureAwait(false);
+            await FailAsync(executor, run, TreeCycles.ToStored(ex.Problem), clock, ct).ConfigureAwait(false);
         }
     }
 

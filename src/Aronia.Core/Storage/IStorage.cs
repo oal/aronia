@@ -979,8 +979,8 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
-    /// <summary>A layer's own mount path for a mount key, when the layer moves it (empty when the layer has no mount where the published one is).</summary>
-    ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
+    /// <summary>A layer's own mount for a mount key, with the page it is at, when the layer moves it (an empty path: the layer has no mount where the published one is).</summary>
+    ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
     /// <summary>Every layer's own mounts of some mount keys, in every site and locale (an empty path: the layer has none).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
@@ -1008,6 +1008,9 @@ public interface IContentStore
 
     /// <summary>The pages any layer drafts under one of these parents.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
+
+    /// <summary>The entries of some types with a draft document in any of some layers.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
     /// <summary>The entries of some types with a draft document in a layer (in any layer when null).</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken cancellationToken);
@@ -1050,10 +1053,13 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The published values under a key (null when absent) of the published invariant parts, or variants with
-    /// <paramref name="variants"/>, of a page of active entries of a type after <paramref name="after"/>.
+    /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with
+    /// <paramref name="variants"/>) of a page of active entries of a type after <paramref name="after"/>: an object of the keys the
+    /// version has (null when it has none), with the hash of the manifest it was written under. In entry and locale order. An entry
+    /// or a part that isn't published has a row without a hash, so no row means there are no more entries.
     /// </summary>
-    ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
+        string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);
@@ -1247,13 +1253,22 @@ public interface IQueryStore
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one
-    /// layer whose tree parent has a canonical draft route in another (ADR 0013). One indexed query over the layers' rows.
+    /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document
+    /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, pages drafted in one
+    /// layer that another derives a route for from a page it moves, mounted pages in one layer under a mount another moves, and
+    /// drafted entries of <paramref name="mountSettings"/> (the types that say where a mount is), which come first: the page they
+    /// point to may have another address in the stack than in their layer (ADR 0013). One indexed query over the layers' rows.
     /// </summary>
-    ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<string> mountSettings, CancellationToken cancellationToken);
 
-    /// <summary>The canonical routes the source has below a path (not the path itself) in a site and locale.</summary>
-    ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(Query.ReadSource source, string siteId, string locale, string path, CancellationToken cancellationToken);
+    /// <summary>
+    /// Entries of a site with their tree parents as the stack has them (the one their highest document in its layers names, else
+    /// their published placement's), and everything above them, each once, in one statement.
+    /// </summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The pages right below some pages of a site in the stack: those its layers put there, and the published ones no layer has a document of.</summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
 
     /// <summary>The entries with a canonical draft route at a full path in one of the stack's layers, highest layer first.</summary>
     ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(Query.StackSource stack, string siteId, string locale, string path, CancellationToken cancellationToken);

@@ -35,6 +35,9 @@ internal sealed class FutureState
         public Dictionary<Guid, string> Effective { get; } = [];
         public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
 
+        /// <summary>By site, the locale of each live manual redirect's stored route (<see cref="StoredRedirectLocalesAsync"/>).</summary>
+        public Dictionary<string, IReadOnlyDictionary<Guid, string>> RedirectLocales { get; } = [];
+
         /// <summary>Entries whose stored routes were read in bulk (<see cref="PrefetchRoutesAsync"/>): a route missing for them is none.</summary>
         public Dictionary<Guid, IReadOnlyList<RouteRow>> Routes { get; } = [];
 
@@ -258,6 +261,21 @@ internal sealed class FutureState
             }
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The locale each published manual redirect of a site answers in: its stored route's, which reads go by, also after a
+    /// schema change that gives its from-path another locale. By redirect entry, read once per validation.
+    /// </summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, string>> StoredRedirectLocalesAsync(string siteId, CancellationToken ct)
+    {
+        if (!_stored.RedirectLocales.TryGetValue(siteId, out var locales))
+        {
+            var routes = await _ctx.Content.GetManualRedirectsAsync(siteId, ct).ConfigureAwait(false);
+            locales = routes.ToDictionary(r => r.SourceEntryId!.Value, r => r.Locale);
+            _stored.RedirectLocales[siteId] = locales;
+        }
+        return locales;
     }
 
     /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>

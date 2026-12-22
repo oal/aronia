@@ -6,6 +6,7 @@ using Aronia.Jobs;
 using Aronia.Media;
 using Aronia.Media.NetVips;
 using Aronia.Storage;
+using Aronia.Sync;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Aronia.TestModel;
@@ -36,11 +37,24 @@ public sealed class BlobCollectTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+    private Task<AroniaTestHost> StartAsync(byte[]? atSource = null) => AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
     {
         cms.AddSite<MainSite>().AddSite<DocsSite>().UseNetVips();
         cms.Services.AddSingleton<IBlobStore>(_store);
-    });
+        if (atSource is not null)
+        {
+            cms.Services.AddSingleton<ISyncSourceClient>(new OneFileSource(atSource));
+        }
+    }, configuration: atSource is null ? null : new Dictionary<string, string?> { ["Aronia:Sync:Sources:prod:Url"] = "http://127.0.0.1:9/" });
+
+    /// <summary>A sync source that has one file, whatever is asked for.</summary>
+    private sealed class OneFileSource(byte[] file) : ISyncSourceClient
+    {
+        public ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null) =>
+            throw new NotSupportedException();
+
+        public ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken) => new(new MemoryStream(file));
+    }
 
     /// <summary>Runs work in a flow of its own, as another request or worker would: on SQLite a session begun inside another's joins it.</summary>
     private static Task<T> ApartAsync<T>(Func<Task<T>> work)
@@ -312,6 +326,111 @@ public sealed class BlobCollectTests : IDisposable
         _store.BeforePut = null;
         Assert.Equal((sha, false), await UploadAsync(host, jpeg));
         await AssertWholeAsync(host, sha);
+    }
+
+    [Theory]
+    [InlineData("on first use")]
+    [InlineData("sync.fetchFiles")]
+    [InlineData("sync.fetchFiles, which stops before its write")]
+    [InlineData("on first use, replaced by an upload")]
+    public async Task A_fetch_from_a_sync_source_that_ends_after_its_blob_was_collected_leaves_no_file(string fetch)
+    {
+        var jpeg = MediaTests.Jpeg(300, 200);
+        await using var host = await StartAsync(atSource: jpeg);
+        var (sha, _) = await UploadAsync(host, jpeg);
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        // As a pull leaves it: a draft names the blob, and the file isn't here.
+        var asset = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough}', $1::jsonb) WHERE sha256 = $2",
+            new JsonObject { ["source"] = "prod", ["asset"] = asset, ["name"] = "lake.jpg" }.ToJsonString(), sha);
+        var old = (await KeyAsync(host, sha))!;
+        File.Delete(Assert.Single(Files("blobs")));
+
+        // The bytes have arrived and are about to be put: nothing uses the blob any more, and the collector takes it, or an
+        // upload gives it another file. Then the removed files go, before the put.
+        var replaced = fetch.EndsWith("upload", StringComparison.Ordinal);
+        _store.BeforePut = async key =>
+        {
+            _store.BeforePut = null;
+            Assert.Equal(old, key);
+            if (replaced)
+            {
+                Assert.Equal((sha, false), await UploadAsync(host, jpeg));
+            }
+            else
+            {
+                (await ApartAsync(() => host.Authoring.PatchJson($"entries/{asset}", new JsonObject { ["set"] = new JsonObject { ["blob"] = null } }))).Expect(HttpStatusCode.OK);
+            }
+            await CollectAsync(host);
+            Assert.NotEqual(old, await KeyAsync(host, sha));
+        };
+        if (fetch.StartsWith("sync.fetchFiles", StringComparison.Ordinal))
+        {
+            // Stopped once the store has the file, it never comes to the write that would find the blob gone.
+            var stops = fetch != "sync.fetchFiles";
+            _store.AfterPut = stops ? _ => throw new IOException("The connection dropped after the file went up.") : null;
+            var page = (await host.Authoring.PostJson("sync/files", new JsonObject())).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(stops ? "failed" : "removed", (string?)Assert.Single(page["files"]!.AsArray())!["outcome"]);
+        }
+        else
+        {
+            using var served = await host.Authoring.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        }
+        Assert.Null(_store.BeforePut);
+        _store.AfterPut = null;
+        Assert.True(await _store.ExistsAsync(old, Ct));
+
+        host.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1));
+        await CollectAsync(host);
+        Assert.False(await _store.ExistsAsync(old, Ct), "The file was put after its blob was removed, and nothing deletes it.");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
+        if (replaced)
+        {
+            await AssertWholeAsync(host, sha);
+        }
+    }
+
+    [Fact]
+    public async Task A_blob_whose_file_sync_fetchFiles_finds_outlives_another_hosts_fetch_of_it()
+    {
+        var jpeg = MediaTests.Jpeg(300, 200);
+        await using var host = await StartAsync(atSource: jpeg);
+        var (sha, _) = await UploadAsync(host, jpeg);
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        var asset = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough}', $1::jsonb) WHERE sha256 = $2",
+            new JsonObject { ["source"] = "prod", ["asset"] = asset, ["name"] = "lake.jpg" }.ToJsonString(), sha);
+        var key = (await KeyAsync(host, sha))!;
+        File.Delete(Assert.Single(Files("blobs")));
+
+        // While one host is about to put the file, another has put it, and sync.fetchFiles finds it: the blob no longer falls through.
+        _store.BeforePut = async _ =>
+        {
+            _store.BeforePut = null;
+            await _store.PutAsync(key, new MemoryStream(jpeg), Ct);
+            var page = (await ApartAsync(() => host.Authoring.PostJson("sync/files", new JsonObject()))).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("present", (string?)Assert.Single(page["files"]!.AsArray())!["outcome"]);
+            (await ApartAsync(() => host.Authoring.PatchJson($"entries/{asset}", new JsonObject { ["set"] = new JsonObject { ["blob"] = null } }))).Expect(HttpStatusCode.OK);
+            await CollectAsync(host);
+        };
+        using (var served = await host.Authoring.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        }
+        Assert.Null(_store.BeforePut);
+        Assert.Equal(key, await KeyAsync(host, sha));
+
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        await CollectAsync(host);
+        Assert.Null(await KeyAsync(host, sha));
+        Assert.False(await _store.ExistsAsync(key, Ct));
     }
 
     private const string Render = "?w=64&fmt=webp";

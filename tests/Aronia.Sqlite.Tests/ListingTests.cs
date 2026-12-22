@@ -69,6 +69,66 @@ public sealed class ListingTests
         Assert.DoesNotContain(plan, step => step.StartsWith("SCAN draft_documents", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_a_stacks_layers_share_is_found_in_those_layers_alone(bool shared)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(session.Db, new StackSource([shared ? StackSource.SharedLayer : Guid.NewGuid(), Guid.NewGuid()]));
+        try
+        {
+            var plan = session.Db.List("EXPLAIN QUERY PLAN " + SqliteQueryStore.StackOverlapSql(shared), r => r.GetString(3), Sql.Text("main"), Sql.TextArray(["settings"]));
+            Assert.Contains(plan, step => step.Contains("draft_documents_layer_entry (layer_id=?", StringComparison.Ordinal));
+            Assert.Contains(plan, step => step.Contains("drafts_changeset (changeset_id=?", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, step => step.Contains("AUTOMATIC", StringComparison.Ordinal));
+        }
+        finally
+        {
+            PreviewStack.Close(session.Db);
+        }
+    }
+
+    [Fact]
+    public async Task The_pages_around_one_in_a_stack_are_found_by_its_id()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(session.Db, new StackSource([StackSource.SharedLayer, Guid.NewGuid()]));
+        try
+        {
+            foreach (var (sql, index) in new[] { (SqliteQueryStore.StackDraftedChildrenSql, "draft_documents_parent"), (SqliteQueryStore.StackParentSql, "draft_documents_") })
+            {
+                var plan = session.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), Sql.Uuid(host.Home), Sql.Text("main"));
+                Assert.Contains(plan, step => step.StartsWith("SEARCH dd USING INDEX " + index, StringComparison.Ordinal));
+                Assert.DoesNotContain(plan, step => step.StartsWith("SCAN dd", StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            PreviewStack.Close(session.Db);
+        }
+    }
+
+    [Fact]
+    public async Task An_entrys_routes_in_a_stack_are_found_by_the_entry()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(session.Db, new StackSource([StackSource.SharedLayer, Guid.NewGuid()]));
+        try
+        {
+            var plan = session.Db.List("EXPLAIN QUERY PLAN " + RouteSql.InStackSql, r => r.GetString(3), Sql.Uuid(host.Home), Sql.Text("main"), Sql.Text(null));
+            Assert.Contains(plan, step => step.Contains("draft_routes_entry (entry_id=?", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, step => step.StartsWith("SEARCH r USING INDEX draft_routes_path", StringComparison.Ordinal));
+        }
+        finally
+        {
+            PreviewStack.Close(session.Db);
+        }
+    }
+
     [Fact]
     public async Task An_entrys_routes_are_found_by_the_entry()
     {

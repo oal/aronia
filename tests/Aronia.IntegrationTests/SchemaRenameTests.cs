@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Schema;
 using Aronia.TestModel;
@@ -388,5 +389,785 @@ public sealed class SchemaRenameTests
         var fields = (await host.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Equal("published", (string?)fields["sections"]![0]!["fields"]!["status"]);
         Assert.Equal("Why?", (string?)fields["sections"]![1]!["fields"]!["items"]![0]!["fields"]!["prompt"]);
+    }
+
+    /// <summary>
+    /// Where the plain-object tests put a <c>LinkItem</c>: a list of the page's own (<c>landingPage.links</c>), an object inside
+    /// an object (<c>seo.link</c>), a component's object (<c>hero.link</c>), also in rich text, and a list inside a list
+    /// (<c>links[].more</c>, of <c>LinkNote</c>). Each has a status and a label.
+    /// </summary>
+    private static void ObjectModel(JsonObject m, bool renamedMember)
+    {
+        if (renamedMember)
+        {
+            Newer(m);
+        }
+        else
+        {
+            Older(m);
+        }
+        // The page's computed values are C# over the compiled LinkItem, which requires the label a test renames.
+        SchemaPlanTests.Type(m, "landingPage").Remove("computed");
+        static JsonNode Holder(string key, string kind, string obj) => JsonNode.Parse($$"""
+            { "key": "{{key}}", "kind": "{{kind}}", "format": null, "required": false, "nullable": {{(kind == "object" ? "true" : "false")}}, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "{{obj}}" }
+            """)!;
+        var objects = m["objects"]!.AsArray();
+        var status = EditedModel.Field(m, "landingPage", "status");
+        var label = Object(m, "LinkItem")["fields"]!.AsArray().Single(f => (string?)f!["key"] == "label")!;
+        objects.Add(new JsonObject { ["name"] = "LinkNote", ["fields"] = new JsonArray(label.DeepClone(), status.DeepClone()) });
+        Object(m, "LinkItem")["fields"]!.AsArray().Add(status.DeepClone());
+        Object(m, "LinkItem")["fields"]!.AsArray().Add(Holder("more", "objects", "LinkNote"));
+        Object(m, "SeoMeta")["fields"]!.AsArray().Add(Holder("link", "object", "LinkItem"));
+        SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(Holder("link", "object", "LinkItem"));
+    }
+
+    private static JsonObject Object(JsonObject m, string name) => (JsonObject)m["objects"]!.AsArray().Single(o => (string?)o!["name"] == name)!;
+
+    private static JsonObject ObjectField(JsonObject m, string name, string key) => (JsonObject)Object(m, name)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
+
+    private static void RenameObjectField(JsonObject m, string name, string from, string to)
+    {
+        var field = ObjectField(m, name, from);
+        field["key"] = to;
+        field["renamedFrom"] = new JsonArray(from);
+    }
+
+    /// <summary>Renames a plain object's class wherever the model names it. Nothing in the manifest says so: it has no key.</summary>
+    private static void RenameObject(JsonNode? node, string from, string to)
+    {
+        foreach (var child in node switch { JsonObject o => o.Select(p => p.Value).ToList(), JsonArray a => [.. a], _ => [] })
+        {
+            RenameObject(child, from, to);
+        }
+        if (node is JsonObject obj)
+        {
+            foreach (var name in new[] { "object", "name" }.Where(k => obj[k] is JsonValue v && v.GetValueKind() == JsonValueKind.String && (string?)v == from))
+            {
+                obj[name] = to;
+            }
+        }
+    }
+
+    private static JsonObject LinkValue(string label) => new()
+    {
+        ["label"] = label,
+        ["status"] = "live",
+        ["more"] = new JsonArray(new JsonObject { ["fields"] = new JsonObject { ["label"] = label + " more", ["status"] = "live" } }),
+    };
+
+    /// <summary>A page and an article that hold links wherever <see cref="ObjectModel"/> puts them, published, drafted, and drafted in a changeset.</summary>
+    private static async Task<(string Page, string Article, string Changeset)> LinksAsync(AroniaTestHost host)
+    {
+        var (author, docs) = await Entries.DocsRootAsync(host);
+        static JsonObject Hero(string label) => new() { ["headline"] = "Ride", ["link"] = LinkValue(label) };
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("links", "Links", "main", null, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = LinkValue("In a list") }),
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = Hero("In rich text") } }),
+            },
+        }));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", author, docs, extra: new JsonObject
+        {
+            ["seo"] = new JsonObject { ["title"] = "Guide", ["link"] = LinkValue("In an object") },
+            ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["key"] = "h", ["fields"] = Hero("In a component") }),
+        }));
+        var changeset = await Cs.CreateAsync(host);
+        foreach (var layer in new[] { null, changeset })
+        {
+            (await Cs.PatchAsync(host, page, layer, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, article, layer, new JsonObject { ["heading"] = "Drafted" }, "en")).Expect(HttpStatusCode.OK);
+        }
+        return (page, article, changeset);
+    }
+
+    private static async Task AssertDocumentsAsync(AroniaTestHost host, string[] entries, string[] gone, string[] held)
+    {
+        foreach (var entry in entries)
+        {
+            foreach (var table in new[] { "published_documents", "draft_documents" })
+            {
+                foreach (var old in gone)
+                {
+                    Assert.True(await HoldingAsync(host, entry, table, old) == 0, $"{table} still holds '{old}'");
+                }
+                foreach (var now in held)
+                {
+                    Assert.True(await HoldingAsync(host, entry, table, now) > 0, $"{table} doesn't hold '{now}'");
+                }
+            }
+        }
+    }
+
+    private static async Task<IReadOnlyList<JsonObject>> ServedLinksAsync(AroniaTestHost host, string page, string article)
+    {
+        var ofPage = (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        var ofArticle = (await host.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        JsonObject[] links =
+        [
+            ofPage["links"]![0]!["fields"]!.AsObject(), ofPage["content"]!["content"]![0]!["attrs"]!["fields"]!["link"]!.AsObject(),
+            ofArticle["seo"]!["link"]!.AsObject(), ofArticle["sections"]![0]!["fields"]!["link"]!.AsObject(),
+        ];
+        return [.. links, .. links.Select(l => l["more"]![0]!["fields"]!.AsObject())];
+    }
+
+    /// <summary>
+    /// A plain object's renamed fields, wherever the object is stored: documents hold the new keys, as in a database that never had
+    /// the old ones, and the old key is served as an alias until <c>[RenamedFrom]</c> goes (#210).
+    /// </summary>
+    [Fact]
+    public async Task Documents_hold_the_renamed_fields_of_plain_objects()
+    {
+        EditedModel.Use(m => ObjectModel(m, renamedMember: false));
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, changeset) = await LinksAsync(older);
+
+        void Renamed(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObjectField(m, "LinkNote", "label", "words");
+        }
+        EditedModel.Use(Renamed);
+        await using var host = await older.RestartAsync();
+
+        await AssertDocumentsAsync(host, [page, article], ["label"], ["caption", "words"]);
+        await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
+        var served = await ServedLinksAsync(host, page, article);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+        Assert.All(served.Take(4), l => Assert.Equal((string?)l["caption"], (string?)l["label"]));
+        Assert.All(served.Skip(4), l => Assert.Equal((string?)l["words"], (string?)l["label"]));
+
+        // Without [RenamedFrom] the alias goes, and drafts hold the current keys too.
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            ObjectField(m, "LinkItem", "caption").Remove("renamedFrom");
+            ObjectField(m, "LinkNote", "words").Remove("renamedFrom");
+        });
+        await using var contracted = await host.RestartAsync();
+
+        await AssertDocumentsAsync(contracted, [page, article], ["label"], ["caption", "words"]);
+        Assert.Equal(0, await HoldingAsync(contracted, page, "drafts", "label") + await HoldingAsync(contracted, article, "drafts", "label"));
+        served = await ServedLinksAsync(contracted, page, article);
+        Assert.All(served, l => Assert.False(l.ContainsKey("label")));
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+
+        // The changeset drafted under the old keys publishes under the current ones.
+        (await contracted.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        served = await ServedLinksAsync(contracted, page, article);
+        Assert.Equal(["In a list more", "In rich text more", "In an object more", "In a component more"], served.Skip(4).Select(l => (string?)l["words"]));
+    }
+
+    /// <summary>A plain object's field renamed over two earlier ones: the values of the second go, only once that is confirmed, in the plan that renames the first.</summary>
+    [Fact]
+    public async Task A_plain_objects_field_named_after_two_earlier_ones_keeps_the_first_and_prunes_the_other()
+    {
+        EditedModel.Use(m => ObjectModel(m, renamedMember: false));
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, changeset) = await LinksAsync(older);
+        Assert.True(await HoldingAsync(older, page, "drafts", "note") > 0);
+
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            ObjectField(m, "LinkItem", "caption")["renamedFrom"] = new JsonArray("label", "note");
+            Object(m, "LinkItem")["fields"]!.AsArray().Remove(ObjectField(m, "LinkItem", "note"));
+        });
+        await using var host = await older.RestartAsync();
+        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+        await AssertDocumentsAsync(host, [page, article], [], ["note"]);
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+
+        await AssertDocumentsAsync(host, [page, article], ["note"], ["caption"]);
+        Assert.Equal(0, await HoldingAsync(host, page, "drafts", "note") + await HoldingAsync(host, article, "drafts", "note"));
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], (await ServedLinksAsync(host, page, article)).Take(4).Select(l => (string?)l["caption"]));
+    }
+
+    /// <summary>
+    /// A field removed after the one that holds it, or it itself, was renamed: published versions still have the values under the earlier
+    /// keys, so the removal waits for a confirmation, also when the attribute that named those keys is gone.
+    /// </summary>
+    [Theory]
+    [InlineData("holder")]
+    [InlineData("nested")]
+    [InlineData("own")]
+    public async Task A_removed_field_with_values_under_earlier_keys_only_is_destructive(string renamed)
+    {
+        void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("plain", "Plain", "main", null, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = LinkValue("Only published") }),
+        }));
+
+        void Renamed(JsonObject m)
+        {
+            Before(m);
+            if (renamed == "nested")
+            {
+                RenameObjectField(m, "LinkItem", "label", "caption");
+            }
+            else
+            {
+                EditedModel.RenameField(m, "landingPage", "links", "menu");
+            }
+        }
+        EditedModel.Use(Renamed);
+        await using var between = await older.RestartAsync();
+
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            if (renamed == "own")
+            {
+                SchemaPlanTests.Type(m, "landingPage")["fields"]!.AsArray().Remove(EditedModel.Field(m, "landingPage", "menu"));
+                return;
+            }
+            if (renamed == "holder")
+            {
+                EditedModel.Field(m, "landingPage", "menu").Remove("renamedFrom");
+            }
+            Object(m, "LinkItem")["fields"]!.AsArray().Remove(ObjectField(m, "LinkItem", renamed == "nested" ? "caption" : "status"));
+        });
+        await using var host = await between.RestartAsync();
+
+        var step = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "prune")!;
+        Assert.True((bool)step["destructive"]!, step.ToJsonString());
+        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>
+    /// A field that takes another plain object class, where one of its own class's earlier keys is a field of the other: refused while a
+    /// value is stored under it, applied without one, and what the refusal says to do instead works.
+    /// </summary>
+    [Fact]
+    public async Task A_field_does_not_take_a_class_that_reads_its_stored_values_as_other_fields()
+    {
+        static JsonObject Text(string key) => JsonNode.Parse($$"""
+            { "key": "{{key}}", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """)!.AsObject();
+        static Action<JsonObject> Model(Action<JsonObject> edit) => m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+            m["objects"]!.AsArray().Add(new JsonObject { ["name"] = "Button", ["fields"] = new JsonArray(Text("label")) });
+            Object(m, "LinkItem")["fields"] = new JsonArray(Text("label"), Text("text"));
+            // Only fields of the hero hold a class that changes.
+            m["objects"]!.AsArray().Remove(Object(m, "LinkNote"));
+            EditedModel.Field(m, "hero", "link")["object"] = "Button";
+            edit(m);
+        };
+        static void Renamed(JsonObject m) => RenameObjectField(m, "Button", "label", "text");
+        static void Contracted(JsonObject m)
+        {
+            Renamed(m);
+            ObjectField(m, "Button", "text").Remove("renamedFrom");
+        }
+        static void Merged(JsonObject m)
+        {
+            m["objects"]!.AsArray().Remove(Object(m, "Button"));
+            EditedModel.Field(m, "hero", "link")["object"] = "LinkItem";
+        }
+        static JsonObject Page(string slug, string key) => Entries.LandingPage(slug, slug, "main", null, new JsonObject
+        {
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["link"] = new JsonObject { [key] = "In rich text" } } },
+                }),
+            },
+        });
+        static async Task<string> LinkAsync(AroniaTestHost host, string page) => (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK)
+            .Json["fields"]!["content"]!["content"]![0]!["attrs"]!["fields"]!["link"]!.ToJsonString();
+
+        EditedModel.Use(Model(_ => { }));
+        await using var first = await EditedModel.StartAsync();
+        await using var empty = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(first, Page("stored", "label"));
+        EditedModel.Use(Model(Renamed));
+        await using var second = await first.RestartAsync();
+        await using var emptySecond = await empty.RestartAsync();
+        EditedModel.Use(Model(Contracted));
+        await using var third = await second.RestartAsync();
+        await using var emptyThird = await emptySecond.RestartAsync();
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(third, page));
+
+        EditedModel.Use(Model(Merged));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
+        Assert.Contains("the stored key 'label' is the field 'LinkItem.label' and an earlier key of 'Button.text'", refused.ToString(), StringComparison.Ordinal);
+
+        // Nothing is stored under the key: the values there are read as they were.
+        var late = await Entries.CreateAndPublishAsync(emptyThird, Page("late", "text"));
+        await using var merged = await emptyThird.RestartAsync();
+        Assert.Equal("In rich text", (string?)JsonNode.Parse(await LinkAsync(merged, late))!["text"]);
+        Assert.Null((string?)JsonNode.Parse(await LinkAsync(merged, late))!["label"]);
+
+        // The class stays where it is, and a new field has the other.
+        EditedModel.Use(Model(m =>
+        {
+            Contracted(m);
+            var link = EditedModel.Field(m, "hero", "link").DeepClone();
+            link["key"] = "cta";
+            link["object"] = "LinkItem";
+            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(link);
+        }));
+        await using var expanded = await third.RestartAsync();
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(expanded, page));
+        (await Cs.PatchAsync(expanded, page, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await expanded.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(expanded, page));
+    }
+
+    /// <summary>
+    /// A plain object's class renamed in the deploy that renames a field of it and removes another, in one held by several types and in
+    /// one inside it (#274): the documents hold the new key, the removed field's values go only once that is confirmed, and what is
+    /// stored under the earlier keys is still read when the class is renamed again.
+    /// </summary>
+    [Fact]
+    public async Task Documents_hold_the_renamed_fields_of_plain_objects_whose_classes_are_renamed_too()
+    {
+        EditedModel.Use(m => ObjectModel(m, renamedMember: false));
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, changeset) = await LinksAsync(older);
+        var plain = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("plain", "Plain", "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = LinkValue("Only published") }),
+        }));
+
+        void Renamed(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObjectField(m, "LinkNote", "label", "words");
+            Object(m, "LinkItem")["fields"]!.AsArray().Remove(ObjectField(m, "LinkItem", "note"));
+            RenameObject(m, "LinkItem", "NavLink");
+            RenameObject(m, "LinkNote", "NavNote");
+        }
+        EditedModel.Use(Renamed);
+        await using var host = await older.RestartAsync();
+        var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray();
+        Assert.Equal(["NavLink rename", "NavLink prune", "NavNote rename"], plan.Where(s => s!["object"] is not null).Select(s => $"{s!["object"]} {s["kind"]}"));
+        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+
+        await AssertDocumentsAsync(host, [page, article], ["label", "note"], ["caption", "words"]);
+        await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
+        var served = await ServedLinksAsync(host, page, article);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+        Assert.All(served.Take(4), l => Assert.Equal((string?)l["caption"], (string?)l["label"]));
+
+        // The aliases go, and the class is renamed again: versions still hold the first keys, which the history alone knows now.
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            ObjectField(m, "NavLink", "caption").Remove("renamedFrom");
+            ObjectField(m, "NavNote", "words").Remove("renamedFrom");
+            RenameObject(m, "NavLink", "SiteLink");
+            RenameObject(m, "NavNote", "SiteNote");
+        });
+        await using var contracted = await host.RestartAsync();
+
+        await AssertDocumentsAsync(contracted, [page, article], ["label", "note"], ["caption", "words"]);
+        Assert.Equal(0, await HoldingAsync(contracted, page, "drafts", "label") + await HoldingAsync(contracted, article, "drafts", "label"));
+        (await contracted.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        served = await ServedLinksAsync(contracted, page, article);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+        Assert.Equal(["In a list more", "In rich text more", "In an object more", "In a component more"], served.Skip(4).Select(l => (string?)l["words"]));
+
+        (await Cs.PatchAsync(contracted, plain, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await contracted.Authoring.PostJson($"entries/{plain}/publish")).Expect(HttpStatusCode.OK);
+        var link = (await contracted.Query.GetJson($"entries/{plain}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!["links"]![0]!["fields"]!.AsObject();
+        Assert.Equal("Only published", (string?)link["caption"]);
+        Assert.Equal("Only published more", (string?)link["more"]![0]!["fields"]!["words"]);
+        Assert.False(link.ContainsKey("label") || link.ContainsKey("note"));
+    }
+
+    /// <summary>Leaves the enums to the plain objects, so nothing else plans a step for a member or has the documents projected again.</summary>
+    private static void OwnFields(JsonObject m)
+    {
+        foreach (var type in m["types"]!.AsArray())
+        {
+            var fields = type!["fields"]!.AsArray();
+            foreach (var field in fields.Where(f => (string?)f!["enum"] is not null || (string?)f["item"]?["enum"] is not null).ToList())
+            {
+                fields.Remove(field);
+            }
+        }
+    }
+
+    /// <summary>
+    /// An enum member removed that only plain objects use (#272): the plan names the object's field and the published entries that still
+    /// hold the member wherever the object is, applies without a confirmation, and an older host doesn't start beside it.
+    /// </summary>
+    [Fact]
+    public async Task A_member_removed_from_an_enum_in_plain_objects_lists_the_entries_that_hold_it()
+    {
+        static void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+        await Entries.CreateAndPublishAsync(older, Entries.LandingPage("plain", "Plain", "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = "No status" } }),
+        }));
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            var values = m["enums"]![0]!["values"]!.AsArray();
+            values.Remove(values.Single(v => (string?)v == "live"));
+            // The classes and a field that holds one are renamed as well: the values are found all the same.
+            RenameObject(m, "LinkItem", "NavLink");
+            var links = EditedModel.Field(m, "landingPage", "links");
+            links["key"] = "menu";
+            links["renamedFrom"] = new JsonArray("links");
+        });
+        await using var host = await older.RestartAsync();
+
+        var steps = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray()
+            .Where(s => s!["object"] is not null).ToList();
+        Assert.Equal(["alterField LinkNote.status", "alterField NavLink.status"], steps.Select(s => $"{s!["kind"]} {s["object"]}.{s["field"]}").Order(StringComparer.Ordinal));
+        Assert.All(steps, s =>
+        {
+            Assert.Contains("remove the member(s) live", (string?)s!["description"], StringComparison.Ordinal);
+            Assert.Equal(new[] { page, article }.Order(StringComparer.Ordinal), s["affected"]!.AsArray().Select(a => (string)a!).Order(StringComparer.Ordinal));
+            Assert.Equal(2, (int)s["affectedCount"]!);
+            Assert.False((bool)s["expandCompatible"]! || (bool)s["consumerSafe"]! || (bool)s["destructive"]!);
+        });
+
+        EditedModel.Use(Before);
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.RestartAsync());
+        Assert.Contains("status': remove", refused.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>An enum member renamed, used inside plain objects: documents hold the new member (#210).</summary>
+    [Fact]
+    public async Task Documents_hold_the_renamed_members_in_plain_objects()
+    {
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        });
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: true);
+            OwnFields(m);
+        });
+        await using var host = await older.RestartAsync();
+
+        await AssertDocumentsAsync(host, [page, article], ["live"], ["published"]);
+        await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
+        Assert.All(await ServedLinksAsync(host, page, article), l => Assert.Equal("published", (string?)l["status"]));
+    }
+
+    private static JsonObject TextField(string key) => JsonNode.Parse($$"""
+        { "key": "{{key}}", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+        """)!.AsObject();
+
+    private static void Rename(JsonObject field, string to)
+    {
+        field["renamedFrom"] = new JsonArray((string?)field["key"]);
+        field["key"] = to;
+    }
+
+    private static async Task<List<JsonNode>> PlannedAsync(AroniaTestHost host) =>
+        [.. (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray().Select(s => s!)];
+
+    /// <summary>The last applied plan's steps.</summary>
+    private static async Task<List<JsonNode>> AppliedAsync(AroniaTestHost host) =>
+        [.. JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray().Select(s => s!)];
+
+    private static void AssertAffected(IEnumerable<JsonNode> steps, string kind, string owner, string field, params string[] entries)
+    {
+        var step = Assert.Single(steps, s => (string?)s["kind"] == kind && (string?)(s["type"] ?? s["object"]) == owner && (string?)s["field"] == field && s["affectedCount"] is not null);
+        Assert.Equal(entries.Order(StringComparer.Ordinal), JsonAssert.Strings(step["affected"]).Order(StringComparer.Ordinal));
+        Assert.Equal(entries.Length, (int)step["affectedCount"]!);
+    }
+
+    /// <summary>
+    /// A component's field whose new rules stored values break (#289): the plan lists each published entry that embeds such a component
+    /// once, in a list, on its own, in rich text or in another component, and the shared one, whichever keys the values are stored under.
+    /// </summary>
+    [Fact]
+    public async Task A_components_field_with_new_rules_lists_the_entries_that_embed_it()
+    {
+        static void Before(JsonObject m)
+        {
+            Older(m);
+            var status = EditedModel.Field(m, "landingPage", "status").DeepClone();
+            OwnFields(m);
+            var hero = SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray();
+            hero.Add(status);
+            hero.Add(TextField("note"));
+            var lead = EditedModel.Field(m, "article", "feature").DeepClone();
+            lead["key"] = "lead";
+            lead["localized"] = false;
+            SchemaPlanTests.Type(m, "faq")["fields"]!.AsArray().Add(lead);
+        }
+        static JsonObject Hero(string? status, string? note, string? key = null)
+        {
+            var hero = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Ride", ["status"] = status, ["note"] = note } };
+            if (key is not null)
+            {
+                hero["key"] = key;
+            }
+            return hero;
+        }
+        EditedModel.Use(Before);
+        await using var first = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(first);
+        Task<string> Article(string slug, JsonObject extra) => Entries.CreateAndPublishAsync(first, Entries.Article(slug, slug, author, docs, extra: extra));
+        var twice = await Article("twice", new JsonObject { ["sections"] = new JsonArray(Hero("live", "long enough", "a"), Hero("live", null, "b")), ["feature"] = Hero("live", "ok") });
+        var single = await Article("single", new JsonObject { ["feature"] = Hero("live", "ok") });
+        var nested = await Article("nested", new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["type"] = "faq", ["key"] = "f", ["fields"] = new JsonObject { ["lead"] = Hero("live", "long enough") } }) });
+        var richText = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("rich", "Rich", "main", null, new JsonObject
+        {
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["status"] = "live", ["note"] = "ok" } },
+                }),
+            },
+        }));
+        var shared = await Entries.CreateAndPublishAsync(first, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = "Shared", ["status"] = "live" },
+        });
+        await Article("refers", new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["key"] = "s", ["ref"] = shared }) });
+        await Article("fine", new JsonObject { ["sections"] = new JsonArray(Hero("draft", "ok", "a")) });
+
+        // The fields and one that holds them are renamed, and nothing is published again; then [RenamedFrom] goes.
+        static void Renamed(JsonObject m)
+        {
+            Before(m);
+            Rename(EditedModel.Field(m, "hero", "status"), "state");
+            Rename(EditedModel.Field(m, "article", "sections"), "blocks");
+        }
+        EditedModel.Use(Renamed);
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            EditedModel.Field(m, "hero", "state").Remove("renamedFrom");
+            EditedModel.Field(m, "article", "blocks").Remove("renamedFrom");
+            // In the same plan, the type and the other field and holder are renamed too.
+            Rename(EditedModel.Field(m, "hero", "note"), "remark");
+            Rename(EditedModel.Field(m, "article", "feature"), "lead");
+            EditedModel.RenameType(m, "hero", "banner");
+            var values = m["enums"]![0]!["values"]!.AsArray();
+            values.Remove(values.Single(v => (string?)v == "live"));
+            var remark = EditedModel.Field(m, "banner", "remark");
+            remark["required"] = true;
+            remark["nullable"] = false;
+            remark["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            // Something to confirm, so the plan can be read before it is applied.
+            SchemaPlanTests.Type(m, "landingPage")["fields"]!.AsArray().Remove(EditedModel.Field(m, "landingPage", "tagline"));
+        });
+        await using var host = await second.RestartAsync();
+
+        var planned = await PlannedAsync(host);
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        foreach (var steps in new[] { planned, await AppliedAsync(host) })
+        {
+            // One step for the enum and the constraint apiece, and one for being required.
+            AssertAffected(steps, "alterField", "banner", "state", twice, single, nested, richText, shared);
+            AssertAffected(steps, "alterField", "banner", "remark", twice, nested);
+            AssertAffected(steps, "require", "banner", "remark", twice, shared);
+        }
+    }
+
+    /// <summary>
+    /// A type's own field renamed, in the same plan or an earlier one, and not published since: its published values are found under the
+    /// earlier key, so a new rule lists the entries that break it and no others.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_renamed_field_with_new_rules_lists_the_entries_whose_values_break_them(bool inOnePlan)
+    {
+        static void Before(JsonObject m)
+        {
+            foreach (var key in new[] { "phone", "city", "badge" })
+            {
+                SchemaPlanTests.Type(m, "author")["fields"]!.AsArray().Add(TextField(key));
+            }
+        }
+        static void Renamed(JsonObject m)
+        {
+            Before(m);
+            Rename(EditedModel.Field(m, "author", "phone"), "mobile");
+            Rename(EditedModel.Field(m, "author", "city"), "town");
+            Rename(EditedModel.Field(m, "author", "badge"), "number");
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        async Task<string> Author(string name, string phone, string? city, string badge)
+        {
+            var author = Entries.Author(name);
+            author["fields"]!["phone"] = phone;
+            author["fields"]!["city"] = city;
+            author["fields"]!["badge"] = badge;
+            return await Entries.CreateAndPublishAsync(older, author);
+        }
+        var fine = await Author("Kari", "123", "Bergen", "7");
+        var tooLong = await Author("Ola", "123456789", "Oslo", "8");
+        var missing = await Author("Per", "123", null, "7");
+        AroniaTestHost? between = null;
+        if (!inOnePlan)
+        {
+            EditedModel.Use(Renamed);
+            between = await older.RestartAsync();
+        }
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            EditedModel.Field(m, "author", "mobile")["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            EditedModel.Field(m, "author", "town")["required"] = true;
+            EditedModel.Field(m, "author", "town")["nullable"] = false;
+            EditedModel.Field(m, "author", "number")["constraints"] = new JsonObject { ["unique"] = true };
+        });
+        await using var host = await (between ?? older).RestartAsync();
+        await using var _ = between;
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "author", "mobile", tooLong);
+        AssertAffected(steps, "require", "author", "town", missing);
+        AssertAffected(steps, "alterField", "author", "number", fine, missing);
+    }
+
+    /// <summary>Published values are read a page of entries at a time: a page of entries that were never published doesn't end it.</summary>
+    [Fact]
+    public async Task Entries_that_were_never_published_do_not_hide_published_ones_that_break_a_new_rule()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(older, Entries.Author("Kari"));
+        for (var i = 0; i < 510; i++)
+        {
+            await Database.ExecuteAsync(older, "INSERT INTO aronia.entries (id, type, created_at, created_by) SELECT $1::uuid, type, created_at, created_by FROM aronia.entries WHERE id = $2::uuid",
+                $"00000000-0000-0000-0000-{i:D12}", author);
+        }
+        EditedModel.Use(m => EditedModel.Field(m, "author", "name")["constraints"]!["maxLength"] = 2);
+        await using var host = await older.RestartAsync();
+
+        AssertAffected(await AppliedAsync(host), "alterField", "author", "name", author);
+    }
+
+    /// <summary>
+    /// A localized field's published values: in the variants, and in the invariant part of a version from before the field was localized,
+    /// which each variant reads until it sets its own.
+    /// </summary>
+    [Fact]
+    public async Task A_field_localized_since_it_was_published_is_checked_as_its_variants_read_it()
+    {
+        static void Before(JsonObject m) => SchemaPlanTests.Type(m, "article")["fields"]!.AsArray().Add(TextField("aside"));
+        static void Localized(JsonObject m)
+        {
+            Before(m);
+            EditedModel.Field(m, "article", "aside")["localized"] = true;
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        var tooLong = await Entries.CreateAndPublishAsync(older, Entries.Article("long", "Long", author, docs, extra: new JsonObject { ["aside"] = "123456789" }));
+        var missing = await Entries.CreateAndPublishAsync(older, Entries.Article("none", "None", author, docs));
+        await Entries.CreateAndPublishAsync(older, Entries.Article("fine", "Fine", author, docs, extra: new JsonObject { ["aside"] = "123" }));
+        EditedModel.Use(Localized);
+        await using var between = await older.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Localized(m);
+            var aside = EditedModel.Field(m, "article", "aside");
+            aside["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            aside["required"] = true;
+            aside["nullable"] = false;
+        });
+        await using var host = await between.RestartAsync();
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "article", "aside", tooLong);
+        AssertAffected(steps, "require", "article", "aside", missing, docs);
+    }
+
+    /// <summary>
+    /// A plain object's field with new rules lists the published entries that break them, wherever the object is, and one whose kind
+    /// changes is refused, as a type's field is (#288).
+    /// </summary>
+    [Fact]
+    public async Task A_plain_objects_field_with_new_rules_lists_the_entries_and_a_kind_change_is_refused()
+    {
+        static void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            var label = ObjectField(m, "LinkItem", "label");
+            label["required"] = false;
+            label["nullable"] = true;
+            label["constraints"] = new JsonObject();
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+        async Task<string> Linked(string slug, string? label) => await Entries.CreateAndPublishAsync(older, Entries.LandingPage(slug, slug, "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = label } }),
+        }));
+        var missing = await Linked("missing", null);
+        await Linked("fine", "Fine");
+        // Stored before a kind change was refused.
+        var number = await Linked("number", "1");
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\": \"1\"', '\"label\": 1')::jsonb WHERE entry_id = $1::uuid", number);
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\":\"1\"', '\"label\":1')::jsonb WHERE entry_id = $1::uuid", number);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            ObjectField(m, "NavLink", "caption")["kind"] = "boolean";
+        });
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => older.RestartAsync());
+        Assert.Contains("Change 'NavLink.caption' from text to boolean", refused.ToString(), StringComparison.Ordinal);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            var caption = ObjectField(m, "NavLink", "caption");
+            caption["required"] = true;
+            caption["nullable"] = false;
+            caption["constraints"] = new JsonObject { ["maxLength"] = 5 };
+        });
+        await using var host = await older.RestartAsync();
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "NavLink", "caption", page, article, number);
+        AssertAffected(steps, "require", "NavLink", "caption", missing);
     }
 }

@@ -3,8 +3,10 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
+using Aronia.Media;
 using Aronia.Operations;
 using Aronia.Reading;
+using Aronia.Schema;
 
 namespace Aronia.Razor;
 
@@ -142,6 +144,22 @@ public sealed class SiteRequest
     /// to that locale's origin; on every other site it is the path itself.
     /// </summary>
     public string? UrlOf(string? url, string? locale) => SeoRules.LinkTo(url, locale, Locale, Address);
+
+    /// <summary>
+    /// The image a link to the page shows, for <see cref="PageHead.Image"/>: a JPEG (or a PNG, when that is all the preset has) with
+    /// the size it is rendered at and the asset's text alternative. Null for a source without a file, for a file the host doesn't
+    /// transform (an SVG), and for a preset with neither format.
+    /// </summary>
+    /// <param name="source">The image: an <c>Asset&lt;Image&gt;</c> field of an entry that was read.</param>
+    /// <param name="preset">The name of one of the model's image presets. Default: the whole image, at most 1200 pixels wide.</param>
+    public ShareImage? ShareImageOf(IAssetReference? source, string? preset = null)
+    {
+        var services = HttpContext.RequestServices;
+        return ImageRules.Share(source?.File, ImageRules.Named(services.GetRequiredService<SchemaRegistry>().Schema, preset), services.GetRequiredService<MediaOptions>().Widths);
+    }
+
+    /// <summary>The origin of the locale the page's content is in; null when none is configured.</summary>
+    internal string? EntryOrigin => Address.OriginOf(Page?.Page.Locale ?? Locale);
 
     /// <summary>The head the page has in the end: the last <see cref="PageHead"/> rendered.</summary>
     internal PageHead? Head { get; set; }

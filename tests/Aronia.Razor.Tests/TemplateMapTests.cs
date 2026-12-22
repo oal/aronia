@@ -33,6 +33,31 @@ public sealed class TemplateMapTests
     }
 
     [Fact]
+    public async Task A_share_image_is_in_the_head_on_the_sites_origin()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        Assert.DoesNotContain("og:image", (await host.GetAsync("/en/jam")).Text, StringComparison.Ordinal);
+        await host.PictureAsync("jam");
+
+        var page = (await host.GetAsync("/en/jam")).Text;
+        var tags = Regex.Matches(page[..page.IndexOf("</head>", StringComparison.Ordinal)], "<meta (?:property=\"og:image[^>]*|name=\"twitter:[^>]*)>").Select(m => m.Value.TrimEnd('>', '/', ' ')).ToList();
+        var url = Regex.Match(tags[0], "content=\"([^\"]+)\"").Groups[1].Value;
+        Assert.Equal([$"<meta property=\"og:image\" content=\"{url}\"", "<meta property=\"og:image:alt\" content=\"A &quot;jar&quot;\"", "<meta property=\"og:image:width\" content=\"640\"",
+            "<meta property=\"og:image:height\" content=\"360\"", "<meta name=\"twitter:card\" content=\"summary_large_image\""], tags);
+        Assert.Matches("^https://www\\.example\\.com/.+&amp;preset=card&amp;fmt=jpeg$", url);
+        var image = await host.GetAsync(WebUtility.HtmlDecode(url));
+        Assert.Equal((HttpStatusCode.OK, "image/jpeg"), (image.Status, image.Header("Content-Type")));
+
+        // Without an origin there is no address to give: no tags, rather than a path no reader of them can follow.
+        await using var nowhere = await SiteHost.StartAsync(configuration: []).SeededAsync();
+        await nowhere.PictureAsync("jam");
+        var unplaced = (await nowhere.GetAsync("/en/jam")).Text;
+        Assert.Contains("<img ", unplaced, StringComparison.Ordinal);
+        Assert.DoesNotContain("og:image", unplaced, StringComparison.Ordinal);
+        Assert.DoesNotContain("twitter:card", unplaced, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_picture_asks_only_for_what_the_host_renders()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();

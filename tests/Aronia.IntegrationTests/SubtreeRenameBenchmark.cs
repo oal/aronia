@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Testing;
+using Aronia.TestStorage;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// Moving a page or a mount with many pages below it (#279, docs/perf/v1.md), by the number of pages, which the time should follow
+/// in proportion, without and with a changeset approved, whose approval the move may stale. Runs only with ARONIA_PERF=1.
+/// </summary>
+public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
+{
+    [Theory]
+    [InlineData(1_000, false)]
+    [InlineData(4_000, false)]
+    [InlineData(16_000, false)]
+    [InlineData(1_000, true)]
+    [InlineData(4_000, true)]
+    [InlineData(16_000, true)]
+    public async Task Many_pages_below_what_moves(int pages, bool approved)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var below = await Routes.PageAsync(host, "below", section);
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        await SeedAsync(host, below, pages, tree: true);
+        await SeedAsync(host, told, pages, tree: false);
+        await ApproveAsync(host, root, approved);
+
+        foreach (var (what, entry, slug) in new[]
+        {
+            ("the page is renamed", section, "renamed"), ("the page is renamed again", section, "again"), ("the page gets its first name back", section, "section"),
+            ("the mount is renamed", news, "stories"), ("the mount gets its first name back", news, "news"),
+        })
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+            (await Routes.SlugAsync(host, entry, slug)).Expect(System.Net.HttpStatusCode.OK);
+            await MeasureAsync(pages, approved, what, () => Routes.PublishAsync(host, entry));
+        }
+
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Rename" });
+        await MeasureAsync(pages, approved, "the page is renamed in a changeset",
+            () => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(section), Changeset = changeset.Id, Set = new JsonObject { ["slug"] = "drafted" } }));
+        await MeasureAsync(pages, approved, "the changeset is published", () => host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id }));
+
+        Assert.Equal(pages + 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'canonical' AND path LIKE '/drafted/%'"));
+        Assert.Equal(pages + 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND path LIKE '/section/%'"));
+        Assert.Equal(pages + 2, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents d JOIN aronia.routes r ON r.entry_id = d.entry_id AND r.locale = d.locale AND r.kind = 'canonical' " +
+            "WHERE r.path LIKE '/drafted%' AND d.doc->'sys'->>'url' = r.path"));
+    }
+
+    /// <summary>The pages have drafts of their own, in the shared draft and in a changeset, which are projected again when something above them moves.</summary>
+    [Theory]
+    [InlineData(1_000, false)]
+    [InlineData(4_000, false)]
+    [InlineData(1_000, true)]
+    [InlineData(4_000, true)]
+    public async Task Many_drafted_pages_below_what_moves(int pages, bool approved)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Drafts" });
+        for (var i = 0; i < pages; i++)
+        {
+            foreach (var id in new[] { await Routes.PageAsync(host, $"page-{i}", section), await Entries.CreateAndPublishAsync(host, Routes.Story($"story-{i}")) })
+            {
+                await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Set = new JsonObject { ["heading"] = "Later" } });
+                await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Later" } });
+            }
+        }
+        await ApproveAsync(host, root, approved);
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "ANALYZE");
+        }
+        foreach (var (what, entry) in new[] { ("the page", section), ("the mount", news) })
+        {
+            await MeasureAsync(pages, approved, $"{what} above drafted ones is renamed in their changeset",
+                () => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(entry), Changeset = changeset.Id, Set = new JsonObject { ["slug"] = "there" + entry[^4..] } }));
+            (await Routes.SlugAsync(host, entry, "here" + entry[^4..])).Expect(System.Net.HttpStatusCode.OK);
+            await MeasureAsync(pages, approved, $"{what} above drafted ones is renamed", () => Routes.PublishAsync(host, entry));
+        }
+    }
+
+    /// <summary>Publishing an edit of each of many pages of one parent (#319), where every page keeps its place among the others.</summary>
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(4_000)]
+    [InlineData(8_000)]
+    public async Task Many_pages_of_one_parent_edited_in_a_changeset(int pages)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var section = await Routes.PageAsync(host, "section", await Routes.PageAsync(host, "home"));
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Edits" });
+        for (var i = 0; i < pages; i++)
+        {
+            var id = await Routes.PageAsync(host, $"page-{i}", section);
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Later" } });
+        }
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "ANALYZE");
+        }
+        await MeasureAsync(pages, false, "the changeset that edits them is published", () => host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id }));
+    }
+
+    /// <summary>An approved changeset that has nothing to do with what moves.</summary>
+    private static async Task ApproveAsync(AroniaTestHost host, string root, bool approved)
+    {
+        if (approved)
+        {
+            var alone = await Routes.PageAsync(host, "alone", root);
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Approved" });
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(alone), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Approved" } });
+            await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'approved' WHERE id = $1", changeset.Id);
+        }
+    }
+
+    private async Task MeasureAsync(int pages, bool approved, string what, Func<Task> run)
+    {
+        var started = Stopwatch.GetTimestamp();
+        await run();
+        output.WriteLine($"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {pages} pages, {(approved ? "one changeset approved" : "none approved")}, {what}: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+    }
+
+    /// <summary>Copies of a published page straight into the tables, with what a publish reads and writes of a page it moves: beside it in the tree, or below its mount.</summary>
+    private static async Task SeedAsync(AroniaTestHost host, string page, int pages, bool tree)
+    {
+        await using var connection = await TestDb.OpenAsync(host);
+        var q = connection.IsSqlite ? "" : "aronia.";
+        var numbers = connection.IsSqlite
+            ? $"(WITH RECURSIVE g (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < {pages}) SELECT n FROM g) AS s"
+            : $"generate_series(1, {pages}) AS s(n)";
+        var url = tree ? "'/section/p-' || n" : "'/news/p-' || n";
+        var doc = connection.IsSqlite ? $"json_set(d.doc, '$.sys.id', s.id, '$.sys.url', {url})"
+            : $"jsonb_set(jsonb_set(d.doc, '{{sys,id}}', to_jsonb(s.id::text)), '{{sys,url}}', to_jsonb({url}))";
+        var sql = $"CREATE TEMP TABLE seed AS SELECT s.n AS n, uuidv7() AS id FROM {numbers}; " +
+            $"INSERT INTO {q}entries (id, type, site_id, lifecycle, created_at, created_by, revision) " +
+            $"SELECT s.id, e.type, e.site_id, 'active', e.created_at, e.created_by, 1 FROM seed s, {q}entries e WHERE e.id = '{page}'; " +
+            (tree
+                ? $"INSERT INTO {q}placements (entry_id, parent_id, sort_key, site_id, tree_path) " +
+                  $"SELECT s.id, p.parent_id, 'b' || (100000000 + n) || '1', p.site_id, (SELECT t.tree_path FROM {q}placements t WHERE t.entry_id = p.parent_id) || '/' || s.id " +
+                  $"FROM seed s, {q}placements p WHERE p.entry_id = '{page}'; "
+                : "") +
+            $"INSERT INTO {q}routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, created_at) " +
+            $"SELECT r.site_id, r.locale, {(tree ? url : "'p-' || n")}, s.id, r.kind, r.anchor_route_id, r.anchor_key, r.created_at FROM seed s, {q}routes r WHERE r.entry_id = '{page}' AND r.kind = 'canonical'; " +
+            $"INSERT INTO {q}published_documents (site_id, entry_id, locale, type, schema_hash, doc, etag, published_at, visibility, parent_id, sort_key) " +
+            $"SELECT d.site_id, s.id, d.locale, d.type, d.schema_hash, {doc}, d.etag, d.published_at, d.visibility, d.parent_id, {(tree ? "'b' || (100000000 + n) || '1'" : "d.sort_key")} " +
+            $"FROM seed s, {q}published_documents d WHERE d.entry_id = '{page}'; DROP TABLE seed; " +
+            (connection.IsSqlite ? "DELETE FROM deferred_checks;" : "ANALYZE aronia.routes; ANALYZE aronia.entries; ANALYZE aronia.placements; ANALYZE aronia.published_documents;");
+        await using var command = connection.Command(connection.Of(sql, sql));
+        command.CommandTimeout = 600;
+        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+    }
+}

@@ -94,7 +94,7 @@ internal sealed class FetchSyncFilesPreparer(SyncOptions options, IBlobFallthrou
             rows = await session.Platform.ListFallthroughBlobsAsync(op.Source, op.After ?? "", limit, ct).ConfigureAwait(false);
         }
         var files = new List<SyncFile>(rows.Count);
-        var kept = new List<(BlobRow Row, bool Fetched)>();
+        var kept = new List<BlobRow>();
         var clock = Stopwatch.StartNew();
         var next = op.After;
         var stopped = false;
@@ -112,7 +112,7 @@ internal sealed class FetchSyncFilesPreparer(SyncOptions options, IBlobFallthrou
             if (await store.ExistsAsync(row.StorageKey, ct).ConfigureAwait(false))
             {
                 files.Add(file with { Outcome = "present" });
-                kept.Add((row, false));
+                kept.Add(row);
             }
             else if (source is null || !Configured(source))
             {
@@ -128,7 +128,7 @@ internal sealed class FetchSyncFilesPreparer(SyncOptions options, IBlobFallthrou
                 if (fetched == BlobFetch.Fetched)
                 {
                     files.Add(file with { Outcome = "fetched" });
-                    kept.Add((row, true));
+                    kept.Add(row);
                     continue;
                 }
                 if (fetched == BlobFetch.Restored)
@@ -157,7 +157,7 @@ internal sealed class FetchSyncFilesPreparer(SyncOptions options, IBlobFallthrou
 }
 
 /// <summary>What <see cref="FetchSyncFilesPreparer"/> did: the page's files, the rows whose bytes are here now, where it stopped.</summary>
-internal sealed record FetchedPage(List<SyncFile> Files, List<(BlobRow Row, bool Fetched)> Kept, string? Next, bool More);
+internal sealed record FetchedPage(List<SyncFile> Files, List<BlobRow> Kept, string? Next, bool More);
 
 internal sealed class FetchSyncFilesHandler : IOperationHandler<FetchSyncFiles, SyncFilesResult>
 {
@@ -167,11 +167,12 @@ internal sealed class FetchSyncFilesHandler : IOperationHandler<FetchSyncFiles, 
         var page = ctx.Prepared as FetchedPage
             ?? throw new InvalidOperationException("sync.fetchFiles ran without its preparation step (FetchSyncFilesPreparer), which fetches before the transaction opens.");
         var files = page.Files;
-        foreach (var (row, fetched) in page.Kept)
+        foreach (var row in page.Kept)
         {
-            // A file fetched just now is an upload as far as the collector goes: its grace period starts over, and the row stays
-            // locked until this commits. If the collector removed the blob meanwhile, no row names the file: it goes too.
-            if (fetched && !await ctx.Platform.TouchBlobAsync(row.Sha256, row.StorageKey, ctx.Now, ct).ConfigureAwait(false))
+            // A file that is here is an upload as far as the collector goes: its grace period starts over, and the row stays
+            // locked until this commits. So the row outlives any other host's fetch of the same file, which without the marker
+            // the collector would no longer wait for. If the collector removed the blob meanwhile, no row names the file: it goes too.
+            if (!await ctx.Platform.TouchBlobAsync(row.Sha256, row.StorageKey, ctx.Now, ct).ConfigureAwait(false))
             {
                 await ctx.Platform.AddRemovedFileAsync(row.Sha256, row.StorageKey, ctx.Now, ct).ConfigureAwait(false);
                 var at = files.FindIndex(f => f.Sha256 == row.Sha256);

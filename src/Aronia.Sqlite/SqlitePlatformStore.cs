@@ -98,13 +98,17 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
                     AND EXISTS (SELECT 1 FROM json_tree(v.data) t WHERE t.atom = $2 AND {Hash}))
                 AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.data, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.data) t WHERE t.atom = $2 AND {Hash}))
                 AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.conflicts, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.conflicts) t WHERE t.atom = $2 AND {Hash}))
-            RETURNING storage_key
-            """, r => r.GetString(0), ct, Sql.Time(before), Sql.Text(sha256)).ConfigureAwait(false);
+            RETURNING storage_key, json_type(metadata, '$.fallthrough') IS NOT NULL
+            """, r => (Key: r.GetString(0), FallsThrough: r.GetBoolean(1)), ct, Sql.Time(before), Sql.Text(sha256)).ConfigureAwait(false);
         if (gone.Count == 0)
         {
             return false;
         }
-        foreach (var key in gone.Concat(transforms))
+        foreach (var (key, fallsThrough) in gone)
+        {
+            await (fallsThrough ? AddPendingRemovedFileAsync(sha256, key, at, ct) : AddRemovedFileAsync(sha256, key, at, ct)).ConfigureAwait(false);
+        }
+        foreach (var key in transforms)
         {
             await AddRemovedFileAsync(sha256, key, at, ct).ConfigureAwait(false);
         }

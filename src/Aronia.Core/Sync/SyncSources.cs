@@ -21,7 +21,8 @@ public sealed class SyncOptions
     /// <summary>The entries one <c>sync.pull</c> call reads from the source's change feed (default 100, at most 500).</summary>
     public int PageSize { get; set; } = 100;
 
-    /// <summary>How long a request to a source may take, reading its answer included (default 30 seconds).</summary>
+    /// <summary>How long a request to a source may take, reading its answer included (default 30 seconds). Keep it well under an hour: a file
+    /// that arrives later than that, after its blob was removed, is never deleted.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -343,17 +344,17 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
         {
             return BlobFetch.Restored;
         }
-        // One fetch per blob at a time: whoever asks while it runs waits for it (and may stop waiting; the fetch goes on).
+        // One fetch per file at a time (by its key: a blob collected and pulled again meanwhile has another): whoever asks while it runs waits for it (and may stop waiting; the fetch goes on).
         Lazy<Task<BlobFetch>> shared;
         while (true)
         {
-            shared = _fetching.GetOrAdd(blob.Sha256, _ => new Lazy<Task<BlobFetch>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
+            shared = _fetching.GetOrAdd(blob.StorageKey, _ => new Lazy<Task<BlobFetch>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
             if (!shared.IsValueCreated || !shared.Value.IsCompleted)
             {
                 break;
             }
             // A finished fetch nobody removed yet: start another.
-            _fetching.TryRemove(KeyValuePair.Create(blob.Sha256, shared));
+            _fetching.TryRemove(KeyValuePair.Create(blob.StorageKey, shared));
         }
         try
         {
@@ -363,7 +364,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
         {
             if (shared.Value.IsCompleted)
             {
-                _fetching.TryRemove(KeyValuePair.Create(blob.Sha256, shared));
+                _fetching.TryRemove(KeyValuePair.Create(blob.StorageKey, shared));
             }
         }
     }

@@ -19,8 +19,14 @@ internal static class PlanAssets
     public const string ReservedKey = "$localFile";
 
     // The values PlanFile resolved from a file reference, by object identity: a marker JSON input can't forge, so only a
-    // path PlanFile checked stays inside the plan's folder is ever uploaded.
+    // path PlanFile checked stays inside the plan's folder (or the folder --files names) is ever uploaded.
     private sealed record LocalFile(string Path, string Relative);
+
+    /// <summary>A file a plan names and the folder it was resolved inside: its full path and the path shown in messages, relative to that folder.</summary>
+    internal sealed record LocalFileInfo(string Path, string Relative);
+
+    /// <summary>A file the host refused as an upload, with the problem it answered.</summary>
+    internal sealed record RefusedFile(string Path, string Relative, string Code, string Reason, string Message);
 
     private static readonly ConditionalWeakTable<JsonObject, LocalFile> LocalFiles = [];
 
@@ -31,10 +37,32 @@ internal static class PlanAssets
         return value;
     }
 
+    /// <summary>Whether <paramref name="node"/> is a value the CLI resolved from a file reference, and the file it names.</summary>
+    public static bool TryLocal(JsonNode? node, out LocalFileInfo file)
+    {
+        if (node is JsonObject o && LocalFiles.TryGetValue(o, out var local))
+        {
+            file = new LocalFileInfo(local.Path, local.Relative);
+            return true;
+        }
+        file = default!;
+        return false;
+    }
+
     public static async Task UploadAsync(Connection connection, JsonNode? node, CancellationToken cancellationToken)
     {
+        var refused = await TryUploadAsync(connection, node, cancellationToken).ConfigureAwait(false);
+        if (refused.Count > 0)
+        {
+            throw Refused(refused);
+        }
+    }
+
+    /// <summary>Uploads every local file the plan names, collecting the ones the host refuses as uploads instead of stopping at the first.</summary>
+    public static async Task<IReadOnlyList<RefusedFile>> TryUploadAsync(Connection connection, JsonNode? node, CancellationToken cancellationToken)
+    {
         var uploaded = new Dictionary<string, string>(StringComparer.Ordinal);
-        var refused = new List<(string Path, string Code, string Reason, string Message)>();
+        var refused = new List<RefusedFile>();
         var refusedPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var asset in Find(node))
         {
@@ -49,37 +77,50 @@ internal static class PlanAssets
                 {
                     sha = await EnsureUploadedAsync(connection, file.Path, cancellationToken).ConfigureAwait(false);
                 }
-                catch (CliProblemException e) when (e.Problem.Code == "usage" && e.Problem.Reason is "badUpload" or "uploadTooLarge" or "imageTooLarge")
+                catch (CliProblemException e) when (IsFileRefusal(e.Problem))
                 {
                     refusedPaths.Add(file.Path);
-                    refused.Add((file.Relative, e.Problem.Code, e.Problem.Reason, e.Problem.Message));
+                    refused.Add(new RefusedFile(file.Path, file.Relative, e.Problem.Code, e.Problem.Reason, e.Problem.Message));
                     continue;
                 }
                 uploaded[file.Path] = sha;
             }
             asset["sha256"] = sha;
         }
-        if (refused.Count > 0)
-        {
-            throw Refused(refused);
-        }
+        return refused;
     }
 
-    private static CliProblemException Refused(List<(string Path, string Code, string Reason, string Message)> refused)
+    /// <summary>
+    /// Whether an upload failed because of the file itself (its bytes, type or size). A host that can't be reached or can't
+    /// store files, a missing right or a rate limit is not a refusal of the file, and always stops the apply at once.
+    /// </summary>
+    private static bool IsFileRefusal(CliProblem problem) =>
+        problem.Code == "usage" && problem.Reason is "badUpload" or "uploadTooLarge" or "imageTooLarge";
+
+    /// <param name="refused">The files the host refused.</param>
+    /// <param name="kept">With <c>--skip-refused-files</c>: the places in the plan (JSON Pointers) whose refused file can't be left out.</param>
+    internal static CliProblemException Refused(IReadOnlyList<RefusedFile> refused, IReadOnlyList<string>? kept = null)
     {
-        var named = string.Join("; ", refused.Take(10).Select(f => $"{f.Path}: {f.Message}"));
+        var named = string.Join("; ", refused.Take(10).Select(f => $"{f.Relative}: {f.Message}"));
         var more = refused.Count > 10 ? $"; and {refused.Count - 10} more" : "";
         var message = $"{refused.Count} of the plan's files {(refused.Count == 1 ? "was" : "were")} refused: {named}{more}";
         var details = new JsonObject
         {
             ["files"] = new JsonArray([.. refused.Select(f => (JsonNode)new JsonObject
             {
-                ["path"] = f.Path,
+                ["path"] = f.Relative,
                 ["reason"] = f.Reason,
                 ["message"] = f.Message,
             })]),
         };
-        return new CliProblemException(new CliProblem(refused[0].Code, refused[0].Reason, message, Details: details));
+        string? hint = null;
+        if (kept is { Count: > 0 })
+        {
+            details["notSkippable"] = new JsonArray([.. kept.Select(p => (JsonNode)p)]);
+            hint = $"--skip-refused-files can't leave out the file at {string.Join(", ", kept.Take(10))}{(kept.Count > 10 ? $" and {kept.Count - 10} more places (details.notSkippable)" : "")}: " +
+                "it leaves out optional fields and items of reference lists, not a required field, a new asset's own file or a part of a larger value. Replace the file, or take it out of the plan.";
+        }
+        return new CliProblemException(new CliProblem(refused[0].Code, refused[0].Reason, message, hint, Details: details));
     }
 
     private static IEnumerable<JsonObject> Find(JsonNode? node)

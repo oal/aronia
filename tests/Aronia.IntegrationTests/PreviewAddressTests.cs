@@ -13,11 +13,11 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class PreviewAddressTests
 {
-    private static async Task<string> TokenAsync(AroniaTestHost host, string? changeset) =>
+    internal static async Task<string> TokenAsync(AroniaTestHost host, string? changeset) =>
         changeset is null ? await PreviewTests.PreviewTokenAsync(host, "main", shared: true) : await PreviewTests.PreviewTokenAsync(host, "main", shared: false, changeset);
 
     /// <summary>The entry at a path in the layer's preview, or null for a redirect or nothing.</summary>
-    private static async Task<string?> AtAsync(AroniaTestHost host, string token, string path)
+    internal static async Task<string?> AtAsync(AroniaTestHost host, string token, string path)
     {
         var reply = await host.Query.GetJson($"sites/main/resolve?path={Uri.EscapeDataString(path)}", PreviewTests.With(token));
         return reply.Status == HttpStatusCode.OK && (string?)reply.Json["kind"] == "entry" ? (string?)reply.Json["entry"]!["id"] : null;

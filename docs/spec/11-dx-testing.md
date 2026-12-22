@@ -350,6 +350,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   doesn't register are ignored, so a referenced host project's `appsettings.Development.json` doesn't break a test
   that serves another site; a site named in the test's own `configuration` argument is still refused, as a typo there
   should be (real hosts refuse either).
+  The host reads its appsettings files once and doesn't watch them: on Linux each watching host would hold an inotify instance,
+  and many test runs at once would use up what a user has (`fs.inotify.max_user_instances`).
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
@@ -383,7 +385,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   Podman socket under `$XDG_RUNTIME_DIR/podman/podman.sock`. Testcontainers' reaper (Ryuk) works there; set
   `TESTCONTAINERS_RYUK_DISABLED=true` if it doesn't on a machine. With that socket the Postgres servers run on the
   host's network, on a free port of 127.0.0.1 (`ContainerRuntime.UseHostNetwork`; `ARONIA_TEST_HOST_NETWORK=0` or `1`
-  decides instead), for the reason `aronia dev` does. `ARONIA_TEST_POSTGRES` (a superuser connection
+  decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
+  on another one. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
@@ -772,9 +775,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     `refused` (restricted there, and the source refused the token the signed URL), `unreachable` or `unknownSource` (the
     source it came from is no longer configured). The fetches happen before the operation's transaction opens (the
     executor's preparation step, `IOperationPreparer`): the page is read in a short read of its own and the sources are
-    asked with no connection, lock or SQLite writer held. The transaction then only writes: a fetched blob's grace
-    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes to
-    `removed_files`), and a present or fetched blob's `metadata.fallthrough` is removed. The answer lists each file and
+    asked with no connection, lock or SQLite writer held. The transaction then only writes: a present or fetched blob's grace
+    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes
+    with [the removed files](10-platform.md#removing-files), after their grace), and its `metadata.fallthrough` is removed. The answer lists each file and
     says how many still fall through from every source (`left`, the failed ones included), with `next` and `more`. Running it again is safe: it looks only at what still falls through, so it fetches what failed
     and nothing twice. A dry run lists what it would fetch (`wouldFetch`). On a restored database it is
     `unavailable`/`restoredDatabase`. Transforms aren't fetched: they are derived, and this host renders them from the

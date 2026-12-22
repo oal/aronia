@@ -1,4 +1,6 @@
 using System.Globalization;
+using Aronia.Media;
+using Aronia.Schema;
 
 namespace Aronia.Razor;
 
@@ -10,7 +12,7 @@ namespace Aronia.Razor;
 internal static class ImageRules
 {
     /// <summary>A preset of the model.</summary>
-    public sealed record Preset(string Name, int? Width, int? Height, IReadOnlyList<string> Formats);
+    public sealed record Preset(string Name, int? Width, int? Height, string? Fit, IReadOnlyList<string> Formats);
 
     public sealed record Options
     {
@@ -47,7 +49,44 @@ internal static class ImageRules
     /// <summary>The widest image a browser without <c>srcset</c> gets.</summary>
     private const int FallbackWidth = 1080;
 
+    /// <summary>The widest share image without a preset: what a link's card shows.</summary>
+    private const int ShareWidth = 1200;
+
     public static bool Transformable(string? mediaType) => mediaType is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/avif";
+
+    /// <summary>The model's preset of that name, null for no name; a name the model doesn't have throws and lists those it has.</summary>
+    public static Preset? Named(ContentSchema schema, string? name)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+        var presets = schema.Manifest.Presets ?? [];
+        return presets.FirstOrDefault(p => p.Name == name) is { } preset ? new Preset(preset.Name, preset.Width, preset.Height, preset.Fit, ImageTransform.Formats(preset))
+            : throw new InvalidOperationException($"The model has no image preset '{name}'{(presets.Count == 0 ? "" : $" (it has {string.Join(", ", presets.Select(p => p.Name))})")}. Add it to the model's presets, or name none.");
+    }
+
+    /// <summary>
+    /// A page's share image: a JPEG (a PNG when the preset has no JPEG), since not every reader of Open Graph tags takes AVIF or
+    /// WebP, in the preset or else the widest bucket up to <see cref="ShareWidth"/> that the file fills. Null for a file the host
+    /// doesn't transform and for a preset with neither format. <c>shareImageOf</c> in <c>media.ts</c>.
+    /// </summary>
+    public static ShareImage? Share(AssetFile? file, Preset? preset, IReadOnlyList<int> widths)
+    {
+        if (file?.Url is not { Length: > 0 } url || !Transformable(file.MediaType))
+        {
+            return null;
+        }
+        var format = preset is null || preset.Formats.Contains("jpeg") ? "jpeg" : preset.Formats.Contains("png") ? "png" : null;
+        if (format is null)
+        {
+            return null;
+        }
+        var bucket = preset is null ? Candidates(file with { Width = file.Width is > 0 and < ShareWidth ? file.Width : ShareWidth }, null, widths)[^1].Bucket : 0;
+        var (width, height) = Size(file, preset ?? new Preset("", bucket, null, null, []));
+        var transform = preset is null ? string.Create(CultureInfo.InvariantCulture, $"w={bucket}") : $"preset={Uri.EscapeDataString(preset.Name)}";
+        return new ShareImage($"{url}{Separator(url)}{transform}&fmt={format}", string.IsNullOrEmpty(file.Alt) ? null : file.Alt, width, height);
+    }
 
     public static Picture? Of(AssetFile? file, Options options)
     {
@@ -72,43 +111,38 @@ internal static class ImageRules
         {
             formats = allowed is { Count: > 0 } ? allowed : ["webp"];
         }
-        var widths = Widths(file, options.Widths, preset);
-        string Url(string format, int w) => url + (url.Contains('?', StringComparison.Ordinal) ? '&' : '?') + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
+        var candidates = Candidates(file, preset, options.Widths);
+        string Url(string format, int w) => url + Separator(url) + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
             string.Create(CultureInfo.InvariantCulture, $"w={w}&fmt={format}");
-        string Set(string format) => string.Join(", ", widths.Select(w => string.Create(CultureInfo.InvariantCulture, $"{Url(format, w)} {w}w")));
+        string Set(string format) => string.Join(", ", candidates.Select(c => string.Create(CultureInfo.InvariantCulture, $"{Url(format, c.Bucket)} {c.Width}w")));
         var fallback = formats[^1];
         return picture with
         {
             Sources = [.. formats.SkipLast(1).Select(f => new Source("image/" + f, Set(f)))],
-            Src = Url(fallback, widths.LastOrDefault(w => w <= FallbackWidth, widths[0])),
+            Src = Url(fallback, candidates.LastOrDefault(c => c.Bucket <= FallbackWidth, candidates[0]).Bucket),
             SrcSet = Set(fallback),
             Sizes = options.Sizes,
         };
     }
 
-    /// <summary>The buckets up to the image's own width and the preset's: a wider one would only repeat the largest file.</summary>
-    private static List<int> Widths(AssetFile file, IReadOnlyList<int> buckets, Preset? preset)
-    {
-        var limit = Math.Min(file.Width ?? int.MaxValue, preset?.Width ?? int.MaxValue);
-        var sorted = buckets.Order().ToList();
-        var widths = sorted.Where(w => w <= limit).ToList();
-        return widths.Count > 0 ? widths : [.. sorted.Take(1)];
-    }
+    private static char Separator(string url) => url.Contains('?', StringComparison.Ordinal) ? '&' : '?';
 
-    /// <summary>The size shown: the preset's box shrunk until it fits inside the image, or the image's own.</summary>
+    private static IReadOnlyList<ImagePlan.Candidate> Candidates(AssetFile file, Preset? preset, IReadOnlyList<int> buckets) =>
+        ImagePlan.Candidates(file.Width, file.Height, preset?.Width, preset?.Height, preset?.Fit, buckets);
+
+    /// <summary>The rendered size: the preset's by the host's own plan (<see cref="ImagePlan"/>), or the image's own.</summary>
     private static (int? Width, int? Height) Size(AssetFile file, Preset? preset)
     {
-        if (preset?.Width is not { } boxWidth)
+        if (preset is null or { Width: null, Height: null })
         {
             return (file.Width, file.Height);
         }
-        var boxHeight = preset.Height ?? (file is { Width: > 0 and { } w, Height: > 0 and { } h } ? Round((double)boxWidth * h / w) : null);
-        if (file.Width is not { } width || file.Height is not { } height || boxHeight is not { } box)
+        if (file is not { Width: > 0 and { } width, Height: > 0 and { } height })
         {
-            return (boxWidth, boxHeight);
+            return (preset.Width, preset.Height);
         }
-        var factor = Math.Min(1, Math.Min((double)width / boxWidth, (double)height / box));
-        return (Round(boxWidth * factor), Round(box * factor));
+        var plan = ImagePlan.Of(width, height, preset.Width, preset.Height, preset.Fit);
+        return (plan.BoxWidth, plan.BoxHeight);
     }
 
     /// <summary><c>object-position</c> for a focal point, so a crop in CSS keeps the subject in view.</summary>
@@ -121,6 +155,4 @@ internal static class ImageRules
         static string Percent(double value) => (Math.Floor(Math.Clamp(value, 0, 1) * 10000 + 0.5) / 100).ToString(CultureInfo.InvariantCulture) + "%";
         return $"{Percent((double)point.Value.X)} {Percent((double)point.Value.Y)}";
     }
-
-    private static int Round(double value) => (int)Math.Floor(value + 0.5);
 }

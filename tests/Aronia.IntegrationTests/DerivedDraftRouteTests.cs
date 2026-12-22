@@ -360,6 +360,84 @@ public sealed class DerivedDraftRouteTests
             new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
         async Task PublishAsync() => (await host.Authoring.PostJson($"entries/{page}/publish", null, r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
 
+        await AtOnceAsync(host, publishFirst ? PublishAsync : RenameAsync, publishFirst ? RenameAsync : PublishAsync);
+
+        Assert.Equal("/handbooks", await PathsAsync(host, section, changeset));
+        Assert.Equal("/handbooks/start", await PathsAsync(host, page, changeset));
+        Assert.Equal("/handbooks/other", await PathsAsync(host, other, changeset));
+    }
+
+    /// <summary>
+    /// The same for a mount page that exists only in the changeset: renaming it moves the changeset's mount, and with it the routes
+    /// of the published pages below the published mount, which a story published there at that moment gets as well.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "slug")]
+    [InlineData(true, "slug")]
+    [InlineData(false, "undo")]
+    [InlineData(true, "undo")]
+    public async Task Renaming_a_changesets_mount_page_and_publishing_below_the_mount_at_once_gives_the_page_its_route(bool publishFirst, string how)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var changeset = await Cs.CreateAsync(host);
+        var page = news;
+        if (how == "slug")
+        {
+            // Only drafted, so it has no published route to move away from.
+            page = await Entries.CreateAsync(host, Entries.LandingPage("mine", "Mine", "main", root).With("changeset", changeset));
+            (await Cs.PatchAsync(host, settings, changeset, new JsonObject { ["newsPage"] = page })).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            // Published, and back at its published path, with another edit left in the changeset.
+            (await Cs.PatchAsync(host, page, changeset, new JsonObject { ["slug"] = "mine", ["heading"] = "Mine" })).Expect(HttpStatusCode.OK);
+        }
+        var story = await Entries.CreateAsync(host, Routes.Story("story"));
+        var slug = how == "slug" ? "renamed" : "news";
+
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{page}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = slug }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"entries/{story}/publish", null, r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : RenameAsync, publishFirst ? RenameAsync : PublishAsync);
+
+        Assert.Equal(how == "slug" ? "/renamed/2027/story" : null, await PathsAsync(host, story, changeset));
+    }
+
+    /// <summary>
+    /// A changeset without a mount of its own gets one at a page while the page is renamed there: whichever is written first, the
+    /// mount is at the page's new path, and with it the routes of the published pages below the published mount.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pointing_a_changesets_mount_at_a_page_and_renaming_the_page_at_once_mounts_it_at_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAsync(host, Routes.Story("story"));
+        await Routes.PublishAsync(host, story);
+        var changeset = await Cs.CreateAsync(host);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("mine", "Mine", "main", root).With("changeset", changeset));
+
+        async Task WriteAsync(string entry, string field, string value) => (await host.Authoring.PatchJson($"entries/{entry}",
+            new JsonObject { ["set"] = new JsonObject { [field] = value }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", field))).Expect(HttpStatusCode.OK);
+        Task RenameAsync() => WriteAsync(page, "slug", "renamed");
+        Task PointAsync() => WriteAsync(settings, "newsPage", page);
+        await AtOnceAsync(host, renameFirst ? RenameAsync : PointAsync, renameFirst ? PointAsync : RenameAsync);
+
+        Assert.Equal("/renamed/2027/story", await PathsAsync(host, story, changeset));
+    }
+
+    /// <summary>Runs two writes that take the draft-routes lock at once: the first is held at its last step until the second waits for its lock.</summary>
+    private static async Task AtOnceAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
+    {
         Task first, second;
         await using (var blocker = new NpgsqlConnection(host.ConnectionString))
         {
@@ -370,19 +448,15 @@ public sealed class DerivedDraftRouteTests
                 await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             }
             // Each stops where it stores its answer, the last thing it does before it commits.
-            first = publishFirst ? PublishAsync() : RenameAsync();
+            first = one();
             await WaitingAsync(host, 1);
-            second = publishFirst ? RenameAsync() : PublishAsync();
+            second = other();
             await WaitingAsync(host, 2);
             Assert.True(await TestDb.WaitsForLockAsync(host), "the second waits for the first one's draft-routes lock");
             await transaction.CommitAsync(TestContext.Current.CancellationToken);
         }
         await first;
         await second;
-
-        Assert.Equal("/handbooks", await PathsAsync(host, section, changeset));
-        Assert.Equal("/handbooks/start", await PathsAsync(host, page, changeset));
-        Assert.Equal("/handbooks/other", await PathsAsync(host, other, changeset));
     }
 
     private static async Task WaitingAsync(AroniaTestHost host, int transactions)

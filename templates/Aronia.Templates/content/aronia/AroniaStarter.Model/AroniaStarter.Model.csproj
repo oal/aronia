@@ -1,5 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The content model: content types and sites. Every build writes aronia.schema.json next to this file; commit it. -->
+  <!--#if (blog) -->
+  <PropertyGroup>
+    <!-- A text that Labels.nb.resx doesn't translate yet is a warning, not an error: the admin shows the model's own text instead.
+         Delete that file if nobody uses the admin in Norwegian: a key in it for a type or field you removed is an error. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ARN0032</WarningsNotAsErrors>
+  </PropertyGroup>
+  <!--#endif -->
   <ItemGroup>
     <PackageReference Include="Aronia.Abstractions" />
   </ItemGroup>

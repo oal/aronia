@@ -230,6 +230,11 @@ public sealed partial class AssistantTools
         {
             error["errors"] = new JsonArray([.. p.Errors.Select(e => (JsonNode)new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message })]);
         }
+        if (p.Extensions?["pages"] is { } pages)
+        {
+            // The pages of a treeCycle, which its hint speaks of.
+            error["pages"] = pages.DeepClone();
+        }
         return new ToolOutcome.Refused(new JsonObject { ["error"] = error }.ToJsonString(Conversation.ModelJson), p.Reason ?? p.Code.WireName());
     }
 

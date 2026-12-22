@@ -133,6 +133,9 @@ public sealed record VersionRow(
     public string? Visibility { get; init; }
 }
 
+/// <summary>An entry in a preview stack's tree: its parent there (null at the top, and for one that isn't in the tree), and whether a layer has a document of it.</summary>
+public sealed record StackPageRow(Guid EntryId, Guid? ParentId, bool Drafted);
+
 /// <summary>
 /// The published placement of a tree page: its parent, its sort key among its siblings, and its materialised path (the
 /// ids from the site's root page down to it, separated by '/').
