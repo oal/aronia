@@ -452,11 +452,13 @@ comes due.
   nothing else (the page comes back after its siblings). Drafts of a layer where the entry is still deleted don't
   count (a shared draft left over on a deleted entry, or drafts below a lower layer's delete, don't publish): the merge
   starts at the layer that restores it (M10-C2), and a changeset's recorded restore shows nothing of its own once the
-  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames or
-  moves takes its path under the parent's path in the stack, and pages below a merged page whose path changed move
-  with it. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
-  category whose slug changes) drafted in a layer moves the pages below it in that layer; a mounted page takes its
-  mount's path from the highest layer that moves the mount (else the published one); reference prefixes of a merged
+  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames,
+  moves or creates takes its path under the parent's path in the stack, and so does everything below a merged page,
+  however deep, along the stack's own tree: a page that has an address only once the layers are read together gives the
+  pages below it theirs. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
+  category whose slug changes) drafted in a layer moves the pages below it in that layer. A mount is at the path, in the
+  stack, of the page the merged settings point to, whichever layers point the settings there and rename or move that page,
+  and the mounted pages, published or drafted in any layer, are below it. Reference prefixes of a merged
   entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
   the rest read as their highest layer has them and the response carries an `overlayLimited` warning
   ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
