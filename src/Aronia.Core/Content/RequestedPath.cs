@@ -24,15 +24,26 @@ public sealed partial class RequestedPath
     internal string? Normalized => RoutePaths.NormalizePath(Path);
 
     /// <summary>
-    /// A path given as text, which is matched as it is given and read as written in a URL: a query string or a fragment ends it, and
-    /// a percent-encoded character in it is one.
+    /// For a path given as text, which is most often a URL's path still encoded: the path a web server would have decoded it to,
+    /// normalised. Null where that is no other path, or one that can never match a route (a <c>%2F</c> stays, as it can't be told
+    /// from a slash once decoded, and <c>%00</c> is in no route). It is matched where nothing is at <see cref="Path"/> itself.
+    /// </summary>
+    internal string? Decoded { get; private init; }
+
+    /// <summary>
+    /// A path given as text, which is matched as it is given (then <see cref="Decoded"/>) and read as written in a URL: a query
+    /// string or a fragment ends it, and a percent-encoded character in it is one.
     /// </summary>
     public static RequestedPath AsGiven(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
         var cut = path.IndexOfAny(['?', '#']);
         var given = cut < 0 ? path : cut == 0 ? "/" : path[..cut];
-        return new RequestedPath(given, given.StartsWith('/') ? given : "/" + given, slashesDecoded: false);
+        var decoded = given.Contains('%', StringComparison.Ordinal) ? DecodeAllButSlashes(given) : given;
+        return new RequestedPath(given, given.StartsWith('/') ? given : "/" + given, slashesDecoded: false)
+        {
+            Decoded = decoded == given || decoded.Contains('\0', StringComparison.Ordinal) ? null : RoutePaths.NormalizePath(decoded),
+        };
     }
 
     /// <summary>The path of an absolute URL, matched decoded (a <c>+</c> stays a <c>+</c>).</summary>
@@ -52,10 +63,14 @@ public sealed partial class RequestedPath
     public static RequestedPath OfServer(string path, string? written)
     {
         ArgumentNullException.ThrowIfNull(path);
-        var known = written is not null && Uri.UnescapeDataString(written.Replace("%2F", "%252F", StringComparison.Ordinal).Replace("%2f", "%252f", StringComparison.Ordinal)) == path;
+        var known = written is not null && DecodeAllButSlashes(written) == path;
         return new RequestedPath(path, known ? written!
             : path.Replace("%", "%25", StringComparison.Ordinal).Replace("%252F", "%2F", StringComparison.Ordinal).Replace("%252f", "%2f", StringComparison.Ordinal), slashesDecoded: false);
     }
+
+    /// <summary>A path decoded once, as a web server does it: a <c>%2F</c> and what isn't UTF-8 stay as they are.</summary>
+    private static string DecodeAllButSlashes(string path) =>
+        Uri.UnescapeDataString(path.Replace("%2F", "%252F", StringComparison.Ordinal).Replace("%2f", "%252f", StringComparison.Ordinal));
 
     /// <summary>The path as it was written in the URL, with what can't be in one encoded.</summary>
     public string Written => Escape(_written);

@@ -81,7 +81,11 @@ const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: 
 const options = { baseUrl: "https://cms.example.com", fetch: cms };
 
 /** The rest of a path as a visitor wrote it, as the router has it, and as resolve keeps it; the CMS's own tests run the same. */
-const rests = (JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as { rests: { sent: string; start: string; kept: string }[] }).rests;
+const { rests, froms, misses } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as {
+  rests: { sent: string; start: string; kept: string }[];
+  froms: { sent: string; start: string }[];
+  misses: { sent: string; start: string }[];
+};
 
 describe("loadPage", () => {
   beforeEach(() => {
@@ -112,7 +116,11 @@ describe("loadPage", () => {
   });
 
   it("asks for the path as the router has it, and redirects to the location as it is", async () => {
-    for (const { sent, start, kept } of rests) {
+    const paths = [
+      ...rests.map(({ sent, start, kept }) => ({ sent: `/old/${sent}`, start: `/old/${start}`, kept })),
+      ...[...froms, ...misses].map(({ sent, start }) => ({ sent: `/${sent}`, start: `/${start}`, kept: "" })),
+    ];
+    for (const { sent, start, kept } of paths) {
       const asked: (string | null)[] = [];
       const redirecting = createClient<Schema>({
         baseUrl: "https://cms.example.com", site: "main",
@@ -123,9 +131,9 @@ describe("loadPage", () => {
           return Response.json({ kind: "redirect", location: `/new/${kept}`, status: 301, meta: { cacheTags: [] } });
         },
       });
-      const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory({ initialEntries: [`/old/${sent}`] }) });
+      const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory({ initialEntries: [sent] }) });
       const thrown = await loadPage(redirecting, router.latestLocation.pathname, options).catch((error: unknown) => error);
-      expect(asked).toEqual([`/old/${start}`]);
+      expect(asked).toEqual([start]);
       expect(router.resolveRedirect(thrown as Parameters<typeof router.resolveRedirect>[0]).headers.get("Location")).toBe(`/new/${kept}`);
     }
   });

@@ -69,7 +69,11 @@ async function page(context: ReturnType<typeof contextFor>): Promise<Response> {
 }
 
 /** The rest of a path as a visitor wrote it, as the router has it, and as resolve keeps it; the CMS's own tests run the same. */
-const rests = (JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as { rests: { sent: string; start: string; kept: string }[] }).rests;
+const { rests, froms, misses } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as {
+  rests: { sent: string; start: string; kept: string }[];
+  froms: { sent: string; start: string }[];
+  misses: { sent: string; start: string }[];
+};
 
 describe("aroniaMiddleware and resolvePage", () => {
   const options = { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "" };
@@ -366,7 +370,8 @@ describe("aroniaMiddleware and resolvePage", () => {
   });
 
   it("asks for the path as the visitor wrote it, and redirects to the location as it is", async () => {
-    for (const { sent, kept } of rests) {
+    const paths = [...rests.map(({ sent, kept }) => ({ sent: `/old/${sent}`, kept })), ...[...froms, ...misses].map(({ sent }) => ({ sent: `/${sent}`, kept: "" }))];
+    for (const { sent, kept } of paths) {
       const asked: (string | null)[] = [];
       const redirecting: typeof fetch = async (input, init) => {
         const url = new URL(new Request(input, init).url);
@@ -375,9 +380,9 @@ describe("aroniaMiddleware and resolvePage", () => {
         return Response.json({ kind: "redirect", location: `/new/${kept}`, status: 301, meta: { cacheTags: [] } });
       };
       const middleware = aroniaMiddleware(createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: redirecting }), { ...options, cache: null });
-      const context = contextFor(new Request(`https://www.example.com/old/${sent}?page=2`));
+      const context = contextFor(new Request(`https://www.example.com${sent}?page=2`));
       const response = (await middleware(context, () => page(context))) as Response;
-      expect(asked).toEqual([`/old/${sent}`]);
+      expect(asked).toEqual([sent]);
       expect(response.headers.get("Location")).toBe(`/new/${kept}`);
     }
   });

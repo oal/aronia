@@ -1193,7 +1193,7 @@
             "name": "path",
             "in": "query",
             "required": true,
-            "description": "The path, with the locale prefix (none with a host per locale), as the visitor's URL has it: a decoded one can't say which of its characters were percent-encoded, which a prefix redirect keeps.",
+            "description": "The path, with the locale prefix (none with a host per locale), as the visitor's URL has it: it is matched as given, then percent-decoded, and a decoded one can't say which of its characters were encoded, which a prefix redirect keeps.",
             "schema": {
               "type": "string"
             }

@@ -13,6 +13,34 @@ public sealed class RequestedPathTests
     public void What_a_given_path_has_below_a_prefix_is_as_it_was_given(string path, string rest) => Assert.Equal(rest, RequestedPath.AsGiven(path).Below("/old"));
 
     [Theory]
+    [InlineData("/bl%C3%A5b%c3%a6r/", "/blåbær")]
+    [InlineData("old%20page?q=%20", "/old page")]
+    [InlineData("/a%3Fb%23c%25d%5Ce", "/a?b#c%d\\e")]
+    // Decoded once.
+    [InlineData("/a%2541", "/a%41")]
+    // A slash stays encoded, and what isn't UTF-8.
+    [InlineData("/%C3%A5%2Fb%2fc%FF", "/å%2Fb%2fc%FF")]
+    // No other path, so nothing more to look up.
+    [InlineData("/blåbær", null)]
+    [InlineData("/a/b?q=%20", null)]
+    [InlineData("/a%2Fb", null)]
+    [InlineData("/100%", null)]
+    [InlineData("/a%zz%FF", null)]
+    // Never a route's path.
+    [InlineData("/a/%2E%2e/b", null)]
+    [InlineData("/a/%2E", null)]
+    [InlineData("/%20/a%00", null)]
+    [InlineData("//example.org/%20", null)]
+    public void A_given_path_is_also_the_one_a_server_would_decode_it_to(string path, string? decoded) => Assert.Equal(decoded, RequestedPath.AsGiven(path).Decoded);
+
+    [Fact]
+    public void A_path_that_is_decoded_already_is_not_decoded_again()
+    {
+        Assert.Null(RequestedPath.OfUrl(new Uri("https://example.com/a%2541")).Decoded);
+        Assert.Null(RequestedPath.OfServer("/a%41", "/a%2541").Decoded);
+    }
+
+    [Theory]
     [InlineData("/old/a%3Fb", "/old/a?b", "/old", "a%3Fb")]
     [InlineData("/old%2Fa%2Fb", "/old/a/b", "/old", "a%2Fb")]
     [InlineData("/old%2F2026/a%252Fb", "/old/2026/a%2Fb", "/old/2026", "a%252Fb")]
