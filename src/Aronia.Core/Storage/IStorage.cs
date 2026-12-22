@@ -655,10 +655,11 @@ public interface IContentStore
 
     /// <summary>
     /// Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to
-    /// <paramref name="newPath"/>, up to <paramref name="limit"/>.
+    /// <paramref name="newPath"/>, up to <paramref name="limit"/>. With <paramref name="below"/> (<c>2027/</c>; else empty) only the routes
+    /// whose rest begins with it count, and what comes after it is what would be at <paramref name="newPath"/>.
     /// </summary>
     ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, int limit, CancellationToken cancellationToken);
+        string newPath, string below, int limit, CancellationToken cancellationToken);
 
     /// <summary>The anchor rows at, above or below any of these paths, each once.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken cancellationToken);

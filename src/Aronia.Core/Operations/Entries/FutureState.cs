@@ -22,7 +22,15 @@ internal sealed class FutureState
     private readonly Dictionary<Guid, LoadedEntry> _entries;
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _routes;
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _redirects;
+    private readonly Dictionary<(Guid Root, string SiteId, string Locale), MovedSection> _sections;
+    private readonly Dictionary<Guid, string?> _anchors;
     private readonly StoredCache _stored;
+
+    // Those the present change took out of _sections: not cloned, as the next change starts from where they are then.
+    private readonly HashSet<(Guid Root, string SiteId, string Locale)> _left = [];
+
+    // The sections of _sections by where they are now; made when first asked after one was added or removed.
+    private ILookup<(string, string, string), MovedSection>? _sectionsAt;
 
     // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
     private Dictionary<(string, string, string), List<Guid>>? _planned;
@@ -107,17 +115,19 @@ internal sealed class FutureState
     }
 
     public FutureState(OperationContext ctx)
-        : this(ctx, [], [], [], new StoredCache())
+        : this(ctx, [], [], [], [], [], new StoredCache())
     {
     }
 
     private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
-        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, StoredCache stored)
+        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections, Dictionary<Guid, string?> anchors, StoredCache stored)
     {
         _ctx = ctx;
         _entries = entries;
         _routes = routes;
         _redirects = redirects;
+        _sections = sections;
+        _anchors = anchors;
         _stored = stored;
     }
 
@@ -125,7 +135,8 @@ internal sealed class FutureState
     public IReadOnlyDictionary<Guid, LoadedEntry> Entries => _entries;
 
     public FutureState Clone() => new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
-        new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), _stored);
+        new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
+        new Dictionary<Guid, string?>(_anchors), _stored);
 
     public OperationContext Context => _ctx;
 
@@ -178,6 +189,12 @@ internal sealed class FutureState
         _entries[after.Entry.Id] = after;
         _routes.Remove(after.Entry.Id);
         _planned = null;
+        foreach (var key in _sections.Count == 0 ? [] : _sections.Keys.Where(k => k.Root == after.Entry.Id).ToList())
+        {
+            _sections.Remove(key);
+            _sectionsAt = null;
+            _left.Add(key);
+        }
         _redirects.Remove(after.Entry.Id);
     }
 
@@ -185,6 +202,80 @@ internal sealed class FutureState
     {
         _routes[entryId] = routes;
         _planned = null;
+        foreach (var (key, section) in _sections.Count == 0 ? [] : _sections.Where(s => s.Key.Root == entryId).ToList())
+        {
+            if (!routes.Any(r => r.Kind == RouteRow.Canonical && r.SiteId == section.SiteId && r.Locale == section.Locale && r.Path == section.To))
+            {
+                _sections.Remove(key);
+                _sectionsAt = null;
+                _left.Add(key);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A tree page the state gives another path, with pages below it that move along without being overlaid themselves: they are
+    /// stored below <paramref name="From"/> and will be below <paramref name="To"/>.
+    /// </summary>
+    public sealed record MovedSection(string SiteId, string Locale, Guid Root, string From, string To)
+    {
+        /// <summary>Where a page that will be at a path below the section is stored.</summary>
+        public string StoredAt(string path) => path == To ? From : Rewrite(path, To, From);
+
+        /// <summary>Where a page stored below <see cref="From"/> will be.</summary>
+        public string MovedTo(string path) => Rewrite(path, From, To);
+    }
+
+    /// <summary>The sections moved so far (<see cref="AddSection"/>), by changes checked before.</summary>
+    public IReadOnlyCollection<MovedSection> Sections => _sections.Values;
+
+    /// <summary>
+    /// Whether an earlier change had moved a page's section elsewhere than this one does: its pages come from there, also when they come
+    /// back to where they are stored.
+    /// </summary>
+    public bool SectionLeft(Guid root, string siteId, string locale) => _left.Contains((root, siteId, locale));
+
+    /// <summary>
+    /// Notes where a change leaves an anchor (null: nowhere), and says whether that is where it is stored after an earlier change
+    /// had moved it away.
+    /// </summary>
+    public bool AnchorReturns(RouteRow anchor, string? path)
+    {
+        var id = anchor.Id!.Value;
+        var returns = path == anchor.Path && _anchors.TryGetValue(id, out var was) && was != path;
+        if (path != anchor.Path || returns)
+        {
+            _anchors[id] = path;
+        }
+        return returns;
+    }
+
+    /// <summary>Adds a section whose pages were checked where they move to, until its page's routes are planned again.</summary>
+    public void AddSection(MovedSection section)
+    {
+        _sections[(section.Root, section.SiteId, section.Locale)] = section;
+        _sectionsAt = null;
+    }
+
+    /// <summary>
+    /// The full paths a page that will be at a path can be stored at: the path itself, and the one it moves from with each
+    /// moved section the path is below.
+    /// </summary>
+    public IEnumerable<string> StoredPaths(string siteId, string locale, string path)
+    {
+        yield return path;
+        if (_sections.Count == 0)
+        {
+            yield break;
+        }
+        _sectionsAt ??= _sections.Values.ToLookup(s => (s.SiteId, s.Locale, s.To));
+        foreach (var above in RoutePaths.Prefixes(path).Where(p => p != path))
+        {
+            foreach (var section in _sectionsAt[(siteId, locale, above)])
+            {
+                yield return section.StoredAt(path);
+            }
+        }
     }
 
     /// <summary>Where an entry in an after-state is live (no documents when it is deleted or exists only in a changeset).</summary>
@@ -455,7 +546,9 @@ internal sealed class FutureState
 
     /// <summary>
     /// The entry, other than <paramref name="except"/>, that will hold a canonical full path: one this publish plans
-    /// there, or a stored one that stays there (one that moves with an ancestor or an anchor doesn't).
+    /// there, a stored one that stays there (one that moves with an ancestor or an anchor doesn't), or one that comes there
+    /// with a section an earlier change moves (<see cref="Sections"/>; the pages below what this one moves are checked
+    /// once everything is planned, <see cref="Routing.PlanAsync"/>).
     /// </summary>
     public async ValueTask<Guid?> RouteHolderAsync(string siteId, string locale, string path, Guid except, CancellationToken ct)
     {
@@ -463,18 +556,21 @@ internal sealed class FutureState
         {
             return planned;
         }
-        var holders = _stored.Holders.TryGetValue((siteId, locale, path), out var known) ? known
-            : await _ctx.Content.FindRouteHoldersAsync(siteId, locale, path, ct).ConfigureAwait(false);
-        foreach (var holder in holders)
+        foreach (var at in StoredPaths(siteId, locale, path))
         {
-            // An overlaid entry's stored route is replaced by what is planned for it (or removed with its documents).
-            if (holder.EntryId == except || _routes.ContainsKey(holder.EntryId) || _entries.ContainsKey(holder.EntryId))
+            var holders = _stored.Holders.TryGetValue((siteId, locale, at), out var known) ? known
+                : await _ctx.Content.FindRouteHoldersAsync(siteId, locale, at, ct).ConfigureAwait(false);
+            foreach (var holder in holders)
             {
-                continue;
-            }
-            if ((await CanonicalRouteAsync(siteId, locale, holder.EntryId, ct).ConfigureAwait(false))?.Path == path)
-            {
-                return holder.EntryId;
+                // An overlaid entry's stored route is replaced by what is planned for it (or removed with its documents).
+                if (holder.EntryId == except || _routes.ContainsKey(holder.EntryId) || _entries.ContainsKey(holder.EntryId))
+                {
+                    continue;
+                }
+                if ((await CanonicalRouteAsync(siteId, locale, holder.EntryId, ct).ConfigureAwait(false))?.Path == path)
+                {
+                    return holder.EntryId;
+                }
             }
         }
         return null;

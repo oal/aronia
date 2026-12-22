@@ -398,6 +398,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with a throwaway counter in `PostgresStoreBase` and `QualityBarBenchmark` when in doubt). Store writes whose result
   isn't read use `WriteAsync`, everything else `CommandAsync`/`ExecuteAsync` (which send held-back writes first);
   draft documents are projected again once, after all writes (`DraftProjection.RefreshAsync(ctx, ids)`).
+  `FutureState` is laid over by several changes in turn (scheduled changesets): what one of them moves without changing it is in the state for the next as
+  a section (`FutureState.Sections`, looked up through `StoredPaths`), and pages planned before follow a later move (`Routing.FollowRoutesAsync`). A new way a
+  publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
 - GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
   validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
   SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a

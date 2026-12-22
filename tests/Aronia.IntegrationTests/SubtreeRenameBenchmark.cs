@@ -57,6 +57,59 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
             "WHERE r.path LIKE '/drafted%' AND d.doc->'sys'->>'url' = r.path"));
     }
 
+    /// <summary>What other publishes pay for a section with many pages that is scheduled to move (#327).</summary>
+    [Theory]
+    [InlineData(100_000, false)]
+    [InlineData(100_000, true)]
+    public async Task Many_pages_below_what_is_scheduled_to_move(int pages, bool scheduled)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var below = await Routes.PageAsync(host, "below", section);
+        var other = await Routes.PageAsync(host, "other", root);
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        await SeedAsync(host, below, pages, tree: true);
+        await SeedAsync(host, told, 1_000, tree: false);
+        if (scheduled)
+        {
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Move" });
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(section), Changeset = changeset.Id, Set = new JsonObject { ["slug"] = "moved" } });
+            await AnalyzeAsync();
+            await MeasureAsync(pages, false, "its move is scheduled", () => host.ExecuteAsync(new ScheduleChangeset { Changeset = changeset.Id, PublishAt = host.Clock.GetUtcNow().AddDays(1) }));
+        }
+        await AnalyzeAsync();
+        for (var round = 1; round <= 3; round++)
+        {
+            await PublishAsync("another page is edited", other, new JsonObject { ["heading"] = $"Edited {round}" });
+            await PublishAsync("another page is renamed", other, new JsonObject { ["slug"] = $"other-{round}" });
+            await PublishAsync("a mount with 1 000 pages is renamed", news, new JsonObject { ["slug"] = $"news-{round}" });
+        }
+
+        async Task PublishAsync(string what, string entry, JsonObject set)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(entry), Set = set });
+            await AnalyzeAsync();
+            long asked = 0;
+            await MeasureAsync(pages, false, $"{(scheduled ? "scheduled to move" : "nothing scheduled")}, {what}", async () =>
+            {
+                if (SqliteTestStorage.Selected)
+                {
+                    await Routes.PublishAsync(host, entry);
+                    return;
+                }
+                asked = await DerivedDraftRouteTests.RoundTripsAsync(host, () => Routes.PublishAsync(host, entry));
+            });
+            output.WriteLine($"  {asked} round trips");
+        }
+
+        Task AnalyzeAsync() => SqliteTestStorage.Selected ? Task.CompletedTask : Database.ExecuteAsync(host, "ANALYZE");
+    }
+
     /// <summary>The pages have drafts of their own, in the shared draft and in a changeset, which are projected again when something above them moves.</summary>
     [Theory]
     [InlineData(1_000, false)]
