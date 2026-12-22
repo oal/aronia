@@ -301,7 +301,8 @@ internal static class SchemaHistories
 
     /// <summary>
     /// The history the manifests of all revisions tell, on from the last one recorded in full. What a version of Aronia recorded that didn't say it all
-    /// contradicts them on a key that has gone round (it has a key as pruned that a field was renamed to since), so nothing of it is used.
+    /// contradicts them on a key that has gone round (it has a key as pruned that a field was renamed to since), so nothing of it is used,
+    /// but for the fields pruned before the first manifest there is: no other tells of those.
     /// </summary>
     internal static SchemaHistoryData Complete(IReadOnlyList<SchemaRevisionRow> revisions)
     {
@@ -318,12 +319,25 @@ internal static class SchemaHistories
             {
                 continue;
             }
-            data = SchemaHistory.Parse(row.HistoryJson) is var recorded && SchemaHistory.IsComplete(recorded) ? recorded
-                : SchemaHistory.Fold(data, previous, schema, row.Number, before345: true);
+            var recorded = SchemaHistory.Parse(row.HistoryJson);
+            if (previous is null)
+            {
+                data = new SchemaHistoryData
+                {
+                    Pruned = Gone(recorded.Pruned, schema.FindType),
+                    ObjectPruned = Gone(recorded.ObjectPruned, name => schema.Objects.FirstOrDefault(o => o.Name == name)),
+                };
+            }
+            data = SchemaHistory.IsComplete(recorded) ? recorded : SchemaHistory.Fold(data, previous, schema, row.Number, before345: true);
             schema.AttachHistory(new SchemaHistory(data, new Dictionary<string, int>()));
             previous = schema;
         }
         return data;
+
+        // Of the sets the model has, without the keys one of its fields has (again).
+        static Dictionary<string, Dictionary<string, int>>? Gone(Dictionary<string, Dictionary<string, int>>? pruned, Func<string, IFieldSet?> find) =>
+            pruned?.Where(p => find(p.Key) is not null).ToDictionary(p => p.Key,
+                p => p.Value.Where(k => find(p.Key)!.FindField(k.Key) is null).ToDictionary(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     private static Dictionary<string, int> Numbers(IReadOnlyList<SchemaRevisionRow> rows)
