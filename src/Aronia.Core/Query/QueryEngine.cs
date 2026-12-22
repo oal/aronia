@@ -879,8 +879,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ResolveAsync(scope, requested, locale, SelectParser.Parse(select), now, ct);
 
     /// <summary>Resolve with the selection already parsed (GraphQL compiles to it).</summary>
-    public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct)
+    public ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct) =>
+        ResolveAsync(scope, RequestedPath.AsGiven(requested), requestedLocale, select, now, ct);
+
+    /// <summary>Resolve a path whose form in the URL is known: what a prefix redirect keeps of it is as it was written there.</summary>
+    public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, RequestedPath written, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(written);
+        var requested = written.Path;
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         if (requested.Length == 0)
@@ -895,7 +901,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
         var selection = select;
-        var path = RoutePaths.Normalize(requested);
+        var path = written.Normalized;
         var locale = requestedLocale is not null ? Locale(site, requestedLocale) : path is null ? site.DefaultLocale : site.LocaleOfPath(path);
         var miss = new List<string> { $"r:{site.Id}:{locale}" };
         if (path is null)
@@ -953,9 +959,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 // The locale whose URL the location is (a path: on that locale's host with a host per locale); a relative
                 // location stays in the route's locale, an absolute one names none.
                 string? targetLocale = route.Locale;
+                var rest = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } ? written.Below(route.Path) : "";
                 if (route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is { } anchor)
                 {
-                    location = RouteRow.Join(anchor, match.Rest ?? "");
+                    location = RouteRow.Join(anchor, rest);
                 }
                 else
                 {
@@ -981,7 +988,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                         return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem,
                             [.. miss, .. tags]);
                     }
-                    location = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } rest ? target.TrimEnd('/') + "/" + rest : target;
+                    location = rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
                 }
                 tags.Add($"r:{site.Id}:{locale}");
                 if (route.Locale != locale)
@@ -1051,15 +1058,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// A redirect: its location, status and, when the location is a path of the site, the locale it is a URL of (with a
-    /// host per locale, the host to put in front of it is that locale's origin). A control character, which a requested path may
-    /// have below a redirected prefix, is percent-encoded: front ends put the location in a header.
+    /// host per locale, the host to put in front of it is that locale's origin).
     /// </summary>
     private static QueryResult Redirect(string location, int status, List<string> tags, string? locale)
     {
-        if (location.Any(char.IsControl))
-        {
-            location = string.Concat(location.Select(c => char.IsControl(c) ? Uri.EscapeDataString(c.ToString()) : c.ToString()));
-        }
         var body = new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status };
         if (locale is not null && location.StartsWith('/'))
         {
@@ -1328,7 +1330,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
                 var result = target is not null
                     ? target.Redirect is { } redirect ? new QueryResult(redirect, [], false)
-                        : await ResolveAsync(scope, target.Path, target.Locale, Text(args, "select"), now, ct).ConfigureAwait(false)
+                        : await ResolveAsync(scope, target.Path, target.Locale, SelectParser.Parse(Text(args, "select")), now, ct).ConfigureAwait(false)
                     : await RunAsync(scope, kind, args, now, ct).ConfigureAwait(false);
                 return new BatchItem(pair.Key, result, scope);
             }

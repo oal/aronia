@@ -729,7 +729,7 @@ internal static class QueryApi
                     return;
                 }
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var result = await Engine(context).ResolveAsync(scope, target.Path, target.Locale, Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                var result = await Engine(context).ResolveAsync(scope, target.Path, target.Locale, SelectParser.Parse(Query(context, "select")), now, context.RequestAborted).ConfigureAwait(false);
                 await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
             }),
         new("sites.list", "sites", "The sites this host serves that the request may read: { items }, each with its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}). A private site is listed only with a token for it. Changes only when the host restarts.",

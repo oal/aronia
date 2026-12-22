@@ -1,0 +1,28 @@
+{
+  "about": "The rest of a path below a prefix redirect: 'sent' in the visitor's URL (also what Astro's adapter passes to resolve?path=), 'start' as TanStack Start's router has it and its adapter passes it, 'kept' in the location.",
+  "rests": [
+    { "sent": "a", "start": "a", "kept": "a" },
+    { "sent": "2026/a-post", "start": "2026/a-post", "kept": "2026/a-post" },
+    { "sent": "a/", "start": "a/", "kept": "a" },
+    { "sent": "a+b&c=d;e,f:g@h!$'()*~", "start": "a+b&c=d;e,f:g@h!$'()*~", "kept": "a+b&c=d;e,f:g@h!$'()*~" },
+    { "sent": "a%3Fb", "start": "a%3Fb", "kept": "a%3Fb" },
+    { "sent": "a%3Fb%3D1%26c", "start": "a%3Fb%3D1%26c", "kept": "a%3Fb%3D1%26c" },
+    { "sent": "a%23b", "start": "a%23b", "kept": "a%23b" },
+    { "sent": "100%25", "start": "100%25", "kept": "100%25" },
+    { "sent": "a%2541", "start": "a%2541", "kept": "a%2541" },
+    { "sent": "a%253Fb", "start": "a%253Fb", "kept": "a%253Fb" },
+    { "sent": "a%2Fb/c", "start": "a%2Fb/c", "kept": "a%2Fb/c" },
+    { "sent": "a%2F", "start": "a%2F", "kept": "a%2F" },
+    { "sent": "a%252Fb", "start": "a%252Fb", "kept": "a%252Fb" },
+    { "sent": "a%20b", "start": "a b", "kept": "a%20b" },
+    { "sent": "bl%C3%A5b%C3%A6r", "start": "blåbær", "kept": "bl%C3%A5b%C3%A6r" },
+    { "sent": "%F0%9F%AB%99", "start": "🫙", "kept": "%F0%9F%AB%99" },
+    { "sent": "a%FFb", "start": "a%FFb", "kept": "a%FFb" },
+    { "sent": "%C3%A5%FF", "start": "%C3%A5%FF", "kept": "%C3%A5%FF" },
+    { "sent": "a%zzb", "start": "a%zzb", "kept": "a%zzb" },
+    { "sent": "a%", "start": "a%", "kept": "a%" },
+    { "sent": "%5Cexample.org", "start": "%5Cexample.org", "kept": "%5Cexample.org" },
+    { "sent": "a%0D%0Ab", "start": "a%0D%0Ab", "kept": "a%0D%0Ab" },
+    { "sent": "a%22%3Cb%3E", "start": "a%22%3Cb%3E", "kept": "a%22%3Cb%3E" }
+  ]
+}
