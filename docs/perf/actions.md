@@ -244,3 +244,21 @@ version that also kept documents by id and lookups for a selection of fields:
 | Preview, resolve a page | 6.39 → 5.64 ms | 344 → 314 |
 
 Listings, searches and previews are still planned each time: with one plan for all values that search read 101 202 blocks.
+
+**Both together (#354).** With kept plans as the starting point, reads that go together still save statements. `vps`, three rounds each, run in the
+order before, after, after, before (`81351f0c` → `641371e8`; the later one also has a few fixes from `main` that these actions don't use):
+
+| | First pair | Second pair |
+|---|---|---|
+| A page of the site, statements | 92.1 → 69.4 | 92.1 → 69.4 |
+| The front page, statements | 128 → 101 | 127 → 101 |
+| Resolve a page, statements | 52.2 → 29.8 | 52.2 → 29.8 |
+| Search, statements | 29.1 → 18.2 | 29.1 → 19.1 |
+| 1 000 pages, 16 at once, statements | 92 350 → 69 596 | 92 342 → 69 589 |
+| A page of the site, p50 | 6.2 → 6.7 ms | 10.0 → 5.4 ms |
+| The front page, p50 | 7.7 → 6.6 ms | 10.3 → 7.0 ms |
+| Resolve a page, p50 | 2.3 → 1.5 ms | 2.6 → 2.2 ms |
+| 1 000 pages, 16 at once | 6.5 → 4.2 s | 4.7 → 4.9 s |
+
+The statements are steady. The times aren't: the machine was busy, and actions that didn't change (autosave, the admin's search) moved as much, so
+these runs alone don't show that a page got faster beside the database.

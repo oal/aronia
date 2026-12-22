@@ -37,6 +37,10 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-22 `91106c63` Independent reads together (#354) | 3.8 s | 582 ms | 188 MB | 70.6 | 26.4 ms | 46.8 ms | 594 ms | 17.3 ms | 995 ms | 74.7 MB | 218 MB | 196 MB |
 | 2026-12-22 `4353255c` Kept plans, after | 3.1 s | 438 ms | 188 MB | 71.0 | 26.6 ms | 34.5 ms | 391 ms | 7.02 ms | 663 ms | 72.9 MB | 228 MB | 222 MB |
 | 2026-12-22 `ec4a44c5` Kept plans, before | 3.3 s | 391 ms | 189 MB | 69.8 | 18.6 ms | 38.9 ms | 451 ms | 11.8 ms | 711 ms | 72.8 MB | 225 MB | 222 MB |
+| 2026-12-22 `81351f0c` Kept plans, reads one by one | 2.9 s | 359 ms | 187 MB | 69.0 | 19.8 ms | 35.8 ms | 417 ms | 6.21 ms | 661 ms | 71.5 MB | 231 MB | 207 MB |
+| 2026-12-22 `641371e8` Kept plans, reads together (#354) | 3.7 s | 462 ms | 187 MB | 71.0 | 15.3 ms | 29.9 ms | 375 ms | 6.72 ms | 699 ms | 72.3 MB | 226 MB | 222 MB |
+| 2026-12-22 `641371e8` Kept plans, reads together (#354) | 4.7 s | 401 ms | 189 MB | 69.0 | 19.5 ms | 38.1 ms | 452 ms | 5.37 ms | 720 ms | 72.6 MB | 229 MB | 216 MB |
+| 2026-12-22 `81351f0c` Kept plans, reads one by one | 3.8 s | 445 ms | 188 MB | 72.4 | 26.5 ms | 45.5 ms | 650 ms | 9.96 ms | 702 ms | 72.7 MB | 234 MB | 212 MB |
 
 ## small, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 

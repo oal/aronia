@@ -1,0 +1,314 @@
+{
+ "commit": "641371e8",
+ "time": "2026-12-22T21:53Z",
+ "label": "Kept plans, reads together (#354)",
+ "machine": "AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB",
+ "size": "small",
+ "rounds": 3,
+ "dotnet": null,
+ "postgres": null,
+ "profile": "vps",
+ "limits": {
+  "storage": "postgres",
+  "cores": 2,
+  "host": 576,
+  "postgres": 448,
+  "connections": 16
+ },
+ "failures": [],
+ "actions": {
+  "seed, first": {
+   "n": 3,
+   "p50": 3692.07,
+   "p95": null,
+   "cpuMs": 2828.4,
+   "allocatedMB": 721.994,
+   "statements": 6708,
+   "dbMs": 443.77,
+   "peakMB": 153,
+   "postgresPeakMB": 64
+  },
+  "seed, nothing changed": {
+   "n": 15,
+   "p50": 462.38,
+   "p95": null,
+   "cpuMs": 336.41,
+   "allocatedMB": 186.779,
+   "statements": 71,
+   "dbMs": 9,
+   "peakMB": 159,
+   "postgresPeakMB": 72
+  },
+  "seed, nothing changed, dry run": {
+   "n": 9,
+   "p50": 338.78,
+   "p95": null,
+   "cpuMs": 179.45,
+   "allocatedMB": 185.676,
+   "statements": 67,
+   "dbMs": 7.06,
+   "peakMB": 167,
+   "postgresPeakMB": 72
+  },
+  "seed, one change": {
+   "n": 9,
+   "p50": 385.15,
+   "p95": null,
+   "cpuMs": 171.11,
+   "allocatedMB": 194.738,
+   "statements": 263.7,
+   "dbMs": 21.76,
+   "peakMB": 170,
+   "postgresPeakMB": 75
+  },
+  "export": {
+   "n": 6,
+   "p50": 1249.39,
+   "p95": null,
+   "cpuMs": 584.64,
+   "allocatedMB": 66.862,
+   "statements": 1099.5,
+   "dbMs": 40.06,
+   "peakMB": 172,
+   "postgresPeakMB": 88
+  },
+  "admin: a list": {
+   "n": 60,
+   "p50": 14.51,
+   "p95": 20.42,
+   "cpuMs": 11.08,
+   "allocatedMB": 9.348,
+   "statements": 16.4,
+   "dbMs": 6.93,
+   "peakMB": 167,
+   "postgresPeakMB": 88
+  },
+  "admin: the tree": {
+   "n": 60,
+   "p50": 6.32,
+   "p95": 24.2,
+   "cpuMs": 3.97,
+   "allocatedMB": 1.213,
+   "statements": 26,
+   "dbMs": 1.06,
+   "peakMB": 165,
+   "postgresPeakMB": 88
+  },
+  "admin: search": {
+   "n": 60,
+   "p50": 23.39,
+   "p95": 28.89,
+   "cpuMs": 6.27,
+   "allocatedMB": 2.549,
+   "statements": 14.2,
+   "dbMs": 17.78,
+   "peakMB": 168,
+   "postgresPeakMB": 88
+  },
+  "editor: open": {
+   "n": 60,
+   "p50": 5.35,
+   "p95": 14.39,
+   "cpuMs": 3.08,
+   "allocatedMB": 0.908,
+   "statements": 23.2,
+   "dbMs": 0.59,
+   "peakMB": 168,
+   "postgresPeakMB": 88
+  },
+  "editor: autosave": {
+   "n": 120,
+   "p50": 15.28,
+   "p95": 40.93,
+   "cpuMs": 13.27,
+   "allocatedMB": 5.57,
+   "statements": 85.7,
+   "dbMs": 11.4,
+   "peakMB": 171,
+   "postgresPeakMB": 116
+  },
+  "editor: publish": {
+   "n": 30,
+   "p50": 29.86,
+   "p95": 49.73,
+   "cpuMs": 22.18,
+   "allocatedMB": 6.257,
+   "statements": 143.4,
+   "dbMs": 10.07,
+   "peakMB": 173,
+   "postgresPeakMB": 126
+  },
+  "publish 50 pages": {
+   "n": 9,
+   "p50": 374.91,
+   "p95": null,
+   "cpuMs": 280.76,
+   "allocatedMB": 236.846,
+   "statements": 741.3,
+   "dbMs": 248.97,
+   "peakMB": 194,
+   "postgresPeakMB": 170
+  },
+  "site: a page": {
+   "n": 180,
+   "p50": 6.72,
+   "p95": 30.44,
+   "cpuMs": 6.74,
+   "allocatedMB": 2.624,
+   "statements": 69.4,
+   "dbMs": 1.64,
+   "peakMB": 195,
+   "postgresPeakMB": 194
+  },
+  "site: the front page": {
+   "n": 60,
+   "p50": 6.63,
+   "p95": 12.79,
+   "cpuMs": 4.61,
+   "allocatedMB": 3.069,
+   "statements": 100.7,
+   "dbMs": 2.11,
+   "peakMB": 181,
+   "postgresPeakMB": 198
+  },
+  "api: resolve a page": {
+   "n": 180,
+   "p50": 1.47,
+   "p95": 4.63,
+   "cpuMs": 1.39,
+   "allocatedMB": 0.815,
+   "statements": 29.8,
+   "dbMs": 0.44,
+   "peakMB": 182,
+   "postgresPeakMB": 198
+  },
+  "api: search": {
+   "n": 60,
+   "p50": 13.59,
+   "p95": 20.07,
+   "cpuMs": 10.17,
+   "allocatedMB": 8.917,
+   "statements": 18.2,
+   "dbMs": 5.32,
+   "peakMB": 188,
+   "postgresPeakMB": 199
+  },
+  "api: search as you type": {
+   "n": 60,
+   "p50": 21.97,
+   "p95": 41.54,
+   "cpuMs": 13.43,
+   "allocatedMB": 7.193,
+   "statements": 17,
+   "dbMs": 10.82,
+   "peakMB": 201,
+   "postgresPeakMB": 207
+  },
+  "api: search with snippets": {
+   "n": 60,
+   "p50": 26.59,
+   "p95": 48.08,
+   "cpuMs": 14.63,
+   "allocatedMB": 8.319,
+   "statements": 21.1,
+   "dbMs": 13.77,
+   "peakMB": 182,
+   "postgresPeakMB": 207
+  },
+  "api: search with snippets, titles only": {
+   "n": 60,
+   "p50": 14.5,
+   "p95": 47.51,
+   "cpuMs": 3.68,
+   "allocatedMB": 1.364,
+   "statements": 20.2,
+   "dbMs": 11.37,
+   "peakMB": 182,
+   "postgresPeakMB": 207
+  },
+  "api: search with snippets, whole words": {
+   "n": 60,
+   "p50": 23.87,
+   "p95": 39.23,
+   "cpuMs": 11.67,
+   "allocatedMB": 8.558,
+   "statements": 20.8,
+   "dbMs": 12.48,
+   "peakMB": 188,
+   "postgresPeakMB": 207
+  },
+  "site: 1 000 pages, 16 at once": {
+   "n": 3,
+   "p50": 4244.33,
+   "p95": null,
+   "cpuMs": 4697.58,
+   "allocatedMB": 2600.368,
+   "statements": 69596,
+   "dbMs": 1901.05,
+   "peakMB": 204,
+   "postgresPeakMB": 313
+  },
+  "image: upload 12 megapixels": {
+   "n": 6,
+   "p50": 30.39,
+   "p95": null,
+   "cpuMs": 30.44,
+   "allocatedMB": 0.236,
+   "statements": 19.5,
+   "dbMs": 0.31,
+   "peakMB": 201,
+   "postgresPeakMB": 313
+  },
+  "image: first rendering": {
+   "n": 6,
+   "p50": 90.79,
+   "p95": null,
+   "cpuMs": 82.07,
+   "allocatedMB": 0.179,
+   "statements": 14,
+   "dbMs": 0.31,
+   "peakMB": 226,
+   "postgresPeakMB": 316
+  },
+  "start": {
+   "n": 3,
+   "p50": 699,
+   "p95": null,
+   "cpuMs": 676.49,
+   "allocatedMB": 11.984,
+   "statements": 170,
+   "dbMs": 6.74,
+   "peakMB": 58,
+   "postgresPeakMB": 75
+  },
+  "site: first page after a start": {
+   "n": 3,
+   "p50": 194.65,
+   "p95": null,
+   "cpuMs": 211.61,
+   "allocatedMB": 6.016,
+   "statements": 82,
+   "dbMs": 5.41,
+   "peakMB": 76,
+   "postgresPeakMB": 78
+  }
+ },
+ "memory": {
+  "started, empty": {
+   "hostMB": 72.3,
+   "postgresMB": 37.7,
+   "cpuMsPerSecond": 10.3,
+   "allocatedKBPerSecond": 36.4,
+   "statementsPerSecond": 14.4,
+   "heapMB": 5.3
+  },
+  "after the work": {
+   "hostMB": 222,
+   "postgresMB": 227.2,
+   "cpuMsPerSecond": 2.7,
+   "allocatedKBPerSecond": 35.7,
+   "statementsPerSecond": 14.3,
+   "heapMB": 31.4
+  }
+ }
+}
