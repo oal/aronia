@@ -1752,6 +1752,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
         const delivery = {
           ...((deliveryList(hook.id) as { items: Json[] }).items[0] as { [key: string]: Json }),
           id: `0195f3a2-1111-7000-8000-0000000001${String(tests.length).padStart(2, "0")}`,
+          messageId: `msg_test${String(tests.length).padStart(2, "0")}`,
           type: "webhook.test",
           ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error", lastError: "HTTP 500", deliveredAt: null } : {}),
         };
