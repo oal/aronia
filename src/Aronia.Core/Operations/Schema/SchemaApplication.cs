@@ -167,6 +167,10 @@ internal static class SchemaAnalysis
 
     private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
+        if (step is { Object: { } objectName, Check: SchemaCheck.Values })
+        {
+            return Affected(step, await InvalidNestedAsync(ctx, plan, code.Objects.First(o => o.Name == objectName).FindField(step.Field!)!, code, ct).ConfigureAwait(false));
+        }
         if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
@@ -413,17 +417,49 @@ internal static class SchemaAnalysis
     /// <summary>Entries with a published value of the field its rules (constraints, allowed types and nodes, enum members, or being required) refuse.</summary>
     private static async ValueTask<List<Guid>> InvalidValuesAsync(OperationContext ctx, string type, FieldSchema field, ContentSchema code, bool required, CancellationToken ct)
     {
-        var affected = new List<Guid>();
         var single = new SingleField(field);
+        return await PublishedAsync(ctx, type, field.Key, field, values => FieldValues.Check(single, values, code).Any(i => (i.Code == "requiredMissing") == required), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Entries with a published value of a plain object's field its rules refuse, wherever the object is stored: in every field of every
+    /// type that can hold it, at any depth.
+    /// </summary>
+    private static async ValueTask<List<Guid>> InvalidNestedAsync(OperationContext ctx, SchemaPlan plan, FieldSchema field, ContentSchema code, CancellationToken ct)
+    {
+        var affected = new HashSet<Guid>();
+        foreach (var type in code.Types.Where(t => t.CanBeEntry))
+        {
+            foreach (var holder in type.Fields)
+            {
+                var single = new SingleField(holder);
+                if (!SchemaPlanner.Embedded(code, single).Any(set => set.Fields.Contains(field)))
+                {
+                    continue;
+                }
+                // The holder may be renamed in the same plan (or since a version was published): its values are under any of its keys.
+                foreach (var key in holder.ReadKeys)
+                {
+                    affected.UnionWith(await PublishedAsync(ctx, StoredKey(plan, type.Key), key, holder, values => ValueWalker.Fields(code, single, values)
+                        .Any(site => site.Field == field && FieldValues.CheckField(field, site.Parent).Any(i => i.Code != "requiredMissing")), ct).ConfigureAwait(false));
+                }
+            }
+        }
+        return [.. affected.Order()];
+    }
+
+    /// <summary>Entries whose published value under <paramref name="key"/>, read as <paramref name="field"/> in the current shape, is <paramref name="refused"/>.</summary>
+    private static async ValueTask<List<Guid>> PublishedAsync(OperationContext ctx, string type, string key, FieldSchema field, Func<JsonObject, bool> refused, CancellationToken ct)
+    {
+        var affected = new List<Guid>();
         Guid? after = null;
         while (true)
         {
-            var page = await ctx.Content.GetPublishedValuesAsync(type, field.Key, field.Localized, after, Page, ct).ConfigureAwait(false);
+            var page = await ctx.Content.GetPublishedValuesAsync(type, key, field.Localized, after, Page, ct).ConfigureAwait(false);
             foreach (var (entry, _, json) in page)
             {
                 var value = json is null ? null : JsonNode.Parse(json);
-                var issues = FieldValues.Check(single, new JsonObject { [field.Key] = field.UpgradeValue(value) }, code);
-                if (issues.Any(i => (i.Code == "requiredMissing") == required) && (affected.Count == 0 || affected[^1] != entry))
+                if (refused(new JsonObject { [field.Key] = field.UpgradeValue(value) }) && (affected.Count == 0 || affected[^1] != entry))
                 {
                     affected.Add(entry);
                 }

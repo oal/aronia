@@ -206,7 +206,7 @@ public sealed record SchemaStep
     /// <summary>A step about a visibility group (added, renamed or removed): its key.</summary>
     public string? Group { get; init; }
 
-    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, a prune): the object type's name.</summary>
+    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, enum members removed or added, a prune): the object type's name.</summary>
     public string? Object { get; init; }
 
     /// <summary>A rename's earlier key.</summary>
@@ -787,7 +787,7 @@ public static class SchemaPlanner
     /// <summary>
     /// Plain object types. Nothing filters on what is inside one, but the documents that hold it are what a fresh database
     /// would have (#210): a renamed field or enum member has them projected again, an earlier key no longer served has drafts
-    /// rewritten too, and a field removed (and not renamed) is pruned, wherever the object is stored. Each is compared with
+    /// rewritten too, a member removed from or added to an enum is a change of the field, and a field removed (and not renamed) is pruned, wherever the object is stored. Each is compared with
     /// the applied types whose values it takes over (<see cref="ContentSchema.EarlierObjects"/>), whatever their classes are called.
     /// </summary>
     private static void PlanObjects(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
@@ -851,6 +851,16 @@ public static class SchemaPlanner
                     Actions = Rebuild(ref rebuild),
                 });
             }
+            var changes = new List<string>();
+            var (removes, adds) = PlanMembers(old, field, changes);
+            if (removes || adds)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Check = removes ? SchemaCheck.Values : SchemaCheck.None,
+                    Description = Change($"{obj.Name}.{field.Key}", changes, removes),
+                });
+            }
         }
 
         // As for a type's fields (and the key history): a field reads one earlier field's values, so any other it names with
@@ -894,8 +904,8 @@ public static class SchemaPlanner
     private static List<SchemaAction> RebuildEmbedding(ContentSchema schema, string? component, string? obj) =>
         [.. RewriteEmbedding(schema, component, obj).Where(a => a.Kind == SchemaActionKind.RebuildDocuments)];
 
-    /// <summary>Every component type and plain object type an entry of a type can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
-    private static HashSet<IFieldSet> Embedded(ContentSchema schema, ContentTypeSchema type)
+    /// <summary>Every component type and plain object type an entry of a type (or a field on its own) can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
+    internal static HashSet<IFieldSet> Embedded(ContentSchema schema, IFieldSet type)
     {
         var found = new HashSet<IFieldSet>();
         var next = new Stack<IFieldSet>([type]);
@@ -1191,39 +1201,54 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
-                Description = $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : ""),
+                Description = Change(path, changes, check),
             });
         }
     }
+
+    private static string Change(string path, List<string> changes, bool check) =>
+        $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : "");
 
     /// <summary>Enum members: a renamed member is a rename; a removed one is breaking and checked; an added one is breaking for exhaustive consumers.</summary>
     private static void PlanEnum(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check,
         ref bool rebuild)
     {
-        var before = old.Item?.Kind == FieldKind.Enum ? old.Item : old;
-        var after = field.Item?.Kind == FieldKind.Enum ? field.Item : field;
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
         if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum || before.EnumValues.SequenceEqual(after.EnumValues))
         {
             return;
         }
         PlanEnumRenames(type, old, field, code, steps, ref rebuild);
+        var (removes, adds) = PlanMembers(old, field, changes);
+        safe &= !removes && !adds;
+        check |= removes;
+        if (!removes && !adds)
+        {
+            changes.Add("reorder its members");
+        }
+    }
+
+    /// <summary>The enum members removed and added (and not renamed) between two versions of a field, or of a list's items, as changes of the field: the same in a type and in a plain object.</summary>
+    private static (bool Removes, bool Adds) PlanMembers(FieldSchema old, FieldSchema field, List<string> changes)
+    {
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
+        if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum)
+        {
+            return (false, false);
+        }
         var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !after.EnumRenames.ContainsKey(m)).ToList();
         var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !after.EnumRenames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
         if (removed.Count > 0)
         {
             changes.Add($"remove the member(s) {string.Join(", ", removed)}");
-            safe = false;
-            check = true;
         }
         if (added.Count > 0)
         {
             changes.Add($"add the member(s) {string.Join(", ", added)}");
-            safe = false;
         }
-        if (removed.Count == 0 && added.Count == 0)
-        {
-            changes.Add("reorder its members");
-        }
+        return (removed.Count > 0, added.Count > 0);
     }
 
     /// <summary>

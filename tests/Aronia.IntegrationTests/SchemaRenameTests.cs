@@ -652,22 +652,72 @@ public sealed class SchemaRenameTests
         Assert.False(link.ContainsKey("label") || link.ContainsKey("note"));
     }
 
+    /// <summary>Leaves the enums to the plain objects, so nothing else plans a step for a member or has the documents projected again.</summary>
+    private static void OwnFields(JsonObject m)
+    {
+        foreach (var type in m["types"]!.AsArray())
+        {
+            var fields = type!["fields"]!.AsArray();
+            foreach (var field in fields.Where(f => (string?)f!["enum"] is not null || (string?)f["item"]?["enum"] is not null).ToList())
+            {
+                fields.Remove(field);
+            }
+        }
+    }
+
+    /// <summary>
+    /// An enum member removed that only plain objects use (#272): the plan names the object's field and the published entries that still
+    /// hold the member wherever the object is, applies without a confirmation, and an older host doesn't start beside it.
+    /// </summary>
+    [Fact]
+    public async Task A_member_removed_from_an_enum_in_plain_objects_lists_the_entries_that_hold_it()
+    {
+        static void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+        await Entries.CreateAndPublishAsync(older, Entries.LandingPage("plain", "Plain", "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = "No status" } }),
+        }));
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            var values = m["enums"]![0]!["values"]!.AsArray();
+            values.Remove(values.Single(v => (string?)v == "live"));
+            // The classes and a field that holds one are renamed as well: the values are found all the same.
+            RenameObject(m, "LinkItem", "NavLink");
+            var links = EditedModel.Field(m, "landingPage", "links");
+            links["key"] = "menu";
+            links["renamedFrom"] = new JsonArray("links");
+        });
+        await using var host = await older.RestartAsync();
+
+        var steps = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray()
+            .Where(s => s!["object"] is not null).ToList();
+        Assert.Equal(["alterField LinkNote.status", "alterField NavLink.status"], steps.Select(s => $"{s!["kind"]} {s["object"]}.{s["field"]}").Order(StringComparer.Ordinal));
+        Assert.All(steps, s =>
+        {
+            Assert.Contains("remove the member(s) live", (string?)s!["description"], StringComparison.Ordinal);
+            Assert.Equal(new[] { page, article }.Order(StringComparer.Ordinal), s["affected"]!.AsArray().Select(a => (string)a!).Order(StringComparer.Ordinal));
+            Assert.Equal(2, (int)s["affectedCount"]!);
+            Assert.False((bool)s["expandCompatible"]! || (bool)s["consumerSafe"]! || (bool)s["destructive"]!);
+        });
+
+        EditedModel.Use(Before);
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.RestartAsync());
+        Assert.Contains("status': remove", refused.ToString(), StringComparison.Ordinal);
+    }
+
     /// <summary>An enum member renamed, used inside plain objects: documents hold the new member (#210).</summary>
     [Fact]
     public async Task Documents_hold_the_renamed_members_in_plain_objects()
     {
-        // Only the objects use the enum, so nothing else has the documents projected again.
-        static void OwnFields(JsonObject m)
-        {
-            foreach (var type in m["types"]!.AsArray())
-            {
-                var fields = type!["fields"]!.AsArray();
-                foreach (var field in fields.Where(f => (string?)f!["enum"] is not null || (string?)f["item"]?["enum"] is not null).ToList())
-                {
-                    fields.Remove(field);
-                }
-            }
-        }
         EditedModel.Use(m =>
         {
             ObjectModel(m, renamedMember: false);

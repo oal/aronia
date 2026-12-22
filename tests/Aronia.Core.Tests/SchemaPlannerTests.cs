@@ -439,4 +439,34 @@ public sealed class SchemaPlannerTests
         // The other's notes were its own all along.
         Assert.False(history.ObjectValidFrom?.ContainsKey("Nav") ?? false);
     }
+
+    [Fact]
+    public void A_plain_objects_class_and_its_enums_members_change_in_one_deploy()
+    {
+        var steps = ObjectSteps(Holding("a:Link", "Link mood=enum label<title"), Holding("a:Nav", "Nav mood=enum label", "draft"));
+
+        Assert.Equal(["AlterField Nav.mood", "AlterField Nav.label"], Named(steps));
+        Assert.StartsWith("Change 'Nav.mood': remove the member(s) live", steps[0].Description, StringComparison.Ordinal);
+        Assert.Contains("earlier key 'title'", steps[1].Description, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("draft", "remove the member(s) live", true)]
+    [InlineData("draft live gone", "add the member(s) gone", false)]
+    [InlineData("draft gone", "remove the member(s) live, add the member(s) gone", true)]
+    public void An_enum_member_removed_or_added_in_a_plain_object_is_the_step_a_types_field_has(string members, string change, bool checks)
+    {
+        // Held by the type, by an object in it, and by two of its fields: one step for the object's field.
+        const string Objects = "Seo link:Link; Link label mood=enum";
+        var plan = SchemaPlanner.Plan(Holding("a:Seo b:Link own=enum", Objects), Holding("a:Seo b:Link own=enum", Objects, members));
+
+        var own = Assert.Single(plan.Steps, s => s is { Type: "article", Field: "own" });
+        var step = Assert.Single(plan.Steps, s => s.Object is not null);
+        Assert.Equal(["AlterField Link.mood"], Named([step]));
+        Assert.StartsWith($"Change 'Link.mood': {change}", step.Description, StringComparison.Ordinal);
+        Assert.Equal(own with { Type = null, Object = "Link", Field = "mood", Description = own.Description.Replace("article.own", "Link.mood", StringComparison.Ordinal) }, step with { Actions = own.Actions, Affected = own.Affected });
+        Assert.Empty(step.Actions);
+        Assert.Equal(checks ? SchemaCheck.Values : SchemaCheck.None, step.Check);
+        Assert.False(step.ConsumerSafe || step.ExpandCompatible || step.Destructive);
+    }
 }
