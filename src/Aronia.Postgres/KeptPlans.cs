@@ -8,33 +8,56 @@ namespace Aronia.Postgres;
 /// (docs/spec/02-architecture.md#kept-plans): the statement is prepared, and one plan made without looking at the values
 /// (<c>plan_cache_mode = force_generic_plan</c>, for the statement only) serves them all.
 /// <para>
-/// Only for statements that find rows by key (a path, entry ids) whatever the values. A listing, a search, the tree's walk and
+/// Only for statements that find rows by key (a path, entry ids) whatever the values. A listing, a search and
 /// anything with a <c>LIMIT</c> from the caller are planned with their values: a plan made without them read up to 1 500 times as
-/// much on 100 000 pages. Nor for a preview stack, whose statements name its layers and can carry its documents.
+/// much on 100 000 pages. And only for statements whose text is always the same, so a connection holds a handful: a prepared statement stays on its
+/// connection until that closes. One written after the fields a request selects isn't kept, nor is a preview stack's, which names its layers.
 /// </para>
 /// </summary>
 internal sealed class KeptPlans(bool enabled, bool choosesMode)
 {
     /// <summary>
-    /// The most statements kept. A site needs about ten, but some are written after the fields a request selects, and a prepared
-    /// statement stays on its connection until that closes: whatever is asked for, a connection holds no more than these.
-    /// </summary>
-    public const int MaxStatements = 32;
-
-    /// <summary>
     /// Settings for the batch's own transaction, so nothing else on the connection runs with them. (<c>SET LOCAL</c> would
-    /// log a warning outside a transaction block.) No sequential scans: while a new site's tables are small one looks cheapest, and the plan
-    /// would be kept as they grow, until Postgres next analyzes them.
+    /// log a warning outside a transaction block.) No sequential scans: while a site is small one looks cheapest, and the plan
+    /// is kept as its tables grow, until Postgres next analyzes them.
     /// </summary>
     private const string Generic = "SELECT set_config('plan_cache_mode', 'force_generic_plan', true), set_config('enable_seqscan', 'off', true)";
 
     private readonly ConcurrentDictionary<string, long> _lastRead = new(StringComparer.Ordinal);
+    private volatile bool _pooler;
 
-    /// <summary>False: no statement is prepared (<see cref="PostgresStorageOptions.PrepareStatements"/>).</summary>
-    public bool Enabled => enabled;
+    /// <summary>False: no statement is prepared (<see cref="PostgresStorageOptions.PrepareStatements"/>, or a pooler was found).</summary>
+    public bool Enabled => enabled && !_pooler;
 
     /// <summary>False: the connection string sets <c>plan_cache_mode</c>, and statements are planned as it says.</summary>
     public bool ChoosesMode => choosesMode;
+
+    /// <summary>
+    /// Prepares nothing from the first connection that goes through a pooler. One that hands out its servers by transaction can run a prepared
+    /// statement on a server that has another under its name, and answer with that one's rows. It is told by the process id it gave the
+    /// connection, which isn't the server's. Asked once per physical connection, before anything reads on it.
+    /// </summary>
+    public void StopBehindPooler(NpgsqlDataSourceBuilder pool)
+    {
+        const string Server = "SELECT pg_backend_pid()";
+        pool.UsePhysicalConnectionInitializer(
+            connection =>
+            {
+                if (Enabled)
+                {
+                    using var command = new NpgsqlCommand(Server, connection);
+                    _pooler |= (int)command.ExecuteScalar()! != connection.ProcessID;
+                }
+            },
+            async connection =>
+            {
+                if (Enabled)
+                {
+                    await using var command = new NpgsqlCommand(Server, connection);
+                    _pooler |= (int)(await command.ExecuteScalarAsync().ConfigureAwait(false))! != connection.ProcessID;
+                }
+            });
+    }
 
     /// <summary>
     /// Whether to prepare <paramref name="sql"/>: when it was also read within the last minute, as long as an idle connection
@@ -42,21 +65,13 @@ internal sealed class KeptPlans(bool enabled, bool choosesMode)
     /// </summary>
     internal bool Keeps(string sql, long now)
     {
-        if (!enabled)
+        if (!Enabled)
         {
             return false;
         }
-        if (_lastRead.TryGetValue(sql, out var last))
-        {
-            _lastRead[sql] = now;
-            return now - last < PostgresStorageOptions.DefaultIdleLifetimeSeconds * 1000L;
-        }
-        // Two reads at once can take it a little over the limit, which is only a bound.
-        if (_lastRead.Count < MaxStatements)
-        {
-            _lastRead.TryAdd(sql, now);
-        }
-        return false;
+        var recently = _lastRead.TryGetValue(sql, out var last) && now - last < PostgresStorageOptions.DefaultIdleLifetimeSeconds * 1000L;
+        _lastRead[sql] = now;
+        return recently;
     }
 
     /// <summary>Reads a lookup's rows, on a connection outside a transaction.</summary>

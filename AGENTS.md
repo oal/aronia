@@ -532,7 +532,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
 - Kept plans on Postgres ([02](docs/spec/02-architecture.md#kept-plans)): a published read that finds rows by key goes through `LookupAsync` or
-  `KeptPlans.ReadAsync` (`PostgresQueryStore`), prepared with one plan for all values. Anything with the reader's filter, sort, search or limit, and every
+  `KeptPlans.ReadAsync` (`PostgresQueryStore`), prepared with one plan for all values, if its text is always the same (a prepared statement stays on its connection). Anything with the reader's filter, sort, search or limit, and every
   preview stack, stays on `ListAsync`: a plan made without the values reads up to 1 500 times as much. `KeptPlansTests` counts the statements and their scans; a new lookup joins it.
 - Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs

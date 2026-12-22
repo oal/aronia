@@ -90,8 +90,9 @@ internal static class Referenced
     // locale read in, on a site with a host per locale; $5 its fallback chain, $6 the visibilities the reader sees) the
     // URL is the reading locale's when the document is another locale's and the reader sees what that URL serves
     // (RouteSql.InLocale); else the URL is the document's, in its locale. The documents of $7 (null for all) come whole, the
-    // others cut to what a stub shows (ReferencedRow.Whole).
-    public static string SqlFor(Aronia.Query.ReadSource source, Aronia.Query.DocumentFieldCut? fields = null, Func<NpgsqlParameter, string>? param = null)
+    // others cut to what a stub shows (ReferencedRow.Whole). $2 null reads every site's documents, with anySite only: a kept plan can't use
+    // the index for a condition that may not hold.
+    public static string SqlFor(Aronia.Query.ReadSource source, Aronia.Query.DocumentFieldCut? fields = null, Func<NpgsqlParameter, string>? param = null, bool anySite = false)
     {
         var whole = fields is not null && param is not null ? DocumentCutSql.Text("d", "e.type", fields, param) : "d.doc::text";
         return $"""
@@ -109,7 +110,7 @@ internal static class Referenced
             SELECT pd.locale, pd.doc, pd.head, pd.site_id, pd.visibility
             FROM {QuerySql.Relation(source)} pd
             JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
-            WHERE pd.entry_id = e.id AND ($2::text IS NULL OR pd.site_id = $2 OR pd.site_id IS NULL)
+            WHERE pd.entry_id = e.id AND ({(anySite ? "$2::text IS NULL OR " : "")}pd.site_id = $2 OR pd.site_id IS NULL)
             ORDER BY chain.n, pd.site_id NULLS LAST
             LIMIT 1
         ) d ON true
@@ -122,7 +123,7 @@ internal static class Referenced
         """;
     }
 
-    public static readonly string Sql = SqlFor(Aronia.Query.ReadSource.Published);
+    public static readonly string Sql = SqlFor(Aronia.Query.ReadSource.Published, anySite: true);
 
     public static Aronia.Storage.ReferencedRow Map(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3))

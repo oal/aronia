@@ -289,7 +289,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        return await LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]).ConfigureAwait(false);
+        return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
@@ -460,7 +460,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        return await LookupAsync(source,
+        // Planned each time: without the values, Postgres expects a site's share of the rows and can read a small site by its documents instead of by key.
+        return await ListAsync(
             $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {QuerySql.Relation(source)} d " +
             "WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
             r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
@@ -783,8 +784,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        var rows = await LookupAsync(source,
-            $"""
+        var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
             FROM entries e
             JOIN LATERAL (SELECT dv.* FROM {QuerySql.Relation(source)} dv WHERE dv.entry_id = e.id AND dv.site_id = $1) d ON true
@@ -792,7 +792,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE e.type = $2 AND e.site_id = $1 AND e.singleton_key = $3 AND (e.lifecycle = 'active' OR d.priority > 0)
             ORDER BY chain.n
             LIMIT 1
-            """, r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
+            """;
+        var rows = await (fields is null ? LookupAsync(source, sql, r => MapHit(r), ct, [.. parameters]) : ListAsync(sql, r => MapHit(r), ct, [.. parameters])).ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
 
@@ -1017,7 +1018,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     /// <summary>
-    /// <see cref="ListAsync"/> for a statement that finds rows by the keys it is given: over what is published, the server
+    /// <see cref="ListAsync"/> for a statement that finds rows by the keys it is given, and whose text is always the same: over what is published, the server
     /// keeps its plan (<see cref="KeptPlans"/>, which says what may not be read this way).
     /// </summary>
     private async ValueTask<IReadOnlyList<T>> LookupAsync<T>(ReadSource source, string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
