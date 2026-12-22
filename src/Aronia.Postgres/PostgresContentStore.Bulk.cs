@@ -136,17 +136,18 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask DeleteHistoryRedirectsAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
     {
-        if (paths.Count == 0)
+        foreach (var group in paths.GroupBy(p => (p.SiteId, p.Locale), p => p.Path))
         {
-            return;
+            await WriteAsync(DeleteHistoryRedirectsSql, ct, Sql.Text(group.Key.SiteId), Sql.Text(group.Key.Locale), Sql.TextArray(group)).ConfigureAwait(false);
         }
-        await WriteAsync(
-            """
-            DELETE FROM routes r USING unnest($1::text[], $2::text[], $3::text[]) AS k(site_id, locale, path)
-            WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path AND r.kind = 'redirect' AND r.source_entry_id IS NULL
-            """,
-            ct, Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path))).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// No join with a list of paths: a page that moves leaves a redirect for every page below it, and with statistics from before those
+    /// a join read the whole list again for each redirect. This reads the redirects once at most.
+    /// </summary>
+    internal const string DeleteHistoryRedirectsSql =
+        "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = ANY($3) AND kind = 'redirect' AND source_entry_id IS NULL";
 
     public async ValueTask BumpRevisionAsync(Guid id, CancellationToken ct) =>
         await WriteAsync("UPDATE entries SET revision = revision + 1 WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false);

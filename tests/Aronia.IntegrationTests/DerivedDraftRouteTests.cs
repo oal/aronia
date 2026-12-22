@@ -338,6 +338,42 @@ public sealed class DerivedDraftRouteTests
     }
 
     /// <summary>
+    /// A schema plan that renames a type rewrites its pages' draft routes without the draft-routes lock. A rename above such a page that
+    /// waits for the row then replaces the row as it has become, rather than leave it beside the new one (#324).
+    /// </summary>
+    [Fact]
+    public async Task A_derived_route_another_transaction_updates_meanwhile_is_still_replaced()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a row's lock in a second transaction; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var page = await Routes.PageAsync(host, "setup", section);
+        var changeset = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, section, "manuals", changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal("/manuals/setup", await PathsAsync(host, page, changeset));
+
+        Task rename;
+        await using (var blocker = new NpgsqlConnection(host.ConnectionString))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var command = new NpgsqlCommand($"UPDATE aronia.draft_routes SET anchor_key = anchor_key WHERE entry_id = '{page}' AND layer_id = '{changeset}'", blocker, transaction))
+            {
+                Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+            }
+            rename = RenameAsync();
+            await WaitingAsync(host, 1);
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        }
+        await rename;
+
+        Assert.Equal("/handbooks/setup", await PathsAsync(host, page, changeset));
+
+        async Task RenameAsync() => (await Routes.SlugAsync(host, section, "handbooks", changeset)).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>
     /// Renaming a section in a changeset while a page below it is published under a new slug: each derives the page's route
     /// from what the other changes, so whoever comes second waits for the first to commit (ADR 0022), and neither's is lost.
     /// </summary>

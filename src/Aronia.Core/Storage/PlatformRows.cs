@@ -350,6 +350,7 @@ public interface IPlatformStore
 
     ValueTask<IReadOnlyList<WebhookRow>> ListWebhooksAsync(CancellationToken ct);
 
+    /// <summary>Records deliveries as given: pending ones to send, or one already sent (a webhook's test) with what its attempt got. One the webhook already has (its message id) stays as it is.</summary>
     ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct);
 
     /// <summary>Claims due deliveries (pending, or sending with an expired lease) with <c>FOR UPDATE SKIP LOCKED</c>: they become sending under a lease, attempts up by one.</summary>

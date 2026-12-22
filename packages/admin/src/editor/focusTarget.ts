@@ -12,9 +12,11 @@ function nestedIn(row: HTMLElement, element: HTMLElement): boolean {
 /**
  * Where focusing a field lands: rich text on its text (not its toolbar); a field whose editor is a group (a list,
  * references, a choice, sections) on the group itself, named by its label, so the next Tab enters its first control
- * (its first control could be a Move button); else its first control that takes focus.
+ * (its first control could be a Move button); a list item's card on its toggle, which its own problems describe; else its
+ * first control that takes focus.
  */
 export function focusTarget(row: HTMLElement): HTMLElement {
+  if (row.classList.contains("item-card")) return row.querySelector<HTMLElement>(":scope > .item-head .item-toggle") ?? row;
   // The field's own rich text, never one of a nested field's (a list item's text): a list lands on its group.
   const prose = [...row.querySelectorAll<HTMLElement>(".ProseMirror[contenteditable='true']")].find((p) => !nestedIn(row, p));
   if (prose) return prose;

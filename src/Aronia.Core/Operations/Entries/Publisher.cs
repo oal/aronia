@@ -176,6 +176,9 @@ internal static class Publisher
             state.Apply(outcome.After);
         }
 
+        await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
+            .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
+
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
         foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
@@ -268,7 +271,7 @@ internal static class Publisher
             .SelectMany(p =>
             {
                 var fields = p.CurrentFields;
-                return FieldValues.Check(p.Schema, fields, ctx.Schema).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
+                return FieldValues.Check(p.Schema, fields, ctx.Schema, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
         if (issues.Count > 0)

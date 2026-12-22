@@ -12,6 +12,7 @@ import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { FormContext, useForm, type FormContextValue } from "../../editor/context.js";
+import { FieldProblems } from "../../editor/FieldProblems.js";
 import { focusTarget } from "../../editor/focusTarget.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
@@ -316,6 +317,15 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
 
 /** The form's rows for what is open. */
 function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; placed: PlacedField; why: string | null; onTouch: () => void; onFocus: () => void }) {
+  // An item's fields are here without its card: its own problems are above them, and read as the focus enters them.
+  const problems = placed.item ? ctx.warningsAt(placed.path) : [];
+  const rows = (
+    <div className="form-fields">
+      {placed.rows.map((r) => (
+        <div key={r.path}>{ctx.renderField(r.field, r.owner, r.path, { depth: r.depth })}</div>
+      ))}
+    </div>
+  );
   return (
     <FormContext.Provider value={ctx}>
       <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
@@ -325,11 +335,15 @@ function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; p
             {why}
           </p>
         ) : null}
-        <div className="form-fields">
-          {placed.rows.map((r) => (
-            <div key={r.path}>{ctx.renderField(r.field, r.owner, r.path, { depth: r.depth })}</div>
-          ))}
-        </div>
+        {placed.item ? (
+          // Always here for an item, so a problem that comes while the person types never makes its fields anew.
+          <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
+            <FieldProblems id="field-surface-problems" problems={problems} />
+            {rows}
+          </div>
+        ) : (
+          rows
+        )}
       </div>
     </FormContext.Provider>
   );
