@@ -798,7 +798,8 @@ internal static class Routing
     /// Refuses two reference prefixes of one key on one path: two categories with the same slug would put their products
     /// on the same URLs. A claim is a prefix the publish moves an anchor to, or one a planned route hangs off; it collides
     /// with another prefix the state has there, whether this publish or an earlier change brings it, or with a stored anchor of an
-    /// entry the state doesn't change.
+    /// entry the state doesn't change. A prefix goes with its last page (<see cref="SyncAnchorsAsync"/>), so one the state leaves
+    /// nothing below, though it is still stored, collides with none.
     /// </summary>
     /// <param name="prefixes">Where the state has the prefixes of the entries it changes and of its planned pages, those of the claims among them.</param>
     private static async ValueTask CheckAnchorClaimsAsync(FutureState state, List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)> claims,
@@ -811,13 +812,14 @@ internal static class Routing
         var at = prefixes.Where(p => p.Value is not null).ToLookup(p => (p.Key.Site, p.Key.Locale, p.Key.Key, p.Value!), p => p.Key.Anchor);
         foreach (var claim in claims.DistinctBy(c => (c.Site, c.Locale, c.Key, c.Path, c.Anchor)))
         {
-            foreach (var holder in at[(claim.Site, claim.Locale, claim.Key, claim.Path)].Where(a => a != claim.Anchor))
+            var stored = await state.Context.Content.FindAnchorsAtAsync(claim.Site, claim.Locale, claim.Key, claim.Path, ct).ConfigureAwait(false);
+            var holders = at[(claim.Site, claim.Locale, claim.Key, claim.Path)]
+                .Concat(stored.Select(a => a.AnchorEntryId).OfType<Guid>().Where(a => !state.Entries.ContainsKey(a)))
+                .Where(a => a != claim.Anchor).Distinct();
+            foreach (var holder in holders)
             {
-                throw AnchorTaken(claim, holder);
-            }
-            foreach (var stored in await state.Context.Content.FindAnchorsAtAsync(claim.Site, claim.Locale, claim.Key, claim.Path, ct).ConfigureAwait(false))
-            {
-                if (stored.AnchorEntryId is { } holder && holder != claim.Anchor && !state.Entries.ContainsKey(holder))
+                if (await state.HasPagesBelowAsync(claim.Site, claim.Locale, claim.Key, holder, ct).ConfigureAwait(false) &&
+                    await state.HasPagesBelowAsync(claim.Site, claim.Locale, claim.Key, claim.Anchor, ct).ConfigureAwait(false))
                 {
                     throw AnchorTaken(claim, holder);
                 }
