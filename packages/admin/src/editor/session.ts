@@ -296,7 +296,7 @@ export class EditorSession {
   /** The batch was answered: what the core made of the values in it is still the person's, not another's change. */
   private ownAnswered(sent: readonly Change[], answer: JsonObject): void {
     if (this.undoing === null) return;
-    const view = applyChanges(answer, [...this.buffer.held.map((h) => h.change), ...this.buffer.pending], this.buffer.shape);
+    const view = this.buffer.over(answer);
     const written = sent.filter((c) => c.kind !== "op" || c.op.op === "insert").map(pathOf);
     // The batch is in the draft now, its values as the core made them: only what differs from that is others'.
     let draft = applyChanges(this.undoing.draft, sent, this.buffer.shape);
@@ -642,7 +642,7 @@ export class EditorSession {
         return index === i || (path !== null && (isWithin(path, at) || isWithin(at, path) || (c.kind === "op" && c.op.path === path))) ? [i] : [];
       });
       // A value refused in an item isn't about where the item was moved to: with the change that wrote it held, the move
-      // goes on. Held, it would come after the moves placed by it, and the form would show another order.
+      // goes on.
       const moveOnly = (i: number) => {
         const c = changes[i]!;
         return path !== null && c.kind === "op" && c.op.op === "move" && isInside(path, pathOf(c));

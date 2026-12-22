@@ -552,9 +552,10 @@ M12-B (as built below). Decisions the sections here leave open:
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
   path still holds its base, dropped when it already holds the value, and otherwise shown as a conflict, so a change
   typed while a batch was out never goes over someone else's save of the same field (the core checks only the
-  batch's own fields). A batch's own values are adopted from its answer. Batches stay internally consistent as changes
-  are added and rebased: a value set inside an item the batch removes, or inside a value it sets whole, folds into or
-  gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
+  batch's own fields). A sent value the person has typed over since conflicts with the latest one as yours, and not at
+  all when that is what the draft holds. A batch's own values are adopted from its answer. Batches stay internally
+  consistent as changes are added and rebased: a value set inside an item the batch removes, or inside a value it sets
+  whole, folds into or gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
   same idempotency key. A refresh no newer than the state the form shows (by revision) is ignored. *M13-A*: one
   that comes while a batch is out is kept, and used when the batch's answer (or a conflict's re-read) is older than it
   (a retry can be answered from the idempotency record); the batch's own places are then adopted only where nothing
@@ -570,7 +571,9 @@ M12-B (as built below). Decisions the sections here leave open:
   revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
   Typing at a held change's place replaces it. No operation names an item that isn't in the draft: one placed beside an
   item that was refused, or put in and taken out again before it was sent, is placed beside the nearest one left, so the
-  list keeps the order shown. *M12-B2*: index-based pointers are read against the draft the core
+  list keeps the order shown. Held changes apply after everything unsent, and an item one of them puts in or moves is
+  placed again where it was shown whenever the list under it changes, so the order stays whatever comes of later saves.
+  *M12-B2*: index-based pointers are read against the draft the core
   counted in: the server's fields with the refused batch applied as the core applies a patch (ops in order, then
   `set` and `unset` outer paths first: `applyAsPatch`), so a refusal inside an item that an insert moved lands on that
   item. Values are compared by identity (`identityOf`): a reference by its id, a shared component by its `ref`, never by
@@ -582,7 +585,8 @@ M12-B (as built below). Decisions the sections here leave open:
   writer's saves, stale and fresh refreshes and the person's choices. It checks that no save of the other writer's is
   ever overwritten unseen, that the form never shows an older state than it showed, that every typed value ends up
   saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts and names no item that
-  isn't in the draft it is based on, in the order the form shows. *M12-B2*: the host
+  isn't in the draft it is based on, in the order the form shows, and that neither sending nor what comes of it changes
+  that order in a list nobody else touched. *M12-B2*: the host
   stores references and shared components as the core does (an id, a `ref`) and expands them on reads (stubs with
   titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
   core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
