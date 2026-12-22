@@ -76,6 +76,15 @@ public sealed class SearchAsYouTypeTests
         return new JsonObject { ["text"] = text.ToString(), ["matches"] = matches };
     }
 
+    /// <summary>The section found from the document, which must be the one found from its text as the index keeps it.</summary>
+    private static JsonObject? Section(JsonObject document, IReadOnlyList<SearchField> fields, JsonObject snippet, IReadOnlyList<string> tags)
+    {
+        var source = SearchSections.SourceOf(document.ToJsonString(), fields);
+        var found = SearchSections.Find(source, snippet, tags);
+        Assert.Equal(found?.ToJsonString(), SearchSections.Find(SnippetSource.Stored(source.Text, source.OutlineJson()), snippet, tags)?.ToJsonString());
+        return found;
+    }
+
     private static JsonObject Body() => Document("How pages get their addresses.",
         Paragraph("Every page has a path."),
         Heading(2, "Anchored routes"),
@@ -97,7 +106,7 @@ public sealed class SearchAsYouTypeTests
     [Fact]
     public void A_snippet_is_placed_under_the_heading_above_its_first_match()
     {
-        var section = SearchSections.Find(Body(), Fields, Snippet("Anchored routes A route follows its page when it [moves]. Moving a parent"), []);
+        var section = Section(Body(), Fields, Snippet("Anchored routes A route follows its page when it [moves]. Moving a parent"), []);
         Assert.NotNull(section);
         Assert.Equal("body", (string?)section["field"]);
         Assert.Equal(0, (int)section["index"]!);
@@ -105,24 +114,24 @@ public sealed class SearchAsYouTypeTests
         Assert.Equal(2, (int)section["level"]!);
 
         // In a list, in a component, and below a heading whose text comes again: the position tells them apart.
-        Assert.Equal(0, (int)SearchSections.Find(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!["index"]!);
-        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("An old path [redirects] to the new one."), [])!["heading"]);
-        Assert.Equal(2, (int)SearchSections.Find(Body(), Fields, Snippet("The same [heading] twice."), [])!["index"]!);
+        Assert.Equal(0, (int)Section(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!["index"]!);
+        Assert.Equal("Redirects", (string?)Section(Body(), Fields, Snippet("An old path [redirects] to the new one."), [])!["heading"]);
+        Assert.Equal(2, (int)Section(Body(), Fields, Snippet("The same [heading] twice."), [])!["index"]!);
 
         // The first match counts, in a later fragment too; a match that is a heading is its own section.
-        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("Every page has … old path [redirects] to the [new] one"), [])!["heading"]);
-        Assert.Equal(1, (int)SearchSections.Find(Body(), Fields, Snippet("children. [Redirects] An old path"), [])!["index"]!);
+        Assert.Equal("Redirects", (string?)Section(Body(), Fields, Snippet("Every page has … old path [redirects] to the [new] one"), [])!["heading"]);
+        Assert.Equal(1, (int)Section(Body(), Fields, Snippet("children. [Redirects] An old path"), [])!["index"]!);
     }
 
     [Fact]
     public void A_snippet_without_a_section_has_none()
     {
         // Above the first heading, in a field that isn't rich text, without matches, or not in the text at all.
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every [page] has a path."), []));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("How [pages] get their addresses."), []));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every page has a path."), []));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Nothing [like] this"), []));
-        Assert.Null(SearchSections.Find(Document(null), Fields, Snippet("[Routes]"), []));
+        Assert.Null(Section(Body(), Fields, Snippet("Every [page] has a path."), []));
+        Assert.Null(Section(Body(), Fields, Snippet("How [pages] get their addresses."), []));
+        Assert.Null(Section(Body(), Fields, Snippet("Every page has a path."), []));
+        Assert.Null(Section(Body(), Fields, Snippet("Nothing [like] this"), []));
+        Assert.Null(Section(Document(null), Fields, Snippet("[Routes]"), []));
     }
 
     [Fact]
@@ -133,11 +142,11 @@ public sealed class SearchAsYouTypeTests
             Heading(2, "Install"), Paragraph("Add the package because it is installed."),
             Heading(2, "Usage"), Paragraph("Wrap <App> to use the router; IPage<T> pages use it too."));
         string[] tags = ["<App>", "<T>"];
-        var section = SearchSections.Find(document, Fields, Snippet("Install Add the package because it is installed. Usage Wrap   to [use] the router; IPage  pages [use] it too."), tags);
+        var section = Section(document, Fields, Snippet("Install Add the package because it is installed. Usage Wrap   to [use] the router; IPage  pages [use] it too."), tags);
         Assert.Equal("Usage", (string?)section!["heading"]);
 
         // A match that can't be placed with its fragment, and is in the text more than once, names no section rather than a wrong one.
-        Assert.Null(SearchSections.Find(document, Fields, Snippet("something else entirely to [use]"), tags));
+        Assert.Null(Section(document, Fields, Snippet("something else entirely to [use]"), tags));
     }
 
     [Fact]
@@ -148,7 +157,7 @@ public sealed class SearchAsYouTypeTests
         var document = Document(null,
             Heading(2, "Filters"), Paragraph("Pass a Func<T, bool> predicate."),
             Heading(2, "Types"), Paragraph("A bool field is a checkbox."));
-        var section = SearchSections.Find(document, Fields, Snippet("Filters Pass a Func<T, [bool]> predicate. Types A"), []);
+        var section = Section(document, Fields, Snippet("Filters Pass a Func<T, [bool]> predicate. Types A"), []);
         Assert.Equal("Filters", (string?)section!["heading"]);
     }
 
@@ -158,16 +167,52 @@ public sealed class SearchAsYouTypeTests
         var heading = Heading(2, "Anchored routes");
         ((JsonObject)heading["attrs"]!)["id"] = "anchors";
         var document = Document(null, heading, Paragraph("A route follows its page when it moves."));
-        var section = SearchSections.Find(document, Fields, Snippet("A route follows its page when it [moves]."), []);
+        var section = Section(document, Fields, Snippet("A route follows its page when it [moves]."), []);
         Assert.Equal("anchors", (string?)section!["id"]);
-        Assert.False(SearchSections.Find(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!.ContainsKey("id"));
+        Assert.False(Section(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!.ContainsKey("id"));
+    }
+
+    [Fact]
+    public void A_very_long_heading_is_named_by_its_beginning()
+    {
+        // Cut between characters, never inside one.
+        var heading = Heading(2, new string('a', SearchSections.HeadingLength - 1) + "\U0001F992" + new string('b', 100_000));
+        ((JsonObject)heading["attrs"]!)["id"] = new string('c', SearchSections.HeadingLength + 1);
+        var document = Document("The pages move.", heading);
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        var section = Assert.Single(source.Outline).Section!;
+        Assert.Equal(new string('a', SearchSections.HeadingLength - 1), section.Heading);
+        Assert.Null(section.Id);
+        Assert.InRange(source.OutlineJson().Length, 1, SearchSections.HeadingLength + 100);
+    }
+
+    [Fact]
+    public void A_title_that_stands_in_for_an_empty_text_is_under_no_heading()
+    {
+        var document = Document(null, Heading(2, "\uE000\uE001"));
+        document["sys"] = new JsonObject { ["title"] = "Moving pages" };
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        Assert.Equal("Moving pages", source.Text);
+        Assert.Empty(source.Outline);
+        Assert.Null(Section(document, Fields, Snippet("[Moving] pages"), []));
+    }
+
+    [Fact]
+    public void A_document_is_read_however_deep_it_was_written()
+    {
+        JsonNode node = Paragraph("Far down.");
+        for (var i = 0; i < 400; i++)
+        {
+            node = new JsonObject { ["type"] = "blockquote", ["content"] = new JsonArray(node) };
+        }
+        Assert.Equal("Far down.", SearchSections.SourceOf(Document(null, (JsonObject)node).ToJsonString(), Fields).Text);
     }
 
     [Fact]
     public void A_fragment_that_spans_blocks_is_placed_by_its_match()
     {
         // ts_headline joins blocks with a space, so a fragment can start in one block and match in the next.
-        var section = SearchSections.Find(Body(), Fields, Snippet("a path. Anchored routes A [route] follows"), []);
+        var section = Section(Body(), Fields, Snippet("a path. Anchored routes A [route] follows"), []);
         Assert.Equal("Anchored routes", (string?)section!["heading"]);
     }
 
@@ -183,8 +228,8 @@ public sealed class SearchAsYouTypeTests
                 ? new JsonObject { ["type"] = "paragraph", ["attrs"] = attrs, ["content"] = content }
                 : new JsonObject { ["content"] = content, ["type"] = "paragraph", ["attrs"] = attrs };
         }
-        var sorted = SearchSections.Find(Document(null, Heading(2, "Before"), Mixed(true)), Fields, Snippet("Shared [words] here. Shared words"), []);
-        var unsorted = SearchSections.Find(Document(null, Heading(2, "Before"), Mixed(false)), Fields, Snippet("Shared [words] here. Shared words"), []);
+        var sorted = Section(Document(null, Heading(2, "Before"), Mixed(true)), Fields, Snippet("Shared [words] here. Shared words"), []);
+        var unsorted = Section(Document(null, Heading(2, "Before"), Mixed(false)), Fields, Snippet("Shared [words] here. Shared words"), []);
         Assert.Equal("Before", (string?)sorted!["heading"]);
         Assert.Equal(sorted.ToJsonString(), unsorted!.ToJsonString());
     }
@@ -195,7 +240,32 @@ public sealed class SearchAsYouTypeTests
         // Far more text than SourceLength: a match inside it is placed, one past it isn't (storage never excerpts from there).
         var filler = string.Join(' ', Enumerable.Repeat("lorem ipsum dolor", SearchSections.SourceLength / 10));
         var document = Document(null, Heading(2, "Early"), Paragraph("An early needle."), Paragraph(filler), Heading(2, "Late"), Paragraph("A late haystack."));
-        Assert.Equal("Early", (string?)SearchSections.Find(document, Fields, Snippet("An early [needle]."), [])!["heading"]);
-        Assert.Null(SearchSections.Find(document, Fields, Snippet("A late [haystack]."), []));
+        Assert.Equal("Early", (string?)Section(document, Fields, Snippet("An early [needle]."), [])!["heading"]);
+        Assert.Null(Section(document, Fields, Snippet("A late [haystack]."), []));
+    }
+
+    [Fact]
+    public void The_text_has_every_searchable_field_and_its_title_when_they_are_empty()
+    {
+        JsonObject Of(JsonObject fields) => new() { ["sys"] = new JsonObject { ["title"] = "The title" }, ["fields"] = fields };
+        string Text(JsonObject fields) => SearchSections.SourceOf(Of(fields).ToJsonString(), Fields).Text;
+        var body = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(Paragraph("One."), Paragraph("Two.")) };
+        Assert.Equal("Summary One. Two.", Text(new JsonObject { ["summary"] = "Summary", ["body"] = body.DeepClone() }));
+        // An empty field keeps its space, as Postgres' concat_ws has it; one that isn't there has none.
+        Assert.Equal(" One. Two.", Text(new JsonObject { ["summary"] = "", ["body"] = body.DeepClone() }));
+        Assert.Equal("One. Two.", Text(new JsonObject { ["summary"] = null, ["body"] = body.DeepClone() }));
+        Assert.Equal("The title", Text(new JsonObject { ["summary"] = "" }));
+        Assert.Equal("The title", Text([]));
+        Assert.Equal(SearchSections.SourceLength, Text(new JsonObject { ["summary"] = new string('a', SearchSections.SourceLength + 5) }).Length);
+    }
+
+    [Fact]
+    public void A_stamp_changes_with_what_is_searched()
+    {
+        string Stamp(params SearchField[] fields) => SearchSections.Stamp(new Dictionary<string, IReadOnlyList<SearchField>> { ["article"] = fields });
+        var one = Stamp(new SearchField("summary", "B", false), new SearchField("body", "C", true));
+        Assert.Equal(one, Stamp(new SearchField("summary", "A", false), new SearchField("body", "C", true)));
+        Assert.NotEqual(one, Stamp(new SearchField("body", "C", true)));
+        Assert.NotEqual(one, Stamp(new SearchField("body", "C", true), new SearchField("summary", "B", false)));
     }
 }
