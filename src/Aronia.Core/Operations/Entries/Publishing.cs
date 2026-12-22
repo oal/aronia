@@ -368,6 +368,17 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// The computed values of every document the entry will have, or the problem that they can't be computed: a publish writes all of
+    /// an entry's documents again, also those in locales it doesn't change. Null for a type without computed values.
+    /// </summary>
+    public static IReadOnlyDictionary<DocumentKey, JsonObject?>? CheckComputed(OperationContext ctx, FutureState state, LoadedEntry after)
+    {
+        var type = after.Type;
+        return type.Computed.Count == 0 ? null : state.LiveKeys(after).ToDictionary(key => key,
+            key => ComputedValues.Published(ctx.Registry, type, type.Upgrade(PublishedValues(after, key.Locale)), after.Entry.Id, key.Locale));
+    }
+
+    /// <summary>
     /// Refuses a change that would take a tree page's route away in a locale where it will still have live children:
     /// their URLs hang off its path.
     /// </summary>
@@ -394,16 +405,18 @@ internal static class Publishing
     /// <summary>
     /// Projects an entry's published documents from its state: one per (site, locale) where it is live, with the
     /// invariant part and the variant merged, references kept as ids, and its URL and alternates. Documents in
-    /// locales where it is no longer live are removed.
+    /// locales where it is no longer live are removed. <paramref name="computed"/> are the computed values validation found
+    /// (<see cref="CheckComputed"/>); without them they are computed here.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null)
+    public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null,
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
     {
         var entry = after.Entry;
         var type = after.Type;
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? LiveKeys(ctx.Schema, after) : [];
         var routes = canonicalRoutes ?? (type.IsPage ? await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false) : []);
         var stubs = new List<DocumentStub>();
-        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false))
+        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false, computed))
         {
             await ctx.Content.UpsertPublishedDocumentAsync(row, ct).ConfigureAwait(false);
             stubs.Add(stub);
@@ -419,7 +432,7 @@ internal static class Publishing
     /// (what it was when those versions were published).
     /// </summary>
     public static List<(PublishedDocumentRow Row, DocumentStub Stub)> BuildDocuments(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live,
-        IReadOnlyList<RouteRow> routes, bool updatedAtPublish)
+        IReadOnlyList<RouteRow> routes, bool updatedAtPublish, IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
     {
         var entry = after.Entry;
         var type = after.Type;
@@ -432,7 +445,12 @@ internal static class Publishing
             // them; replicas on that manifest serve it as is, and this one hides those fields when reading.
             var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
             var fields = carriesUnknown ? type.Invariant.Carry(merged, raw) : merged;
-            ComputedValues.Add(ctx.Registry, type, fields, strict: true);
+            if (type.Computed.Count > 0)
+            {
+                ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var values)
+                    ? values
+                    : ComputedValues.Published(ctx.Registry, type, fields, entry.Id, key.Locale));
+            }
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);

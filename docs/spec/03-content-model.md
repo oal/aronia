@@ -342,6 +342,7 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
     rich-text nodes and marks each field allows now), apart from retired fields and everything in them
     ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
+  - computed values, of every document an entry will have ([Computed values](#computed-values));
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);
@@ -787,7 +788,16 @@ published documents beside the fields, and returned and typed with them. A value
 publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
 as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
 back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
-and one that fails on that fails the publish as any other failure in it does. Computed values in input are ignored. Until a schema change's
+and one that fails on that fails the publish as any other failure in it does.
+
+Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
+request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)
+reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the type's computed
+fields, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
+an entry, so a field that breaks a rule is reported as that. A publish writes all of an entry's documents again, so a value that can't
+be computed in a live locale it doesn't change refuses it too; a draft it doesn't publish never does. The publish stores the values
+validation computed, and so runs the code once for each document. Sync sets such an entry aside
+([11](11-dx-testing.md#environment-sync)). Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
 ## Assets
