@@ -74,7 +74,8 @@ internal static class SiteHost
         }
     }
 
-    public static Task<AroniaTestHost> StartAsync(Action<RazorSiteOptions>? configure = null, Dictionary<string, string?>? configuration = null, string? site = "main", Action<AroniaBuilder>? more = null)
+    public static Task<AroniaTestHost> StartAsync(Action<RazorSiteOptions>? configure = null, Dictionary<string, string?>? configuration = null, string? site = "main", Action<AroniaBuilder>? more = null,
+        bool listen = false)
     {
         var blobs = Path.Combine(Path.GetTempPath(), "aronia-razor-tests");
         return AroniaTestHost.StartAsync<SiteModel>(cms =>
@@ -86,7 +87,7 @@ internal static class SiteHost
             });
             cms.Services.AddSingleton<IAroniaEndpoints, OwnEndpoints>();
             more?.Invoke(cms);
-        }, configuration: configuration ?? Public);
+        }, configuration: configuration ?? Public, listen: listen);
     }
 
     public static async Task SeedAsync(this AroniaTestHost host, params string[] steps)

@@ -45,49 +45,55 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         try
         {
             var target = await OpenAsync(context, request).ConfigureAwait(false);
-            if (target.Redirect is { } origin)
-            {
-                Redirect(context, request, origin, StatusCodes.Status308PermanentRedirect);
-                return;
-            }
-            if (target.Unknown)
-            {
-                await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
-                return;
-            }
-            var path = context.Request.Path.Value is { Length: > 0 } value ? value : "/";
-            var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
-            if (resolved is ResolvedNothing && pageEndpoints.Split(path) is var (parent, name) && await EndpointAsync(context, request, parent, name).ConfigureAwait(false))
-            {
-                return;
-            }
-            switch (resolved)
-            {
-                case ResolvedRedirect redirect:
-                    Redirect(context, request, HostRules.RedirectTo(redirect, target.Locale, request.Preview is not null, request.Address), redirect.Status);
-                    break;
-                case ResolvedPage page:
-                    request.Page = page;
-                    request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
-                    await RenderAsync(context, request, StatusCodes.Status200OK).ConfigureAwait(false);
-                    break;
-                case ResolvedRestricted restricted:
-                    await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
-                    break;
-                case ResolvedNothing when methods.Allowed(context) is { } allowed:
-                    // The app has something here for other methods: what ASP.NET Core answers without a site behind it.
-                    context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
-                    context.Response.Headers.Allow = allowed;
-                    context.Response.Headers.CacheControl = "no-store";
-                    break;
-                case ResolvedNothing nothing:
-                    await NotFoundAsync(context, request, nothing.Gone).ConfigureAwait(false);
-                    break;
-            }
+            await AnswerAsync(context, request, target).ConfigureAwait(false);
+            StatisticsRoutes.Answered(context, request, known: !target.Unknown);
         }
         catch (Exception exception) when (Handles(context, exception))
         {
             await FailAsync(context, request, exception).ConfigureAwait(false);
+        }
+    }
+
+    private async Task AnswerAsync(HttpContext context, SiteRequest request, RequestTarget target)
+    {
+        if (target.Redirect is { } origin)
+        {
+            Redirect(context, request, origin, StatusCodes.Status308PermanentRedirect);
+            return;
+        }
+        if (target.Unknown)
+        {
+            await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
+            return;
+        }
+        var path = context.Request.Path.Value is { Length: > 0 } value ? value : "/";
+        var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
+        if (resolved is ResolvedNothing && pageEndpoints.Split(path) is var (parent, name) && await EndpointAsync(context, request, parent, name).ConfigureAwait(false))
+        {
+            return;
+        }
+        switch (resolved)
+        {
+            case ResolvedRedirect redirect:
+                Redirect(context, request, HostRules.RedirectTo(redirect, target.Locale, request.Preview is not null, request.Address), redirect.Status);
+                break;
+            case ResolvedPage page:
+                request.Page = page;
+                request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
+                await RenderAsync(context, request, StatusCodes.Status200OK).ConfigureAwait(false);
+                break;
+            case ResolvedRestricted restricted:
+                await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
+                break;
+            case ResolvedNothing when methods.Allowed(context) is { } allowed:
+                // The app has something here for other methods: what ASP.NET Core answers without a site behind it.
+                context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                context.Response.Headers.Allow = allowed;
+                context.Response.Headers.CacheControl = "no-store";
+                break;
+            case ResolvedNothing nothing:
+                await NotFoundAsync(context, request, nothing.Gone).ConfigureAwait(false);
+                break;
         }
     }
 
@@ -235,6 +241,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         request.Open(context, reader, address, preview, target.OffOrigin, sitePerRequest: options.Site is null && registry.ServedSites.Count > 1);
         request.RequestedLocale = locale;
         return target;
+    }
+
+    /// <summary>The site a request that shows no page is for (null for a host name no site has), and whether it is in a preview.</summary>
+    public async Task<(string? Site, bool Preview)> SiteOfAsync(HttpContext context)
+    {
+        var preview = await PreviewRoutes.SessionAsync(context).ConfigureAwait(false);
+        var site = Site(UrlOf(context.Request), preview, out var known);
+        return (known ? site.Id : null, preview is not null);
     }
 
     private static readonly Uri Nowhere = new("http://aronia.invalid/");

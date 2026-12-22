@@ -13,6 +13,7 @@ using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Razor.Tests.Examples;
 using Aronia.Razor.Tests.Site;
+using Aronia.Statistics;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
@@ -72,8 +73,15 @@ public sealed class SiteOnlyDatabaseTests
         builder.Configuration.AddInMemoryCollection(configuration);
         builder.Services.AddSingleton<TimeProvider>(host.Clock);
         ExampleApp.Services(builder.Services);
-        builder.AddAronia(cms => ExampleApp.Cms(cms.UsePostgres(connectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
-            .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests"))));
+        builder.AddAronia(cms =>
+        {
+            if (configuration.ContainsKey("Aronia:Statistics:Forward:Url"))
+            {
+                cms.AddStatistics();
+            }
+            ExampleApp.Cms(cms.UsePostgres(connectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
+            .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests")));
+        });
         var app = builder.Build();
         app.MapAronia();
         ExampleApp.Endpoints(app);
@@ -207,6 +215,51 @@ public sealed class SiteOnlyDatabaseTests
         Assert.NotEqual("Labelled", (string?)(await OkAsync(app, jam, ("Authorization", "Bearer " + versions))).Json["fields"]!["intro"]);
         Assert.Equal(before, await CountsAsync(host));
     }
+
+    [Fact]
+    public async Task Counts_reach_the_cms_over_http_and_a_cms_that_is_gone_costs_the_site_nothing()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        // The CMS answers at any address here: it listens at a port nobody knows before it does.
+        var configuration = new Dictionary<string, string?>(Public) { ["Aronia:Statistics:Enabled"] = "true" };
+        await using var host = await SiteHost.StartAsync(configuration: configuration, more: cms => cms.AddStatistics(), listen: true).SeededAsync();
+        var token = (string)(await host.SendAsync("tokens", new JsonObject
+        {
+            ["kind"] = "service", ["name"] = "Website statistics", ["scopes"] = new JsonArray("statistics:collect"), ["roles"] = new JsonArray("viewer"),
+        })).Json["secret"]!;
+        var user = await ReadOnlyUserAsync(host);
+        await using var app = await StartAsync(host, user, extra: Forward(host.Address!.GetLeftPart(UriPartial.Authority), token));
+        Assert.Contains($"<aronia-statistics entry=\"{Id("jam")}\" locale=\"en\">", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+        await OkAsync(app, "/en/jam", ("User-Agent", StatisticsTests.Gpt));
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(app, "/__aronia/collect", HttpMethod.Post, StatisticsTests.View(Id("jam")), ("Sec-Fetch-Site", "same-origin"), ("User-Agent", StatisticsTests.Browser))).Status);
+
+        // Sent every ten seconds and when the host stops, and written by the CMS every minute.
+        await app.StopAsync(Ct);
+        JsonNode? read = null;
+        for (var i = 0; i < 100 && ((long?)read?["views"], (long?)read?["fetches"]) != (1, 1); i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(10));
+            await Task.Delay(50, Ct);
+            var reply = await host.Authoring.GetAsync(new Uri($"statistics/entries/{Id("jam")}", UriKind.Relative), Ct);
+            read = JsonNode.Parse(await reply.Content.ReadAsStringAsync(Ct));
+            Assert.True(reply.IsSuccessStatusCode, read!.ToJsonString());
+        }
+        Assert.Equal((1L, 1L), ((long?)read!["views"], (long?)read["fetches"]));
+
+        // Nobody answers there.
+        await using var alone = await StartAsync(host, user, extra: Forward("http://127.0.0.1:9", token));
+        await OkAsync(alone, "/en/jam");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 150; i++)
+        {
+            await OkAsync(alone, "/en/jam", ("User-Agent", StatisticsTests.Gpt));
+        }
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"150 pages took {clock.Elapsed}.");
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(alone, "/__aronia/collect", HttpMethod.Post, StatisticsTests.View(Id("jam")), ("Sec-Fetch-Site", "same-origin"), ("User-Agent", StatisticsTests.Browser))).Status);
+    }
+
+    private static Dictionary<string, string?> Forward(string cms, string token) =>
+        new() { ["Aronia:Statistics:Enabled"] = "true", ["Aronia:Statistics:Forward:Url"] = cms, ["Aronia:Statistics:Forward:Token"] = token };
 
     [Fact]
     public async Task Until_the_host_with_the_cms_has_made_the_keys_the_site_says_so_and_then_goes_on()

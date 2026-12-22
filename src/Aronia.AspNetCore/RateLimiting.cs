@@ -202,6 +202,12 @@ public static class RateLimiting
             await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
             return;
         }
+        if (policy == RateLimitPolicies.Statistics && context.GetEndpoint()?.Metadata.GetMetadata<SiteSurface>() is not null)
+        {
+            // A browser's count, which nobody reads the answer to.
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            return;
+        }
         await ProblemWriter.WriteAsync(context, problem).ConfigureAwait(false);
     }
 }

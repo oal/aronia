@@ -178,6 +178,10 @@ public static class StatisticsEventJson
     internal static string? Cut(string? text, int length) =>
         text is null || text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
+    /// <summary>
+    /// A browser's event has every field, null where it may be, and no empty text: anybody can post one, and what our own scripts
+    /// send always has them (docs/plans/statistics.md, item 1; <c>browserEvent</c> in <c>@aronia-cms/client/collector</c>).
+    /// </summary>
     private sealed class Reader(JsonObject obj, bool browser)
     {
         private readonly HashSet<string> _known = new(StringComparer.Ordinal) { "type" };
@@ -211,7 +215,7 @@ public static class StatisticsEventJson
                 StatisticsEventType.View => read with
                 {
                     Entry = Id("entry"),
-                    Locale = Text("locale", MaxLocale),
+                    Locale = LocaleOf(),
                     Entrance = Bool("entrance"),
                     Referrer = Optional("referrer", MaxReferrer),
                     Source = Optional("source", MaxSource),
@@ -219,11 +223,11 @@ public static class StatisticsEventJson
                 StatisticsEventType.Search => read with
                 {
                     Term = Text("term", MaxTerm),
-                    Locale = Text("locale", MaxLocale),
+                    Locale = LocaleOf(),
                     Results = Number("results"),
                     Click = OptionalId("click"),
                 },
-                StatisticsEventType.SearchClick => read with { Term = Text("term", MaxTerm), Locale = Text("locale", MaxLocale), Entry = Id("entry") },
+                StatisticsEventType.SearchClick => read with { Term = Text("term", MaxTerm), Locale = LocaleOf(), Entry = Id("entry") },
                 StatisticsEventType.Missing => read with { Path = PathOf() },
                 _ => Fetch(read),
             };
@@ -248,7 +252,7 @@ public static class StatisticsEventJson
                 Problem ??= "a 'fetch' has an 'entry' and its 'locale', or a 'path'";
                 return read;
             }
-            return obj.ContainsKey("entry") ? read with { Entry = Id("entry"), Locale = Text("locale", MaxLocale) } : read with { Path = PathOf() };
+            return obj.ContainsKey("entry") ? read with { Entry = Id("entry"), Locale = LocaleOf() } : read with { Path = PathOf() };
         }
 
         private string? Fail(string name, string expected)
@@ -263,14 +267,20 @@ public static class StatisticsEventJson
         private string? Text(string name, int max)
         {
             _known.Add(name);
-            return Value(name) is { } text && text.Length <= max ? text : Fail(name, $"is a text of at most {max} characters");
+            return Value(name) is { } text && text.Length <= max && !(browser && text.Length == 0) ? text : Fail(name, $"is a text of at most {max} characters");
         }
+
+        private string? LocaleOf() => Text("locale", MaxLocale) is { } locale && (!browser || locale.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) ? locale : Fail("locale", "is a locale");
 
         private string? Optional(string name, int max) => Absent(name) ? null : Text(name, max);
 
         private bool Absent(string name)
         {
             _known.Add(name);
+            if (browser && !obj.ContainsKey(name))
+            {
+                Fail(name, "is there, null when there is none");
+            }
             return obj[name] is null;
         }
 
