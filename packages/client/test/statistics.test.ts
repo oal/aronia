@@ -256,44 +256,51 @@ describe("countSearches", () => {
 
 // One module for all of them: an element can only be defined once in a window.
 describe("the elements", () => {
+  /** Elements count once the address has moved: a task after they are connected. */
+  const task = () => new Promise((resolve) => setTimeout(resolve));
+  const html = async (markup: string) => {
+    document.body.innerHTML = markup;
+    await task();
+  };
+  const view = `<aronia-statistics entry="${a.entry}" locale="en"></aronia-statistics>`;
+  const missing = "<aronia-statistics missing></aronia-statistics>";
+  const results = (term: string) =>
+    `<aronia-search term="${term}" locale="en" results="2"><ul><li data-aronia-entry="${a.entry}"><a id="first" href="#a"><b>A</b></a> <i>text</i></li><li><a id="second" data-aronia-entry="${b.entry}" href="#b">B</a></li></ul><a id="other" href="#c">C</a></aronia-search>`;
+  const click = (selector: string, type = "click", button = 0) => document.querySelector(selector)!.dispatchEvent(new MouseEvent(type, { bubbles: true, button }));
+
   it("count a view, a missing address, and a search with its click", async () => {
     await load("/a", { referrer: "https://www.google.com/" });
-    const html = (markup: string) => (document.body.innerHTML = markup);
-    const view = `<aronia-statistics entry="${a.entry}" locale="en"></aronia-statistics>`;
-    html(view);
+    document.body.innerHTML = view;
     await import("../src/statistics-element.js");
     vi.resetModules();
     await import("../src/statistics-element.js");
+    await task();
     expect(sent).toEqual([{ type: "view", ...a, entrance: true, referrer: "www.google.com", source: null }]);
 
     // The same page connected again, with another query too, isn't another view.
-    html(view);
+    await html(view);
     history.pushState(null, "", "/a?page=2");
-    html(view);
-    await new Promise((resolve) => setTimeout(resolve));
-    html(view);
+    await html(view);
+    await html(view);
     expect(sent).toHaveLength(1);
-    html("<aronia-statistics></aronia-statistics>");
+    await html("<aronia-statistics></aronia-statistics>");
     expect(sent).toHaveLength(1);
 
     history.pushState(null, "", "/gone");
-    html("<aronia-statistics missing></aronia-statistics>");
+    await html(missing);
     expect(sent.slice(1)).toEqual([{ type: "missing", path: "/gone" }]);
 
     // By way of a page that counts nothing: coming back is a view.
     history.pushState(null, "", "/a");
-    html(view);
-    html("");
-    await new Promise((resolve) => setTimeout(resolve));
-    html(view);
+    await html(view);
+    await html("");
+    await html(view);
     expect(sent.slice(2)).toEqual([{ type: "view", ...a, ...none }, { type: "view", ...a, ...none }]);
 
     sent = [];
-    const results = `<aronia-search term="Leave" locale="en" results="2"><ul><li data-aronia-entry="${a.entry}"><a id="first" href="#a"><b>A</b></a> <i>text</i></li><li><a id="second" data-aronia-entry="${b.entry}" href="#b">B</a></li></ul><a id="other" href="#c">C</a></aronia-search>`;
-    html(results);
-    html(results);
+    await html(results("Leave"));
+    await html(results("Leave"));
     expect(sent).toEqual([{ type: "search", term: "Leave", locale: "en", results: 2, click: null }]);
-    const click = (selector: string, type = "click", button = 0) => document.querySelector(selector)!.dispatchEvent(new MouseEvent(type, { bubbles: true, button }));
     click("#other");
     click("i");
     click("#first b", "auxclick", 2);
@@ -301,5 +308,66 @@ describe("the elements", () => {
     click("#first b", "auxclick", 1);
     click("#second");
     expect(sent.slice(1)).toEqual([{ type: "searchClick", term: "Leave", locale: "en", entry: a.entry }]);
+  });
+
+  /** A client-side router that puts the new page in before it moves the address, as Astro's does: some microtasks later. */
+  async function arrive(markup: string, path: string) {
+    document.body.innerHTML = markup;
+    await Promise.resolve();
+    await Promise.resolve();
+    history.pushState(null, "", path);
+    await task();
+  }
+
+  it("count at the address a router moves to after it put the page in", async () => {
+    // The elements are defined once for the document: by the first test's module.
+    await load("/before");
+    await import("../src/statistics-element.js");
+    await html("");
+    sent = [];
+    await arrive(missing, "/gone/one");
+    await arrive(missing, "/gone/two");
+    expect(sent).toEqual([
+      { type: "missing", path: "/gone/one" },
+      { type: "missing", path: "/gone/two" },
+    ]);
+
+    sent = [];
+    await arrive(view, "/a");
+    await arrive(view, "/a/copy");
+    expect(sent.map((event) => event.type)).toEqual(["view", "view"]);
+  });
+
+  it("count nothing for a page that was taken out again at once", async () => {
+    await load("/before");
+    await import("../src/statistics-element.js");
+    await html("");
+    sent = [];
+    document.body.innerHTML = missing;
+    document.body.innerHTML = "";
+    await task();
+    document.body.innerHTML = results("gone at once");
+    document.body.innerHTML = "";
+    await task();
+    expect(sent).toEqual([]);
+  });
+
+  it("count a search a router goes to after a reload, and a click that comes at once", async () => {
+    // Defined afresh: whether a load was a reload is read once.
+    const registry = customElements;
+    const fresh = new Map<string, CustomElementConstructor>();
+    vi.stubGlobal("customElements", { get: (name: string) => fresh.get(name), define: (name: string, element: CustomElementConstructor) => fresh.set(name, element) });
+    await load("/before", { type: "reload" });
+    await import("../src/statistics-element.js");
+    registry.define("aronia-search-fresh", fresh.get("aronia-search")!);
+    const markup = results("after a reload").replaceAll("aronia-search ", "aronia-search-fresh ").replaceAll("/aronia-search>", "/aronia-search-fresh>");
+    await arrive(markup, "/search?q=after+a+reload");
+    expect(sent).toEqual([{ type: "search", term: "after a reload", locale: "en", results: 2, click: null }]);
+
+    history.pushState(null, "", "/search?q=quick");
+    document.body.innerHTML = markup.replaceAll("after a reload", "quick");
+    click("#first b");
+    await task();
+    expect(sent.slice(1)).toEqual([{ type: "search", term: "quick", locale: "en", results: 2, click: null }, { type: "searchClick", term: "quick", locale: "en", entry: a.entry }]);
   });
 });

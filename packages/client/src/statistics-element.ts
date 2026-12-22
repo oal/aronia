@@ -8,12 +8,24 @@
 
 import { countMissing, countSearches, countView } from "./statistics.js";
 
+/**
+ * Runs once the address is the page's. A client-side router (Astro's) puts the new page in first and moves the address some
+ * microtasks later, so a connected element still sees the page before: a task later it has moved.
+ */
+const arrived = (run: () => void) => setTimeout(run);
+
 function define(): void {
   /** What the last `<aronia-statistics>` counted: the same element, or one like it, connected again doesn't count again. */
   let counted: string | undefined;
 
   class AroniaStatisticsElement extends HTMLElement {
     connectedCallback(): void {
+      arrived(() => {
+        if (this.isConnected) this.#count();
+      });
+    }
+
+    #count(): void {
       const missing = this.hasAttribute("missing");
       const entry = this.getAttribute("entry");
       const locale = this.getAttribute("locale");
@@ -37,17 +49,32 @@ function define(): void {
   const searches = countSearches();
 
   class AroniaSearchElement extends HTMLElement {
+    /** Set while the search waits to be counted. */
+    #waiting = false;
+
     #opened = (event: MouseEvent): void => {
       // The middle button opens a link too, and comes as an auxclick.
       if (event.type === "auxclick" && event.button !== 1) return;
       const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
       const entry = link?.closest("[data-aronia-entry]");
-      if (entry && this.contains(entry)) searches.clicked(entry.getAttribute("data-aronia-entry")!);
+      if (!entry || !this.contains(entry)) return;
+      // A click says somebody saw the results: the address has moved.
+      this.#count();
+      searches.clicked(entry.getAttribute("data-aronia-entry")!);
     };
 
     connectedCallback(): void {
       this.addEventListener("click", this.#opened);
       this.addEventListener("auxclick", this.#opened);
+      this.#waiting = true;
+      arrived(() => {
+        if (this.isConnected) this.#count();
+      });
+    }
+
+    #count(): void {
+      if (!this.#waiting) return;
+      this.#waiting = false;
       searches.results({ term: this.getAttribute("term") ?? "", locale: this.getAttribute("locale") ?? "", results: Number(this.getAttribute("results")), settled: true });
     }
 
