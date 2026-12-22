@@ -523,7 +523,8 @@ publish: true
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
-  warning that the target needs the blob).
+  warning that the target needs the blob). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  export; how long a whole file takes has no limit.
 
 ### Typed plans in C#
 

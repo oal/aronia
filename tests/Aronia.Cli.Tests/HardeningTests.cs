@@ -33,7 +33,44 @@ public sealed class HardeningTests : IDisposable
         }
     }
 
-    private CliContext Context(TextWriter output, TextWriter error, TextReader? input = null) => new()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_download_that_stops_coming_fails_and_a_slow_one_that_goes_on_doesnt(bool stalls)
+    {
+        // Eight bytes 100 ms apart take longer than the limit in all, but never go without a byte for that long.
+        _respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new TricklingStream(8, stalls)) });
+        using var writer = new StringWriter();
+        var context = Context(writer, writer, idle: TimeSpan.FromMilliseconds(600));
+        using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://cms.example.com");
+        var path = Path.Combine(_dir, "files", "a.bin");
+        var download = Aronia.Cli.Plans.PlanExport.DownloadAsync(connection, "a", "a.bin", new string('0', 64), path, TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        if (stalls)
+        {
+            var problem = (await Assert.ThrowsAsync<CliProblemException>(() => download)).Problem;
+            Assert.Equal(("unavailable", "unreachable"), (problem.Code, problem.Reason));
+        }
+        else
+        {
+            Assert.True(await download);
+            Assert.Equal(8, new FileInfo(path).Length);
+        }
+    }
+
+    /// <summary>A body that comes a byte at a time, then ends or goes silent.</summary>
+    private sealed class TricklingStream(int bytes, bool stalls) : MemoryStream
+    {
+        private int _left = bytes;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(_left > 0 ? TimeSpan.FromMilliseconds(100) : stalls ? Timeout.InfiniteTimeSpan : TimeSpan.Zero, cancellationToken);
+            return _left-- > 0 ? 1 : 0;
+        }
+    }
+
+    private CliContext Context(TextWriter output, TextWriter error, TextReader? input = null, TimeSpan? idle = null) => new()
     {
         Out = output,
         Error = error,
@@ -42,6 +79,7 @@ public sealed class HardeningTests : IDisposable
         WorkingDirectory = _dir,
         GetEnvironmentVariable = name => _env.GetValueOrDefault(name),
         CreateHttpHandler = () => new Handler(this),
+        DownloadIdleTimeout = idle ?? TimeSpan.FromMinutes(1),
         Delay = (_, _) => Task.CompletedTask,
     };
 
