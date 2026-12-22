@@ -162,14 +162,23 @@ search document ([10](../spec/10-platform.md#search)), and a typed search can `S
 building the text, 15 ms on finding the words an unfinished word begins, 15 ms on what the parser reads as tags and 9 ms on the excerpt itself: the
 first three now come from the index. `--only search`, three rounds each, one after the other (`abb47f80` → `5ef5159d`):
 
-| | `vps`, p50 | Postgres | Allocated | `small`, p50 | Allocated |
-|---|---|---|---|---|---|
-| `api: search with snippets` | 54.3 → 29.0 ms | 40.1 → 16.6 ms | 13.4 → 8.31 MB | 80.5 → 78.2 ms | 43.2 → 24.7 MB |
-| `api: search with snippets, titles only` | 57.6 → 19.0 ms | 50.0 → 14.6 ms | 8.25 → 1.36 MB | 61.7 → 56.9 ms | 38.0 → 17.6 MB |
-| `admin: search` | 31.3 → 30.5 ms | 24.0 → 22.3 ms | 2.54 MB | 25.5 → 27.8 ms | 12.7 → 5.14 MB |
+| `vps` | p50 | Postgres | Allocated |
+|---|---|---|---|
+| `api: search with snippets` | 54.3 → 29.0 ms | 40.1 → 16.6 ms | 13.4 → 8.31 MB |
+| `api: search with snippets, titles only` | 57.6 → 19.0 ms | 50.0 → 14.6 ms | 8.25 → 1.36 MB |
+| `admin: search` | 31.3 → 30.5 ms | 24.0 → 22.3 ms | 2.54 MB |
 
-On Postgres a search with snippets now costs about what one without them does. The times on `small` are within the noise: searches this doesn't
-touch took 32 to 62 % longer in the round after. Main (`1ca7400f`) allocates what `abb47f80` does; it was measured earlier, on a busier machine
-(87.6 and 111 ms on `vps`, where the other searches took up to 64 % longer too), so its times don't compare.
+On Postgres a search with snippets now costs about what one without them does. On `small` the machine's noise was larger than the change in that
+run, so it was run again in turns, two runs of two rounds each side:
+
+| `small` | p50 | Allocated |
+|---|---|---|
+| `api: search with snippets` | 101 / 91 → 88 / 54 ms | 43.2 → 24.7 MB |
+| `api: search with snippets, titles only` | 69 / 83 → 51 / 43 ms | 38.0 → 17.6 MB |
+| `admin: search` | 38 / 33 → 21 / 22 ms | 12.7 → 5.14 MB |
+| `api: search`, which this doesn't touch | 41 / 40 → 35 / 30 ms | 10.7 MB |
+
+Main (`1ca7400f`) allocates what `abb47f80` does; it was measured earlier, on a busier machine (87.6 and 111 ms with snippets on `vps`, where the
+other API searches also took 43 and 64 % longer), so its times don't compare.
 The texts are 1.4 MB for the 142 documents of the small site (5.8 MB of JSON), about 6 % of its SQLite file; Postgres keeps them compressed, in 0.6 MB
 against the documents' 2.0 MB.
