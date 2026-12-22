@@ -66,7 +66,7 @@ let sent: Record<string, unknown>[];
 let authorization: string | null;
 beforeEach(() => {
   sent = [];
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   vi.stubEnv("ARONIA_STATISTICS_TOKEN", "ars_secret");
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const request = new Request(input, init);

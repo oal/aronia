@@ -80,7 +80,7 @@ beforeEach(() => {
   sent = [];
   tagged = true;
   collect = async () => new Response(null, { status: 204 });
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   vi.stubEnv("ARONIA_STATISTICS_TOKEN", "ars_secret");
 });
 afterEach(() => {
