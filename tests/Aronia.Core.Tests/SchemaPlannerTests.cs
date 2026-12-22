@@ -553,41 +553,7 @@ public sealed class SchemaPlannerTests
             {
                 if (revision > 1)
                 {
-                    var before = fields.Select(f => f.Key).ToHashSet();
-                    var now = new List<(int Id, string Key, string[] From)>();
-                    string? Free() => keys.Where(k => !before.Contains(k) && now.All(f => f.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
-                    foreach (var field in fields)
-                    {
-                        var from = random.Next(3) == 0 ? [] : field.From;
-                        switch (random.Next(12))
-                        {
-                            case 0 or 1 or 2 when Free() is { } key:
-                                now.Add((field.Id, key, [field.Key, .. from.Where(k => k != key)]));
-                                break;
-                            case 3 or 4 when fields.Count > 1:
-                                break;
-                            case 5 when Free() is { } copy:
-                                // Renamed and its key used again at once, or a new field that starts as a copy.
-                                now.Add(field with { From = from });
-                                copies.Add((next, field.Id, field.Key));
-                                now.Add((next++, copy, [field.Key]));
-                                break;
-                            default:
-                                now.Add(field with { From = from });
-                                break;
-                        }
-                    }
-                    if (random.Next(2) == 0 && Free() is { } added)
-                    {
-                        now.Add((next++, added, []));
-                    }
-                    if (now.Count == 0)
-                    {
-                        now.Add(fields[0]);
-                    }
-                    fields = now;
-                    // It is one only as long as the attribute that made it stays.
-                    copies.RemoveWhere(c => !fields.Any(f => f.Id == c.Id && f.From.Contains(c.Key)));
+                    fields = NextModel(random, keys, fields, copies, ref next);
                 }
                 var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
                 log.Add(spec);
@@ -657,6 +623,200 @@ public sealed class SchemaPlannerTests
             }
         }
         Assert.True(healed > 1000, $"Only {healed} values were read otherwise.");
+    }
+
+    /// <summary>
+    /// Drafts of such databases, edited now and then, in every other seed after a newer version had put them right and was rolled back. A plan of an earlier version
+    /// that rewrote drafts kept the time they were last edited, so a value under a key can be another field's than its age says. What is changed becomes what
+    /// the field was last given; nothing that version read right is changed, and nothing a person emptied comes back.
+    /// </summary>
+    [Fact]
+    public void Drafts_an_earlier_version_left_are_changed_only_where_it_is_certain()
+    {
+        string[] keys = ["p", "q", "r", "s", "t"];
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var healed = 0;
+        for (var seed = 0; seed < 1000; seed++)
+        {
+            var random = new Random(seed);
+            var fields = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
+            var (copies, copied) = (new HashSet<(int Id, int Of, string Key)>(), new HashSet<(int Id, int Of, string Key)>());
+            var (next, written) = (2, 0);
+            var (rows, revisions, log, appliedAt) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new List<string>(), new Dictionary<int, DateTimeOffset>());
+            var versions = new Dictionary<Guid, VersionRow>();
+            // With what each field was last given, in the entry's own fields and in its object's.
+            var drafts = new List<(DraftRow Draft, Dictionary<int, string?>[] Given)>();
+            ContentSchema? previous = null;
+            var recorded = new SchemaHistoryData();
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                var had = fields;
+                if (revision > 1)
+                {
+                    fields = NextModel(random, keys, fields, copies, ref next);
+                    copied.UnionWith(copies);
+                }
+                var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
+                log.Add(spec);
+                var model = Hashed($"{spec} o:Link", revision, $"Link {spec}");
+                recorded = HistoryBefore345.Fold(recorded, previous, model, revision);
+                revisions[model.Hash] = revision;
+                appliedAt[revision] = start.AddHours(revision);
+                rows.Add(Row(model, revision, recorded));
+                previous = model;
+                var type = model.FindType("article")!;
+                var earlier = new HistoryBefore345(recorded, revisions);
+                // A plan that removes an attribute or a field rewrites the drafts; that any other may makes no difference to the rule.
+                if (random.Next(3) == 0 || had.Any(h => !fields.Any(f => f.Id == h.Id)))
+                {
+                    drafts = [.. drafts.Select(d => (d.Draft with { Data = earlier.ReadDraft(type, d.Draft.Data) }, d.Given))];
+                }
+                for (var i = 0; i < drafts.Count; i++)
+                {
+                    if (random.Next(4) == 0)
+                    {
+                        drafts[i] = (Edited(earlier.ReadDraft(type, drafts[i].Draft.Data), drafts[i].Draft, drafts[i].Given), drafts[i].Given);
+                    }
+                }
+                var given = new[] { new Dictionary<int, string?>(), new Dictionary<int, string?>() };
+                JsonObject Values(int place) => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)(given[place][f.Id] = $"{f.Id}@{written++}"))));
+                var data = Values(0);
+                data["o"] = Values(1);
+                var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, data, null, model.Hash, [], null, Aronia.Operations.Actor.System.ToRef(), appliedAt[revision]);
+                versions[version.Id] = version;
+                // As it was published, or edited.
+                var draft = new DraftRow(Guid.Empty, "", null, 1, (JsonObject)data.DeepClone(), null, [], [], [], Aronia.Operations.Actor.System.ToRef(), appliedAt[revision].AddMinutes(30))
+                {
+                    Bases = new JsonObject(fields.Select(f => f.Key).Append("o").Select(k => KeyValuePair.Create(k, (JsonNode?)version.Id.ToString()))),
+                };
+                drafts.Add((random.Next(2) == 0 ? draft : Edited(data, draft, given), given));
+
+                var code = model.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
+                var read = code.FindType("article")!;
+                var repaired = drafts.Select(d => code.History.Repair(read, d.Draft, new CompletedHistory(appliedAt, recorded), versions)).ToList();
+                foreach (var ((stored, last), now) in drafts.Zip(repaired))
+                {
+                    var (old, reads) = (earlier.ReadDraft(type, stored.Data), read.Upgrade(now.Data));
+                    foreach (var (field, place) in fields.SelectMany(f => new[] { (f, 0), (f, 1) }))
+                    {
+                        var (was, then) = place == 0 ? ((string?)old[field.Key], (string?)reads[field.Key]) : ((string?)old["o"]?[field.Key], (string?)reads["o"]?[field.Key]);
+                        var its = last[place].GetValueOrDefault(field.Id);
+                        var right = was?.StartsWith($"{field.Id}@", StringComparison.Ordinal) == true || (was is null && last[place].ContainsKey(field.Id) && its is null);
+                        // One that started with a copy has what the other had then.
+                        var copy = copied.Any(c => c.Id == field.Id && then?.StartsWith($"{c.Of}@", StringComparison.Ordinal) == true) && !last[place].ContainsKey(field.Id);
+                        // It had another's, which that one has got back: it reads what an earlier version left under its own earlier key.
+                        var moved = was is not null && fields.Any(f => (string?)(place == 0 ? reads : reads["o"])![f.Key] == was);
+                        healed += was != then && then is not null && then == its ? 1 : 0;
+                        Assert.True(was == then || (then is not null && then == its) || (!right && (then is null || copy || moved)),
+                            $"Seed {seed}: '{(place == 1 ? "o." : "")}{field.Key}' of a draft edited at {stored.UpdatedAt:HH:mm}, {stored.Data.ToJsonString()}, was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
+                            $"{now.Data.ToJsonString()} {code.History.Serialize()} (field {field.Id} was last given {(last[place].ContainsKey(field.Id) ? its ?? "nothing, on purpose" : "nothing")}). Models, an hour apart: {string.Join(" / ", log)}");
+                    }
+                }
+                if (seed % 2 == 1 && random.Next(5) == 0)
+                {
+                    rows[^1] = Row(model, revision, SchemaHistories.Complete(rows));
+                    recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
+                    drafts = [.. drafts.Zip(repaired, (d, now) => (now with { Data = read.Upgrade(now.Data) }, d.Given))];
+                }
+
+                DraftRow Edited(JsonObject view, DraftRow edited, Dictionary<int, string?>[] last)
+                {
+                    foreach (var (place, values) in new[] { (0, view), (1, view["o"] as JsonObject) })
+                    {
+                        foreach (var field in fields.Where(_ => values is not null && random.Next(3) == 0))
+                        {
+                            values![field.Key] = last[place][field.Id] = random.Next(3) == 0 ? null : $"{field.Id}@{written++}";
+                        }
+                    }
+                    return edited with { Data = view, UpdatedAt = appliedAt[revision].AddMinutes(30) };
+                }
+            }
+        }
+        Assert.True(healed > 500, $"Only {healed} values were put right.");
+    }
+
+    /// <summary>
+    /// What an earlier version left in a draft, model by model: a value that another field's rename put under the key, and one emptied since, are as they should be, whatever
+    /// the draft's age and the version it is based on say; an entry's own fields and those of its object alike.
+    /// </summary>
+    [Theory]
+    // A plan moved 's' to 'p' after the draft's last edit, with what the renamed field held kept, or emptied.
+    [InlineData("p s / q<p s / q p<s", """{ "q": "Q2", "p": "S2" }""", 2, false)]
+    [InlineData("p s / q<p s / q p<s", """{ "q": null, "p": "S2" }""", 2, false)]
+    // The same text as the version has under the key.
+    [InlineData("p s / q<p s / q p<s", """{ "q": null, "p": "P1" }""", 2, false)]
+    // It may be from before the rename too, or another plan may have moved it there since.
+    [InlineData("p s / q<p s / q<p p<s", """{ "q": null, "p": "P2" }""", 1, false)]
+    // Written since, with the renamed field emptied.
+    [InlineData("p s / q<p s / q<p p s", """{ "q": null, "p": "P1", "s": "S1" }""", 4, false)]
+    // From before the rename: as it was, and as a plan that removed the attribute left it.
+    [InlineData("p s / q<p s / q<p p s", """{ "p": "P2", "s": "S1" }""", 1, true)]
+    [InlineData("p s / q<p s / q p s", """{ "q": null, "p": "P2", "s": "S1" }""", 1, true)]
+    public void A_draft_is_put_right_only_when_nothing_else_can_have_come_under_the_key(string models, string held, int editedAfter, bool moves)
+    {
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var (rows, revisions, recorded, previous) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new SchemaHistoryData(), (ContentSchema?)null);
+        foreach (var spec in models.Split(" / "))
+        {
+            var model = Hashed($"{spec} o:Link", rows.Count + 1, $"Link {spec}");
+            recorded = HistoryBefore345.Fold(recorded, previous, model, rows.Count + 1);
+            revisions[model.Hash] = rows.Count + 1;
+            rows.Add(Row(model, rows.Count + 1, recorded));
+            previous = model;
+        }
+        var code = previous!.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
+        static JsonObject Both(string json) { var data = JsonNode.Parse(json)!.AsObject(); data["o"] = data.DeepClone(); return data; }
+        var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, Both("""{ "p": "P1", "s": "S1" }"""), null, rows[0].Hash, [], null, Aronia.Operations.Actor.System.ToRef(), start);
+        var id = version.Id.ToString();
+        var draft = new DraftRow(Guid.Empty, "", null, 1, Both(held), null, ["p", "o"], new JsonObject { ["p"] = id, ["o"] = id }, [], Aronia.Operations.Actor.System.ToRef(), start.AddHours(editedAfter).AddMinutes(30));
+
+        var now = code.History.Repair(code.FindType("article")!, draft, new CompletedHistory(rows.ToDictionary(r => r.Number, r => start.AddHours(r.Number)), recorded), new Dictionary<Guid, VersionRow> { [version.Id] = version });
+
+        foreach (var values in new[] { now.Data, now.Data["o"]!.AsObject() })
+        {
+            Assert.Equal(moves ? ("P2", null) : ((string?)draft.Data["q"], (string?)draft.Data["p"]), ((string?)values["q"], (string?)values["p"]));
+        }
+        Assert.Equal(moves ? ["q", "o"] : ["p", "o"], now.ChangedFields);
+    }
+
+    /// <summary>A later model: fields renamed, removed, added, or added with a copy of another's values, with their attributes kept or not.</summary>
+    private static List<(int Id, string Key, string[] From)> NextModel(Random random, string[] keys, List<(int Id, string Key, string[] From)> fields, HashSet<(int Id, int Of, string Key)> copies, ref int next)
+    {
+        var before = fields.Select(f => f.Key).ToHashSet();
+        var now = new List<(int Id, string Key, string[] From)>();
+        string? Free() => keys.Where(k => !before.Contains(k) && now.All(f => f.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+        foreach (var field in fields)
+        {
+            var from = random.Next(3) == 0 ? [] : field.From;
+            switch (random.Next(12))
+            {
+                case 0 or 1 or 2 when Free() is { } key:
+                    now.Add((field.Id, key, [field.Key, .. from.Where(k => k != key)]));
+                    break;
+                case 3 or 4 when fields.Count > 1:
+                    break;
+                case 5 when Free() is { } copy:
+                    // Renamed and its key used again at once, or a new field that starts as a copy.
+                    now.Add(field with { From = from });
+                    copies.Add((next, field.Id, field.Key));
+                    now.Add((next++, copy, [field.Key]));
+                    break;
+                default:
+                    now.Add(field with { From = from });
+                    break;
+            }
+        }
+        if (random.Next(2) == 0 && Free() is { } added)
+        {
+            now.Add((next++, added, []));
+        }
+        if (now.Count == 0)
+        {
+            now.Add(fields[0]);
+        }
+        // It is one only as long as the attribute that made it stays.
+        copies.RemoveWhere(c => !now.Any(f => f.Id == c.Id && f.From.Contains(c.Key)));
+        return now;
     }
 
     /// <summary>

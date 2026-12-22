@@ -588,9 +588,9 @@ public sealed class ReusedFieldKeyTests
         EditedModel.Use(place.Model(1, ("by", [], false)));
         await using var first = await EditedModel.StartAsync();
         var (ann, bo) = (await AuthorAsync(first, "Ann"), await AuthorAsync(first, "Bo"));
-        // Empty, set since; another's, changed since; and left as it was beside another change.
-        var (empty, changed, kept, just, untouched) = (await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding(("by", ann))), await NoteAsync(first, place.Holding(("by", ann))),
-            await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding()));
+        // Empty, set since; another's, changed since; left as it was beside another change; and that with the renamed field emptied.
+        var (empty, changed, kept, cleared, just, untouched) = (await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding(("by", ann))), await NoteAsync(first, place.Holding(("by", ann))),
+            await NoteAsync(first, place.Holding(("by", ann))), await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding()));
         EditedModel.Use(place.Model(2, ("writer", ["by"], false)));
         await using var second = await first.RestartAsync();
         second.Clock.Advance(TimeSpan.FromHours(1));
@@ -600,20 +600,17 @@ public sealed class ReusedFieldKeyTests
         EditedModel.Use(place.Model(3, ("writer", ["by"], false), ("by", [], false)));
         await using var third = await second.RestartAsync();
         third.Clock.Advance(TimeSpan.FromHours(1));
-        foreach (var note in new[] { empty, changed, kept })
+        foreach (var note in new[] { empty, changed, kept, cleared })
         {
             (await Cs.PatchAsync(third, note, null, new JsonObject { ["sections[k:a].headline"] = "Changed" })).Expect(HttpStatusCode.OK);
         }
         // As the earlier version writes a field in a component by its path: beside what was under the key, and without the field it isn't told of.
-        foreach (var (note, by) in new[] { (empty, bo), (changed, bo), (kept, ann), (just, bo) })
+        foreach (var (note, by) in new[] { (empty, bo), (changed, bo), (kept, ann), (cleared, ann), (just, bo) })
         {
             var draft = JsonNode.Parse((await Database.ScalarTextAsync(third, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", note))!)!;
             var fields = place.In(draft);
-            if (note != kept)
-            {
-                fields.Remove("writer");
-            }
-            else
+            fields.Remove("writer");
+            if (note == cleared)
             {
                 fields["writer"] = null;
             }
@@ -629,11 +626,58 @@ public sealed class ReusedFieldKeyTests
         await AssertDraftedAsync(host, place, empty, null, ("writer", null), ("by", bo));
         await AssertDraftedAsync(host, place, changed, null, ("writer", null), ("by", bo));
         await AssertDraftedAsync(host, place, kept, null, ("writer", ann), ("by", null));
+        await AssertDraftedAsync(host, place, cleared, null, ("writer", null), ("by", ann));
         await AssertDraftedAsync(host, place, just, null, ("writer", null), ("by", bo));
         await AssertServedAsync(host, place, changed, ("writer", ann), ("by", null));
         Assert.Equal(projected, await ProjectedAtAsync(host, untouched));
         Assert.Equal(projected, await ProjectedAtAsync(host, empty));
         Assert.NotEqual(projected, await ProjectedAtAsync(host, kept));
+    }
+
+    /// <summary>
+    /// A field is renamed to the key another left, and a version of Aronia before #345 rewrote the drafts then: they have the later field's value under the key, though they were last
+    /// edited before. It stays there, beside what the other field held or was emptied of, in the shared draft and in a changeset's.
+    /// </summary>
+    [Theory]
+    [InlineData(Place.Own)]
+    [InlineData(Place.Object)]
+    [InlineData(Place.Component)]
+    public async Task A_draft_rewritten_when_another_field_took_the_key_stays_as_it_was_read(string where)
+    {
+        var place = new Place(where);
+        EditedModel.Use(place.Model(1, ("by", [], false), ("editor", [], false)));
+        await using var first = await EditedModel.StartAsync();
+        var (ann, bo, cy) = (await AuthorAsync(first, "Ann"), await AuthorAsync(first, "Bo"), await AuthorAsync(first, "Cy"));
+        var (kept, emptied) = (await NoteAsync(first, place.Holding(("by", ann), ("editor", ann))), await NoteAsync(first, place.Holding(("by", ann), ("editor", ann))));
+        EditedModel.Use(place.Model(2, ("writer", ["by"], false), ("editor", [], false)));
+        await using var second = await first.RestartAsync();
+        second.Clock.Advance(TimeSpan.FromHours(1));
+        var changeset = await Cs.CreateAsync(second);
+        foreach (var layer in new[] { null, changeset })
+        {
+            (await Cs.PatchAsync(second, kept, layer, place.Holding(("writer", bo), ("editor", cy)))).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(second, emptied, layer, place.Holding(("writer", null), ("editor", cy)))).Expect(HttpStatusCode.OK);
+        }
+        second.Clock.Advance(TimeSpan.FromHours(1));
+        // The drafts are written again under the keys of this model, as they were by the earlier version, which kept the time of the last edit too.
+        EditedModel.Use(place.Model(3, ("writer", [], false), ("by", ["editor"], false)));
+        await using var third = await second.RestartAsync();
+        await CheckAsync(third);
+        await RecordAsEarlierAsync(third);
+
+        third.Clock.Advance(TimeSpan.FromHours(1));
+        await using var host = await third.RestartAsync();
+
+        await CheckAsync(host);
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            foreach (var layer in new[] { null, changeset })
+            {
+                await AssertDraftedAsync(now, place, kept, layer, ("writer", bo), ("by", cy));
+                await AssertDraftedAsync(now, place, emptied, layer, ("writer", null), ("by", cy));
+            }
+        }
     }
 
     /// <summary>

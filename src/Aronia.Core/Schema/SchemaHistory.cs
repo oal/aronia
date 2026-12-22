@@ -67,6 +67,21 @@ public sealed record SchemaHistoryData
 public sealed record KeyReading(int Until, IReadOnlyList<string> Fields, bool Own = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Copies = null)
 {
+    /// <summary>
+    /// Whether nothing else can have come under the key since in a draft that wasn't edited: no field that has had the key from <see cref="Until"/> on was renamed to it,
+    /// names another key with <c>[RenamedFrom]</c> or has a default, which a plan that rewrites drafts puts there without a trace. Known only of a history
+    /// folded from the manifests just now, and never recorded: it says how to put right what is stored, once.
+    /// </summary>
+    [JsonIgnore]
+    internal bool Undisturbed { get; init; }
+
+    /// <summary>
+    /// Whether what a draft from before the change has under the key can only be the field's: it never took over a key that was another's, whose value would have been read as
+    /// its own and moved along with it. Known as <see cref="Undisturbed"/> is.
+    /// </summary>
+    [JsonIgnore]
+    internal bool Sole { get; init; }
+
     /// <summary>Every field that has the value, whether as its own or as a copy.</summary>
     internal IEnumerable<string> Readers => Fields.Concat(Copies ?? []);
 
@@ -78,6 +93,11 @@ public sealed record KeyReading(int Until, IReadOnlyList<string> Fields, bool Ow
         return this with { Fields = fields, Copies = copies.Count == 0 ? null : copies };
     }
 }
+
+/// <summary>What a history that was completed just now was before (<see cref="SchemaHistory.IsComplete"/>).</summary>
+/// <param name="AppliedAt">When each revision was applied, which tells how old a draft is.</param>
+/// <param name="Recorded">The history as the version of Aronia that applied the last revision recorded it.</param>
+internal sealed record CompletedHistory(IReadOnlyDictionary<int, DateTimeOffset> AppliedAt, SchemaHistoryData Recorded);
 
 /// <summary>The key history, ready for lookups, with the revision number of every applied manifest hash.</summary>
 public sealed class SchemaHistory
@@ -132,8 +152,11 @@ public sealed class SchemaHistory
     /// <param name="path">Where the set is in the entry's own values, by its items' keys: empty for those values themselves, null where an item has no key.</param>
     private delegate KeyReading? Which(string key, IReadOnlyList<KeyReading> readings, IFieldSet? set, JsonObject values, string? path);
 
-    /// <summary>How stored values are rekeyed: which readings go for them, and whether a field that holds null has no value of its own.</summary>
+    /// <summary>How stored values are rekeyed: which readings go for them, and whether a field that holds nothing (<see cref="IsNone"/>) has no value of its own.</summary>
     private readonly record struct Rekeying(Which Which, bool Fills = false);
+
+    /// <summary>What a field reads as when nothing was stored for it, and what a plan that rewrites a draft stores then: null, or an empty list.</summary>
+    private static bool IsNone(JsonNode? value) => value is null or JsonArray { Count: 0 };
 
     /// <summary>For values known to be written under a revision.</summary>
     private static Rekeying At(int revision) => new((_, readings, _, _, _) => readings.FirstOrDefault(r => revision < r.Until));
@@ -157,6 +180,14 @@ public sealed class SchemaHistory
         ObjectSchema obj => _objectTaken.GetValueOrDefault(obj.Name),
         _ => null,
     };
+
+    private static Dictionary<string, string> RenamesIn(SchemaHistoryData history, IFieldSet set) => (set switch
+    {
+        ContentTypeSchema type => history.Fields?.GetValueOrDefault(type.Key),
+        PartSchema part => history.Fields?.GetValueOrDefault(part.Type.Key),
+        ObjectSchema obj => history.ObjectFields?.GetValueOrDefault(obj.Name),
+        _ => null,
+    }) ?? [];
 
     /// <summary>Whether the values already have one of the field with this key, under it or a key it is read from.</summary>
     private static bool Holds(IFieldSet set, JsonObject values, string field) => values.ContainsKey(field) || set.FindField(field)?.StoredKey(values) is not null;
@@ -201,7 +232,7 @@ public sealed class SchemaHistory
             foreach (var field in fields)
             {
                 // A value the field has of its own was written later.
-                if (!Holds(set, values, field) || (fills && value is not null && values.TryGetPropertyValue(field, out var own) && own is null))
+                if (!Holds(set, values, field) || (fills && !IsNone(value) && values.TryGetPropertyValue(field, out var own) && IsNone(own)))
                 {
                     values[field] = value?.DeepClone();
                 }
@@ -244,9 +275,10 @@ public sealed class SchemaHistory
                 type = field.Schema?.FindTypeOrAlias(current);
                 changed = true;
             }
+            var within = how.Fills && key is not null && Data.TypesTaken?.ContainsKey(key) == true ? null : at;
             if (values is not null && type is ContentTypeSchema { IsComponent: true })
             {
-                changed |= RekeySet(type, values, how, at);
+                changed |= RekeySet(type, values, how, within);
             }
         }
         return changed;
@@ -299,43 +331,92 @@ public sealed class SchemaHistory
 
     /// <summary>
     /// The same for a draft from before the history told what a key's values are (<see cref="IsComplete"/>), as versions of Aronia that didn't know went on
-    /// reading and writing it. Nothing stored says what model it was written under, and a draft doesn't hold every field of its model: a component's or an
-    /// object's fields are there as they were last written, one at a time. So only what is certain moves:
+    /// reading and writing it. Nothing stored says what model it was written under. Nor does the time it was last edited alone: a plan that rewrites drafts
+    /// (an attribute removed, a field pruned) keeps that time, and can have put another field's value under the key. So only what is certain moves, and only to a
+    /// renamed field that holds nothing:
     /// <list type="bullet">
-    /// <item>in a draft last written before the key went to another field: whatever is under the key;</item>
-    /// <item>in one written since: a value inside a component or an object, when the version the draft is based on has the very same one there, from before
-    /// the key changed hands, and the renamed field has none. One that two fields could hold by chance (a number, a switch, a choice) stays.</item>
+    /// <item>in the entry's own values, when the renamed field isn't there at all: whatever is under the key. An edit or a plan that rewrites the draft stores every field of the
+    /// entry, so there has been neither since the rename;</item>
+    /// <item>in a draft last edited before the key went to another field: whatever is under the key, when no such plan can have put anything there since
+    /// (<see cref="KeyReading.Undisturbed"/>). An edit stores the whole draft under its model's keys, so one made after the
+    /// rename left nothing under the earlier key, and a renamed field that holds nothing beside a value there wasn't cleared: a plan filled it in;</item>
+    /// <item>in any: a value inside a component or an object, when the version the draft is based on has the very same one there, from before the key changed hands,
+    /// and the renamed field isn't there at all. One that is there and empty can have been cleared. One that two fields could hold by chance (a number, a switch, a
+    /// choice) stays.</item>
     /// </list>
-    /// Everything else stays as it is, and is read as before.
+    /// The first two only where nobody else's value can have been under the key: no pruned field had it before and no other renamed one since, and the renamed one never took over
+    /// another's (<see cref="KeyReading.Sole"/>). Everything else stays as it is, and is read as before.
     /// </summary>
-    /// <param name="appliedAt">When each revision was applied.</param>
+    /// <param name="completed">What was recorded before the history was completed, which is what that version read by.</param>
     /// <param name="bases">The versions the draft's changed fields are based on, by id, as stored.</param>
-    internal Storage.DraftRow Repair(ContentTypeSchema type, Storage.DraftRow draft, IReadOnlyDictionary<int, DateTimeOffset> appliedAt, IReadOnlyDictionary<Guid, Storage.VersionRow> bases)
+    internal Storage.DraftRow Repair(ContentTypeSchema type, Storage.DraftRow draft, CompletedHistory completed, IReadOnlyDictionary<Guid, Storage.VersionRow> bases)
     {
         Dictionary<string, (JsonObject Values, int Revision)>? based = null;
+        var says = SaysOf(draft);
         return Rekeyed(type.Part(draft.Locale == Storage.PartRow.Invariant), draft, new Rekeying(Certain, Fills: true));
 
         KeyReading? Certain(string key, IReadOnlyList<KeyReading> readings, IFieldSet? set, JsonObject values, string? path)
         {
-            // What was under the key before it went to a field for the first time; a pruned field's values have left the drafts.
-            var first = readings.TakeWhile(r => r is { Own: false, Fields.Count: 0 }).Count();
-            if (first == readings.Count || readings[first] is not { Own: false } reading || set is null || !reading.Fields.Any(f => set.FindField(f) is not null))
+            if (set is null || path is null)
             {
                 return null;
             }
-            var since = first == 0 ? 0 : readings[first - 1].Until;
-            if (Written(before: reading.Until) && (since == 0 || Written(after: since)))
+            if (Moved(key, readings, set, values, path, []) is { } reading)
             {
-                return reading;
+                // A field that started as a copy keeps it when it was read from there.
+                return reading with { Copies = reading.Copies?.Intersect(Readers(key, set, values, path.Length > 0).Select(f => f.Key)).ToList() is { Count: > 0 } copies ? copies : null };
             }
-            return path is { Length: > 0 } && values[key] is { } value && reading.Fields.All(f => set.FindField(f) is not { } field || (field.IsTelling && (field.StoredKey(values) is not { } own || values[own] is null))) &&
-                (based ??= Based()).TryGetValue(path, out var there) && there.Revision >= since && there.Revision < reading.Until && Tells(value) && JsonNode.DeepEquals(value, there.Values[key])
-                ? reading
-                : null;
+            return IsNone(values[key]) ? null : AsRead(key, set, values, inside: path.Length > 0);
         }
 
-        bool Written(int? before = null, int? after = null) =>
-            appliedAt.TryGetValue(before ?? after!.Value, out var at) && (before is not null ? draft.UpdatedAt < at - ClockMargin : draft.UpdatedAt >= at + ClockMargin);
+        // In doubt, the fields that version read from the key keep the value, where they would read otherwise now.
+        KeyReading? AsRead(string key, IFieldSet set, JsonObject values, bool inside)
+        {
+            var (owner, readers) = (set.FindField(key), Readers(key, set, values, inside));
+            var now = owner is not null ? [owner] : inside ? set.Fields.Where(f => f.ReadKeys.Contains(key)).Take(1).ToList() : set.Fields.Where(f => f.StoredKey(values) == key).ToList();
+            return readers.SequenceEqual(now) ? null : new KeyReading(int.MaxValue, [.. readers.Where(f => f != owner).Select(f => f.Key)], Own: owner is not null);
+        }
+
+        // The fields that version read from a key. An entry's own fields each looked for theirs, so more than one could; inside a component or an object a key was one field's.
+        List<FieldSchema> Readers(string key, IFieldSet set, JsonObject values, bool inside)
+        {
+            var renames = RenamesIn(completed.Recorded, set);
+            IEnumerable<string> Keys(FieldSchema f) => f.RenamedFrom.Prepend(f.Key).Concat(renames.Where(p => p.Value == f.Key && set.FindField(p.Key) is null).Select(p => p.Key));
+            IEnumerable<FieldSchema> fields = !inside ? set.Fields : set.FindField(key) is { } owner ? [owner] : set.Fields.Where(f => Keys(f).Contains(key)).Take(1);
+            return [.. fields.Where(f => Keys(f).FirstOrDefault(k => k == key || values.ContainsKey(k)) == key)];
+        }
+
+        // The reading that certainly goes for what is under a key. With the keys being looked at, which can wait for each other.
+        KeyReading? Moved(string key, IReadOnlyList<KeyReading> readings, IFieldSet set, JsonObject values, string path, IReadOnlyList<string> asking)
+        {
+            // What was under the key before it went to a field for the first time; a pruned field's values have left the drafts.
+            var first = readings.TakeWhile(r => r is { Own: false, Fields.Count: 0 }).Count();
+            return first < readings.Count && readings[first] is { Own: false } reading && IsCertain(key, reading, readings, set, values, path, [.. asking, key]) ? reading : null;
+        }
+
+        bool IsCertain(string key, KeyReading reading, IReadOnlyList<KeyReading> readings, IFieldSet set, JsonObject values, string path, IReadOnlyList<string> asking)
+        {
+            // Whether what is under one of a renamed field's keys is another's, and moves to that one.
+            bool Leaves(FieldSchema field, string own) => !asking.Contains(own) && TakenIn(set)?.GetValueOrDefault(own) is { } its &&
+                Moved(own, its, set, values, path, asking) is { } goes && !goes.Fields.Contains(field.Key);
+            var (value, renamed) = (values[key], reading.Fields.Select(set.FindField).OfType<FieldSchema>().ToList());
+            // With nothing under the key, only what the draft says of the field can be the renamed one's.
+            if (renamed.Count == 0 || (IsNone(value) ? path.Length > 0 || !says.Contains(key) : renamed.Any(f => f.StoredKey(values) is { } own && !IsNone(values[own]) && !Leaves(f, own))))
+            {
+                return false;
+            }
+            // Not there under any of its keys, nor under one a plan can have dropped since another field's attribute names it too.
+            var gone = !renamed.Any(f => f.VersionKeys.Any(k => k != key && (values.ContainsKey(k) ? !Leaves(f, k) : set.Fields.Any(o => o != f && o.RenamedFrom.Contains(k)))));
+            var since = readings.TakeWhile(r => r != reading).LastOrDefault()?.Until ?? 0;
+            // The key has been no other field's that is still there.
+            var only = since == 0 && reading.Sole && readings.Skip(1).All(r => r is { Own: false, Fields.Count: 0 });
+            if (only && ((path.Length == 0 && gone && !IsNone(value)) || (reading.Undisturbed && completed.AppliedAt.TryGetValue(reading.Until, out var at) && draft.UpdatedAt < at - ClockMargin)))
+            {
+                return true;
+            }
+            return path.Length > 0 && gone && !IsNone(value) && renamed.All(f => f.IsTelling) && Tells(value!) &&
+                (based ??= Based()).TryGetValue(path, out var there) && there.Revision >= since && there.Revision < reading.Until && JsonNode.DeepEquals(value, there.Values[key]);
+        }
 
         static bool Tells(JsonNode value) => value switch
         {
@@ -378,6 +459,10 @@ public sealed class SchemaHistory
         }
     }
 
+    /// <summary>The keys of the fields a draft says something of: that they changed, their bases, revisions and conflict markers.</summary>
+    private static HashSet<string> SaysOf(Storage.DraftRow draft) => draft.ChangedFields.Concat(draft.Bases.Select(b => b.Key)).Concat(draft.FieldRevisions?.Select(r => r.Key) ?? [])
+        .Concat(draft.Conflicts.OfType<JsonObject>().Select(c => (string?)c["field"]).OfType<string>()).ToHashSet(StringComparer.Ordinal);
+
     private Storage.DraftRow Rekeyed(IFieldSet part, Storage.DraftRow draft, Rekeying how)
     {
         if (TakenIn(part) is not { } taken)
@@ -385,8 +470,7 @@ public sealed class SchemaHistory
             return draft with { Data = RekeyCopy(part, draft.Data, how) };
         }
         // Its values may have moved in an earlier plan that left what it says of them under the earlier key.
-        var named = draft.ChangedFields.Concat(draft.Bases.Select(b => b.Key)).Concat(draft.FieldRevisions?.Select(r => r.Key) ?? [])
-            .Concat(draft.Conflicts.OfType<JsonObject>().Select(c => (string?)c["field"]).OfType<string>()).ToHashSet(StringComparer.Ordinal);
+        var named = SaysOf(draft);
         var moves = Moves(part, draft.Data, how, "");
         foreach (var (key, readings) in taken.Where(t => named.Contains(t.Key) && !draft.Data.ContainsKey(t.Key)))
         {
@@ -646,6 +730,14 @@ public sealed class SchemaHistory
                     return KeyValuePair.Create(key, known.All(k => Alike(k, known[0])) ? known[0]
                         : objectValidFrom[obj.Name].TryGetValue(key, out var from) ? [new KeyReading(from, [])] : []);
                 }).Where(p => p.Value.Count > 0).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                if (folded.Count > 1)
+                {
+                    // What each class had under a key isn't followed further.
+                    foreach (var readings in objectTaken[obj.Name].Values)
+                    {
+                        Disturb(readings, ofSeveral: true);
+                    }
+                }
             }
         }
 
@@ -703,9 +795,17 @@ public sealed class SchemaHistory
                 readings[i] = readings[i] with { Own = false, Fields = owner is null ? readings[i].Fields : [.. readings[i].Fields.Append(owner).Distinct(StringComparer.Ordinal)] };
             }
         }
-        readings.Add(new KeyReading(revision, owner is null ? [] : [owner]));
+        readings.Add(new KeyReading(revision, owner is null ? [] : [owner]) { Undisturbed = true, Sole = owner is not null && !renames.Where(p => p.Value == owner && p.Key != key).Select(p => p.Key).Append(owner).Any(k => taken.GetValueOrDefault(k)?.Any(r => r.Until < revision) == true) });
         renames.Remove(key);
         return true;
+    }
+
+    private static void Disturb(List<KeyReading> readings, bool ofSeveral = false)
+    {
+        for (var i = 0; i < readings.Count; i++)
+        {
+            readings[i] = readings[i] with { Undisturbed = false, Sole = readings[i].Sole && !ofSeveral };
+        }
     }
 
     /// <summary>What reads as <paramref name="from"/> reads as <paramref name="to"/>, the key it has now; null: it is gone.</summary>
@@ -806,6 +906,13 @@ public sealed class SchemaHistory
                 {
                     taken[key] = [.. (taken.GetValueOrDefault(key) ?? []).Select(r => r.Own ? Also(r, its, copies) : r), new KeyReading(revision, its, Own: true, copies)];
                 }
+            }
+        }
+        foreach (var (key, readings) in taken)
+        {
+            if (current.FindField(key) is { } its && (its.RenamedFrom.Count > 0 || !IsNone(its.CreateDefault())))
+            {
+                Disturb(readings);
             }
         }
         static KeyReading Also(KeyReading reading, List<string> fields, List<string>? copies) =>

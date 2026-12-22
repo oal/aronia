@@ -14,9 +14,11 @@ internal sealed class HistoryBefore345(SchemaHistoryData data, IReadOnlyDictiona
     private int RevisionOf(string hash) => revisions.GetValueOrDefault(hash);
 
     /// <summary>What was read of a version of a type: its fields' values, those of plain objects included.</summary>
-    public JsonObject Read(ContentTypeSchema type, JsonObject stored, string schemaHash)
+    public JsonObject Read(ContentTypeSchema type, JsonObject stored, string schemaHash) => ReadDraft(type, DropStale(type, stored, schemaHash));
+
+    /// <summary>What was read of a draft, which says nothing of the model it was written under, and what an edit or a plan that rewrites it stored.</summary>
+    public JsonObject ReadDraft(ContentTypeSchema type, JsonObject values)
     {
-        var values = DropStale(type, stored, schemaHash);
         var result = new JsonObject();
         foreach (var field in type.Fields)
         {

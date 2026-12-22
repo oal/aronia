@@ -608,11 +608,15 @@ internal static class SchemaAnalysis
 /// What a history completed just now says was misread until then (<see cref="SchemaPlanner.RepairReused"/>), to be put right with a plan: only the entries that
 /// have such a value are locked and written.
 /// </summary>
-/// <param name="AppliedAt">When each revision was applied, which tells how old a draft is.</param>
-internal sealed record SchemaRepair(IReadOnlyList<SchemaStep> Steps, IReadOnlyDictionary<int, DateTimeOffset> AppliedAt)
+/// <param name="Applied">The model the database has, with the completed history: drafts are put right as that one's, before what the plan makes of them.</param>
+internal sealed record SchemaRepair(IReadOnlyList<SchemaStep> Steps, ContentSchema Applied, CompletedHistory Completed)
 {
-    public static SchemaRepair? Of(ContentSchema code, IReadOnlyDictionary<int, DateTimeOffset>? completed) =>
-        completed is not null && SchemaPlanner.RepairReused(code) is { Count: > 0 } steps ? new SchemaRepair(steps, completed) : null;
+    public static SchemaRepair? Of(ContentSchema code, ContentSchema? applied, CompletedHistory? completed) =>
+        applied is not null && completed is not null && SchemaPlanner.RepairReused(code) is { Count: > 0 } steps ? new SchemaRepair(steps, applied, completed) : null;
+
+    /// <summary>A draft of an entry of a type with what is certain put right (<see cref="SchemaHistory.Repair"/>).</summary>
+    public DraftRow Draft(ContentTypeSchema type, DraftRow draft, IReadOnlyDictionary<Guid, VersionRow> bases) =>
+        (Applied.FindType(type.Key) ?? type.RenamedFrom.Select(Applied.FindType).FirstOrDefault(t => t is not null)) is { } its ? Applied.History.Repair(its, draft, Completed, bases) : draft;
 
     public IReadOnlyList<string> Types => [.. Steps.SelectMany(s => s.Actions).Select(a => a.Type!).Distinct(StringComparer.Ordinal)];
 
@@ -827,7 +831,7 @@ internal static class SchemaApplication
             {
                 var drafts = (await ctx.Content.GetEntryInputsAsync(page, ct).ConfigureAwait(false)).Values.SelectMany(i => i.Drafts).ToList();
                 var bases = await BasesAsync(ctx, drafts, ct).ConfigureAwait(false);
-                found.All.UnionWith(drafts.Where(d => history.Repair(type, d, repair.AppliedAt, bases) is var now && (!JsonNode.DeepEquals(now.Data, d.Data) || !now.ChangedFields.SequenceEqual(d.ChangedFields)))
+                found.All.UnionWith(drafts.Where(d => repair.Draft(type, d, bases) is var now && (!JsonNode.DeepEquals(now.Data, d.Data) || !now.ChangedFields.SequenceEqual(d.ChangedFields)))
                     .Select(d => d.EntryId));
             }
             if (found.All.Count > 0)
@@ -1155,8 +1159,9 @@ internal static class SchemaApplication
     /// Saves each draft of an entry in the current shape (<see cref="PartSchema.Upgrade"/>, with unknown keys carried):
     /// values under earlier keys move to the current ones, embedded components get their current type key, pruned
     /// values go. A draft that is already in shape isn't written. A plan that gives a key to another field rewrites the drafts,
-    /// so none is older than the last such plan, and what is under the key is what it meant before this one. With a <paramref name="repair"/> that isn't so
-    /// yet: what is certain to be from before is moved first (<see cref="SchemaHistory.Repair"/>).
+    /// so what is under a key is what it meant before this one. With a <paramref name="repair"/> that isn't so yet: an earlier version of Aronia left some of them, and
+    /// rewrote others after reading a key as the wrong field's, without a trace, since this keeps the time of the last edit. What is certain to be the renamed field's
+    /// is moved first, and the rest left as that version read it (<see cref="SchemaHistory.Repair"/>).
     /// </summary>
     private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, SchemaRepair? repair, CancellationToken ct)
     {
@@ -1170,7 +1175,7 @@ internal static class SchemaApplication
         foreach (var stored in drafts)
         {
             var part = type.Part(stored.Locale == PartRow.Invariant);
-            var draft = repair is null ? stored : history.Repair(type, stored, repair.AppliedAt, bases!);
+            var draft = repair is null ? stored : repair.Draft(type, stored, bases!);
             draft = applied is null || applied.Hash == ctx.Schema.Hash ? draft : history.Rekey(type, draft, history.RevisionOf(applied.Hash));
             // What it says of a renamed field goes with the value: another field may take the earlier key later.
             draft = EntryLoader.WithCurrentKeys(type, draft);

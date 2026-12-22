@@ -97,7 +97,7 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         // Planned without a history of its own, as applying plans it: the steps, and the hash a person approves, are the same.
         var code = ContentSchema.Parse(ctx.Schema.Json);
         var bare = code;
-        IReadOnlyDictionary<int, DateTimeOffset>? repairs = null;
+        CompletedHistory? repairs = null;
         if (applied is not null)
         {
             // What is stored may be under keys the applied manifest no longer names: only its history does. The code reads it as it
@@ -110,7 +110,7 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         var plan = SchemaPlanner.Plan(applied, bare);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
-        plan = SchemaRepair.Of(code, repairs)?.AddTo(plan) ?? plan;
+        plan = SchemaRepair.Of(code, applied, repairs)?.AddTo(plan) ?? plan;
         var hash = SchemaRules.PlanHash(plan);
         return new SchemaPlanResult(plan, plan.IsEmpty)
         {
@@ -177,7 +177,7 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         {
             // Indexes that went missing (or are left over) are repaired; nothing else changes.
             var repair = await SchemaAnalysis.RepairIndexesAsync(ctx, plan with { Steps = [] }, code, ct).ConfigureAwait(false);
-            var reused = SchemaRepair.Of(code, completed);
+            var reused = SchemaRepair.Of(code, applied, completed);
             var changed = await SchemaApplication.ApplyAsync(ctx, repair, ct, repair: reused, repairing: Repairing(ctx)).ConfigureAwait(false);
             repair = reused?.AddTo(repair) ?? repair;
             if (completed is not null)
@@ -221,7 +221,7 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
     }
 
     private async ValueTask<SchemaApplyResult> ApplyPlanAsync(OperationContext ctx, ApplySchema op, ContentSchema code, ContentSchema? applied,
-        SchemaPlan plan, SchemaHistory history, int number, IReadOnlyDictionary<int, DateTimeOffset>? completed, CancellationToken ct)
+        SchemaPlan plan, SchemaHistory history, int number, CompletedHistory? completed, CancellationToken ct)
     {
         // The analysis reads stored content, and the actions write it: both hold the publish lock, so no publish can
         // make a check stale between them (a type being retired gaining a live entry, a duplicate appearing).
@@ -233,7 +233,7 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         code.AttachHistory(history);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
-        var (own, repair) = (plan, SchemaRepair.Of(code, completed));
+        var (own, repair) = (plan, SchemaRepair.Of(code, applied, completed));
         plan = repair?.AddTo(plan) ?? plan;
         var blocked = plan.Steps.Where(s => !s.Supported).ToList();
         if (blocked.Count > 0)
@@ -281,10 +281,10 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
 internal static class SchemaHistories
 {
     /// <summary>
-    /// The history, each applied hash's revision, and, where the history was completed just now, when each revision was applied: one recorded by a version of
+    /// The history, each applied hash's revision, and, where the history was completed just now, what it was: one recorded by a version of
     /// Aronia that didn't say what values under a key that changed hands read as (<see cref="SchemaHistory.IsComplete"/>), which the manifests tell.
     /// </summary>
-    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions, IReadOnlyDictionary<int, DateTimeOffset>? Completed)> LoadAsync(ISchemaStore store, SchemaRevisionRow? latest, CancellationToken ct)
+    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions, CompletedHistory? Completed)> LoadAsync(ISchemaStore store, SchemaRevisionRow? latest, CancellationToken ct)
     {
         if (latest is null)
         {
@@ -296,7 +296,7 @@ internal static class SchemaHistories
         }
         // Revisions applied before the history, or all of it, was recorded: fold it from their manifests.
         var all = await store.GetRevisionsAsync(withManifests: true, ct).ConfigureAwait(false);
-        return (Complete(all), Numbers(all), all.ToDictionary(r => r.Number, r => r.AppliedAt));
+        return (Complete(all), Numbers(all), new CompletedHistory(all.ToDictionary(r => r.Number, r => r.AppliedAt), SchemaHistory.Parse(latest.HistoryJson)));
     }
 
     /// <summary>
