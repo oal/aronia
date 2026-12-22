@@ -390,6 +390,27 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Webhooks_deliveries_show_what_a_test_answered()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        // Nothing listens on the port: no answer at all.
+        var id = (string)(await cli.RunAsync("webhooks", "create", "build", "--url", "http://127.0.0.1:9/hook", "--event", "changeset.published")).Ok().Data!["webhook"]!["id"]!;
+        var asked = await cli.RunAsync("webhooks", "test", id);
+        Assert.Equal(6, asked.Exit);
+        Assert.Empty((await cli.RunAsync("webhooks", "deliveries", id)).Ok().Data!["items"]!.AsArray());
+        var tested = (await cli.RunAsync("webhooks", "test", id, "--confirm", (string)asked.Problem["details"]!["confirmToken"]!)).Ok().Data!;
+        Assert.Equal("dead", (string?)tested["state"]);
+        Assert.NotEmpty((string)tested["lastError"]!);
+        var listed = Assert.Single((await cli.RunAsync("webhooks", "deliveries", id)).Ok().Data!["items"]!.AsArray())!;
+        foreach (var key in new[] { "id", "state", "lastStatus", "lastResponse", "lastError", "deliveredAt" })
+        {
+            Assert.True(JsonNode.DeepEquals(tested[key], listed[key]), key);
+        }
+    }
+
+    [Fact]
     public async Task Webhooks_create_and_update_take_headers_without_printing_their_values()
     {
         await using var host = await SampleHost.StartAsync();

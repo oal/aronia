@@ -148,7 +148,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   Podman socket under `$XDG_RUNTIME_DIR`, and with that socket runs the servers on the host's network on a free
   loopback port (published ports stall 8–32 KB results by ~40 ms there; `ARONIA_TEST_HOST_NETWORK=0` turns it off,
   as `ARONIA_DEV_HOST_NETWORK=0` does for `aronia dev`). Each test clones its own database from a template, so tests run in
-  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)).
+  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)). A new test container takes
+  `.WithCreateParameterModifier(ContainerRuntime.KeepLog)`: journald, often Podman's default, drops log lines on a busy machine.
 - Generator output is snapshot-tested. After an intended change to generated code, run the generator tests with
   `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
 - A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;
@@ -386,7 +387,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
   its own entries' rows (`DeriveForAsync`, from each page's ancestors in bulk); the whole subtree is derived only when the moved page
-  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish.
+  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for a list of
+  entries' draft routes in a layer, site or locale goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
+  often just written them all, so the statistics are from before (`StaleStatisticsTests`).
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk

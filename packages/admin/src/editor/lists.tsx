@@ -13,6 +13,7 @@ import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
 import { childPath, itemPath } from "../model/patch.js";
 import { useForm } from "./context.js";
+import { FieldProblems } from "./FieldProblems.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
 import { focusInto, whenDrawn, writable } from "./write/focus.js";
@@ -109,11 +110,14 @@ function ItemCard({
   const { t } = useI18n();
   const name = subtitle ? `${title}: ${subtitle}` : title;
   const bodyId = `${id}-body`;
+  // The item's own problems (a type its list doesn't take): in sight also while it is collapsed.
+  const problems = useForm().warningsAt(path);
+  const problemsId = problems.length > 0 ? `${id}-problems` : undefined;
   return (
-    <li className="item-card" data-item={id} data-item-path={path}>
+    <li className={`item-card${problems.length > 0 ? " item-card-invalid" : ""}`} data-item={id} data-item-path={path}>
       {readOnly ? null : <InsertPoint kinds={kinds} label={t("editor.list.addAbove", { name })} onInsert={(kind) => onInsert("before", kind)} />}
       <div className="item-head">
-        <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
+        <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} aria-describedby={problemsId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
           <Icon name={open ? "chevronDown" : "chevronRight"} />
         </button>
         <span className="item-title">
@@ -138,6 +142,7 @@ function ItemCard({
           </span>
         )}
       </div>
+      <FieldProblems id={problemsId} problems={problems} />
       <div className="item-body" id={bodyId} hidden={!open}>
         {children}
       </div>

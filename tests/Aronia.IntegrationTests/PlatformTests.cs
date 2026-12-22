@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Jobs;
+using Aronia.Operations;
+using Aronia.Operations.Entries;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -291,6 +294,72 @@ public sealed class PlatformTests
         Assert.Equal("webhook.test", (string?)result["type"]);
         Assert.Equal("succeeded", (string?)result["state"]);
         Assert.Equal(204, (int)result["lastStatus"]!);
+    }
+
+    [Theory]
+    [InlineData(200, "succeeded", null)]
+    [InlineData(500, "dead", "HTTP 500")]
+    [InlineData(null, "dead", null)]
+    public async Task A_webhook_tests_delivery_is_recorded_with_what_the_test_answered(int? status, string state, string? error)
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        receiver.Respond = async context =>
+        {
+            context.Response.StatusCode = status ?? 200;
+            await context.Response.WriteAsync("what it said");
+        };
+        await using var host = await StartAsync();
+        var webhook = (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = status is null ? "http://127.0.0.1:9/hook" : receiver.Url(), ["events"] = new JsonArray("entry.published"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        async Task<JsonNode> StoredAsync() =>
+            Assert.Single((await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
+
+        var answered = (await host.Authoring.PostJson($"webhooks/{webhook}/test")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal((state, status, status is null ? null : "what it said"), ((string?)answered["state"], (int?)answered["lastStatus"], (string?)answered["lastResponse"]));
+        Assert.Equal(state == "succeeded", answered["deliveredAt"] is not null);
+        if (status is null)
+        {
+            Assert.NotEmpty((string)answered["lastError"]!);
+        }
+        else
+        {
+            Assert.Equal(error, (string?)answered["lastError"]);
+        }
+        var stored = await StoredAsync();
+        Assert.True(JsonNode.DeepEquals(answered, stored), $"answered {answered}\nstored {stored}");
+
+        // An actor that withholds personal data learns the status, never the receiver's words.
+        var shown = Assert.Single((await host.Executor.ExecuteAsync(new ListDeliveries { Webhook = Guid.Parse(webhook) },
+            new ExecutionOptions(Actor.LocalDeveloper("test") with { WithholdsPersonalData = true }), Ct)).Items);
+        Assert.Equal(status, shown.LastStatus);
+        Assert.Equal(status is null ? null : EntryLoader.WithheldText, shown.LastResponse);
+
+        // Sent again, it is the same message, and the new attempt's outcome replaces the test's.
+        (await host.Authoring.PatchJson($"webhooks/{webhook}", new JsonObject { ["url"] = receiver.Url() })).Expect(HttpStatusCode.OK);
+        receiver.Respond = context =>
+        {
+            context.Response.StatusCode = 204;
+            return Task.CompletedTask;
+        };
+        (await host.Authoring.PostJson($"webhooks/deliveries/{answered["id"]}/redeliver")).Expect(HttpStatusCode.OK);
+        await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+        var again = await StoredAsync();
+        Assert.Equal(("succeeded", 2, 204), ((string?)again["state"], (int)again["attempts"]!, (int?)again["lastStatus"]));
+        Assert.Equal(((string?)answered["messageId"], "", null), ((string?)again["messageId"], (string?)again["lastResponse"], (string?)again["lastError"]));
+        Assert.NotNull(again["deliveredAt"]);
+
+        // Kept as long as any other delivery.
+        var storage = host.Services.GetRequiredService<IStorage>();
+        async Task<long> PruneAsync(TimeSpan before)
+        {
+            await using var session = await storage.BeginAsync(Ct);
+            var pruned = await session.Platform.PruneDeliveriesAsync(host.Clock.GetUtcNow() + before, Ct);
+            await session.CommitAsync(Ct);
+            return pruned;
+        }
+        Assert.Equal((0, 1), (await PruneAsync(TimeSpan.FromMinutes(-1)), await PruneAsync(TimeSpan.FromMinutes(1))));
     }
 
     [Fact]

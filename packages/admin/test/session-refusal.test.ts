@@ -59,6 +59,28 @@ describe("a refusal named by an index-based pointer", () => {
   });
 });
 
+describe("a save's warnings", () => {
+  it("are about the items of the draft it answered, whatever was put before them while it was saving", async () => {
+    const warning = { code: "fieldInvalid", path: "/fields/sections/0/fields/headline", message: "'headline' is too long" };
+    let answer: (value: unknown) => void = () => {};
+    const api = {
+      call: () => new Promise((resolve) => (answer = resolve)),
+    } as unknown as AuthoringClient;
+    const session = new EditorSession(api, { entry: "e1", locale: null, changeset: null }, entry(3), {
+      delay: 1e9,
+      locate: (pointer, values) => pointerToPath(model, article.fields, values, pointer),
+    });
+    session.set("heading", "Again");
+    void session.flush();
+    session.op({ op: "insert", path: "sections", value: { key: "n1", type: "hero", fields: { headline: "New" } }, before: "s1" });
+    answer({ entry: entry(4), warnings: [warning, { code: "leasedBy", path: null, message: "Kari is editing" }] });
+    await expect.poll(() => session.warnings.length).toBe(2);
+    expect((session.values["sections"] as { key: string }[]).map((i) => i.key)).toEqual(["n1", "s1"]);
+    expect(session.placedWarnings).toEqual([{ path: "sections[k:s1].headline", warning }]);
+    session.dispose();
+  });
+});
+
 describe("a refused value in an item that was moved", () => {
   const sections = (keys: string[]) => keys.map((key) => ({ key, type: "hero", sys: { ref: null }, fields: { headline: key } }));
   const draft = (revision: number, keys: string[]): Entry => ({ ...entry(revision), fields: { heading: "H", sections: sections(keys) } }) as unknown as Entry;

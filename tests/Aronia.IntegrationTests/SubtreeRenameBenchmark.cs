@@ -147,6 +147,45 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// The planner's numbers for the draft routes are from when there were none, as they are until autovacuum comes by after a move is
+    /// drafted (#324), and some of the pages are drafted.
+    /// </summary>
+    [Theory]
+    [InlineData(100_000, 0)]
+    [InlineData(100_000, 1_000)]
+    public async Task Many_pages_below_a_mount_that_moves_with_statistics_from_before(int pages, int drafted)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var news = await Routes.PageAsync(host, "news", await Routes.PageAsync(host, "home"));
+        await Routes.SettingsAsync(host, news);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        for (var i = 0; i < drafted; i++)
+        {
+            var id = await Entries.CreateAndPublishAsync(host, Routes.Story($"story-{i}"));
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Set = new JsonObject { ["heading"] = "Later" } });
+        }
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "ALTER TABLE aronia.draft_routes SET (autovacuum_enabled = off)");
+            await Database.ExecuteAsync(host, "DELETE FROM aronia.draft_routes");
+            await Database.ExecuteAsync(host, "VACUUM ANALYZE aronia.draft_routes");
+        }
+        await SeedAsync(host, told, pages, tree: false);
+
+        for (var round = 1; round <= 3; round++)
+        {
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Rename" });
+            foreach (var (what, layer, slug) in new[] { ("drafted", (Guid?)null, "a"), ("drafted in a changeset", changeset.Id, "b"), ("drafted again", null, "c") })
+            {
+                await MeasureAsync(pages, false, $"{drafted} of them drafted, the mount's name is {what}",
+                    () => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(news), Changeset = layer, Set = new JsonObject { ["slug"] = $"{slug}-{round}" } }));
+            }
+            await MeasureAsync(pages, false, $"{drafted} of them drafted, the mount is published", () => Routes.PublishAsync(host, news));
+        }
+    }
+
     /// <summary>Publishing an edit of each of many pages of one parent (#319), where every page keeps its place among the others.</summary>
     [Theory]
     [InlineData(1_000)]

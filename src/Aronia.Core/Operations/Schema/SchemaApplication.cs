@@ -443,12 +443,19 @@ internal static class SchemaAnalysis
     /// <summary>
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
-    /// that can hold it, at any depth. Each type is read once, whatever number of steps look at it, and only the fields they look at.
+    /// that can hold it, at any depth. A field made writable again has the values refused inside it too. Each type is read once, whatever
+    /// number of steps look at it, and only the fields they look at.
     /// </summary>
     private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
     {
         var refused = new Dictionary<SchemaStep, HashSet<Guid>>(ReferenceEqualityComparer.Instance);
+        // The entries still have the keys of before the plan, which may rename their types.
+        var renamed = plan.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null }).ToDictionary(s => s.From!, s => s.Type!, StringComparer.Ordinal);
+        var targetTypes = new Dictionary<Guid, string?>();
+        // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
+        var doubtful = new List<(Guid Entry, FieldSite Site)>();
         var checks = plan.Steps.Where(s => s.Check is SchemaCheck.Values or SchemaCheck.Required && Checked(s) is not null).ToLookup(s => Checked(s)!);
+        var inside = checks.Where(c => c.Any(s => s.ChecksInside)).Select(c => c.Key).ToHashSet();
         foreach (var type in code.Types.Where(t => t.CanBeEntry && checks.Count > 0))
         {
             var holders = type.Fields.Where(f => checks.Contains(f) || SchemaPlanner.Embedded(code, new SingleField(f)).Any(set => set.Fields.Any(checks.Contains))).ToList();
@@ -467,6 +474,7 @@ internal static class SchemaAnalysis
                     Check(entry.Key, type, holders, [.. entry.Where(p => p.SchemaHash is not null)
                         .Select(p => (p.Locale!, code.History.DropStale(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
                 }
+                await CheckDoubtfulAsync().ConfigureAwait(false);
                 after = page[^1].Entry;
             }
         }
@@ -506,21 +514,64 @@ internal static class SchemaAnalysis
             void CheckValue(FieldSchema holder, JsonNode? value)
             {
                 var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
-                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values))
+                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => checks.Contains(s.Field) || WritableAround(s).Any()))
                 {
-                    foreach (var step in checks[site.Field].Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+                    if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                     {
-                        (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+                        doubtful.Add((entry, site));
+                        continue;
                     }
+                    CheckSite(entry, site);
                 }
             }
         }
 
-        static bool Refuses(FieldSite site, bool required)
+        async ValueTask CheckDoubtfulAsync()
+        {
+            if (doubtful.Count == 0)
+            {
+                return;
+            }
+            var wanted = doubtful.SelectMany(d => FieldValues.DoubtfulTargets(d.Site)).Where(t => !targetTypes.ContainsKey(t)).Distinct().ToList();
+            var heads = await ctx.Content.GetEntryHeadsAsync(wanted, ct).ConfigureAwait(false);
+            foreach (var id in wanted)
+            {
+                targetTypes[id] = heads.TryGetValue(id, out var head) ? renamed.GetValueOrDefault(head.Type, head.Type) : null;
+            }
+            foreach (var (entry, site) in doubtful)
+            {
+                CheckSite(entry, site);
+            }
+            doubtful.Clear();
+        }
+
+        void CheckSite(Guid entry, FieldSite site)
+        {
+            var steps = checks[site.Field].Concat(WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside));
+            foreach (var step in steps.Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+            {
+                (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+            }
+        }
+
+        // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items). None for a
+        // field that stays retired, or is in one that does: its value still can't be written.
+        IEnumerable<FieldSchema> WritableAround(FieldSite site)
+        {
+            for (var around = inside.Count == 0 || site.Retired ? null : site.Around; around is not null; around = around.Around)
+            {
+                if (inside.Contains(around.Field))
+                {
+                    yield return around.Field;
+                }
+            }
+        }
+
+        bool Refuses(FieldSite site, bool required)
         {
             try
             {
-                return FieldValues.CheckField(site.Field, site.Parent).Any(i => (i.Code == "requiredMissing") == required);
+                return FieldValues.CheckField(site, targetTypes.GetValueOrDefault).Any(i => (i.Code == "requiredMissing") == required);
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException)
             {
