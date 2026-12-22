@@ -12,7 +12,7 @@ namespace Aronia.Razor;
 internal static class ImageRules
 {
     /// <summary>A preset of the model.</summary>
-    public sealed record Preset(string Name, int? Width, int? Height, IReadOnlyList<string> Formats);
+    public sealed record Preset(string Name, int? Width, int? Height, string? Fit, IReadOnlyList<string> Formats);
 
     public sealed record Options
     {
@@ -62,7 +62,7 @@ internal static class ImageRules
             return null;
         }
         var presets = schema.Manifest.Presets ?? [];
-        return presets.FirstOrDefault(p => p.Name == name) is { } preset ? new Preset(preset.Name, preset.Width, preset.Height, ImageTransform.Formats(preset))
+        return presets.FirstOrDefault(p => p.Name == name) is { } preset ? new Preset(preset.Name, preset.Width, preset.Height, preset.Fit, ImageTransform.Formats(preset))
             : throw new InvalidOperationException($"The model has no image preset '{name}'{(presets.Count == 0 ? "" : $" (it has {string.Join(", ", presets.Select(p => p.Name))})")}. Add it to the model's presets, or name none.");
     }
 
@@ -82,8 +82,8 @@ internal static class ImageRules
         {
             return null;
         }
-        var bucket = preset is null ? Widths(file is { Width: > 0 } ? file : file with { Width = null }, widths, ShareWidth)[^1] : 0;
-        var (width, height) = Size(file, preset ?? new Preset("", bucket, null, []));
+        var bucket = preset is null ? Candidates(file with { Width = file.Width is > 0 and < ShareWidth ? file.Width : ShareWidth }, null, widths)[^1].Bucket : 0;
+        var (width, height) = Size(file, preset ?? new Preset("", bucket, null, null, []));
         var transform = preset is null ? string.Create(CultureInfo.InvariantCulture, $"w={bucket}") : $"preset={Uri.EscapeDataString(preset.Name)}";
         return new ShareImage($"{url}{Separator(url)}{transform}&fmt={format}", string.IsNullOrEmpty(file.Alt) ? null : file.Alt, width, height);
     }
@@ -111,15 +111,15 @@ internal static class ImageRules
         {
             formats = allowed is { Count: > 0 } ? allowed : ["webp"];
         }
-        var widths = Widths(file, options.Widths, preset?.Width ?? width);
+        var candidates = Candidates(file, preset, options.Widths);
         string Url(string format, int w) => url + Separator(url) + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
             string.Create(CultureInfo.InvariantCulture, $"w={w}&fmt={format}");
-        string Set(string format) => string.Join(", ", widths.Select(w => string.Create(CultureInfo.InvariantCulture, $"{Url(format, w)} {w}w")));
+        string Set(string format) => string.Join(", ", candidates.Select(c => string.Create(CultureInfo.InvariantCulture, $"{Url(format, c.Bucket)} {c.Width}w")));
         var fallback = formats[^1];
         return picture with
         {
             Sources = [.. formats.SkipLast(1).Select(f => new Source("image/" + f, Set(f)))],
-            Src = Url(fallback, widths.LastOrDefault(w => w <= FallbackWidth, widths[0])),
+            Src = Url(fallback, candidates.LastOrDefault(c => c.Bucket <= FallbackWidth, candidates[0]).Bucket),
             SrcSet = Set(fallback),
             Sizes = options.Sizes,
         };
@@ -127,20 +127,10 @@ internal static class ImageRules
 
     private static char Separator(string url) => url.Contains('?', StringComparison.Ordinal) ? '&' : '?';
 
-    /// <summary>The buckets up to the image's own width and the widest it is shown (a preset's): a wider one would only repeat the largest file.</summary>
-    private static List<int> Widths(AssetFile file, IReadOnlyList<int> buckets, int? widest)
-    {
-        var limit = Math.Min(file.Width ?? int.MaxValue, widest ?? int.MaxValue);
-        var sorted = buckets.Order().ToList();
-        var widths = sorted.Where(w => w <= limit).ToList();
-        return widths.Count > 0 ? widths : [.. sorted.Take(1)];
-    }
+    private static IReadOnlyList<ImagePlan.Candidate> Candidates(AssetFile file, Preset? preset, IReadOnlyList<int> buckets) =>
+        ImagePlan.Candidates(file.Width, file.Height, preset?.Width, preset?.Height, preset?.Fit, buckets);
 
-    /// <summary>
-    /// The size shown: the preset's box (a side it doesn't set follows from the image's shape) shrunk until it fits inside the
-    /// image, or the image's own. The arithmetic and rounding are the host's (<c>NetVipsImageProcessor.Plan</c>), so it is the file's size
-    /// (within a pixel or so when a preset with both sides is larger than the image).
-    /// </summary>
+    /// <summary>The rendered size: the preset's by the host's own plan (<see cref="ImagePlan"/>), or the image's own.</summary>
     private static (int? Width, int? Height) Size(AssetFile file, Preset? preset)
     {
         if (preset is null or { Width: null, Height: null })
@@ -151,10 +141,8 @@ internal static class ImageRules
         {
             return (preset.Width, preset.Height);
         }
-        var boxWidth = preset.Width ?? Pixels(width * (preset.Height!.Value / (double)height));
-        var boxHeight = preset.Height ?? Pixels(height * (boxWidth / (double)width));
-        var factor = Math.Min(1, Math.Min(width / (double)boxWidth, height / (double)boxHeight));
-        return (Pixels(boxWidth * factor), Pixels(boxHeight * factor));
+        var plan = ImagePlan.Of(width, height, preset.Width, preset.Height, preset.Fit);
+        return (plan.BoxWidth, plan.BoxHeight);
     }
 
     /// <summary><c>object-position</c> for a focal point, so a crop in CSS keeps the subject in view.</summary>
@@ -167,7 +155,4 @@ internal static class ImageRules
         static string Percent(double value) => (Math.Floor(Math.Clamp(value, 0, 1) * 10000 + 0.5) / 100).ToString(CultureInfo.InvariantCulture) + "%";
         return $"{Percent((double)point.Value.X)} {Percent((double)point.Value.Y)}";
     }
-
-    /// <summary>Whole pixels, at least one, a half to the even one.</summary>
-    private static int Pixels(double value) => Math.Max(1, (int)Math.Round(value));
 }
