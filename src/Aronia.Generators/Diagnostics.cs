@@ -155,8 +155,8 @@ internal static class Diagnostics
         Model, DiagnosticSeverity.Error, true);
 
     /// <summary>A warning: what is published and has a value stays right, so a model a site already runs may be meant this way.</summary>
-    public static readonly DiagnosticDescriptor RetiredFieldNeeded = new(
-        "ARN0040", "A retired field is still needed", "'{0}' is [Retired], so nobody can set it, but {1}",
+    public static readonly DiagnosticDescriptor RetiredNeeded = new(
+        "ARN0040", "A retired field or type is still needed", "'{0}' is [Retired], so nobody can {1}, but {2}",
         Model, DiagnosticSeverity.Warning, true);
 
     public static readonly DiagnosticDescriptor MissingHandler = new(

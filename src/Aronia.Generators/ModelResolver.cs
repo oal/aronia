@@ -219,9 +219,12 @@ internal static class ModelResolver
     }
 
     /// <summary>
-    /// Retired fields that new content of the type can't do without (ARN0040): nobody can set one, so what needs its value can't be
-    /// published, or created for a singleton's key. The schema plan says the same of a manifest applied without this
-    /// (<c>RetiredNeeds</c> in the core). A retired type gets no new content, so it needs nothing.
+    /// Retired fields and types that new content of the type can't do without (ARN0040): nobody can set the field or create an entry of
+    /// the type, so what needs it can't be published, or created for a singleton's key. A retired type gets no new content, so it
+    /// needs nothing itself.
+    /// <para>The rule is written twice: its twin is <c>RetiredNeeds</c> in Aronia.Core, which says the same in a schema plan, for a
+    /// manifest applied without this. A change to one is a change to both; the ARN0040 theories in <c>ModelGeneratorTests</c> run both
+    /// over the same models.</para>
     /// </summary>
     private static void CheckRetired(TypeModel type, List<TypeModel> types, List<Diagnostic> diagnostics)
     {
@@ -229,8 +232,16 @@ internal static class ModelResolver
         {
             if (holder?.Fields.FirstOrDefault(f => f.Key == key) is { Retired: true } field)
             {
-                diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredFieldNeeded, field.Location?.ToLocation(), field.PropertyName, need));
+                diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredNeeded, field.Location?.ToLocation(), field.PropertyName, "set it", need));
             }
+        }
+        void ReportType(TypeModel retired, string need) =>
+            diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredNeeded, retired.Location?.ToLocation(), retired.Name, "create one", need));
+        // The types a reference can point to when every one of them is retired, so it can't point to anything new; else none.
+        List<TypeModel> AllRetired(TypeModel holder, string key)
+        {
+            var targets = types.Where(t => holder.Fields.Any(f => f.Key == key && f.TargetKeys.Contains(t.Key))).ToList();
+            return targets.TrueForAll(t => t.Retired) ? targets : [];
         }
         const string Fix = "Take it out of the pattern (the old URLs redirect), or remove [Retired].";
         // A date can be more than one segment.
@@ -240,13 +251,34 @@ internal static class ModelResolver
             {
                 case "field" or "ref":
                     Report(type, parts[1], $"the route pattern of '{type.Name}' uses it: a page without a value can't be published, and no new page can have one. {Fix}");
-                    foreach (var target in types.Where(t => parts[0] == "ref" && !t.Retired && type.Fields.Any(f => f.Key == parts[1] && f.TargetKeys.Contains(t.Key))))
+                    if (parts[0] == "field")
+                    {
+                        break;
+                    }
+                    foreach (var target in AllRetired(type, parts[1]))
+                    {
+                        ReportType(target, $"the route pattern of '{type.Name}' takes a segment from the entry its '{parts[1]}' points to, which can only be of a retired type: a page can't be published without one that exists already. {Fix}");
+                    }
+                    foreach (var target in types.Where(t => !t.Retired && type.Fields.Any(f => f.Key == parts[1] && f.TargetKeys.Contains(t.Key))))
                     {
                         Report(target, parts[2], $"the route pattern of '{type.Name}' takes a segment from it: a page that refers to a '{target.Name}' without a value can't be published, and no new '{target.Name}' can have one. {Fix}");
                     }
                     break;
                 case "mount":
-                    Report(types.FirstOrDefault(t => t.Key == parts[1]), parts[2], $"the route pattern of '{type.Name}' mounts its pages under the page it points to: in a site where it is empty none can be published. {Fix}");
+                    if (types.FirstOrDefault(t => t.Key == parts[1]) is not { } settings)
+                    {
+                        break;
+                    }
+                    if (settings.Retired)
+                    {
+                        ReportType(settings, $"the route pattern of '{type.Name}' mounts its pages under the page its '{parts[2]}' points to: in a site without one none can be published. {Fix}");
+                        break;
+                    }
+                    Report(settings, parts[2], $"the route pattern of '{type.Name}' mounts its pages under the page it points to: in a site where it is empty none can be published. {Fix}");
+                    foreach (var target in AllRetired(settings, parts[2]))
+                    {
+                        ReportType(target, $"the route pattern of '{type.Name}' mounts its pages under the page '{settings.Name}' points to in '{parts[2]}', which can only be of a retired type: in a site without one that exists already none can be published. {Fix}");
+                    }
                     break;
             }
         }

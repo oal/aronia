@@ -925,8 +925,8 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 | `.Slug()` | The entry's localized slug |
 | `.Parent()` | The path of the tree parent. A pattern that uses it makes the type a **tree page**. |
 | `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required, and shouldn't be `[Retired]`: a new page can't have a value there, so it can't be published (`ARN0040`, [04](04-schema.md#retired-fields-that-are-still-needed)). |
-| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to |
-| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives |
+| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to. The build warns when the reference, that slug or every type it can point to is `[Retired]` (`ARN0040`) |
+| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives. The build warns when the settings type, the reference or every type it can point to is `[Retired]` (`ARN0040`) |
 | `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
 
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the

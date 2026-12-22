@@ -640,12 +640,16 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Retire, Type = key, ConsumerSafe = true, ExpandCompatible = true, Check = SchemaCheck.RetireType,
-                Description = $"Retire type '{key}' (no new entries; it can be pruned once nothing live uses it)",
+                Description = $"Retire type '{key}' (no new entries; it can be pruned once nothing live uses it){RetiredNeeds.OfRetiredType(code, type)}",
             });
         }
         else if (previous.Retired && !type.Retired)
         {
-            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true, Description = $"Bring the retired type '{key}' back" });
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true,
+                Description = $"Bring the retired type '{key}' back{RetiredNeeds.OfType(code, type)}",
+            });
         }
         if (previous.IsTreePage != type.IsTreePage)
         {
