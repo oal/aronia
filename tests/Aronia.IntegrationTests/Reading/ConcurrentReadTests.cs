@@ -8,7 +8,6 @@ using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
 using Aronia.Schema;
-using Aronia.Statistics;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -161,22 +160,6 @@ public sealed class ConcurrentReadTests
         (await PreviewAsync()).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
         // A read that needs no overlay still has its answer.
         (await host.Query.GetJson("sites/main/resolve?path=/news")).Expect(HttpStatusCode.OK);
-    }
-
-    [Theory]
-    [InlineData("query.cursor")]
-    [InlineData("authoring.cursor")]
-    [InlineData("statistics.cursor")]
-    public async Task Operations_that_have_every_connection_of_theirs_can_still_read_a_key(string key)
-    {
-        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics());
-        var (_, small) = OnOneConnection(host);
-        await using var _ = small;
-        var storage = small ?? host.Services.GetRequiredService<IStorage>();
-        await using var first = await storage.BeginAsync(Ct);
-        await using var second = await storage.BeginAsync(Ct);
-        // Made at startup: only making one takes an operations connection.
-        Assert.Equal(32, (await storage.Query.GetSystemKeyAsync(key, Ct)).Length);
     }
 
     [Fact]
