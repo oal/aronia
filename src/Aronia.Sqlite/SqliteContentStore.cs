@@ -1191,8 +1191,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                     Sql.Uuid(anchor.AnchorEntryId), Sql.Time(redirectExpiry), Sql.Time(anchor.CreatedAt)).ConfigureAwait(false);
             }
         }
-        // A prefix redirect from the anchor's new path would send its own routes away.
-        await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
+        if (existing?.Path != anchor.Path)
+        {
+            // A prefix redirect from the anchor's new path would send its own routes away. One where it already was is of a prefix
+            // that left the path since: the URLs below that one still need it when the mount only gets another page.
+            await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
+        }
         return existing?.Path;
 
         async ValueTask DeleteLeftBehindAsync(string path) => await WriteAsync(

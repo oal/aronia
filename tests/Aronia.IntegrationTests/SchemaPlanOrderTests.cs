@@ -412,13 +412,7 @@ public sealed class SchemaPlanOrderTests
     [Fact]
     public async Task Two_mounts_at_one_page_keep_every_url_together_and_apart()
     {
-        EditedModel.Use(m =>
-        {
-            var field = EditedModel.Field(m, "settings", "newsPage").DeepClone();
-            field["key"] = "productsPage";
-            SchemaPlanTests.Type(m, "settings")["fields"]!.AsArray().Add(field);
-            SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray("mount:settings:productsPage", "slug");
-        });
+        EditedModel.Use(TwoMounts);
         await using var host = await EditedModel.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         var (news, other) = (await Routes.PageAsync(host, "news", root), await Routes.PageAsync(host, "other", root));
@@ -448,6 +442,41 @@ public sealed class SchemaPlanOrderTests
             await Routes.PublishAsync(host, page);
             await urls.CheckAsync(host);
         }
+    }
+
+    [Fact]
+    public async Task A_mount_that_gets_another_page_at_its_path_leaves_the_urls_of_the_mount_that_left_it()
+    {
+        EditedModel.Use(TwoMounts);
+        await using var host = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var (news, other, next) = (await Routes.PageAsync(host, "news", root), await Routes.PageAsync(host, "other", root), await Routes.PageAsync(host, "next", root));
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = news, ["productsPage"] = news },
+        });
+        var urls = new UrlsSoFar();
+        await urls.AddAsync(host, await PageAsync(host, "product", "p", await CategoryAsync(host)), await Entries.CreateAndPublishAsync(host, Routes.Story("s")));
+        Later(host);
+        (await Cs.PatchAsync(host, settings, null, new JsonObject { ["productsPage"] = other })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+        await urls.CheckAsync(host);
+
+        Later(host);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, news, changeset, new JsonObject { ["slug"] = "oldnews" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, next, changeset, new JsonObject { ["slug"] = "news" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, settings, changeset, new JsonObject { ["newsPage"] = next })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        await urls.CheckAsync(host);
+    }
+
+    private static void TwoMounts(JsonObject m)
+    {
+        var field = EditedModel.Field(m, "settings", "newsPage").DeepClone();
+        field["key"] = "productsPage";
+        SchemaPlanTests.Type(m, "settings")["fields"]!.AsArray().Add(field);
+        SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray("mount:settings:productsPage", "slug");
     }
 
     private static Task<long> RedirectsAsync(AroniaTestHost host, string kind) =>
