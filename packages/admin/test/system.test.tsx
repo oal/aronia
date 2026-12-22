@@ -81,6 +81,21 @@ describe("the System section", () => {
     expect(created?.body).toEqual({ name: "crm", url: "https://crm.example.com/in", kind: "events", events: ["entry.published"] });
   });
 
+  it("lists a failed test with the answer the test showed", async () => {
+    renderAt(`/system/webhooks/${webhooks.search.id}`, fakeHost(systemHost({ testFails: true })));
+    await screen.findByTestId("delivery-list");
+    fireEvent.click(screen.getByTestId("webhook-test"));
+    expect((await screen.findByTestId("webhook-test-result")).textContent).toContain("HTTP 500");
+    const row = await waitFor(() => {
+      const found = within(screen.getByTestId("delivery-list")).getByText("webhook.test").closest("tr");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(row.dataset["state"]).toBe("dead");
+    expect(row.textContent).toContain("HTTP 500");
+    expect(row.textContent).toContain("Internal Server Error");
+  });
+
   it("redelivers a delivery from a webhook's page", async () => {
     const host = fakeHost(systemHost());
     renderAt(`/system/webhooks/${webhooks.search.id}`, host);
