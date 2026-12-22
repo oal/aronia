@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Schema;
@@ -26,6 +27,11 @@ internal sealed class FutureState
 
     // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
     private Dictionary<(string, string, string), List<Guid>>? _planned;
+
+    // The overlaid entries by their [Unique] values, and the first other live entry storage has with such a value (null for none), by type,
+    // site, locale and field; read when first asked (FindDuplicateAsync), and again once another entry is laid over the state.
+    private Dictionary<(string, string?, string, string), Dictionary<JsonNode, List<Guid>>>? _unique;
+    private readonly Dictionary<(string, string?, string, string), Dictionary<JsonNode, Guid?>> _duplicates = [];
 
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
@@ -207,6 +213,8 @@ internal sealed class FutureState
         _routes.Remove(after.Entry.Id);
         _planned = null;
         _redirects.Remove(after.Entry.Id);
+        _unique = null;
+        _duplicates.Clear();
     }
 
     public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes)
@@ -306,21 +314,91 @@ internal sealed class FutureState
         return locales;
     }
 
-    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
+    /// <summary>
+    /// The first live entry of a type, other than <paramref name="except"/> (one the state overlays), with a <c>[Unique]</c> field's value in a site and
+    /// locale. The first question about a field there reads what storage has of every value the overlaid entries will have in it, in one statement.
+    /// </summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
+        var place = (type, siteId, locale, field);
+        _unique ??= OverlaidUniqueValues();
+        var overlaid = _unique.GetValueOrDefault(place);
+        if (overlaid?.GetValueOrDefault(value) is { } holders)
+        {
+            foreach (var id in holders)
+            {
+                if (id != except)
+                {
+                    return id;
+                }
+            }
+        }
+        if (!_duplicates.TryGetValue(place, out var stored))
+        {
+            _duplicates[place] = stored = new(JsonValueComparer.Instance);
+        }
+        if (!stored.TryGetValue(value, out var duplicate))
+        {
+            JsonNode[] asked = [value, .. overlaid?.Keys.Where(v => !stored.ContainsKey(v) && !JsonValueComparer.Instance.Equals(v, value)) ?? []];
+            var found = await _ctx.Content.FindLiveDuplicatesAsync(type, siteId, locale, field, [.. asked.Select(v => v.ToJsonString())], _entries.Keys, ct).ConfigureAwait(false);
+            for (var i = 0; i < asked.Length; i++)
+            {
+                stored[asked[i]] = found[i];
+            }
+            duplicate = found[0];
+        }
+        return duplicate;
+    }
+
+    /// <summary>The overlaid entries with each value of a <c>[Unique]</c> field where they will be live, by id.</summary>
+    private Dictionary<(string, string?, string, string), Dictionary<JsonNode, List<Guid>>> OverlaidUniqueValues()
+    {
+        var result = new Dictionary<(string, string?, string, string), Dictionary<JsonNode, List<Guid>>>();
         foreach (var (id, after) in _entries.OrderBy(e => e.Key))
         {
-            if (id == except || after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale))
+            var unique = after.Type.Fields.Where(f => f.Constraints.Unique && !f.Retired).ToList();
+            if (unique.Count == 0)
             {
                 continue;
             }
-            if (JsonNode.DeepEquals(after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field], value))
+            foreach (var key in LiveKeys(after))
             {
-                return id;
+                var values = after.Type.Upgrade(Publishing.PublishedValues(after, key.Locale));
+                foreach (var field in unique)
+                {
+                    if (FieldValues.IsEmpty(field, values[field.Key]))
+                    {
+                        continue;
+                    }
+                    var place = (after.Type.Key, key.SiteId, key.Locale, field.Key);
+                    if (!result.TryGetValue(place, out var byValue))
+                    {
+                        result[place] = byValue = new(JsonValueComparer.Instance);
+                    }
+                    if (!byValue.TryGetValue(values[field.Key]!, out var ids))
+                    {
+                        byValue[values[field.Key]!] = ids = [];
+                    }
+                    ids.Add(id);
+                }
             }
         }
-        return await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, value.ToJsonString(), [except, .. _entries.Keys], ct).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>JSON scalars as <see cref="JsonNode.DeepEquals"/> compares them: numbers by value, however they are written.</summary>
+    private sealed class JsonValueComparer : IEqualityComparer<JsonNode>
+    {
+        public static readonly JsonValueComparer Instance = new();
+
+        public bool Equals(JsonNode? x, JsonNode? y) => JsonNode.DeepEquals(x, y);
+
+        public int GetHashCode(JsonNode obj) => obj.GetValueKind() switch
+        {
+            JsonValueKind.String when obj.AsValue().TryGetValue<string>(out var text) => text.GetHashCode(StringComparison.Ordinal),
+            JsonValueKind.Number => FieldValues.AsDouble(obj).GetHashCode(),
+            var kind => (int)kind,
+        };
     }
 
     /// <summary>A stored canonical route (full path), cached for the validation.</summary>

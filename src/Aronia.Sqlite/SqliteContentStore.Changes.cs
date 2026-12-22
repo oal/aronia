@@ -56,12 +56,30 @@ internal sealed partial class SqliteContentStore
         return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
     }
 
-    public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson,
+        IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        var result = new Guid?[valuesJson.Count];
+        var value = DocumentSql.Scalar(field, "doc");
         // A unique field is a scalar (ARN's constraint kinds), so its values compare as SQLite's own, as its index has them.
-        (await ListAsync(
-            $"SELECT d.entry_id FROM published_documents d WHERE d.type = {DocumentSql.Literal(type)} AND d.site_id IS $1 AND d.locale = $2 " +
-            $"AND {DocumentSql.Scalar(field, "doc")} = ($3 ->> '$') AND d.entry_id NOT IN (SELECT value FROM json_each($4)) ORDER BY d.entry_id LIMIT 1",
-            r => (Guid?)r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(valueJson), Sql.UuidArray(except)).ConfigureAwait(false)).FirstOrDefault();
+        var rows = result.Length == 0 ? [] : await ListAsync(
+            $"""
+            WITH held AS MATERIALIZED (
+                SELECT {value} AS value, min(d.entry_id) AS entry_id FROM published_documents d
+                WHERE d.type = {DocumentSql.Literal(type)} AND d.site_id IS $1 AND d.locale = $2
+                  AND {value} IN (SELECT value FROM json_each($3)) AND d.entry_id NOT IN (SELECT value FROM json_each($4))
+                GROUP BY {value}
+            )
+            SELECT k.key, h.entry_id FROM json_each($3) k CROSS JOIN held h ON h.value = k.value
+            """,
+            r => (Index: r.GetInt32(0), Entry: r.GetGuid(1)), ct,
+            Sql.Text(siteId), Sql.Text(locale), Sql.Text($"[{string.Join(',', valuesJson)}]"), Sql.UuidArray(except)).ConfigureAwait(false);
+        foreach (var (index, entry) in rows)
+        {
+            result[index] = entry;
+        }
+        return result;
+    }
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
