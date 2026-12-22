@@ -10,7 +10,7 @@ using SQLitePCL;
 namespace Aronia.Sqlite.Tests;
 
 /// <summary>
-/// Moving a page or a mount takes work in proportion to the pages below it (#279), counted in the steps of SQLite's virtual machine,
+/// Moving a page or a mount takes work in proportion to the pages below it (#279), and publishing many pages of one parent in proportion to them (#319), counted in the steps of SQLite's virtual machine,
 /// which are the same on every machine and every run: with four times the pages no statement takes more than about four times the
 /// steps, where one that reads all the pages again for each of them takes sixteen.
 /// </summary>
@@ -30,7 +30,7 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task What_moves_many_pages_takes_no_statement_that_grows_faster_than_the_pages()
+    public async Task What_moves_or_publishes_many_pages_takes_no_statement_that_grows_faster_than_the_pages()
     {
         var few = await StepsAsync(Pages);
         var many = await StepsAsync(Pages * Times);
@@ -58,11 +58,11 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         });
         await PublishAsync(new CreateEntry { Type = "siteSettings", Site = "main", Fields = new JsonObject { ["newsPage"] = journal.ToString() } });
         var drafts = (await host.RunAsync(new CreateChangeset { Title = "Drafts" })).Id;
-        var below = new List<Guid>();
+        var (below, siblings) = (new List<Guid>(), new List<Guid>());
         for (var i = 0; i < pages; i++)
         {
             below.Add(await host.PageAsync($"page-{i}", section));
-            await host.PageAsync($"page-{i}", other);
+            siblings.Add(await host.PageAsync($"page-{i}", other));
             below.Add(await ArticleAsync($"article-{i}"));
             foreach (var id in new[] { await host.PageAsync($"page-{i}", drafted), await ArticleAsync($"drafted-{i}") })
             {
@@ -103,6 +103,12 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         await MeasureAsync("a page moves to another parent in a changeset", () => MoveAsync(section, other, move));
         await MeasureAsync("the move is published", () => host.RunAsync(new PublishChangeset { Changeset = move }));
         await MeasureAsync("a page above drafted ones moves in their changeset", () => MoveAsync(drafted, other, drafts));
+        var edits = (await host.RunAsync(new CreateChangeset { Title = "Edits" })).Id;
+        foreach (var page in siblings)
+        {
+            await host.RunAsync(new UpdateEntry { Entry = page, Changeset = edits, Set = new JsonObject { ["heading"] = "Edited" } });
+        }
+        await MeasureAsync("a changeset that edits many pages of one parent is published", () => host.RunAsync(new PublishChangeset { Changeset = edits }));
         return steps;
 
         async Task ApprovedAsync(string title, IEnumerable<Guid> entries, Func<Guid, Task>? more = null)

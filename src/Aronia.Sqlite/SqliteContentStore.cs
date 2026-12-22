@@ -1431,26 +1431,63 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => (r.GetGuid(0), r.GetString(1), r.GetInt32(2)), ct, IdsAndLayer()).ConfigureAwait(false);
         var placed = await ListAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id {entries}", MapPlacement, ct,
             Sql.UuidArray(ids.Concat(placements).Distinct())).ConfigureAwait(false);
-        var keys = new Aronia.Content.SiblingKeyProbes();
-        foreach (var probe in ids.Count > 0 ? siblings : [])
-        {
-            // The last sibling's key, or the first two at or after a key, without the pages being placed.
-            var found = await ListAsync(
-                $"SELECT sort_key FROM placements WHERE site_id = $2 AND parent_id IS $3 AND ($4 IS NULL OR sort_key >= $4) AND entry_id NOT {entries} " +
-                (probe.Key is null ? "ORDER BY sort_key DESC LIMIT 1" : "ORDER BY sort_key LIMIT 2"),
-                r => r.GetString(0), ct, new SqliteParameter { Value = some }, Sql.Text(probe.SiteId), Sql.Uuid(probe.ParentId), Sql.Text(probe.Key)).ConfigureAwait(false);
-            if (probe.Key is null)
-            {
-                keys.SetLast(probe.SiteId, probe.ParentId, found.Count > 0 ? found[0] : null);
-            }
-            else
-            {
-                keys.SetFrom(probe.SiteId, probe.ParentId, probe.Key, found.Count > 0 ? found[0] : null, found.Count > 1 ? found[1] : null);
-            }
-        }
+        var keys = await GetSiblingKeysAsync(some, ids.Count > 0 ? siblings : [], ct).ConfigureAwait(false);
         return new PublishInputs(revisions.ToDictionary(r => r.Item1, r => r.Item2), drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes,
             referrers.ToLookup(r => r.ToEntryId), last.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), checkpoints.ToDictionary(v => (v.EntryId, v.Locale)),
             layers.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), placed.ToDictionary(p => p.EntryId), keys, referrerSites);
+    }
+
+    /// <summary>
+    /// What the probes ask of the siblings outside <paramref name="placed"/> (a JSON list of ids): the last one's key, or the first two at or after a key.
+    /// A publish may place every page under a parent, and ask from each one's key: each probe reads only up to the next probe's key and takes
+    /// the rest from its answer, so no sibling is stepped over twice, and one statement reads the list of ids once.
+    /// </summary>
+    private async ValueTask<Aronia.Content.SiblingKeyProbes> GetSiblingKeysAsync(object? placed, IReadOnlyCollection<Aronia.Content.SiblingProbe> siblings, CancellationToken ct)
+    {
+        var answers = new Aronia.Content.SiblingKeyProbes();
+        if (siblings.Count == 0)
+        {
+            return answers;
+        }
+        // Under each parent the greatest key first, after the probe of the last key.
+        var probes = siblings.OrderBy(p => p.SiteId, StringComparer.Ordinal).ThenBy(p => p.ParentId).ThenBy(p => p.Key is not null).ThenByDescending(p => p.Key, StringComparer.Ordinal).ToList();
+        var ranges = probes.Select((probe, i) => new[]
+        {
+            probe.SiteId, probe.ParentId is { } parent ? Sql.Id(parent) : null, probe.Key, i > 0 && Together(probes[i - 1], probe) ? probes[i - 1].Key : null,
+        });
+        // A blob sorts after every text.
+        var found = await ListAsync(
+            $"""
+            WITH probes(n, site_id, parent_id, key, before) AS MATERIALIZED (
+                SELECT key, value ->> 0, value ->> 1, value ->> 2, coalesce(value ->> 3, x'') FROM json_each($2)
+            )
+            SELECT CASE WHEN k.key IS NULL
+                THEN (SELECT json_array(p.sort_key) FROM placements p WHERE p.site_id = k.site_id AND p.parent_id IS k.parent_id
+                    AND p.entry_id NOT IN (SELECT value FROM json_each($1)) ORDER BY p.sort_key DESC LIMIT 1)
+                ELSE (SELECT json_group_array(f.sort_key) FROM (SELECT p.sort_key FROM placements p WHERE p.site_id = k.site_id AND p.parent_id IS k.parent_id
+                    AND p.sort_key >= k.key AND p.sort_key < k.before AND p.entry_id NOT IN (SELECT value FROM json_each($1)) ORDER BY p.sort_key LIMIT 2) f)
+                END
+            FROM probes k ORDER BY k.n
+            """,
+            r => r.IsDBNull(0) ? [] : JsonNode.Parse(r.GetString(0))!.AsArray().Select(k => (string)k!).Order(StringComparer.Ordinal).ToList(), ct,
+            new SqliteParameter { Value = placed }, Sql.TextRows(ranges)).ConfigureAwait(false);
+        List<string> after = [];
+        for (var i = 0; i < probes.Count; i++)
+        {
+            var probe = probes[i];
+            if (probe.Key is null)
+            {
+                answers.SetLast(probe.SiteId, probe.ParentId, found[i].FirstOrDefault());
+                continue;
+            }
+            after = i > 0 && Together(probes[i - 1], probe) ? [.. found[i].Concat(after).Take(2)] : found[i];
+            answers.SetFrom(probe.SiteId, probe.ParentId, probe.Key, after.ElementAtOrDefault(0), after.ElementAtOrDefault(1));
+        }
+        return answers;
+
+        // Whether the one before asks from a later key under the same parent.
+        static bool Together(Aronia.Content.SiblingProbe before, Aronia.Content.SiblingProbe probe) =>
+            before.Key is not null && before.SiteId == probe.SiteId && before.ParentId == probe.ParentId;
     }
 
     public async ValueTask<ILookup<Guid, RouteRow>> GetEntryRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>

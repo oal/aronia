@@ -94,6 +94,29 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         }
     }
 
+    /// <summary>Publishing an edit of each of many pages of one parent (#319), where every page keeps its place among the others.</summary>
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(4_000)]
+    [InlineData(8_000)]
+    public async Task Many_pages_of_one_parent_edited_in_a_changeset(int pages)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var section = await Routes.PageAsync(host, "section", await Routes.PageAsync(host, "home"));
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Edits" });
+        for (var i = 0; i < pages; i++)
+        {
+            var id = await Routes.PageAsync(host, $"page-{i}", section);
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Later" } });
+        }
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "ANALYZE");
+        }
+        await MeasureAsync(pages, false, "the changeset that edits them is published", () => host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id }));
+    }
+
     /// <summary>An approved changeset that has nothing to do with what moves.</summary>
     private static async Task ApproveAsync(AroniaTestHost host, string root, bool approved)
     {
