@@ -46,7 +46,8 @@ public sealed partial class RequestedPath
 
     /// <summary>
     /// A path a web server decoded, all but <c>%2F</c>, with the path it had in the request. Where that is another path (rewritten
-    /// since, or with <c>..</c> in it) or isn't known, the decoded one is encoded again.
+    /// since, or with <c>..</c> in it) or isn't known, the decoded one is encoded again. A request that names a whole URL (<c>GET http://…</c>) counts as that, so what
+    /// didn't decode, such as <c>%FF</c>, is encoded once more there.
     /// </summary>
     public static RequestedPath OfServer(string path, string? written)
     {
@@ -106,7 +107,7 @@ public sealed partial class RequestedPath
     }
 
     /// <summary>
-    /// Encodes what browsers encode in a path, and a backslash, which they read as a slash. A percent sign is left: it is part of
+    /// Encodes what can't stand in a URL's path. A percent sign is left: it is part of
     /// an encoded character, or a stray one that was in the URL.
     /// </summary>
     private static string Escape(string path)

@@ -79,7 +79,7 @@ public sealed class RedirectTests
             Assert.Equal($"https://www.example.com/old/{sent}?q={sent}", (string?)alias["location"]);
         }
 
-        // A backslash is one more slash to a browser: the location would be another site's.
+        // A backslash can't stand in a URL's path, so it is encoded.
         Assert.Equal(("/%5Cexample.org", 301), await Routes.RedirectAsync(host, "/top/\\example.org"));
         (await Routes.ResolveAsync(host, "/top//example.org")).Problem(HttpStatusCode.NotFound, "not_found", "route");
         // A query string ends a path that is given with one, and an encoded question mark in a URL doesn't.
