@@ -109,7 +109,7 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
         SchemaHistory history;
         try
         {
-            var (data, revisions) = await SchemaHistories.LoadAsync(store, latest, ct).ConfigureAwait(false);
+            var (data, revisions, _) = await SchemaHistories.LoadAsync(store, latest, ct).ConfigureAwait(false);
             history = new SchemaHistory(data, revisions);
         }
         catch (Exception ex) when (ex is JsonException or InvalidManifestException)
@@ -132,7 +132,7 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
             {
                 var since = SchemaPlanner.Plan(code, applied);
                 code.Follow(applied, since);
-                var changes = since.Steps.Where(s => !SchemaPlanner.IsExpandCompatible(s)).Select(s => s.Description).ToList();
+                var changes = SchemaPlanner.Incompatible(since, applied, code);
                 return (own with { Stored = applied, IsApplied = true, AppliedHash = latest.Hash, IsOutdated = changes.Count > 0 }, changes);
             }
             // Never applied here, so newer than what is. A host that applied its model and no longer finds it recorded keeps what it has.

@@ -12,7 +12,14 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteContentStore content) : SqliteStoreBase(session), ISchemaStore
 {
-    public ValueTask AcquireSchemaLockAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
+    public async ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken ct)
+    {
+        if (!await Session.TryBecomeWriterAsync(ct).ConfigureAwait(false))
+        {
+            waits?.Invoke();
+            await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        }
+    }
 
     public ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken ct) =>
         SingleAsync(
@@ -36,6 +43,9 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
             "INSERT INTO schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             ct, Sql.Uuid(revision.Id), Sql.Int(revision.Number), Sql.Text(revision.Hash), Sql.Jsonb(revision.ManifestJson),
             Sql.Jsonb(revision.PlanJson), Sql.Time(revision.AppliedAt), Sql.Actor(revision.AppliedBy), Sql.Jsonb(revision.HistoryJson ?? "{}")).ConfigureAwait(false);
+
+    public async ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE schema_revisions SET history = $2 WHERE id = $1", ct, Sql.Uuid(revisionId), Sql.Jsonb(historyJson)).ConfigureAwait(false);
 
     public async ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken ct)
     {
