@@ -18,7 +18,7 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 /// </summary>
 public static partial class FieldValues
 {
-    [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
 
     private const double MaxSafeInteger = 9007199254740991d;
@@ -65,7 +65,7 @@ public static partial class FieldValues
         };
     }
 
-    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
 
     /// <summary>A decimal as the wire carries it: a string in invariant culture, no exponent, no trailing zeros. A JSON number is accepted too.</summary>
     private static string Decimal(FieldSchema field, string pointer, JsonNode value)
@@ -538,7 +538,7 @@ public static partial class FieldValues
     {
         try
         {
-            return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+            return Regex.IsMatch(text, PatternEnd.For(pattern, text), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
         }
         catch (RegexMatchTimeoutException)
         {
@@ -625,7 +625,7 @@ public static partial class FieldValues
         {
             var text = value.GetValue<string>();
             // RFC 3339 requires an offset: a 'Z' or ±hh:mm.
-            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}$");
+            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}\z");
             if (hasOffset && text.Contains('T', StringComparison.OrdinalIgnoreCase) &&
                 DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var instant))
             {

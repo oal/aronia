@@ -263,7 +263,7 @@ internal static class WebhookHandlers
     {
         foreach (var e in events)
         {
-            if (e != "*" && !System.Text.RegularExpressions.Regex.IsMatch(e, @"^[a-z]+(\.(\*|[a-zA-Z]+))?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+            if (e != "*" && !System.Text.RegularExpressions.Regex.IsMatch(e, @"^[a-z]+(\.(\*|[a-zA-Z]+))?\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{e}' isn't an event type (entry.published), a prefix (entry.*) or *.", errors: [new ProblemError("/events", "badInput", e)]);
             }
@@ -276,7 +276,7 @@ internal static class WebhookHandlers
         foreach (var (name, value) in headers ?? new Dictionary<string, string>())
         {
             if (name.StartsWith("webhook-", StringComparison.OrdinalIgnoreCase) || name.Equals("content-type", StringComparison.OrdinalIgnoreCase)
-                || !System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9-]{1,64}$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+                || !System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z0-9-]{1,64}\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
             }

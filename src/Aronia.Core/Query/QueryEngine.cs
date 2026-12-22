@@ -1284,7 +1284,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <summary>The most sub-queries a batch may hold (ADR 0018).</summary>
     public const int MaxBatch = 10;
 
-    private static readonly System.Text.RegularExpressions.Regex BatchKey = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex BatchKey = new(@"^[A-Za-z][A-Za-z0-9_-]{0,63}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// <c>batch</c> (ADR 0018): up to <see cref="MaxBatch"/> named sub-queries, each <c>{ kind: { arguments } }</c> with a

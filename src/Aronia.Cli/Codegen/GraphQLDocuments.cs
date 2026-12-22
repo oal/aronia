@@ -466,7 +466,7 @@ internal static class GraphQLDocuments
         {
             return [];
         }
-        var regex = new Regex("^" + GlobRegex(full[root.Length..]) + "$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        var regex = new Regex("^" + GlobRegex(full[root.Length..]) + @"\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         var matches = new List<string>();
         var stack = new Stack<string>([root.TrimEnd('/')]);
         while (stack.Count > 0)

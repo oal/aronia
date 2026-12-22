@@ -111,7 +111,7 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
                 failures.Add("Aronia:Authoring:DevelopmentToken must be at least 16 characters.");
             }
         }
-        if (options.EnvironmentName is { } environmentName && !System.Text.RegularExpressions.Regex.IsMatch(environmentName, "^[a-z0-9][a-z0-9-]{0,62}$"))
+        if (options.EnvironmentName is { } environmentName && !System.Text.RegularExpressions.Regex.IsMatch(environmentName, @"^[a-z0-9][a-z0-9-]{0,62}\z"))
         {
             failures.Add($"Aronia:EnvironmentName is '{environmentName}'; use lower-case letters, digits and dashes (prod, staging-eu).");
         }

@@ -37,6 +37,7 @@ public sealed class FieldValuesTests
     [InlineData("opensAt", "\"25:00\"")]
     [InlineData("startsAt", "\"2027-03-01T09:30:00\"")]
     [InlineData("startsAt", "\"2027-03-01\"")]
+    [InlineData("startsAt", "\"2027-03-01T10:30:00+01:00\\n\"")]
     [InlineData("body", "\"<p>hi</p>\"")]
     public void Normalize_rejects_values_of_the_wrong_kind(string field, string input)
     {
