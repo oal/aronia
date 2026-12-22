@@ -24,7 +24,7 @@ internal sealed class FutureState
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _routes;
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _redirects;
     private readonly Dictionary<(Guid Root, string SiteId, string Locale), MovedSection> _sections;
-    private readonly Dictionary<Guid, string?> _anchors;
+    private readonly Dictionary<Guid, (RouteRow Anchor, string? Path)> _anchors;
     private readonly StoredCache _stored;
 
     // The state the present change is laid over, which tells where a page was before it; null when that is what is stored.
@@ -177,7 +177,8 @@ internal sealed class FutureState
     }
 
     private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
-        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections, Dictionary<Guid, string?> anchors, Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
+        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections,
+        Dictionary<Guid, (RouteRow Anchor, string? Path)> anchors, Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
         StoredCache stored)
     {
         _ctx = ctx;
@@ -200,7 +201,7 @@ internal sealed class FutureState
         _before = null;
         return new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
             new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
-            new Dictionary<Guid, string?>(_anchors),
+            new Dictionary<Guid, (RouteRow Anchor, string? Path)>(_anchors),
             new Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow>(_redirectsFrom), _stored)
         {
             _before = this,
@@ -335,10 +336,10 @@ internal sealed class FutureState
     public bool AnchorReturns(RouteRow anchor, string? path)
     {
         var id = anchor.Id!.Value;
-        var returns = path == anchor.Path && _anchors.TryGetValue(id, out var was) && was != path;
+        var returns = path == anchor.Path && _anchors.TryGetValue(id, out var was) && was.Path != path;
         if (path != anchor.Path || returns)
         {
-            _anchors[id] = path;
+            _anchors[id] = (anchor, path);
         }
         return returns;
     }
@@ -746,6 +747,44 @@ internal sealed class FutureState
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Which of these full paths a page comes to that the state doesn't overlay itself: along with a section, a mount or a reference prefix above it
+    /// (<see cref="Sections"/>, <see cref="AnchorReturns"/>). Complete once the present change's moves are checked, and reads nothing where none
+    /// leads above a path.
+    /// </summary>
+    public async ValueTask<IReadOnlyDictionary<(string SiteId, string Locale, string Path), Guid>> BroughtToAsync(
+        IReadOnlyCollection<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
+    {
+        var brought = new Dictionary<(string SiteId, string Locale, string Path), Guid>();
+        var below = paths.Where(p => StoredPaths(p.SiteId, p.Locale, p.Path).Skip(1).Any()).ToList();
+        await PrefetchHoldersAsync(below.SelectMany(p => StoredPaths(p.SiteId, p.Locale, p.Path), (p, at) => (p.SiteId, p.Locale, at)), ct).ConfigureAwait(false);
+        foreach (var path in below)
+        {
+            if (await RouteHolderAsync(path.SiteId, path.Locale, path.Path, Guid.Empty, ct).ConfigureAwait(false) is { } holder)
+            {
+                brought[path] = holder;
+            }
+        }
+        var moved = _anchors.Values.Where(a => a.Path is not null && a.Path != a.Anchor.Path).ToLookup(a => (a.Anchor.SiteId, a.Anchor.Locale, a.Path!), a => a.Anchor.Id!.Value);
+        var asked = from path in moved.Count == 0 ? [] : paths
+                    from above in RoutePaths.Prefixes(path.Path)
+                    where above != path.Path
+                    from anchor in moved[(path.SiteId, path.Locale, above)]
+                    select (Anchor: anchor, Path: path, Below: RouteRow.RelativeTo(above, path.Path));
+        foreach (var anchor in asked.GroupBy(a => a.Anchor))
+        {
+            var rests = anchor.ToDictionary(a => a.Below, a => a.Path, StringComparer.Ordinal);
+            foreach (var (entry, rest) in await _ctx.Content.FindAnchoredAtAsync(anchor.Key, rests.Keys, ct).ConfigureAwait(false))
+            {
+                if (!_entries.ContainsKey(entry))
+                {
+                    brought[rests[rest]] = entry;
+                }
+            }
+        }
+        return brought;
     }
 
     /// <summary>The singleton of a type in a site (overlaid, or stored).</summary>

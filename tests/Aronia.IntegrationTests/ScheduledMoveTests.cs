@@ -82,6 +82,18 @@ public sealed class ScheduledMoveTests
 
     private static Change NewBelow(string slug, Func<Site, string> category) => (site, changeset) => Entries.CreateAsync(site.Host, NewProduct(slug, category(site)).With("changeset", changeset));
 
+    /// <summary>A manual redirect, to an external URL or an entry.</summary>
+    private static Change Redirect(string from, Func<Site, string>? to = null) => (site, changeset) => Entries.CreateAsync(site.Host, new JsonObject
+    {
+        ["type"] = "redirect", ["site"] = "main", ["changeset"] = changeset,
+        ["fields"] = new JsonObject
+        {
+            ["from"] = from,
+            ["to"] = to is null ? new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" }
+                : new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = to(site) } },
+        },
+    });
+
     private static readonly Dictionary<string, Change[]> Changes = new(StringComparer.Ordinal)
     {
         ["section to /cars"] = [Slug(s => s.Section, "cars")],
@@ -93,11 +105,7 @@ public sealed class ScheduledMoveTests
         // A mount above the section's new path: /other/2027/q is a story's.
         ["section to /other/2027"] = [Slug(s => s.Section, "2027"), Under(s => s.Section, s => s.Other)],
         ["mount to /other"] = [MountAt(s => s.Other)],
-        ["redirect from /cars/q"] = [(site, changeset) => Entries.CreateAsync(site.Host, new JsonObject
-        {
-            ["type"] = "redirect", ["site"] = "main", ["changeset"] = changeset,
-            ["fields"] = new JsonObject { ["from"] = "/cars/q", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" } },
-        })],
+        ["redirect from /cars/q"] = [Redirect("/cars/q")],
     };
 
     private static async Task<string> DraftAsync(Site site, params Change[] changes)
@@ -177,6 +185,161 @@ public sealed class ScheduledMoveTests
         }
         (await ScheduleAsync(site, 2, Changes["section to /cars"])).Expect(HttpStatusCode.OK);
         (await ScheduleAsync(site, 3, Changes["redirect from /cars/q"])).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        await AllPublishAsync(site);
+    }
+
+    // A manual redirect from where a move brings a page (#344): refused when the page is there as the redirect is published, while a page can
+    // come to a path that is redirected already, where it is served, and the redirect waits until it leaves
+
+    /// <summary>What moves, with the path it brings a page to that isn't changed itself, and the path the page had.</summary>
+    public static TheoryData<string, string, string> Moves => new()
+    {
+        { "category to /cars", "/cars/q", "/bikes/q" },
+        { "section to /cars", "/cars/q", "/s/q" },
+        { "mount to /other", "/other/2027/q", "/news/2027/q" },
+    };
+
+    private static void Taken(Reply reply, string path)
+    {
+        var problem = reply.Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Contains($"'{path}'", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Equal("/fields/from", (string?)problem["errors"]![0]!["pointer"]);
+    }
+
+    [Theory, MemberData(nameof(Moves))]
+    public async Task A_redirect_after_the_move(string move, string path, string old)
+    {
+        await using var site = await Site.StartAsync();
+        var page = await Routes.EntryAtAsync(site.Host, old);
+        (await ScheduleAsync(site, 2, Changes[move])).Expect(HttpStatusCode.OK);
+        Taken(await ScheduleAsync(site, 3, Redirect(path)), path);
+        // What the move leaves is free, and so is a path below the new one that no page has.
+        (await ScheduleAsync(site, 3, Redirect(old), Redirect(path + "/none"))).Expect(HttpStatusCode.OK);
+        await AllPublishAsync(site);
+        Assert.Equal(page, await Routes.EntryAtAsync(site.Host, path));
+        Taken(await PublishAsync(site, Redirect(path)), path);
+    }
+
+    [Theory, MemberData(nameof(Moves))]
+    public async Task A_redirect_before_the_move(string move, string path, string old)
+    {
+        await using var site = await Site.StartAsync();
+        var page = await Routes.EntryAtAsync(site.Host, old);
+        (await ScheduleAsync(site, 3, Redirect(path))).Expect(HttpStatusCode.OK);
+        Breaks(await PublishAsync(site, Changes[move]), path);
+        Breaks(await ScheduleAsync(site, 2, Changes[move]), path);
+        (await ScheduleAsync(site, 4, Changes[move])).Expect(HttpStatusCode.OK);
+        await AllPublishAsync(site);
+        Assert.Equal(page, await Routes.EntryAtAsync(site.Host, path));
+    }
+
+    /// <summary>A page may come to a path that is redirected by then, whether the redirect was published before the move was scheduled or after.</summary>
+    [Theory, MemberData(nameof(Moves))]
+    public async Task A_redirect_published_before_the_move_is_due(string move, string path, string old)
+    {
+        foreach (var redirectFirst in new[] { true, false })
+        {
+            await using var site = await Site.StartAsync();
+            var page = await Routes.EntryAtAsync(site.Host, old);
+            if (redirectFirst)
+            {
+                (await PublishAsync(site, Redirect(path))).Expect(HttpStatusCode.OK);
+                (await ScheduleAsync(site, 2, Changes[move])).Expect(HttpStatusCode.OK);
+            }
+            else
+            {
+                (await ScheduleAsync(site, 2, Changes[move])).Expect(HttpStatusCode.OK);
+                (await PublishAsync(site, Redirect(path))).Expect(HttpStatusCode.OK);
+            }
+            await AllPublishAsync(site);
+            Assert.Equal(page, await Routes.EntryAtAsync(site.Host, path));
+            // And the redirect applies again when the page has left.
+            (await PublishAsync(site, Slug(_ => page!, "gone"))).Expect(HttpStatusCode.OK);
+            Assert.Equal(("https://example.com/", 301), await Routes.RedirectAsync(site.Host, path));
+        }
+    }
+
+    [Theory, MemberData(nameof(Moves))]
+    public async Task A_redirect_in_the_move_s_own_changeset(string move, string path, string old)
+    {
+        await using var site = await Site.StartAsync();
+        Taken(await PublishAsync(site, [.. Changes[move], Redirect(path)]), path);
+        Taken(await ScheduleAsync(site, 2, [.. Changes[move], Redirect(path)]), path);
+        // From the page's old path is what one is for.
+        (await ScheduleAsync(site, 2, [.. Changes[move], Redirect(old)])).Expect(HttpStatusCode.OK);
+        await AllPublishAsync(site);
+    }
+
+    [Fact]
+    public async Task Validating_names_every_redirect_from_where_the_changeset_brings_a_page()
+    {
+        await using var site = await Site.StartAsync();
+        var changeset = await DraftAsync(site, [.. Changes["category to /cars"], .. Changes["mount to /other"], Redirect("/cars/q"), Redirect("/other/2027/q"), Redirect("/cars/free")]);
+        var report = (await site.Host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        var named = report["problems"]!.AsArray().Select(p => ((string?)p!["problem"]!["reason"], (string?)p["entry"])).ToList();
+        Assert.Equal(2, named.Distinct().Count());
+        Assert.All(named, n => Assert.Equal("routeTaken", n.Item1));
+        foreach (var (_, entry) in named)
+        {
+            Assert.Equal("redirect", await Database.ScalarTextAsync(site.Host, $"SELECT type FROM aronia.entries WHERE id = '{entry}'"));
+        }
+    }
+
+    /// <summary>One from everything below a path is for what no page is at, so pages can be there; it still can't lead below itself.</summary>
+    [Theory, MemberData(nameof(Moves))]
+    public async Task A_prefix_redirect_from_above_where_a_move_brings_a_page(string move, string path, string old)
+    {
+        await using var site = await Site.StartAsync();
+        var page = await Routes.EntryAtAsync(site.Host, old);
+        var above = path[..path.LastIndexOf('/')] + "/*";
+        var loops = Redirect(above, _ => page!);
+        (await PublishAsync(site, [.. Changes[move], loops])).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+        (await ScheduleAsync(site, 3, loops)).Expect(HttpStatusCode.OK);
+        var broken = (await ScheduleAsync(site, 2, Changes[move])).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
+        Assert.Equal("redirectLoop", (string?)broken["cause"]!["reason"]);
+        await AllPublishAsync(site);
+
+        await using var other = await Site.StartAsync();
+        page = await Routes.EntryAtAsync(other.Host, old);
+        (await ScheduleAsync(other, 3, Redirect(above))).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(other, 2, Changes[move])).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(other, 4, Redirect(above, _ => page!))).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        (await ScheduleAsync(other, 4, Redirect(path + "/*"))).Expect(HttpStatusCode.OK);
+        await AllPublishAsync(other);
+        Assert.Equal(page, await Routes.EntryAtAsync(other.Host, path));
+    }
+
+    /// <summary>A redirect that is gone, or a page that has left again, isn't in the way.</summary>
+    [Fact]
+    public async Task A_redirect_and_a_page_that_are_at_one_path_at_different_times()
+    {
+        await using var site = await Site.StartAsync();
+        (await PublishAsync(site, Redirect("/cars/q"))).Expect(HttpStatusCode.OK);
+        var redirect = (await Database.ScalarTextAsync(site.Host, "SELECT id::text FROM aronia.entries WHERE type = 'redirect'"))!;
+        Change down = async (s, changeset) =>
+            (await s.Host.Authoring.PostJson($"entries/{redirect}/unpublish", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 1, [.. Changes["category to /cars"], down])).Expect(HttpStatusCode.OK);
+        Taken(await ScheduleAsync(site, 2, Redirect("/cars/q")), "/cars/q");
+        (await ScheduleAsync(site, 3, Slug(s => s.Product, "r"))).Expect(HttpStatusCode.OK);
+        Taken(await ScheduleAsync(site, 2, Redirect("/cars/q")), "/cars/q");
+        (await ScheduleAsync(site, 4, Redirect("/cars/q"))).Expect(HttpStatusCode.OK);
+        // Another category that comes there with a page of its own, and goes on before the redirect.
+        (await ScheduleAsync(site, 5, Redirect("/z/z"))).Expect(HttpStatusCode.OK);
+        Breaks(await PublishAsync(site, Slug(s => s.Shelf, "z")), "/z/z");
+        await AllPublishAsync(site);
+    }
+
+    /// <summary>A mount that a scheduled change takes back to where it is stored brings its pages back there.</summary>
+    [Fact]
+    public async Task A_redirect_from_a_path_a_mount_comes_back_to()
+    {
+        await using var site = await Site.StartAsync();
+        (await ScheduleAsync(site, 2, Changes["mount to /other"])).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 4, Slug(s => s.Other, "news"), Slug(s => s.News, "old"))).Expect(HttpStatusCode.OK);
+        Taken(await ScheduleAsync(site, 5, Redirect("/news/2027/q")), "/news/2027/q");
+        // In between the pages are away.
+        (await ScheduleAsync(site, 3, Redirect("/news/2027/q"))).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 5, Redirect("/other/2027/q"))).Expect(HttpStatusCode.OK);
         await AllPublishAsync(site);
     }
 
@@ -398,6 +561,35 @@ public sealed class ScheduledMoveTests
     }
 
     // What it costs
+
+    /// <summary>
+    /// Redirects ask nothing more unless something moves to a path above theirs, and then one statement for the pages of the tree there and one for each
+    /// mount or prefix, however many redirects there are.
+    /// </summary>
+    [Fact]
+    public async Task A_redirect_asks_only_where_something_moves_above_it()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts round trips to a server; the statements are the same on both.");
+        await using var site = await Site.StartAsync();
+        async Task<long> AskedAsync(params Change[] changes)
+        {
+            var changeset = await DraftAsync(site, changes);
+            var asked = await DerivedDraftRouteTests.RoundTripsAsync(site.Host, async () => (await site.Host.Authoring.PostJson($"changesets/{changeset}/publish?dryRun=true")).Expect(HttpStatusCode.OK));
+            // Or its drafts would cost the next one something.
+            (await site.Host.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+            return asked;
+        }
+
+        // The first one also reads what the host keeps.
+        await AskedAsync(Redirect("/elsewhere"));
+        foreach (var (move, above) in new[] { ("category to /cars", "/cars"), ("section to /cars", "/cars"), ("mount to /other", "/other/2027") })
+        {
+            var apart = await AskedAsync([.. Changes[move], Redirect("/elsewhere/one")]);
+            Assert.Equal(apart + 1, await AskedAsync([.. Changes[move], Redirect(above + "/one")]));
+            var many = await AskedAsync([.. Changes[move], .. Enumerable.Range(0, 5).Select(i => Redirect($"/elsewhere/{i}"))]);
+            Assert.Equal(many + 1, await AskedAsync([.. Changes[move], .. Enumerable.Range(0, 5).Select(i => Redirect($"{above}/{i}"))]));
+        }
+    }
 
     /// <summary>
     /// A publish asks no more for a section scheduled to move than for one that isn't there, whatever is below it but for its pages
