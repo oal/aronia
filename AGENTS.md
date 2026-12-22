@@ -385,7 +385,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
   its own entries' rows (`DeriveForAsync`, from each page's ancestors in bulk); the whole subtree is derived only when the moved page
-  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish.
+  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for some
+  entries' draft routes goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
+  often just written them all, so the statistics are from before (`StaleStatisticsTests`).
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk

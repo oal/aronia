@@ -1173,8 +1173,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         const string current = "$9 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $3 AND changeset_id IS NOT DISTINCT FROM $12), 0)";
         await WriteAsync("DELETE FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
             ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
-            ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync(DeleteProjectedDraftRoutesSql, ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
         foreach (var d in documents)
         {
             await WriteAsync(
