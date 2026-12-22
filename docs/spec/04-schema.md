@@ -644,8 +644,12 @@ plan, the history and a host on an older model all match classes through the fie
 component's or another object's, themselves matched by key or `[RenamedFrom]`), and never by what their fields look like. A
 renamed class keeps its history, one class split in two gives it to both, and a field that takes another class
 compares with the class it had, so a field only the earlier class has is a `prune`. A class only new fields hold starts
-empty, and one no matched field holds goes by its name. When two classes become one, each one's values are read by its own
-keys; a key their histories read as different fields can't be told apart, so versions still holding it read as if it was pruned. `[RenamedFrom]` itself decides
+empty, and one no matched field holds goes by its name. When classes become one (a field that takes a class another field
+already has is the same thing), a stored value doesn't say which of them it was written with, so a key must mean the same in each class that has it: a
+field, an earlier key of a field, or a pruned one, from the same revision. Where the class they become would read a key otherwise than one of them did,
+the plan has an `unsupported` step that names the classes and the key, unless no version or draft has a value under it in the classes that would be
+misread. Renaming a field first doesn't help, since versions keep the key: keep one of the classes on the fields that hold it, add new fields of the
+other type beside them, migrate the content with a content migration, then retire the old ones. `[RenamedFrom]` itself decides
 only how long the old key is served as an alias and accepted in input. That is all v1 does at read time, and it's a cheap lookup.
 Anything that changes a value's shape goes through a content migration. Schema migrations that rewrite published
 bodies in place break the immutability of versions.

@@ -478,6 +478,9 @@ internal static class FieldSets
 /// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>
 public sealed class ObjectSchema : IFieldSet
 {
+    /// <summary>Every key a stored value of the type may have: its fields', their earlier ones and those pruned.</summary>
+    internal IEnumerable<string> StoredKeys => Fields.SelectMany(f => f.ReadKeys).Concat(PrunedKeys).Distinct(StringComparer.Ordinal);
+
     private readonly Dictionary<string, FieldSchema> _fieldsByKey;
 
     internal ObjectSchema(ManifestObject obj)

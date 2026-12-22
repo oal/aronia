@@ -45,7 +45,7 @@ public enum SchemaStepKind
     /// <summary>A visibility group is declared (<c>[assembly: VisibilityGroup]</c>): content and read tokens may name it.</summary>
     AddGroup,
 
-    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing locales): it needs a content migration.</summary>
+    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing locales, plain object types that can't become one): it needs a content migration.</summary>
     Unsupported,
 }
 
@@ -188,6 +188,12 @@ internal enum SchemaCheck
     /// <summary>Entries whose visibility (own, or a recorded change) names a visibility group the model stops declaring.</summary>
     GroupInUse,
 
+    /// <summary>
+    /// Stored values under a key that plain object types becoming one read as different fields: with none in the types whose
+    /// values would be misread, the step isn't in the plan.
+    /// </summary>
+    MergedObjects,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -206,7 +212,7 @@ public sealed record SchemaStep
     /// <summary>A step about a visibility group (added, renamed or removed): its key.</summary>
     public string? Group { get; init; }
 
-    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, enum members removed or added, a prune): the object type's name.</summary>
+    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, enum members removed or added, a prune, a stored key object types that become one read differently): the object type's name.</summary>
     public string? Object { get; init; }
 
     /// <summary>A rename's earlier key.</summary>
@@ -244,9 +250,12 @@ public sealed record SchemaStep
     [JsonIgnore]
     internal SchemaCheck Check { get; init; }
 
-    /// <summary>A prune of a plain object type's field: the applied object type that has it (another name than <see cref="Object"/> when the class is renamed too).</summary>
+    /// <summary>
+    /// The applied object types whose stored values a step about a plain object type's field looks at (other names than
+    /// <see cref="Object"/> when the class is renamed too): the one a pruned field is in, or those a merge would misread.
+    /// </summary>
     [JsonIgnore]
-    internal string? StoredObject { get; init; }
+    internal IReadOnlyList<string> StoredObjects { get; init; } = [];
 
     /// <summary>
     /// What the plan's hash (and a confirm token) take of the step in place of <see cref="Description"/>, when that carries
@@ -809,6 +818,65 @@ public static class SchemaPlanner
             // Classes that became one can each have the same change.
             steps.AddRange(planned.DistinctBy(s => s.Description));
         }
+        PlanMergedObjects(applied, code, earlier, steps);
+    }
+
+    /// <summary>
+    /// Object types that become one: a key that meant one thing in one of them and would be read as another in the type they become
+    /// (another field, a removed one, or not from the same revision) can't be told apart in stored versions, so it is refused, unless
+    /// nothing is stored under it (<see cref="SchemaCheck.MergedObjects"/>).
+    /// </summary>
+    private static void PlanMergedObjects(ContentSchema applied, ContentSchema code, IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> earlier, List<SchemaStep> steps)
+    {
+        if (earlier.Values.All(e => e.Count < 2))
+        {
+            return;
+        }
+        // The model as it reads once the plan is applied. No revision is as late as this one: what counts only from it on, no stored value has.
+        const int Next = int.MaxValue;
+        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
+        var after = code.With(history);
+        foreach (var (obj, previous) in earlier.Where(e => e.Value.Count > 1))
+        {
+            var now = after.Objects.First(o => o.Name == obj.Name);
+            foreach (var key in previous.SelectMany(p => p.StoredKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var read = history.ReadAs(now, key);
+                var known = previous.Where(p => p.StoredKeys.Contains(key)).ToList();
+                var misread = known.Where(p => Meaning(p, key) != (read.From == Next ? default : (read.Field?.Key, read.From))).ToList();
+                if (misread.Count > 0)
+                {
+                    steps.Add(Refused(obj, previous, known, misread, key, read.From == Next ? null : read.Field));
+                }
+            }
+
+            // What a stored key means in one of the earlier types, as the field of this one that takes that field over.
+            (string? Field, int From) Meaning(ObjectSchema of, string key) =>
+                applied.History.ReadAs(of, key) is ({ } field, var from) && obj.Fields.FirstOrDefault(f => obj.EarlierField(f, of) == field) is { } current ? (current.Key, from) : default;
+        }
+
+        SchemaStep Refused(ObjectSchema obj, IReadOnlyList<ObjectSchema> previous, List<ObjectSchema> known, List<ObjectSchema> misread, string key, FieldSchema? read)
+        {
+            // The type that may take the name: the others stay beside it.
+            var kept = previous.FirstOrDefault(p => p.Name == obj.Name) ?? previous.FirstOrDefault(p => !misread.Contains(p)) ?? previous[0];
+            var apart = known.Where(p => p != kept).ToList();
+            var meanings = known.Select(p => applied.History.ReadAs(p, key) switch
+            {
+                (null, _) => $"a removed field of '{p.Name}'",
+                ({ } field, var from) => (field.Key == key ? $"the field '{p.Name}.{key}'" : $"an earlier key of '{p.Name}.{field.Key}'") + (from > 0 ? $" (since revision {from})" : ""),
+            });
+            return new SchemaStep
+            {
+                Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = key, ConsumerSafe = false, Supported = false,
+                Check = SchemaCheck.MergedObjects, StoredObjects = [.. misread.Select(p => p.Name)],
+                Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the stored key '{key}' is {string.Join(" and ", meanings)}, and '{obj.Name}' would " +
+                    (read is null ? "drop every value stored under it" : $"read every value stored under it as '{read.Key}'") +
+                    $" (keep {Names(apart.Count > 0 ? apart : previous.Where(p => p != kept))} on the fields that hold it, add new fields of type '{obj.Name}', " +
+                    "migrate the content with a content migration, then retire the old ones)",
+            };
+        }
+
+        static string Names(IEnumerable<ObjectSchema> objects) => string.Join(" and ", objects.Select(o => $"'{o.Name}'"));
     }
 
     private static void PlanObject(ObjectSchema previous, ObjectSchema obj, ContentSchema code, List<SchemaStep> steps, ref bool rebuild)
@@ -869,7 +937,7 @@ public static class SchemaPlanner
         {
             steps.Add(new SchemaStep
             {
-                Kind = SchemaStepKind.Prune, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData, StoredObject = previous.Name,
+                Kind = SchemaStepKind.Prune, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData, StoredObjects = [previous.Name],
                 Description = $"Remove field '{previous.Name}.{field.Key}' from the object type{(previous.Name == obj.Name ? "" : $", which is '{obj.Name}' now")} " +
                     "(its values leave drafts and documents wherever the object is stored; versions keep their history)",
                 Actions = RewriteEmbedding(code, null, obj.Name),

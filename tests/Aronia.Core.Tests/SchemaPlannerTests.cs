@@ -440,6 +440,73 @@ public sealed class SchemaPlannerTests
         Assert.False(history.ObjectValidFrom?.ContainsKey("Nav") ?? false);
     }
 
+    /// <summary>A plan from the last of <paramref name="revisions"/> (its objects, <c>a</c> a Link and <c>b</c> a Card), with their key history, to one object type on both fields.</summary>
+    private static (SchemaPlan Plan, ContentSchema Applied, ContentSchema Code) Merge(string revisions, string merged)
+    {
+        var models = revisions.Split(" -> ").Select(objects => Holding("a:Link b:Card", objects)).ToArray();
+        var applied = models[^1];
+        applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
+        var name = merged.Split(' ')[0];
+        var code = Holding($"a:{name} b:{name}", merged);
+        return (SchemaPlanner.Plan(applied, code), applied, code);
+    }
+
+    [Theory]
+    // An earlier key of a field in one is a field in the other, whether the attribute is still there or not.
+    [InlineData("Link label; Card label -> Link label; Card caption<label", "Nav label caption", "label", "Card",
+        "the stored key 'label' is the field 'Link.label' and an earlier key of 'Card.caption', and 'Nav' would read every value stored under it as 'label' (keep 'Card' on")]
+    [InlineData("Link label; Card label -> Link label; Card caption<label -> Link label; Card caption", "Nav label caption", "label", "Card", "an earlier key of 'Card.caption'")]
+    // An earlier key of two fields, one of which the class still names, or neither.
+    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y<x z", "x", "Card", "an earlier key of 'Link.y' and an earlier key of 'Card.z', and 'Nav' would read every value stored under it as 'y'")]
+    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y z", "x", "Link Card", "would drop every value stored under it")]
+    // Removed from one, a field in the other; removed and added again in one, always a field in the other.
+    [InlineData("Link label note; Card label note -> Link label note; Card label", "Nav label note", "note", "Card", "the field 'Link.note' and a removed field of 'Card'")]
+    [InlineData("Link note; Card label note -> Link note; Card label -> Link note; Card label note", "Nav label note", "note", "Card", "the field 'Card.note' (since revision 3)")]
+    // Removed from one by the merge itself, an earlier key in the other.
+    [InlineData("Link x y; Card x -> Link x y; Card y<x -> Link x y; Card y", "Nav y", "x", "Link", "would read every value stored under it as 'y'")]
+    // Only one ever had the key, and the class makes it a field of its own.
+    [InlineData("Link caption; Card label -> Link caption; Card caption<label", "Nav label caption", "label", "Card", "keep 'Card' on the fields that hold it")]
+    // The class that keeps its name is the one misread: the other stays apart.
+    [InlineData("Link note label; Card note label -> Link label; Card note label", "Link note label", "note", "Link", "(keep 'Card' on")]
+    public void Two_plain_object_classes_that_read_a_key_differently_do_not_become_one(string revisions, string merged, string key, string misread, string says)
+    {
+        var (plan, _, _) = Merge(revisions, merged);
+
+        var step = Assert.Single(plan.Steps, s => !s.Supported);
+        Assert.Equal((SchemaStepKind.Unsupported, merged.Split(' ')[0], key), (step.Kind, step.Object, step.Field));
+        Assert.Equal((SchemaCheck.MergedObjects, misread), (step.Check, string.Join(' ', step.StoredObjects)));
+        Assert.Contains(says, step.Description, StringComparison.Ordinal);
+        Assert.False(plan.CanApply || step.ConsumerSafe || step.ExpandCompatible || step.Destructive);
+
+        // What it says to do instead: the classes stay apart, and a new field has the new one.
+        var models = revisions.Split(" -> ");
+        var objects = models[^1].Split("; ").Where(o => !merged.StartsWith(o.Split(' ')[0] + " ", StringComparison.Ordinal));
+        var applied = Holding("a:Link b:Card", models[^1]);
+        applied.AttachHistory(new SchemaHistory(History([.. models.Select(m => Holding("a:Link b:Card", m))]), new Dictionary<string, int>()));
+        var held = merged.StartsWith("Link ", StringComparison.Ordinal) ? "a:Link b:Card c:Link" : "a:Link b:Card c:Nav";
+        Assert.DoesNotContain(SchemaPlanner.Plan(applied, Holding(held, string.Join("; ", objects.Append(merged)))).Steps, s => !s.Supported);
+    }
+
+    [Theory]
+    [InlineData("Link label; Card label", "Nav label", "label:label")]
+    [InlineData("Link label; Card title", "Nav label title", "label:label title:title")]
+    // Earlier keys only one has, or that are the same field's in both, and keys both have removed.
+    [InlineData("Link label; Card title -> Link words<label; Card words<title", "Nav words", "label:words title:words")]
+    [InlineData("Link label note; Card label note -> Link words<label; Card words<label", "Nav caption<words", "label:caption words:caption note:")]
+    [InlineData("Link label; Card label note -> Link label; Card label", "Card label", "label:label note:")]
+    // A removed key only one had, added again now or before.
+    [InlineData("Link label; Card label note -> Link label; Card label", "Nav label note", "label:label note:note@4")]
+    [InlineData("Link label; Card label note -> Link label; Card label -> Link label; Card label note", "Nav label note", "label:label note:note@3")]
+    public void Two_plain_object_classes_with_no_such_key_become_one(string revisions, string merged, string reads)
+    {
+        var (plan, applied, code) = Merge(revisions, merged);
+
+        Assert.DoesNotContain(plan.Steps, s => !s.Supported);
+        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, 4), new Dictionary<string, int>());
+        var obj = code.With(history).Objects.Single();
+        Assert.Equal(reads.Split(' '), reads.Split(' ').Select(r => r.Split(':')[0]).Select(k => (k, history.ReadAs(obj, k)) is var (key, (field, from)) ? $"{key}:{field?.Key}{(from > 0 ? $"@{from}" : "")}" : ""));
+    }
+
     [Fact]
     public void A_plain_objects_class_and_its_enums_members_change_in_one_deploy()
     {

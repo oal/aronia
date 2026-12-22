@@ -649,6 +649,91 @@ public sealed class SchemaRenameTests
     }
 
     /// <summary>
+    /// A field that takes another plain object class, where one of its own class's earlier keys is a field of the other: refused while a
+    /// value is stored under it, applied without one, and what the refusal says to do instead works.
+    /// </summary>
+    [Fact]
+    public async Task A_field_does_not_take_a_class_that_reads_its_stored_values_as_other_fields()
+    {
+        static JsonObject Text(string key) => JsonNode.Parse($$"""
+            { "key": "{{key}}", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """)!.AsObject();
+        static Action<JsonObject> Model(Action<JsonObject> edit) => m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+            m["objects"]!.AsArray().Add(new JsonObject { ["name"] = "Button", ["fields"] = new JsonArray(Text("label")) });
+            Object(m, "LinkItem")["fields"] = new JsonArray(Text("label"), Text("text"));
+            // Only fields of the hero hold a class that changes.
+            m["objects"]!.AsArray().Remove(Object(m, "LinkNote"));
+            EditedModel.Field(m, "hero", "link")["object"] = "Button";
+            edit(m);
+        };
+        static void Renamed(JsonObject m) => RenameObjectField(m, "Button", "label", "text");
+        static void Contracted(JsonObject m)
+        {
+            Renamed(m);
+            ObjectField(m, "Button", "text").Remove("renamedFrom");
+        }
+        static void Merged(JsonObject m)
+        {
+            m["objects"]!.AsArray().Remove(Object(m, "Button"));
+            EditedModel.Field(m, "hero", "link")["object"] = "LinkItem";
+        }
+        static JsonObject Page(string slug, string key) => Entries.LandingPage(slug, slug, "main", null, new JsonObject
+        {
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["link"] = new JsonObject { [key] = "In rich text" } } },
+                }),
+            },
+        });
+        static async Task<string> LinkAsync(AroniaTestHost host, string page) => (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK)
+            .Json["fields"]!["content"]!["content"]![0]!["attrs"]!["fields"]!["link"]!.ToJsonString();
+
+        EditedModel.Use(Model(_ => { }));
+        await using var first = await EditedModel.StartAsync();
+        await using var empty = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(first, Page("stored", "label"));
+        EditedModel.Use(Model(Renamed));
+        await using var second = await first.RestartAsync();
+        await using var emptySecond = await empty.RestartAsync();
+        EditedModel.Use(Model(Contracted));
+        await using var third = await second.RestartAsync();
+        await using var emptyThird = await emptySecond.RestartAsync();
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(third, page));
+
+        EditedModel.Use(Model(Merged));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
+        Assert.Contains("the stored key 'label' is the field 'LinkItem.label' and an earlier key of 'Button.text'", refused.ToString(), StringComparison.Ordinal);
+
+        // Nothing is stored under the key: the values there are read as they were.
+        var late = await Entries.CreateAndPublishAsync(emptyThird, Page("late", "text"));
+        await using var merged = await emptyThird.RestartAsync();
+        Assert.Equal("In rich text", (string?)JsonNode.Parse(await LinkAsync(merged, late))!["text"]);
+        Assert.Null((string?)JsonNode.Parse(await LinkAsync(merged, late))!["label"]);
+
+        // The class stays where it is, and a new field has the other.
+        EditedModel.Use(Model(m =>
+        {
+            Contracted(m);
+            var link = EditedModel.Field(m, "hero", "link").DeepClone();
+            link["key"] = "cta";
+            link["object"] = "LinkItem";
+            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(link);
+        }));
+        await using var expanded = await third.RestartAsync();
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(expanded, page));
+        (await Cs.PatchAsync(expanded, page, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await expanded.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(expanded, page));
+    }
+
+    /// <summary>
     /// A plain object's class renamed in the deploy that renames a field of it and removes another, in one held by several types and in
     /// one inside it (#274): the documents hold the new key, the removed field's values go only once that is confirmed, and what is
     /// stored under the earlier keys is still read when the class is renamed again.

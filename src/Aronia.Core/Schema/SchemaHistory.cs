@@ -160,6 +160,20 @@ public sealed class SchemaHistory
     }
 
     /// <summary>
+    /// What a value stored under a key of a plain object type is read as (the type with this history attached): its field, or null
+    /// when it is dropped, and the revision from which that holds (<see cref="DropStale(ContentTypeSchema, JsonObject, string)"/> drops older ones).
+    /// </summary>
+    internal (FieldSchema? Field, int From) ReadAs(ObjectSchema type, string key)
+    {
+        if ((type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key))) is not { } field)
+        {
+            return default;
+        }
+        var from = Data.ObjectValidFrom?.GetValueOrDefault(type.Name);
+        return (field, Math.Max(from?.GetValueOrDefault(key) ?? 0, from?.GetValueOrDefault(field.Key) ?? 0));
+    }
+
+    /// <summary>
     /// The history after a revision applies <paramref name="code"/> over <paramref name="applied"/>: the renames both
     /// manifests declare, the renames and prunes between them, and keys added again.
     /// </summary>
@@ -222,18 +236,21 @@ public sealed class SchemaHistory
                 {
                     var (renames, gone, from) = (Of(objectFieldsBefore), Of(objectPrunedBefore), Of(objectValidFromBefore));
                     FoldFields(previousObject, obj, renames, gone, from, revision);
-                    return (Renames: renames, Pruned: gone, ValidFrom: from);
+                    var holds = obj.Fields.Where(f => obj.EarlierField(f, previousObject) is not null).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+                    return (Renames: renames, Pruned: gone, ValidFrom: from, Holds: holds);
 
                     Dictionary<string, T> Of<T>(Dictionary<string, Dictionary<string, T>> map) => new(map.GetValueOrDefault(previousObject.Name) ?? [], StringComparer.Ordinal);
                 }).ToList();
-                // Classes that became one: a key that read as one field in one and as another in the other can't be told apart any more,
-                // so it reads as neither, and a key counts from a revision only where that holds in all of them.
+                // Classes that become one. A plan is refused where a stored value would read otherwise than in its own class
+                // (SchemaPlanner.PlanMergedObjects), so what is chosen for a key they read differently only has to fit the classes that have
+                // it stored: one that reads as two fields reads as neither, one that is a field's earlier key in any isn't pruned, and one
+                // counts from a revision where that holds in every class that already had the field.
                 objectFields[obj.Name] = folded.SelectMany(f => f.Renames).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal)
                     .Where(g => g.Distinct(StringComparer.Ordinal).Count() == 1).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
                 objectPruned[obj.Name] = folded.SelectMany(f => f.Pruned.Concat(f.Renames.Keys.Where(k => !objectFields[obj.Name].ContainsKey(k)).Select(k => KeyValuePair.Create(k, revision))))
-                    .GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Max(), StringComparer.Ordinal);
+                    .Where(p => !objectFields[obj.Name].ContainsKey(p.Key)).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Max(), StringComparer.Ordinal);
                 objectValidFrom[obj.Name] = folded.SelectMany(f => f.ValidFrom).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal)
-                    .Where(g => g.Count() == folded.Count).ToDictionary(g => g.Key, g => g.Min(), StringComparer.Ordinal);
+                    .Where(g => folded.All(f => !f.Holds.Contains(g.Key) || f.ValidFrom.ContainsKey(g.Key))).ToDictionary(g => g.Key, g => g.Min(), StringComparer.Ordinal);
             }
         }
 

@@ -156,7 +156,12 @@ internal static class SchemaAnalysis
         var steps = new List<SchemaStep>();
         foreach (var step in plan.Steps)
         {
-            steps.Add(step.Check == SchemaCheck.None ? step : await AnalyzeAsync(ctx, plan, step, applied, code, ct).ConfigureAwait(false));
+            if (step.Check == SchemaCheck.MergedObjects && !await HasInObjectsAsync(ctx, applied, step.StoredObjects, [step.Field!], ct).ConfigureAwait(false))
+            {
+                // Nothing the merge would misread is stored.
+                continue;
+            }
+            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.MergedObjects ? step : await AnalyzeAsync(ctx, plan, step, applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
     }
@@ -174,7 +179,7 @@ internal static class SchemaAnalysis
         if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
-            var anyNested = await HasNestedAsync(ctx, applied, null, step.StoredObject, applied.Objects.First(o => o.Name == step.StoredObject).FindField(step.Field!)!.ReadKeys, ct).ConfigureAwait(false);
+            var anyNested = await HasInObjectsAsync(ctx, applied, step.StoredObjects, applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.ReadKeys, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
         }
         if (step.Check == SchemaCheck.GroupInUse)
@@ -366,6 +371,18 @@ internal static class SchemaAnalysis
     }
 
     public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
+
+    private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct)
+    {
+        foreach (var obj in objects)
+        {
+            if (await HasNestedAsync(ctx, applied, null, obj, keys, ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>Whether any stored instance of a component type or a plain object type (in any version or draft) has a value under one of the keys.</summary>
     private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, IEnumerable<string> keys, CancellationToken ct)
