@@ -941,16 +941,26 @@ public sealed class SchemaHistory
             foreach (var type in code.Types)
             {
                 var previousType = code.EarlierType(type, applied);
+                // One that is added again has the record it left, before what another one it names did.
+                var returns = previousType is null && fields.ContainsKey(type.Key);
+                if (returns)
+                {
+                    FoldType();
+                }
                 Adopt(Left(type.Key), type.Key, previousType);
                 foreach (var former in type.IsComponent ? type.RenamedFrom.Where(k => code.FindType(k) is null && !types.ContainsKey(k)).ToList() : [])
                 {
                     // A component type that went in an earlier deploy, or goes in this one beside the type.
                     Retarget(typesTaken, former, type.Key);
                     types[former] = type.Key;
-                    Adopt(former, type.Key, previousType);
+                    Adopt(former, type.Key, returns ? type : previousType);
                 }
-                // One that is added again has the record it left.
-                FoldFields(previousType ?? (IFieldSet)new PartSchema(type, true, []), type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), Get(taken, type.Key), revision, before345);
+                if (!returns)
+                {
+                    FoldType();
+                }
+
+                void FoldType() => FoldFields(previousType ?? (IFieldSet)new PartSchema(type, true, []), type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), Get(taken, type.Key), revision, before345);
             }
             // Plain objects: a class starts from the history of the earlier ones whose values it holds, whatever they were called.
             // That of a name no longer in the code stays, for a host on the older model that goes on reading.
@@ -1393,10 +1403,7 @@ public sealed class SchemaHistory
             foreach (var earlier in renames.Where(p => p.Value == key).Select(p => p.Key).ToList())
             {
                 renames.Remove(earlier);
-                if (current.FindField(earlier) is null)
-                {
-                    pruned[earlier] = revision;
-                }
+                pruned[earlier] = revision;
             }
         }
     }

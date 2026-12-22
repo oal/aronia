@@ -742,6 +742,17 @@ public sealed class SchemaPlannerTests
         Assert.All(steps, s => Assert.Equal(SchemaCheck.FormerField, s.Check));
     }
 
+    /// <summary>A type that comes back has its key again, for a host on the model from before it went too, and what embeds it is written again: its components kept what they had then.</summary>
+    [Fact]
+    public void A_component_type_that_comes_back_has_its_own_key()
+    {
+        var (models, plans) = Deploy("hero / banner<hero / banner hero / banner / banner hero".Split(" / "));
+
+        Assert.Equal(["'hero'"], models[^1].History.ReusedSince(models[0]));
+        Assert.Empty(models[^1].History.ReusedSince(models[2]));
+        Assert.Contains(plans[^1].Steps.Single(s => s.Kind == SchemaStepKind.AddType).Actions, a => a is { Kind: SchemaActionKind.RebuildDocuments, Type: "article" });
+    }
+
     /// <summary>What a removed type's components hold, in it and in the components in them, reads as it did when the type went, whatever is planned after.</summary>
     [Theory]
     // Its own fields, and components in it of the same type.

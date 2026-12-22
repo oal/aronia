@@ -155,4 +155,45 @@ public sealed class LateComponentRenameTests
         var steps = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray();
         Assert.Equal(stored ? ["banner from hero"] : [], steps.Where(s => (string?)s!["kind"] == "rename").Select(s => $"{s!["type"]} from {s["from"]}"));
     }
+
+    /// <summary>
+    /// A type that reads a key otherwise than the removed one it names is refused while a component is stored with it, and as the step says the removed type can come back instead (#419).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_that_reads_a_stored_key_differently_is_refused(bool stored)
+    {
+        // The headline is renamed to title in hero, and both are fields of banner.
+        static Action<JsonObject> Both(int version, string spec) => m =>
+        {
+            Model(version, spec)(m);
+            var type = spec.Split('<', ' ')[0];
+            var title = EditedModel.Field(m, type, "headline").DeepClone();
+            title["key"] = "title";
+            SchemaPlanTests.Type(m, type)["fields"]!.AsArray().Add(title);
+        };
+        EditedModel.Use(Model(1, "hero"));
+        await using var first = await EditedModel.StartAsync();
+        var fields = stored ? Holding("Ride") : [];
+        fields["heading"] = "Note";
+        var note = await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields });
+        EditedModel.Use(Model(2, "hero title"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Both(3, "banner"));
+        await using var third = await second.RestartAsync();
+        EditedModel.Use(Both(4, "banner<hero"));
+        if (!stored)
+        {
+            await using var named = await third.RestartAsync();
+            return;
+        }
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
+        Assert.Contains("the stored key 'headline' isn't the same field in both", error.ToString(), StringComparison.Ordinal);
+
+        EditedModel.Use(Model(5, "hero title"));
+        await using var host = await third.RestartAsync();
+        AssertHolds("hero", "Ride", "served", (await host.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!);
+    }
 }
