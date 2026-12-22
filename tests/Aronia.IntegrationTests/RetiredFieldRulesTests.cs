@@ -608,6 +608,49 @@ public sealed class RetiredFieldRulesTests
     }
 
     /// <summary>
+    /// A new component type may take a renamed one's earlier key, as a field may: what was published under it is still served as the renamed
+    /// type, so its required reference keeps its target.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_component_types_reused_key_leaves_the_renamed_types_required_reference_held(bool atOnce)
+    {
+        static void Model(JsonObject m, bool renamed, bool reused)
+        {
+            var by = EditedModel.Field(m, "article", "related").DeepClone().AsObject();
+            (by["key"], by["localized"], by["targets"]) = ("by", false, new JsonArray("author"));
+            var hero = SchemaPlanTests.Type(m, "hero");
+            var fresh = hero.DeepClone().AsObject();
+            fresh["fields"]!.AsArray().Add(by.DeepClone());
+            Required(by);
+            hero["fields"]!.AsArray().Add(by);
+            if (renamed)
+            {
+                EditedModel.RenameType(m, "hero", "banner");
+            }
+            if (reused)
+            {
+                m["types"]!.AsArray().Add(fresh);
+            }
+        }
+        EditedModel.Use(m => Model(m, renamed: false, reused: false));
+        await using var first = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Author" } });
+        var hero = Hero("a", "One");
+        hero["fields"]!["by"] = author;
+        var note = await NoteAsync(first, "Note", new() { ["sections"] = new JsonArray(hero) });
+
+        EditedModel.Use(m => Model(m, renamed: true, reused: atOnce));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(m => Model(m, renamed: true, reused: true));
+        await using var host = await second.RestartAsync();
+
+        var refused = (await host.Authoring.PostConfirmed($"entries/{author}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        Assert.Contains(note, (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A changeset that takes entries down, or gives them fewer readers, reads what lists them once however many it holds, where only the values say
     /// whether a component's reference is required (another component's field of the same key is).
     /// </summary>

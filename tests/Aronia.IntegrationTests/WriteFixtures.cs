@@ -176,6 +176,14 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Draft" } })).Expect(HttpStatusCode.OK);
             return ($"entries/{page}/checkpoints", new JsonObject { ["note"] = "Saved" });
         }),
+        // The shared draft's value into a changeset that drafts another part of an entry never published: the part is forked.
+        ("entries.update", async () =>
+        {
+            var author = await Entries.CreateAsync(host, Entries.Author(Next("Author"), "Shared draft"));
+            var changeset = await ChangesetAsync();
+            (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["handle"] = "changed" } })).Expect(HttpStatusCode.OK);
+            return ($"entries/{author}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["bio"] = "Shared draft" } });
+        }),
         ("entries.restoreVersion", async () =>
         {
             var page = await PageAsync();

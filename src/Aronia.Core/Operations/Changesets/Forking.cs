@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Storage;
@@ -18,9 +19,10 @@ internal static class Forking
     /// <summary>
     /// The part with a new changeset draft (not saved yet). <paramref name="viewChanged"/> lists the fields whose value
     /// in the changeset's view changed (from the published version to the shared draft's), which take
-    /// <paramref name="revision"/>.
+    /// <paramref name="revision"/>. The fields in <paramref name="keep"/> stay as the changeset's view shows them, whatever
+    /// the shared draft has: those a write into the changeset gives whole.
     /// </summary>
-    public static PartState Fork(OperationContext ctx, PartState part, string? from, long revision, out IReadOnlyList<string> viewChanged)
+    public static PartState Fork(OperationContext ctx, PartState part, string? from, long revision, out IReadOnlyList<string> viewChanged, IReadOnlySet<string>? keep = null)
     {
         if (part.Layer is not { } changesetId || part.Draft is not null)
         {
@@ -30,8 +32,14 @@ internal static class Forking
         DraftRow draft;
         if (source == FromShared && part.SharedDraft is { } shared)
         {
+            List<string> changed = [.. shared.ChangedFields.Where(f => keep?.Contains(f) != true)];
+            var bases = (JsonObject)shared.Bases.DeepClone();
+            foreach (var field in keep ?? Enumerable.Empty<string>())
+            {
+                bases.Remove(field);
+            }
             draft = new DraftRow(part.Part.EntryId, part.Locale, changesetId, revision, (JsonObject)shared.Data.DeepClone(), shared.ParentId,
-                [.. shared.ChangedFields], (JsonObject)shared.Bases.DeepClone(), (JsonArray)shared.Conflicts.DeepClone(), ctx.Actor.ToRef(), ctx.Now);
+                changed, bases, Conflicts.OnlyChanged(shared.Conflicts, changed), ctx.Actor.ToRef(), ctx.Now);
         }
         else
         {
@@ -70,9 +78,11 @@ internal static class Forking
 
     /// <summary>
     /// Forks the parts of a changeset write that touch parts the changeset doesn't have yet. Refuses parts the changeset
-    /// unpublishes or deletes: a part can't be both drafted and taken down in one changeset.
+    /// unpublishes or deletes: a part can't be both drafted and taken down in one changeset. The fields in
+    /// <paramref name="keep"/> stay as the changeset's view shows them (<see cref="Fork"/>).
     /// </summary>
-    public static LoadedEntry ForkForWrite(OperationContext ctx, LoadedEntry loaded, IEnumerable<PartState> parts, IReadOnlyList<ChangeRow> changes, long revision)
+    public static LoadedEntry ForkForWrite(OperationContext ctx, LoadedEntry loaded, IEnumerable<PartState> parts, IReadOnlyList<ChangeRow> changes, long revision,
+        IReadOnlySet<string>? keep = null)
     {
         var result = loaded;
         foreach (var part in parts)
@@ -80,7 +90,7 @@ internal static class Forking
             EnsureNotTakenDown(part, changes);
             if (part.Draft is null)
             {
-                result = result.WithPart(Fork(ctx, part, null, revision, out _));
+                result = result.WithPart(Fork(ctx, part, null, revision, out _, keep));
             }
         }
         return result;

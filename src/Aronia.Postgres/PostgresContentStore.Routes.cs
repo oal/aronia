@@ -1268,9 +1268,43 @@ internal sealed partial class PostgresContentStore
 
     private const string DraftRouteColumns = "layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from";
 
+    // Drafting a move writes a route for every page below it, so the statistics of draft_routes are often from when it held next to nothing.
+    // Every index then looks like it leads to one row, also one that only narrows to the layer, and reading the layer again for each
+    // page is quadratic. So what asks for some entries' routes finds them by entry (OFFSET 0 keeps the other conditions out of the
+    // choice of an index) and doesn't join a list of keys: whatever the planner believes, the table is read once at most.
+
+    /// <summary>The draft routes of some entries (<paramref name="entries"/>: a parameter with their ids), in every layer, to select from.</summary>
+    private static string DraftRoutesOf(string entries) => $"(SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY({entries}) OFFSET 0) r";
+
+    /// <summary>
+    /// Deletes the draft routes of some entries for which <paramref name="condition"/> holds. No index is chosen for an <c>IS TRUE</c>, so
+    /// the rows are found by entry here too. Not by ctid: a row another transaction updates meanwhile (a type's rename) gets a new one,
+    /// and would be left beside the route that is written next.
+    /// </summary>
+    private static string DeleteDraftRoutesOf(string entries, string condition) =>
+        $"DELETE FROM draft_routes WHERE entry_id = ANY({entries}) AND ({condition}) IS TRUE";
+
+    internal static readonly string EntryDraftRoutesSql =
+        $"SELECT {DraftRouteColumns} FROM {DraftRoutesOf("$1")} WHERE kind = 'canonical' AND ($2::uuid IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale";
+
+    /// <summary>An entry's own draft route wins over one a drafted ancestor derived for it.</summary>
+    internal static readonly string DraftRouteSql =
+        $"SELECT path FROM {DraftRoutesOf("ARRAY[$4::uuid]")} WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'canonical' ORDER BY derived_from IS NOT NULL LIMIT 1";
+
+    /// <summary>Per site, locale and entry: the first layer's, and in it the entry's own draft route before one a drafted ancestor derived for it.</summary>
+    internal static readonly string CanonicalDraftRoutesSql =
+        $"SELECT DISTINCT ON (site_id, locale, entry_id) {DraftRouteColumns} FROM {DraftRoutesOf("$2")} WHERE layer_id = ANY($1) AND kind = 'canonical' " +
+        "ORDER BY site_id, locale, entry_id, array_position($1, layer_id), derived_from IS NOT NULL";
+
+    internal static readonly string DeleteDerivedDraftRoutesSql = DeleteDraftRoutesOf("$4", "layer_id = $1 AND site_id = $2 AND locale = $3 AND derived_from IS NOT NULL");
+
+    /// <summary>An entry's draft routes in a layer but a mount at it, while the drafts they were projected from are the newest.</summary>
+    internal static readonly string DeleteProjectedDraftRoutesSql = DeleteDraftRoutesOf("ARRAY[$2::uuid]",
+        "layer_id = $1 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)");
+
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
-            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY($1) AND kind = 'canonical' AND ($2::uuid IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale",
+            EntryDraftRoutesSql,
             MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct) =>
@@ -1280,15 +1314,10 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask SaveDerivedDraftRoutesAsync(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written, CancellationToken ct)
     {
-        var keys = removed.Concat(written).Select(r => (r.LayerId, r.SiteId, r.Locale, r.EntryId)).Distinct().ToList();
-        if (keys.Count > 0)
+        foreach (var group in removed.Concat(written).GroupBy(r => (r.LayerId, r.SiteId, r.Locale), r => r.EntryId))
         {
-            await WriteAsync(
-                """
-                DELETE FROM draft_routes r USING unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[]) AS k(layer_id, site_id, locale, entry_id)
-                WHERE r.entry_id = k.entry_id AND r.layer_id = k.layer_id AND r.site_id = k.site_id AND r.locale = k.locale AND r.derived_from IS NOT NULL
-                """,
-                ct, Sql.UuidArray(keys.Select(k => k.LayerId)), Sql.TextArray(keys.Select(k => k.SiteId)), Sql.TextArray(keys.Select(k => k.Locale)), Sql.UuidArray(keys.Select(k => k.EntryId))).ConfigureAwait(false);
+            await WriteAsync(DeleteDerivedDraftRoutesSql, ct, Sql.Uuid(group.Key.LayerId), Sql.Text(group.Key.SiteId), Sql.Text(group.Key.Locale), Sql.UuidArray(group.Distinct()))
+                .ConfigureAwait(false);
         }
         if (written.Count > 0)
         {
@@ -1331,22 +1360,14 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
     {
-        // An entry's own draft route wins over one a drafted ancestor derived for it.
-        await using var command = await CommandAsync(ct, 
-            "SELECT path FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND entry_id = $4 AND kind = 'canonical' " +
-            "ORDER BY derived_from IS NOT NULL LIMIT 1",
+        await using var command = await CommandAsync(ct, DraftRouteSql,
             Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 || layerIds.Count == 0 ? [] : await ListAsync(
-            // Per site, locale and entry: the first layer's, and in it the entry's own draft route before one a drafted
-            // ancestor derived for it.
-            "SELECT DISTINCT ON (site_id, locale, entry_id) layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from " +
-            "FROM draft_routes WHERE layer_id = ANY($1) AND entry_id = ANY($2) AND kind = 'canonical' " +
-            "ORDER BY site_id, locale, entry_id, array_position($1, layer_id), derived_from IS NOT NULL",
-            MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            CanonicalDraftRoutesSql, MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken ct) =>
         await ListAsync(

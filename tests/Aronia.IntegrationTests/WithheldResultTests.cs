@@ -288,12 +288,16 @@ public sealed class WithheldResultTests
     /// <summary>A value of a type with every property set: the author's email and text that names it where values and messages go.</summary>
     private static object? Make(Type type, Type owner, string name, int depth)
     {
+        if (name == "LastStatus")
+        {
+            return null; // without one, the delivery's error is an exception's text
+        }
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (type == typeof(string))
         {
             return name switch
             {
-                "Message" or "Detail" or "Error" or "LastResponse" => Refusal,
+                "Message" or "Detail" or "Error" or "LastResponse" or "LastError" => Refusal,
                 "Reason" when owner == typeof(PlanSkipped) => Refusal,
                 "Reason" when owner == typeof(Sync.SyncConflict) => "invalid",
                 "Type" or "EntryType" => "author",

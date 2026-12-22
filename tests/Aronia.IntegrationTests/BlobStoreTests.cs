@@ -40,6 +40,7 @@ public sealed class BlobEmulators : IAsyncDisposable
             .WithEnvironment("MINIO_ROOT_PASSWORD", MinioPassword)
             .WithCommand("server", "/data")
             .WithPortBinding(9000, true)
+            .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(9000).ForPath("/minio/health/ready")))
             .Build()).ConfigureAwait(false);
         return $"http://{container.Hostname}:{container.GetMappedPublicPort(9000)}";
@@ -51,6 +52,7 @@ public sealed class BlobEmulators : IAsyncDisposable
                 Environment.GetEnvironmentVariable("ARONIA_TEST_AZURITE_IMAGE") ?? "mcr.microsoft.com/azure-storage/azurite:3.38.0")
             .WithCommand("azurite-blob", "--blobHost", "0.0.0.0", "--skipApiVersionCheck", "--loose")
             .WithPortBinding(10000, true)
+            .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Blob service (is )?successfully listen"))
             .Build()).ConfigureAwait(false);
         return $"DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey={AzuriteKey};" +

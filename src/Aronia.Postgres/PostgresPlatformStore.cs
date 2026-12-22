@@ -443,9 +443,10 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         foreach (var d in deliveries)
         {
             await ExecuteAsync(
-                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, created_at, reader) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (webhook_id, message_id) DO NOTHING",
+                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, last_status, last_response, last_error, created_at, delivered_at, reader) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (webhook_id, message_id) DO NOTHING",
                 ct, Sql.Uuid(d.Id), Sql.Uuid(d.WebhookId), Sql.Text(d.MessageId), Sql.Uuid(d.EventId), Sql.Text(d.Type), Sql.Jsonb(d.Payload), Sql.Text(d.State),
-                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Time(d.CreatedAt), Sql.Text(d.Reader)).ConfigureAwait(false);
+                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Int(d.LastStatus), Sql.Text(d.LastResponse), Sql.Text(d.LastError), Sql.Time(d.CreatedAt),
+                Sql.Time(d.DeliveredAt), Sql.Text(d.Reader)).ConfigureAwait(false);
         }
     }
 

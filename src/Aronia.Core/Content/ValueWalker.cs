@@ -296,9 +296,9 @@ public static class ValueWalker
                     {
                         lost = true;
                     }
-                    else if (Fields(field, holder) is { } inner)
+                    else
                     {
-                        next.Add(inner);
+                        next.AddRange(Fields(field, holder));
                     }
                 }
             }
@@ -317,13 +317,15 @@ public static class ValueWalker
         JsonObject? Item(FieldSchema field, JsonNode? value, string? item) =>
             item is null ? value as JsonObject : value is null ? null : Items(field, value).GetValueOrDefault(item);
 
-        (IFieldSet, JsonObject)? Fields(FieldSchema field, JsonObject holder) => field.Kind switch
+        IEnumerable<(IFieldSet, JsonObject)> Fields(FieldSchema field, JsonObject holder) => field.Kind switch
         {
-            FieldKind.Object when field.Object is { } plain => (plain, holder),
-            FieldKind.Objects when field.Object is { } plain && holder["fields"] is JsonObject fields => (plain, fields),
+            FieldKind.Object when field.Object is { } plain => [(plain, holder)],
+            FieldKind.Objects when field.Object is { } plain && holder["fields"] is JsonObject fields => [(plain, fields)],
+            // A new component type may have taken a renamed one's earlier key: either may be the one meant.
             FieldKind.Component or FieldKind.Components or FieldKind.RichText when holder["fields"] is JsonObject fields &&
-                (string?)(holder["componentType"] ?? holder["type"]) is { } typeKey && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } component => (component, fields),
-            _ => null,
+                (string?)(holder["componentType"] ?? holder["type"]) is { } typeKey =>
+                schema.Types.Where(t => t.IsComponent && (t == schema.FindTypeOrAlias(typeKey) || t.RenamedFrom.Contains(typeKey))).Select(t => ((IFieldSet)t, fields)),
+            _ => [],
         };
 
         Dictionary<string, JsonObject> Items(FieldSchema field, JsonNode value)
