@@ -176,7 +176,8 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
   - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
     locale with `from`). The locale must be one of the entry's site locales.
   - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
-    parts) and field revisions compare across parts.
+    parts) and field revisions compare across parts. A changeset's view has its own: its draft's, or the published view's
+    for a part it doesn't draft ([06](06-api.md#concurrency-and-idempotency)).
   - `entries.publish` publishes the invariant part and, by default, every variant with unpublished changes;
     `locales` picks variants (`[]` for the invariant part alone) and `invariant: false` leaves the invariant draft out.
   - Unpublishing a part keeps its values: its drafts stay based on the version it was last published as (their

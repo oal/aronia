@@ -789,6 +789,9 @@ metadata.
   take effect when it publishes, unless it names `target: "shared"` to apply them now. The development
   sign-in marks the agent with `Aronia-Agent: true` and names the client with `Aronia-Client` until OAuth clients
   carry their kind (M7).
+- **A `baseRevision` is read where the write goes.** `get_entry` without a changeset shows the shared draft, whose
+  revision isn't the one in the agent's changeset. The tool descriptions, the `baseRevision` input and the skill say so,
+  and a refused write's hint and `fix` name the changeset to read with ([06](06-api.md#concurrency-and-idempotency)).
 - **Resources:** `aronia://schema`, `aronia://types/{type}`, `aronia://entries/{id}{?locale,changeset}` and
   `aronia://changesets/{id}/diff`, for hosts that use resources.
 - Long-running operations (exports, large plans) map onto MCP tasks where the host supports them, and onto runs
