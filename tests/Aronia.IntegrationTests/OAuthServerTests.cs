@@ -76,6 +76,11 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal("invalid_client_metadata", (string?)refused["error"]);
 
+        // Nor is a line break, which System.Uri ignores at the end.
+        (status, refused) = await RegisterClientAsync(setup, new JsonObject { ["client_name"] = "Broken", ["redirect_uris"] = new JsonArray("http://127.0.0.1/callback\n") });
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_redirect_uri"), (status, (string?)refused["error"]));
+        Assert.False(Aronia.Identity.AuthorizationServer.RedirectMatches("http://127.0.0.1/callback", "http://127.0.0.1:4711/callback\n"));
+
         // An allowed host registers: a public client, no secret, no registration access token.
         var (created, registered) = await RegisterClientAsync(setup, new JsonObject
         {

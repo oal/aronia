@@ -473,6 +473,8 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "user-{hash}@example.invalid"), MaxLength(10)] public string? Email { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "Not A Slug")] public required Slug Handle { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "0")] public int? Age { get; init; } }""")]
+    // A $ is the end of the text here too, as publishing has it: not before a final newline.
+    [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "nobody\n"), Pattern("^[a-z]+$")] public required string Handle { get; init; } }""")]
     // {hash} is any 8 hex characters: a pattern only mixed hex meets, or only letters, or only digits, is refused (M10-C1).
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "u-{hash}"), Pattern("^u-[0-9]*[a-f][0-9a-f]*$")] public required string Handle { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "u-{hash}"), Pattern("^u-[a-f]*[0-9][0-9a-f]*$")] public required string Handle { get; init; } }""")]

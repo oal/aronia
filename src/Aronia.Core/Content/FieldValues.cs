@@ -18,7 +18,7 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 /// </summary>
 public static partial class FieldValues
 {
-    [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
 
     private const double MaxSafeInteger = 9007199254740991d;
@@ -65,7 +65,7 @@ public static partial class FieldValues
         };
     }
 
-    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
 
     /// <summary>A decimal as the wire carries it: a string in invariant culture, no exponent, no trailing zeros. A JSON number is accepted too.</summary>
     private static string Decimal(FieldSchema field, string pointer, JsonNode value)
@@ -270,7 +270,7 @@ public static partial class FieldValues
             }
             if (constraints.Pattern is { } pattern && !Matches(pattern, text))
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}{(EndsWithLineBreakOnly(pattern, text) ? " (it ends with a line break)" : "")}"));
             }
             if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
             {
@@ -534,7 +534,13 @@ public static partial class FieldValues
         }
     }
 
-    private static bool Matches(string pattern, string text)
+    private static bool Matches(string pattern, string text) => MatchesAsWritten(PatternEnd.For(pattern, text), text);
+
+    /// <summary>Whether a value breaks a pattern only by the line break it ends with, which no one sees in what the pattern says.</summary>
+    private static bool EndsWithLineBreakOnly(string pattern, string text) => text.EndsWith('\n') && MatchesAsWritten(pattern, text);
+
+    /// <summary>By .NET's own rules, where <c>$</c> also matches before a final newline.</summary>
+    private static bool MatchesAsWritten(string pattern, string text)
     {
         try
         {
@@ -625,7 +631,7 @@ public static partial class FieldValues
         {
             var text = value.GetValue<string>();
             // RFC 3339 requires an offset: a 'Z' or ±hh:mm.
-            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}$");
+            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}\z");
             if (hasOffset && text.Contains('T', StringComparison.OrdinalIgnoreCase) &&
                 DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var instant))
             {

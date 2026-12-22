@@ -1099,7 +1099,8 @@ beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stay
 Resolve as built (M2-D) matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
-with `Cache-Tag` naming the target entry and `r:{site}:{locale}`); a path whose page isn't live any more is a 404 with
+with `Cache-Tag` naming the target entry and `r:{site}:{locale}`), whose location never holds a control character (one in the
+requested path is percent-encoded, one in a stored address left out); a path whose page isn't live any more is a 404 with
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its

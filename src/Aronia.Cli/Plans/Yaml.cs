@@ -578,7 +578,7 @@ internal static class Yaml
                 case "false" or "False" or "FALSE":
                     return false;
             }
-            if (System.Text.RegularExpressions.Regex.IsMatch(plain, "^[-+]?[0-9]+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
+            if (System.Text.RegularExpressions.Regex.IsMatch(plain, @"^[-+]?[0-9]+\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
                 && long.TryParse(plain, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer))
             {
                 return integer is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)integer) : JsonValue.Create(integer);
@@ -593,7 +593,7 @@ internal static class Yaml
                 }
                 return based is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)based) : JsonValue.Create(based);
             }
-            if (System.Text.RegularExpressions.Regex.IsMatch(plain, @"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
+            if (System.Text.RegularExpressions.Regex.IsMatch(plain, @"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
                 && double.TryParse(plain, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
             {
                 return number;
