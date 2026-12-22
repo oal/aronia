@@ -47,8 +47,19 @@ internal sealed class FutureState
         /// <summary>The types of entries references may point to wrongly, read in bulk (<see cref="PrefetchTargetTypesAsync"/>); null for one that doesn't exist.</summary>
         public Dictionary<Guid, string?> TargetTypes { get; } = [];
 
+        /// <summary>The published references to entries (<see cref="PrefetchReferrersAsync"/>), but for an entry's own to itself.</summary>
+        public Dictionary<Guid, IReadOnlyList<StoredReferrer>> Referrers { get; } = [];
+
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
+    }
+
+    /// <summary>A published reference as stored; once settled, required as the model says now.</summary>
+    private sealed class StoredReferrer(ReferenceRow row)
+    {
+        public ReferenceRow Row { get; set; } = row;
+
+        public bool Settled { get; set; }
     }
 
     /// <summary>A site's stored anchors (<see cref="IContentStore.GetAnchorsAsync"/>).</summary>
@@ -222,44 +233,44 @@ internal sealed class FutureState
     }
 
     /// <summary>
-    /// The required references published content will hold to an entry: the reference index's published rows from
-    /// entries the state doesn't overlay, plus the references in the overlaid entries' published values.
+    /// Reads the published references to many entries, and settles which are required as the model says now
+    /// (<see cref="RequiredReferences"/>), so <see cref="RequiredReferrersAsync"/> reads nothing more for them: a version that holds references to
+    /// many of them is read once. Not those from entries the state overlays, whose published values are at hand.
     /// </summary>
-    public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(Guid entryId, CancellationToken ct)
+    public async ValueTask PrefetchReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
-        var rows = (await _ctx.Content.GetReferencesToAsync(entryId, publishedOnly: true, ct).ConfigureAwait(false))
-            .Where(r => r.Required && r.FromEntryId != entryId && !_entries.ContainsKey(r.FromEntryId))
-            .ToList();
-        foreach (var (id, after) in _entries)
+        var wanted = entryIds.Where(id => !_stored.Referrers.ContainsKey(id)).Distinct().ToList();
+        if (wanted.Count > 0)
         {
-            if (id == entryId || after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
+            var rows = (await _ctx.Content.GetPublishedReferencesToAsync(wanted, ct).ConfigureAwait(false)).ToLookup(r => r.ToEntryId);
+            foreach (var id in wanted)
             {
-                continue;
-            }
-            foreach (var part in after.AllParts.Where(p => p.Published is not null))
-            {
-                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
-                {
-                    if (reference.Required && reference.Target == entryId)
-                    {
-                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, entryId, EntryWrites.Kind(reference.Kind), true));
-                    }
-                }
+                _stored.Referrers[id] = [.. rows[id].Where(r => r.FromEntryId != id).Select(r => new StoredReferrer(r))];
             }
         }
-        return rows;
+        // One left for being overlaid can be asked about by a state that doesn't overlay it: the stored facts are shared between copies.
+        var open = entryIds.Distinct().SelectMany(id => _stored.Referrers[id]).Where(r => !r.Settled && !_entries.ContainsKey(r.Row.FromEntryId)).ToList();
+        if (open.Count == 0)
+        {
+            return;
+        }
+        var now = await RequiredReferences.AsNowAsync(_ctx, [.. open.Select(r => r.Row)], ct).ConfigureAwait(false);
+        for (var i = 0; i < open.Count; i++)
+        {
+            (open[i].Row, open[i].Settled) = (now[i], true);
+        }
     }
 
     /// <summary>
-    /// <see cref="RequiredReferrersAsync"/> for many entries at once (one statement): the required references published
-    /// content will hold to any of them.
+    /// The required references published content will hold to any of these entries: the reference index's published rows from
+    /// entries the state doesn't overlay, required as the model says now (<see cref="PrefetchReferrersAsync"/>), plus the
+    /// references in the overlaid entries' published values.
     /// </summary>
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
+        await PrefetchReferrersAsync(entryIds, ct).ConfigureAwait(false);
         var targets = entryIds.ToHashSet();
-        var rows = (await _ctx.Content.GetPublishedReferencesToAsync(entryIds, ct).ConfigureAwait(false))
-            .Where(r => r.Required && r.FromEntryId != r.ToEntryId && !_entries.ContainsKey(r.FromEntryId))
-            .ToList();
+        var rows = targets.SelectMany(id => _stored.Referrers[id]).Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required).ToList();
         foreach (var (id, after) in _entries)
         {
             if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)

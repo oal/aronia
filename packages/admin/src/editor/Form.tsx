@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -10,7 +10,7 @@ import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
-import { useForm } from "./context.js";
+import { FormContext, useForm, type FormContextValue } from "./context.js";
 import { JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
@@ -24,6 +24,17 @@ const CONTAINERS = new Set(["component", "components", "object", "objects"]);
 /** A DOM id for a path (`sections[k:7Hq2].headline` → `f-sections-k-7Hq2-headline`). */
 export function idFor(path: string): string {
   return `f-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
+}
+
+/**
+ * Why a field is read-only whoever has the entry open, in words: by the model, or (a top field) for want of a permission; null
+ * when it isn't. Nothing inside such a field can be written either.
+ */
+export function whyReadOnly(field: FieldDef, isTop: boolean, readOnlyFields: ReadonlySet<string>, t: I18n["t"]): string | null {
+  if (field.computed) return t("form.computed");
+  if (field.retired) return t("form.retired");
+  if (isTop && readOnlyFields.has(field.key)) return t("form.noPermission");
+  return field.readOnly ? t("form.readOnly") : null;
 }
 
 /** The constraint hints a field shows (hints only: the core decides). */
@@ -65,8 +76,8 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   const labelHidden = unlabelled || appearance === "chip";
   const value = ctx.valueAt(path) ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
-  const readOnly =
-    ctx.readOnly || field.readOnly || field.retired || field.computed || (isTop && ctx.readOnlyFields.has(field.key)) || registered === undefined;
+  const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
+  const readOnly = ctx.readOnly || why !== null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
@@ -90,17 +101,6 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   const describedBy = [reqId, sharedId, visibilityId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
   const group = (registered?.labelling ?? "input") === "group";
   const Editor = registered?.component ?? JsonReadOnly;
-  const why = field.computed
-    ? t("form.computed")
-    : field.retired
-      ? t("form.retired")
-      : isTop && ctx.readOnlyFields.has(field.key)
-        ? t("form.noPermission")
-        : field.readOnly
-          ? t("form.readOnly")
-          : registered === undefined
-            ? t("form.noEditor")
-            : null;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
   // earlier patch left it showing another value (M17-B's finding: the page never keeps a value that wasn't saved).
   const patchable = registered?.patches === true && !field.format;
@@ -109,7 +109,9 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   useEffect(() => {
     if (patchable) syncPage?.(path, shownText);
   }, [patchable, syncPage, path, shownText]);
-  const editor = (
+  // What is inside a field that can't be written can't be either: its rows say so, and mark nothing as required.
+  const inside = useMemo(() => (readOnly && !ctx.readOnly ? { ...ctx, readOnly: true } : ctx), [ctx, readOnly]);
+  const control = (
     <Editor
       field={field}
       owner={owner}
@@ -132,6 +134,7 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
       onBlur={() => ctx.flush()}
     />
   );
+  const editor = CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control;
   return (
     <div
       className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}${appearance ? ` form-field-${appearance}` : ""}${unlabelled ? " form-field-unlabelled" : ""}`}
@@ -238,7 +241,7 @@ function RequiredMark() {
 function FormLegend({ fields }: { fields: readonly FieldDef[] }): ReactNode {
   const { t } = useI18n();
   const ctx = useForm();
-  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden);
+  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden && whyReadOnly(f, true, ctx.readOnlyFields, t) === null);
   const anyShared = ctx.localized && fields.some((f) => !f.localized && !f.hidden);
   if (!anyRequired && !anyShared) return null;
   return (

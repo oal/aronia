@@ -175,7 +175,8 @@ public static partial class FieldValues
     /// Checks a full set of field values for publishing: required fields have values, constraints hold, and components,
     /// rich text and references are ones the field allows, inside components and plain objects too. The same checks
     /// produce the warnings a draft write returns, and find what a schema plan's new rules refuse. Pointers start at
-    /// <paramref name="pointer"/> (<c>/fields</c> for an entry's own fields).
+    /// <paramref name="pointer"/> (<c>/fields</c> for an entry's own fields). A retired field, and everything in it, isn't checked:
+    /// its value can't be written, so nobody could mend it.
     /// </summary>
     /// <param name="targetType">
     /// The type a reference's target has now, for the references <see cref="DoubtfulTargets"/> finds; null for a target that doesn't
@@ -188,7 +189,7 @@ public static partial class FieldValues
         foreach (var field in set.Fields)
         {
             var allowed = new AllowedCheck(issues, targetType);
-            Check(field, fields, schema, pointer, issues, allowed, field.Retired);
+            Check(field, fields, schema, pointer, issues, allowed);
             allowed.Finish(pointer + "/" + field.Key);
         }
         return issues;
@@ -225,17 +226,20 @@ public static partial class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
-    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
+    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
     {
         foreach (var field in set.Fields)
         {
-            Check(field, fields, schema, pointer, issues, allowed, retired || field.Retired);
+            Check(field, fields, schema, pointer, issues, allowed);
         }
     }
 
-    /// <param name="retired">Whether the field, or one around it, is retired.</param>
-    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
     {
+        if (field.Retired)
+        {
+            return;
+        }
         var value = fields[field.Key];
         var path = pointer + "/" + field.Key;
         if (IsEmpty(field, value))
@@ -323,11 +327,7 @@ public static partial class FieldValues
             }
         }
 
-        if (!retired)
-        {
-            // A retired field's value can't be written, so nobody could change one it doesn't allow.
-            allowed.Check(field, value!, path);
-        }
+        allowed.Check(field, value!, path);
 
         if (schema is null)
         {
@@ -336,26 +336,26 @@ public static partial class FieldValues
         switch (field.Kind)
         {
             case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                Check(objectSchema, obj, schema, path, issues, allowed, retired);
+                Check(objectSchema, obj, schema, path, issues, allowed);
                 break;
             case FieldKind.Objects when value is JsonArray objects && field.Object is { } objectItems:
                 for (var i = 0; i < objects.Count; i++)
                 {
                     if (objects[i]?["fields"] is JsonObject itemFields)
                     {
-                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed, retired);
+                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed);
                     }
                 }
                 break;
             case FieldKind.Component when value is JsonObject item:
-                CheckComponent(item, schema, path, issues, allowed, retired);
+                CheckComponent(item, schema, path, issues, allowed);
                 break;
             case FieldKind.Components when value is JsonArray items:
                 for (var i = 0; i < items.Count; i++)
                 {
                     if (items[i] is JsonObject component)
                     {
-                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed, retired);
+                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed);
                     }
                 }
                 break;
@@ -364,7 +364,7 @@ public static partial class FieldValues
                 {
                     if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
                     {
-                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed, retired);
+                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed);
                     }
                 }
                 break;
@@ -474,28 +474,29 @@ public static partial class FieldValues
         $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
 
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
-    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
+    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
-            Check(type, fields, schema, pointer + "/fields", issues, allowed, retired);
+            Check(type, fields, schema, pointer + "/fields", issues, allowed);
         }
     }
 
     /// <summary>
     /// Checks one field's own rules (required, length, pattern, format, range, list items, and the types, nodes and targets it allows) against <paramref name="fields"/>,
-    /// without the other fields of its set: a keyed singleton's key is checked this way when it is created.
+    /// without the other fields of its set (none for a retired field): a keyed singleton's key is checked this way when it is created.
     /// </summary>
-    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, field.Retired, null);
+    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, null);
 
-    /// <summary><see cref="CheckField(FieldSchema, JsonObject, string)"/> for a field found in a value.</summary>
-    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType) => CheckField(site.Field, site.Parent, "/fields", site.Retired, targetType);
+    /// <summary><see cref="CheckField(FieldSchema, JsonObject, string)"/> for a field found in a value: none for one inside a retired field too.</summary>
+    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType) =>
+        site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType);
 
-    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, bool retired, Func<Guid, string?>? targetType)
+    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType)
     {
         var issues = new List<FieldIssue>();
         var allowed = new AllowedCheck(issues, targetType);
-        Check(field, fields, null, pointer, issues, allowed, retired);
+        Check(field, fields, null, pointer, issues, allowed);
         allowed.Finish(pointer + "/" + field.Key);
         return issues;
     }

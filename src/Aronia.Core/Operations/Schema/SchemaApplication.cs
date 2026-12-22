@@ -202,10 +202,11 @@ internal static class SchemaAnalysis
         {
             case SchemaCheck.Values or SchemaCheck.Required when type?.FindField(step.Field!) is { } field:
             {
-                if (step.Check == SchemaCheck.Values && field.Constraints.Unique && applied.FindType(stored) is { } was &&
-                    type.EarlierField(field, was) is { Constraints.Unique: false } old)
+                if (step.Check == SchemaCheck.Values && field is { Constraints.Unique: true, Retired: false } && applied.FindType(stored) is { } was &&
+                    type.EarlierField(field, was) is { } old && (!old.Constraints.Unique || old.Retired))
                 {
-                    // [Unique] added: published entries that share a value are listed too (their documents still have the field's applied key).
+                    // [Unique] added, or counting again as the field is made writable: published entries that share a value are listed too
+                    // (their documents still have the field's applied key).
                     refused = [.. refused ?? [], .. await ctx.Content.GetDuplicateValuesAsync(stored, old.Key, ct).ConfigureAwait(false)];
                 }
                 return Affected(step, refused ?? []);
@@ -443,8 +444,9 @@ internal static class SchemaAnalysis
     /// <summary>
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
-    /// that can hold it, at any depth. A field made writable again has the values refused inside it too. Each type is read once, whatever
-    /// number of steps look at it, and only the fields they look at.
+    /// that can hold it, at any depth, but not inside a retired field, whose values publishing doesn't check. A field made writable again
+    /// has the values refused inside it too, missing ones included. Each type is read once, whatever number of steps look at it, and only
+    /// the fields they look at.
     /// </summary>
     private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
     {
@@ -514,7 +516,7 @@ internal static class SchemaAnalysis
             void CheckValue(FieldSchema holder, JsonNode? value)
             {
                 var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
-                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => checks.Contains(s.Field) || WritableAround(s).Any()))
+                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => !s.Retired && (checks.Contains(s.Field) || WritableAround(s).Any())))
                 {
                     if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                     {
@@ -547,18 +549,20 @@ internal static class SchemaAnalysis
 
         void CheckSite(Guid entry, FieldSite site)
         {
-            var steps = checks[site.Field].Concat(WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside));
-            foreach (var step in steps.Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+            var (missing, wrong) = Refuses(site);
+            // A missing value of the step's own field is its require step's; one deeper inside has no other step in this plan.
+            var steps = checks[site.Field].Where(s => s.Check == SchemaCheck.Required ? missing : wrong)
+                .Concat(missing || wrong ? WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside) : []);
+            foreach (var step in steps)
             {
                 (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
             }
         }
 
-        // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items). None for a
-        // field that stays retired, or is in one that does: its value still can't be written.
+        // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items).
         IEnumerable<FieldSchema> WritableAround(FieldSite site)
         {
-            for (var around = inside.Count == 0 || site.Retired ? null : site.Around; around is not null; around = around.Around)
+            for (var around = inside.Count == 0 ? null : site.Around; around is not null; around = around.Around)
             {
                 if (inside.Contains(around.Field))
                 {
@@ -567,16 +571,17 @@ internal static class SchemaAnalysis
             }
         }
 
-        bool Refuses(FieldSite site, bool required)
+        (bool Missing, bool Wrong) Refuses(FieldSite site)
         {
             try
             {
-                return FieldValues.CheckField(site, targetTypes.GetValueOrDefault).Any(i => (i.Code == "requiredMissing") == required);
+                var issues = FieldValues.CheckField(site, targetTypes.GetValueOrDefault);
+                return (issues.Any(i => i.Code == "requiredMissing"), issues.Any(i => i.Code != "requiredMissing"));
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException)
             {
                 // A value of another kind: earlier versions applied a kind change inside a plain object (#288).
-                return !required;
+                return (false, true);
             }
         }
     }

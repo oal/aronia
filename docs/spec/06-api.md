@@ -977,7 +977,7 @@ what the layer sees: references from published versions, and unless `published` 
 deleted entry's. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is found there, and
 is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a published version)
 and carries the other entry's `summary` as the layer has it (the row `entries.find` would give: title, type, status,
-address, last edit), read in bulk for the page.
+address, last edit), read in bulk for the page. `required` is as the model has it now, not when the reference was written.
 
 Pages follow `(other entry, locale, draft, changeset, path, row)`: the row's identity ends the key,
 since two references can agree on everything else (a rich-text field linking the same entry twice), and a page that

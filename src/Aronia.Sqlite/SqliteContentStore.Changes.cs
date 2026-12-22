@@ -65,8 +65,8 @@ internal sealed partial class SqliteContentStore
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id IN (SELECT value FROM json_each($1)) AND published ORDER BY to_entry_id, from_entry_id, from_locale, field_path",
-            MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id IN (SELECT value FROM json_each($1)) AND published ORDER BY to_entry_id, from_entry_id, from_locale, field_path",
+            MapTypedReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
@@ -422,14 +422,14 @@ internal sealed partial class SqliteContentStore
         var after = query.After;
         return await ListAsync(
             $"""
-            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, ri.id
+            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri CROSS JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
             WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
               {(after is null ? "" : $"AND ({key}) > ($4, $5, $6, $7, $8, $10)")}
             ORDER BY {key}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapReference(r), r.GetInt64(10)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(11)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
             Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
             Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
     }
