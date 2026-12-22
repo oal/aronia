@@ -9885,6 +9885,9 @@ table.list .stats-num {
   font-size: var(--text-sm);
   white-space: nowrap;
 }
+.stats-change-early {
+  white-space: normal;
+}
 .stats-figure .stats-change {
   margin-inline-start: var(--space-2);
 }

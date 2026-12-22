@@ -87,14 +87,15 @@ export function countedBefore(since: string | null, from: string, days: number):
   return since !== null && since <= dayAfter(from, -days);
 }
 
-export type Change = { kind: "new" } | { kind: "none" } | { kind: "up" | "down"; by: number };
+export type Change = { kind: "new" } | { kind: "early" } | { kind: "none" } | { kind: "up" | "down"; by: number };
 
 /**
- * How a change is said: in whole percent, "No change" within 2 %, and "New" past 500 % or where there was nothing before
- * (`before`: that those days were counted; a page isn't new because the counting is).
+ * How a change is said: in whole percent, "No change" within 2 %, and "New" past 500 % or where there was nothing before.
+ * `before`: whether all of those days were counted. When they weren't, it is too early to say (a page isn't new because the
+ * counting is); while that isn't known (null), and for what has no counts now either, nothing is said.
  */
-export function changeOf(change: number | null, count: number, before: boolean): Change | null {
-  if (change === null) return before && count > 0 ? { kind: "new" } : null;
+export function changeOf(change: number | null, count: number, before: boolean | null): Change | null {
+  if (change === null) return before === null || count === 0 ? null : { kind: before ? "new" : "early" };
   if (Math.abs(change) < 0.02) return { kind: "none" };
   if (change > 5) return { kind: "new" };
   return { kind: change > 0 ? "up" : "down", by: Math.abs(change) };

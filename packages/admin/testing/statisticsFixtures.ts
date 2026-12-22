@@ -107,6 +107,8 @@ export interface StatisticsOptions extends LibraryOptions {
   since?: number;
   /** `statistics.entry` fails, or never answers. */
   entry?: "fails" | "hangs";
+  /** Searches and missing addresses are all left out of their lists: too rare, or past a day's limit. */
+  unlisted?: boolean;
   /** Long terms, addresses and titles, one of them with markup in it. */
   long?: boolean;
   /** The first page of Pages and Missing pages is empty, with more behind it. */
@@ -176,7 +178,7 @@ export function createStatisticsHost(seed: StatisticsSeed, options: StatisticsOp
     const series = (total: number, slope: number, n: number) => [...Array<number>(Math.min(days, uncounted)).fill(0), ...spread(Math.round(total * scale), Math.max(1, days - uncounted), slope, n)].slice(0, days);
     const viewsOf = (p: (typeof pages)[number], i: number) => series(p.views, p.change ?? 1.6, i + 1);
     const fetchesOf = (p: (typeof pages)[number], i: number) => series(p.fetches, -0.2, i + 31);
-    const changeOf = (change: number | null) => (none || uncounted > 0 || days === 90 ? null : change);
+    const changeOf = (change: number | null) => (none || (options.since ?? 380) < 2 * days - 1 ? null : change);
 
     if (path === "/statistics/findings") return ok({ ...period, from: dayOf(now - 27 * DAY), items: findings(), limited: options.limited === true, collecting });
     if (path === "/statistics/findings/dismiss") {
@@ -264,19 +266,19 @@ export function createStatisticsHost(seed: StatisticsSeed, options: StatisticsOp
             row("phone number", 22, 5, 19),
           ];
       const filter = q.get("filter");
-      const items = all.filter((s) => (filter === "withoutResults" ? s.results === 0 : filter === "fewClicks" ? s.results > 0 && s.clickRate < 0.1 : true));
+      const items = (options.unlisted ? [] : all).filter((s) => (filter === "withoutResults" ? s.results === 0 : filter === "fewClicks" ? s.results > 0 && s.clickRate < 0.1 : true));
       return ok({ ...period, items, hidden: { searches: none ? 0 : 143 }, other: { searches: options.long ? 1204 : 0 }, cursor: null });
     }
     if (path === "/statistics/missing") {
       if (options.reach && !q.get("cursor")) return ok({ ...period, items: [], other: { requests: 0 }, cursor: "next" });
       const bots = q.get("by") === "bots";
       const row = (address: string, requests: number, by: [string, string][] = []) => ({ path: address, locale: seed.locale, requests: Math.round(requests * scale), bots: by.map(([bot, kind]) => ({ bot, kind, requests: Math.round((requests * scale) / by.length) })), resolves: false });
-      const items = none
+      const items = none || options.unlisted
         ? []
         : bots
           ? [row("/events/garden-talk", 41, [["GPTBot", "training"], ["OAI-SearchBot", "aiSearch"]]), row(options.long ? LONG_PATH : "/feed.xml", 38, [["other", "other"]]), row("/llms.txt", 17, [["ClaudeBot", "training"], ["PerplexityBot", "aiSearch"], ["GPTBot", "training"]])]
           : [row(options.long ? LONG_PATH : "/hours", 64), row("/summer-reading-2025", 29), row("/contact-us", 21), row("/jobs", 12)];
-      return ok({ ...period, items, other: { requests: options.long ? 312 : 0 }, cursor: null });
+      return ok({ ...period, items, other: { requests: options.long || options.unlisted ? 312 : 0 }, cursor: null });
     }
     if (path === "/statistics/referrers") {
       const n = (v: number) => Math.round(v * scale);

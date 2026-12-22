@@ -85,6 +85,8 @@ export function LineChart({
   const every = Math.max(1, Math.ceil(values.length / Math.max(2, Math.min(6, Math.floor((width - left - right) / 78)))));
   const say = (i: number) => `${t("stats.chart.day", { date: day(dayAfter(from, i), "long"), value: unit(values[i] ?? 0) })}${marks.includes(i) ? `. ${t("stats.chart.published")}` : ""}`;
   const onKey = (event: KeyboardEvent) => {
+    // With a modifier an arrow is the browser's (Alt+Left goes back) or the system's.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const now = shown ?? last;
     const next = { ArrowLeft: now - 1, ArrowRight: shown === null ? last : now + 1, ArrowUp: now + 7, ArrowDown: now - 7, Home: 0, End: last }[event.key];
     if (next === undefined) return;

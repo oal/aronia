@@ -35,8 +35,8 @@ visibility": a fetch isn't a citation). People's views and AI's fetches never sh
 - **Days are UTC**, by the CMS's clock when the count arrives. A period of N days is today and the N − 1 days before it. **The previous period** is
   the N days before that.
 - **Change** compares averages per whole day: `(views of the period without today / (N − 1)) / (views of the previous period / N) − 1`, so that a
-  day just begun doesn't read as a fall. It is null when the previous period isn't wholly after counting began or holds no views; the admin then
-  says "New" where the page has views now.
+  day just begun doesn't read as a fall. It is null when the previous period isn't wholly after counting began or holds no views. For what has
+  views now, the admin then says "New" in the second case and "Too early to compare" in the first: a page isn't new because the counting is.
 - **What is left out:** previews (a preview cookie or token), prefetches and prerendering, known bots among the browser's counts, pages answered
   401, 403, 5xx or with a redirect, everything that isn't a page (files, images, `robots.txt`, the sitemap, `/__aronia`), `HEAD` requests.
 - **Members-only pages** count like others when they were shown: the totals say nothing about who. A visitor or bot answered 401 or 403 counts
@@ -44,7 +44,7 @@ visibility": a fetch isn't a citation). People's views and AI's fetches never sh
 - **An unpublished or deleted entry** gets no new counts, and what it had stays: `statistics.entry` still answers for it, the lists leave it out.
   When an entry is gone for good (its row no longer exists), the retention job removes its counts.
 - **What it can't see:** a page a CDN serves from its own cache reaches no server, so bots' fetches of it aren't counted (views are: the browser
-  reports them). The admin says so under the numbers. A fully static site has no server to collect through and isn't supported ([Not in the first
+  reports them). The admin says so beside fetches. A fully static site has no server to collect through and isn't supported ([Not in the first
   version](#not-in-the-first-version)).
 
 ## 1. The browser's body: `POST /__aronia/collect`
@@ -627,7 +627,8 @@ are left out where the kind has none; `locale` is null for an address whose path
 
 **Wording** (the admin's, en and nb; agents get the fields and the tool's description says these rules). Say what the counts show and no more: "AI
 search **hasn't fetched it since it changed**", never "has an old copy"; "Fetched by", "identifies as", never "seen" or "cited". "Searches" and
-"people", never "visitors" or "users". "New" rather than a percentage over 500 % or without a before. "No change" within 2 %. Both kinds of reader
+"people", never "visitors" or "users". "New" rather than a percentage over 500 % or without views before, and "Too early to compare" where the days before weren't all
+counted. "No change" within 2 %. Both kinds of reader
 are named in words, not by colour alone.
 
 | | |
@@ -651,12 +652,13 @@ lede "How people and AI find and read the site." It follows the site switcher; u
 | Tab | Route | Calls | Shows |
 |---|---|---|---|
 | **To do** | `/statistics` | `findings`, `site` | "{n} things worth a look, from the last 28 days." or "Nothing needs you right now."; the three groups; each finding with its count and unit, title, why, action and **Dismiss** (then a toast with **Undo**). Beside them "Read by people" and "Fetched by AI" (total, change, a daily chart each) and "Most read" (`pages`, 5; **All numbers**) |
-| **Pages** | `/statistics/pages?filter&sort&entry&locale` | `pages`, `entry` | Filter chips with counts ("Read less, fetched as much" not for 90 days, which the core can't tell); Page with its type, its language when it isn't the site's default and when it was published, Views (sortable), a sparkline, Change ("New" only where the days before were counted), Fetched by AI (sortable); `entry` opens the page panel. With room beside the list the panel stands there, on the first page until one is chosen; without, it is a sheet |
-| **Searches** | `/statistics/searches?filter&term` | `searches` | Search, Times, Results ("None" as a badge), Led to a click; a row opens the entries people chose, `term`'s at once (To do's **See results**); "{n} more searches were typed only a few times" (how few is the host's `MinTermSearches`) |
-| **Missing pages** | `/statistics/missing?by` | `missing` | Address, Requests, **Create redirect** (the page is chosen by hand: only a finding has a `suggestion`); a People / AI and other bots switch, never one list |
+| **Pages** | `/statistics/pages?filter&sort&entry&locale` | `pages`, `entry` | Filter chips with counts ("Read less, fetched as much" not for 90 days, which the core can't tell); Page with its type, its language when it isn't the site's default and when it was published, Views (sortable), a sparkline, Change (a percentage, "No change", "New" or "Too early to compare"), Fetched by AI (sortable); `entry` opens the page panel. With room beside the list the panel stands there, on the first page until one is chosen; without, it is a sheet |
+| **Searches** | `/statistics/searches?filter&term` | `searches` | Search, Times, Results ("None" as a badge), Led to a click; a row opens the entries people chose, `term`'s at once (To do's **See results**); "{n} more searches were typed only a few times" (how few is the host's `MinTermSearches`); with nothing else to list, "No search was made often enough to show" rather than that nothing was counted |
+| **Missing pages** | `/statistics/missing?by` | `missing` | Address, Requests, **Create redirect** (the page is chosen by hand: only a finding has a `suggestion`); a People / AI and other bots switch, never one list; with only requests past the day's limit, "No address to show by itself" |
 | **Sources** | `/statistics/sources` | `referrers`, `bots` | "Where people come from" and "Why bots fetch pages", as separate bars; the bots by name, under "Bots are counted by what they identify as." |
 
-- **Period**: `days` in the search parameters: Last 7 days, **Last 28 days**, Last 90 days, kept between tabs. Hidden on To do.
+- **Period**: `days` in the search parameters: Last 7 days, **Last 28 days**, Last 90 days, kept between tabs. Hidden on To do. While another site or period is read nothing of the one before stays, neither rows
+  nor what was opened; another filter keeps the rows until its own come. Another site also leaves the page or search the address named.
 - **A limited grant** (`findings.limited`): To do without the side column, and Pages; the other three tabs aren't shown, and their addresses show
   the core's refusal.
 - **The page panel** (`PagePanel`): Edit; "Read by people" with publishes marked on the chart; "In AI search": when it was published, fetches by
@@ -670,12 +672,12 @@ lede "How people and AI find and read the site." It follows the site switcher; u
   `RedirectDialog`: the address (fixed), the target (the reference picker, the suggestion chosen), and `entries.create` of a `redirect` (`from`,
   `to`, and `fromLocale` from the row's locale) in the layer the person works in, then the redirect's editor, where it is published as anything is.
   Without the right the action isn't shown.
-- **States**: *Not collecting yet* (`collecting` all null): what to do, in three lines (a token, the environment variable, the component), with a
-  link to the documentation; *Off here* (`collecting.on` false: development or a restored copy) says which and shows what is stored; a part switched
-  off says so in its tab; *No counts in this period*; and *since {date}* under charts that began within the period. Under fetches always: "Pages
-  served from a CDN's cache aren't counted."
+- **States**: *Not collecting yet* (`collecting` all null): what to do, in three lines (a token, the environment variable, the statistics component
+  on the site's pages, whose name in each front end is the documentation's), with a link to the documentation; *Off here* (`collecting.on` false: development or a restored copy) says which and shows what is stored; a part switched
+  off says so in its tab; *No counts in this period*; and *since {date}* under charts that began within the period. Beside fetches, and only there: "Fetches
+  a CDN answers from its own cache aren't counted." (people's views of those pages are).
 - **Charts** (`components/Charts.tsx`: line with publish marks, spark, bars): people in the violet token, AI in grey, one series per chart; SVG
-  attributes and classes, no `style` attribute in markup; the days reachable with the arrow keys, read out in a live region, and a "Show as table"
+  attributes and classes, no `style` attribute in markup; the days reachable with the arrow keys (without a modifier: Alt+Left is the browser's), read out in a live region, and a "Show as table"
   switch; sparklines `aria-hidden` with the change in words beside. New tokens go in both dark blocks and `tokens.test.ts`.
 - `demo/statistics.ts` answers every operation in the demonstration, with a scene `statistics` (To do) and `statistics-pages`; stories beside each
   component; `DESIGN.md` gets the charts and the two colours.

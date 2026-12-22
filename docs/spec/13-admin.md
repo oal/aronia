@@ -2001,6 +2001,8 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in.
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
+- **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
+  counted.
 - When nothing is collected yet, or this host doesn't count, the section says why and what to do.
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
   strangers: they are shown as text, and wrap wherever they are long.

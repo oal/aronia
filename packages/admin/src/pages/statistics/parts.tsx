@@ -24,6 +24,14 @@ export function useFindings(site: string | null, enabled = true) {
   });
 }
 
+/**
+ * What a list shows while another filter of it is read: the rows it had, so the page doesn't jump. Never another site's or
+ * period's: those would stand under a heading they aren't about. For queries keyed `["statistics", site, list, days, …]`.
+ */
+export function keptFor(site: string | null, days: Days) {
+  return <T,>(previous: T | undefined, before: { queryKey: readonly unknown[] } | undefined): T | undefined => (before?.queryKey[1] === site && before.queryKey[3] === days ? previous : undefined);
+}
+
 /** The section's site and what it counts, for a tab's page. */
 export function useStatisticsSite() {
   const { site, allSites, ready } = useSite();
@@ -32,12 +40,13 @@ export function useStatisticsSite() {
 }
 
 /** A change from the period before, in words as well as with an arrow. `days`: also what it is compared with. */
-export function Change({ change, count, before, days }: { change: number | null; count: number; before: boolean; days?: Days }) {
+export function Change({ change, count, before, days }: { change: number | null; count: number; before: boolean | null; days?: Days }) {
   const { t, percent } = useI18n();
   const said = changeOf(change, count, before);
   if (said === null) return null;
   const from = days ? ` ${t("stats.change.from", { count: days })}` : "";
   if (said.kind === "new") return <span className="stats-change">{t("stats.change.new")}</span>;
+  if (said.kind === "early") return <span className="stats-change stats-change-early">{t("stats.change.early")}</span>;
   if (said.kind === "none") return <span className="stats-change">{`${t("stats.change.none")}${from}`}</span>;
   return (
     <span className="stats-change">
@@ -64,8 +73,8 @@ export function useSince(collecting: Collecting | undefined, part: Part, from: s
   const { t, day } = useI18n();
   const since = collecting?.[part].since ?? null;
   return {
-    /** Whether the days before were counted too, so a change means something. */
-    before: from !== undefined && countedBefore(since, from, days),
+    /** Whether the days before were counted too, so a change means something; null while that isn't known. */
+    before: collecting === undefined || from === undefined ? null : countedBefore(since, from, days),
     note: since !== null && from !== undefined && since > from ? t("stats.since", { date: day(since, "long") }) : undefined,
   };
 }
@@ -82,7 +91,7 @@ export function SetUp() {
         <ol className="stats-steps">
           <li>{rich("stats.setup.token", { command: <code>{COLLECT_TOKEN}</code> })}</li>
           <li>{rich("stats.setup.variable", { variable: <code>ARONIA_STATISTICS_TOKEN</code> })}</li>
-          <li>{rich("stats.setup.component", { component: <code>{"<AroniaStatistics />"}</code> })}</li>
+          <li>{t("stats.setup.component")}</li>
         </ol>
         <p className="muted">{t("stats.setup.when")}</p>
         <p>

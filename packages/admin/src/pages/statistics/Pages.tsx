@@ -1,7 +1,7 @@
 // Pages (docs/spec/13-admin.md#statistics): every published page by how much people read it or AI fetches it, a filter for
 // each thing the core can tell of one, and the chosen page's numbers beside the list, or in a sheet where there is no
 // room. The filter, the sort and the page are in the address.
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
@@ -12,11 +12,11 @@ import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { EmptyState, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
-import { countedBefore, DEFAULT_DAYS, PAGE_FILTERS, type PageFilter, type PageRow, type PagesSearch } from "../../model/statistics.js";
+import { DEFAULT_DAYS, PAGE_FILTERS, type PageFilter, type PageRow, type PagesSearch } from "../../model/statistics.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { useOtherLanguage } from "./Finding.js";
 import { PagePanel } from "./PagePanel.js";
-import { Change, Filters, More, PartOff, useStatisticsSite } from "./parts.js";
+import { Change, Filters, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
 
 /** The width from which a page's numbers go beside the list. */
 const BESIDE = 940;
@@ -38,8 +38,7 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
     queryFn: ({ pageParam }) => api.call("statistics.pages", { site, days, sort, ...(filter ? { filter } : {}), ...(pageParam ? { cursor: pageParam } : {}) }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.cursor,
-    // The list stays while another filter's is read, so the page doesn't jump.
-    placeholderData: (previous, before) => (before?.queryKey[1] === site ? keepPreviousData(previous) : undefined),
+    placeholderData: keptFor(site, days),
     staleTime: 60_000,
   });
   const first = query.data?.pages[0];
@@ -59,7 +58,7 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
     const { sort: _sort, ...rest } = list;
     go(next === "fetches" ? { ...rest, sort: next } : rest);
   };
-  const before = first !== undefined && countedBefore(collecting?.people.since ?? null, first.from, days);
+  const { before } = useSince(collecting, "people", first?.from, days);
   const head = (key: "views" | "fetches", label: string) => (
     <th scope="col" className="stats-num" aria-sort={sort === key ? "descending" : "none"}>
       <button type="button" className="stats-sort" onClick={() => sortBy(key)}>
@@ -124,7 +123,7 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
               </div>
             )}
             <More query={query} />
-            <p className="stats-note stats-after">{t("stats.cdn")}</p>
+            {items.length === 0 ? null : <p className="stats-note stats-after">{t("stats.cdn")}</p>}
           </div>
           {beside && at && site ? <PagePanel key={`${at.id}:${at.locale}`} site={site} entry={at.id} locale={at.locale} days={days} title={row?.entry.title ?? null} /> : null}
         </div>
@@ -142,7 +141,7 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
   );
 }
 
-function Row({ item, search, chosen, language, before }: { item: PageRow; search: PagesSearch; chosen: boolean; language: string | null; before: boolean }) {
+function Row({ item, search, chosen, language, before }: { item: PageRow; search: PagesSearch; chosen: boolean; language: string | null; before: boolean | null }) {
   const { t, number, day } = useI18n();
   const { model } = useContentModel();
   const { entry } = item;

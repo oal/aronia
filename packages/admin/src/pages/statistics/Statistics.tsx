@@ -2,7 +2,7 @@
 // share, and one site at a time. Only on a host with the module (`showsStatistics`). The tabs about the whole site are for
 // whoever sees all of it; the core says whether that is so (`limited`) and refuses the rest.
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { showsStatistics, useAccess, useSite } from "../../app.js";
 import { Loading } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
@@ -36,7 +36,7 @@ function Section({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
   useDocumentTitle(t("nav.statistics"));
   const { allSites, ready } = useSite();
-  const { findings } = useStatisticsSite();
+  const { site, findings } = useStatisticsSite();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname.replace(/\/$/, "") });
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
@@ -50,6 +50,16 @@ function Section({ children }: { children?: ReactNode }) {
     const box = nav.current?.getBoundingClientRect();
     if (nav.current && at && box && (at.right > box.right || at.left < box.left)) nav.current.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
   }, [shown]);
+  // A page or a search named in the address was the site's before: another site opens the tab without it.
+  const one = ready && !allSites ? site : null;
+  const from = useRef(one);
+  useEffect(() => {
+    const before = from.current;
+    from.current = one;
+    if (before === null || one === null || before === one) return;
+    const { entry: _entry, locale: _locale, term: _term, ...rest } = search;
+    if (_entry !== undefined || _term !== undefined) void navigate({ to: tab.to, search: tab.read(rest), replace: true });
+  }, [one, search, tab, navigate]);
   const header = (actions?: ReactNode) => <PageHeader title={t("nav.statistics")} lede={t("stats.lede")} actions={actions} />;
   if (!ready)
     return (
@@ -101,7 +111,8 @@ function Section({ children }: { children?: ReactNode }) {
       </nav>
       <div className="stats-page">
         {data ? <OffHere collecting={data.collecting} /> : null}
-        {children ?? <Outlet />}
+        {/* Afresh for another site or period: what was opened there goes with it. */}
+        <Fragment key={`${site} ${period.days ?? DEFAULT_DAYS}`}>{children ?? <Outlet />}</Fragment>
       </div>
     </div>
   );

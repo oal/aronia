@@ -1,7 +1,7 @@
 // Searches, Missing pages and Sources (docs/spec/13-admin.md#statistics): the lists about the whole site. For somebody
 // whose grant doesn't reach all of it the core refuses them, and the refusal shows. Search terms, addresses and hosts
 // were sent by strangers: they are shown as text, never as links.
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
@@ -12,10 +12,10 @@ import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, Panel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
-import { countedBefore, DEFAULT_DAYS, SEARCH_FILTERS, type MissingSearch, type PeriodSearch, type SearchesSearch, type SearchFilter, type SearchRow } from "../../model/statistics.js";
+import { DEFAULT_DAYS, SEARCH_FILTERS, type MissingSearch, type PeriodSearch, type SearchesSearch, type SearchFilter, type SearchRow } from "../../model/statistics.js";
 import { useStatisticsActions } from "./actions.js";
 import { useOtherLanguage } from "./Finding.js";
-import { Change, Filters, More, PartOff, useStatisticsSite } from "./parts.js";
+import { Change, Filters, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
 
 export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
   const { t } = useI18n();
@@ -32,12 +32,14 @@ export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
     queryFn: ({ pageParam }) => api.call("statistics.searches", { site, days, ...(filter ? { filter } : {}), ...(pageParam ? { cursor: pageParam } : {}) }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.cursor,
-    placeholderData: keepPreviousData,
+    placeholderData: keptFor(site, days),
     staleTime: 60_000,
   });
   const first = query.data?.pages[0];
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
   const choose = (next: SearchFilter | "all") => void navigate({ to: "/statistics/searches", search: { ...(search.days ? { days: search.days } : {}), ...(next === "all" ? {} : { filter: next }) }, replace: true });
+  // Made, but too seldom for their words to be shown, or past a day's limit.
+  const unlisted = !filter && first !== undefined && first.hidden.searches + first.other.searches > 0;
   const toggle = (key: string) =>
     setOpen((now) => {
       const next = new Set(now);
@@ -56,8 +58,8 @@ export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
         <div aria-busy={query.isPlaceholderData}>
           {items.length === 0 ? (
             <div className="card">
-              <EmptyState icon="search" title={filter ? t("stats.searches.empty") : t("stats.none.title")}>
-                {filter ? null : t("stats.none.text")}
+              <EmptyState icon="search" title={t(filter ? "stats.searches.empty" : unlisted ? "stats.searches.unlisted" : "stats.none.title")}>
+                {filter || unlisted ? null : t("stats.none.text")}
               </EmptyState>
             </div>
           ) : (
@@ -169,6 +171,8 @@ export function StatisticsMissingPage({ search }: { search: MissingSearch }) {
   const first = query.data?.pages[0];
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
   const bots = by === "bots";
+  // Nothing in the list, with more to look through or requests for addresses that weren't kept apart, isn't nothing at all.
+  const nothing = query.hasNextPage ? "stats.missing.outOfReach" : first && first.other.requests > 0 ? "stats.missing.unlisted" : "stats.missing.noneTitle";
   return (
     <>
       <div className="stats-lead">
@@ -194,8 +198,8 @@ export function StatisticsMissingPage({ search }: { search: MissingSearch }) {
         <div>
           {items.length === 0 ? (
             <div className="card">
-              <EmptyState icon={query.hasNextPage ? "link" : "check"} title={t(query.hasNextPage ? "stats.missing.outOfReach" : "stats.missing.noneTitle")}>
-                {query.hasNextPage ? null : t("stats.missing.none")}
+              <EmptyState icon={nothing === "stats.missing.noneTitle" ? "check" : "link"} title={t(nothing)}>
+                {nothing === "stats.missing.noneTitle" ? t("stats.missing.none") : null}
               </EmptyState>
             </div>
           ) : (
@@ -278,6 +282,7 @@ export function StatisticsSourcesPage({ search }: { search: PeriodSearch }) {
   const days = search.days ?? DEFAULT_DAYS;
   const referrers = useQuery({ queryKey: ["statistics", site, "referrers", days], enabled: site !== null, queryFn: () => api.call("statistics.referrers", { site, days }), staleTime: 60_000 });
   const bots = useQuery({ queryKey: ["statistics", site, "bots", days], enabled: site !== null, queryFn: () => api.call("statistics.bots", { site, days }), staleTime: 60_000 });
+  const { before } = useSince(collecting, "bots", bots.data?.from, days);
   // Refused once, for both: said once.
   if (referrers.isError && bots.isError) return <ProblemNotice error={referrers.error} />;
   return (
@@ -326,7 +331,7 @@ export function StatisticsSourcesPage({ search }: { search: PeriodSearch }) {
                     return { id: k.kind, name: known ? t(known.name) : k.kind, detail: known ? t(known.detail) : undefined, value: k.fetches };
                   })}
                 />
-                <BotList kinds={bots.data.kinds} before={countedBefore(collecting?.bots.since ?? null, bots.data.from, days)} />
+                <BotList kinds={bots.data.kinds} before={before} />
               </>
             )}
             <p className="stats-note">{t("stats.cdn")}</p>
@@ -373,7 +378,7 @@ function Hosts({ hosts, other }: { hosts: readonly { host: string; name: string 
   );
 }
 
-function BotList({ kinds, before }: { kinds: readonly { kind: string; bots: readonly { bot: string; fetches: number; change: number | null; lastDay: string }[] }[]; before: boolean }) {
+function BotList({ kinds, before }: { kinds: readonly { kind: string; bots: readonly { bot: string; fetches: number; change: number | null; lastDay: string }[] }[]; before: boolean | null }) {
   const { t, number, day } = useI18n();
   const bots = kinds.flatMap((k) => k.bots.map((b) => ({ ...b, kind: k.kind }))).sort((a, b) => b.fetches - a.fetches);
   return (
