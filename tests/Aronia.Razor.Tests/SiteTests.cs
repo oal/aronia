@@ -149,6 +149,22 @@ public sealed class SiteTests
             await LeadsAsync("www.example.com", "/en/top/" + sent, 301, "/" + kept);
             await LeadsAsync("old.example.com", $"/en/old/{sent}?q={sent}", 308, $"https://www.example.com/en/old/{sent}?q={sent}");
         }
+        var table = FixtureTests.Fixture("redirects/paths.json");
+        foreach (var from in table["froms"]!.AsArray().Concat(table["misses"]!.AsArray()).Select(row => (string)row!["from"]!).Distinct())
+        {
+            var created = await host.SendAsync("entries", new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/en/from/" + from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/" + Uri.EscapeDataString(from) } } });
+            Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+            var published = await host.SendAsync($"entries/{(string?)JsonNode.Parse(created.Text)!["entry"]!["id"]}/publish", new JsonObject());
+            Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        }
+        foreach (var row in table["froms"]!.AsArray())
+        {
+            await LeadsAsync("www.example.com", "/en/from/" + (string)row!["sent"]!, 301, "https://example.org/" + Uri.EscapeDataString((string)row["from"]!));
+        }
+        foreach (var row in table["misses"]!.AsArray())
+        {
+            await LeadsAsync("www.example.com", "/en/from/" + (string)row!["sent"]!, 404, null);
+        }
         // The path is matched as the server decoded it: an encoded letter is the letter, and an encoded question mark a character.
         await LeadsAsync("www.example.com", "/en/%6Fld/a%3Fb", 301, "/en/jam/a%3Fb");
         await LeadsAsync("www.example.com", "/en/x/../old/a%3Fb", 301, "/en/jam/a%3Fb");

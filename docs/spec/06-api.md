@@ -1103,8 +1103,13 @@ with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redi
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
 backslash) is percent-encoded. `resolve?url=` and the Razor front end match the path decoded
-and take the rest from the URL. `resolve?path=` matches the path as it is given, a query string or fragment cut off, and takes the
-rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
+and take the rest from the URL. `resolve?path=` (a batch's `resolve`, GraphQL's and the typed
+reads' too) matches the path as it is given, a query string or fragment cut off, and then, when nothing is there, the path a web
+server would decode it to: `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. It is
+decoded once, `%2F` stays (so `/a%2Fb` is never the page at `/a/b`), and `%3F` and `%23` are characters of the path. When only a
+prefix redirect covers the path as given, what is at the decoded path, or a longer prefix of it, comes first, as for `resolve?url=`.
+An answer that took both lookups is tagged with the `r:{site}:{locale}` of both; a path with nothing to decode is looked up once.
+It takes the rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
 encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
 told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
 written. A path whose page isn't live any more is a 404 with
