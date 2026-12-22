@@ -695,7 +695,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync(
-            "SELECT site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = $1",
+            "SELECT site_id, locale, head -> 'sys'->>'title', head -> 'sys'->>'url' FROM published_documents WHERE entry_id = $1",
             r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)),
             ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 

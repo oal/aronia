@@ -181,10 +181,10 @@ internal sealed partial class PostgresContentStore
     /// </summary>
     private static readonly string FindTitleKey = $"""
         SELECT left(nullif(lower(coalesce(
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE dd.layer_id = coalesce($5, $21) AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone ORDER BY dd.site_id LIMIT 1),
-            (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1),
             ({FindUnprojectedTitle("l.locale")}))), ''), 200) AS key
@@ -195,8 +195,8 @@ internal sealed partial class PostgresContentStore
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text IS NULL
-             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.doc -> 'sys' ->> 'title' ILIKE $4)
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.doc -> 'sys' ->> 'title' ILIKE $4)
+             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE $4)
+             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE $4)
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
@@ -1444,8 +1444,8 @@ internal sealed partial class PostgresContentStore
             r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT layer_id, entry_id, (doc -> 'sys' ->> 'parent')::uuid FROM draft_documents " +
-            "WHERE layer_id = ANY($1) AND doc -> 'sys' ->> 'parent' = ANY($2::text[]) AND NOT tombstone ORDER BY layer_id, entry_id",
+        await ListAsync("SELECT DISTINCT layer_id, entry_id, (head -> 'sys' ->> 'parent')::uuid FROM draft_documents " +
+            "WHERE layer_id = ANY($1) AND head -> 'sys' ->> 'parent' = ANY($2::text[]) AND NOT tombstone ORDER BY layer_id, entry_id",
             r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2)), ct, Sql.UuidArray(layerIds), Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
@@ -1454,7 +1454,7 @@ internal sealed partial class PostgresContentStore
             : await ListAsync(DraftedChildrenSql, r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
-    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
+    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
 
     public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = ANY($1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",

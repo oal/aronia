@@ -317,8 +317,19 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     {
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
+        // Every column but the generated ones, which can't be written.
+        var columns = new Dictionary<string, string>();
+        await using (var command = new NpgsqlCommand("SELECT attrelid::regclass::text, string_agg(quote_ident(attname), ', ' ORDER BY attnum), string_agg('r.' || quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute "
+            + "WHERE attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attrelid IN (SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace = 'aronia'::regnamespace) GROUP BY attrelid", connection))
+        await using (var tables = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await tables.ReadAsync(Ct))
+            {
+                columns.Add(tables.GetString(0).Replace("aronia.", "", StringComparison.Ordinal), $"({tables.GetString(1)}) SELECT {tables.GetString(2)}");
+            }
+        }
         string Copy(string table) => $$"""
-            INSERT INTO {{table}} SELECT r.* FROM {{table}} x CROSS JOIN copies c
+            INSERT INTO {{table}} {{columns[table]}} FROM {{table}} x CROSS JOIN copies c
                 CROSS JOIN LATERAL (SELECT to_jsonb(x) || CASE WHEN to_jsonb(x) ->> 'sort_key' IS NULL THEN '{}' ELSE jsonb_build_object('sort_key', (to_jsonb(x) ->> 'sort_key') || lpad(c.n::text, 8, '0') || '1') END AS row) j
                 CROSS JOIN LATERAL jsonb_populate_record(NULL::{{table}},
                     replace(replace(replace((CASE WHEN '{{table}}' = 'routes' THEN j.row || jsonb_build_object('id', uuidv7()) ELSE j.row END)::text,

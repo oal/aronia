@@ -132,14 +132,14 @@ internal sealed partial class PostgresContentStore
                        websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options})
             FROM page p
             CROSS JOIN LATERAL (
-                SELECT dd.doc, dd.type FROM draft_documents dd
+                SELECT dd.doc, dd.head, dd.type FROM draft_documents dd
                 WHERE p.drafted AND dd.layer_id = {layer} AND dd.entry_id = p.entry_id AND dd.locale = p.locale AND dd.site_id IS NOT DISTINCT FROM p.site_id
                 UNION ALL
-                SELECT dd.doc, dd.type FROM draft_documents dd
+                SELECT dd.doc, dd.head, dd.type FROM draft_documents dd
                 WHERE p.drafted AND {(changeset ? "true" : "false")} AND dd.layer_id = {shared} AND dd.entry_id = p.entry_id AND dd.locale = p.locale
                   AND dd.site_id IS NOT DISTINCT FROM p.site_id AND NOT dd.tombstone
                 UNION ALL
-                SELECT pd.doc, pd.type FROM published_documents pd
+                SELECT pd.doc, pd.head, pd.type FROM published_documents pd
                 WHERE NOT p.drafted AND pd.entry_id = p.entry_id AND pd.locale = p.locale AND pd.site_id IS NOT DISTINCT FROM p.site_id
                 LIMIT 1
             ) d

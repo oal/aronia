@@ -13,6 +13,9 @@ internal sealed class Migrator(NpgsqlDataSource dataSource, string schema, Newer
 {
     private const string Prefix = "Aronia.Postgres.Migrations.";
 
+    /// <summary>The migration that writes the tables of documents anew (<c>0019_document_heads</c>).</summary>
+    private const int DocumentHeads = 19;
+
     public static IReadOnlyList<(int Version, string Name, string Sql)> Migrations { get; } = Load();
 
     public async Task MigrateAsync(CancellationToken cancellationToken)
@@ -51,6 +54,13 @@ internal sealed class Migrator(NpgsqlDataSource dataSource, string schema, Newer
                     await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (applied.Count > 0 && !applied.ContainsKey(DocumentHeads))
+            {
+                // A table written anew has no visibility map, which index-only scans (the tree's) need, and its new columns no
+                // statistics. Autovacuum counts changes since, so it wouldn't come for long. VACUUM can't run in the migration's
+                // transaction. A new database gets neither: statistics taken of empty tables would plan for empty ones.
+                await ExecuteAsync(connection, null, $"VACUUM (ANALYZE) \"{schema}\".published_documents, \"{schema}\".draft_documents, \"{schema}\".overlay_documents", cancellationToken).ConfigureAwait(false);
             }
         }
         finally

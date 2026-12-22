@@ -404,7 +404,7 @@ internal sealed partial class SqliteContentStore
             MapVersion, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Time(at));
 
     public async ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) =>
-        await ListAsync("SELECT site_id, locale, doc -> 'sys' ->> 'title', doc -> 'sys' ->> 'url' FROM published_documents WHERE entry_id = $1",
+        await ListAsync("SELECT site_id, locale, head -> 'sys' ->> 'title', head -> 'sys' ->> 'url' FROM published_documents WHERE entry_id = $1",
             r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
     public async ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
