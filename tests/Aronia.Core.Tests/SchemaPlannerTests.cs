@@ -1236,7 +1236,7 @@ public sealed class SchemaPlannerTests
                     var had = of.Select(name => before[name]).ToArray();
                     foreach (var name in enums.Keys.ToList())
                     {
-                        enums[name] = Next(enums[name]);
+                        enums[name] = Next(random, keys, enums[name]);
                     }
                     switch (random.Next(5))
                     {
@@ -1333,36 +1333,123 @@ public sealed class SchemaPlannerTests
                 }
                 applied = code;
             }
-
-            // An enum's next members: some renamed, removed or added, with the attributes kept or not.
-            List<(string Key, string[] From)> Next(List<(string Key, string[] From)> members)
-            {
-                var before = members.Select(m => m.Key).ToHashSet();
-                var now = new List<(string Key, string[] From)>();
-                string? Free() => keys.Where(k => !before.Contains(k) && now.All(m => m.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
-                foreach (var member in members)
-                {
-                    var from = random.Next(3) == 0 ? [] : member.From;
-                    switch (random.Next(10))
-                    {
-                        case 0 or 1 or 2 when Free() is { } key:
-                            now.Add((key, [member.Key, .. from.Where(k => k != key && !before.Contains(k))]));
-                            break;
-                        case 3 when members.Count > 1:
-                            break;
-                        default:
-                            now.Add((member.Key, from));
-                            break;
-                    }
-                }
-                if ((now.Count == 0 || random.Next(2) == 0) && Free() is { } fresh)
-                {
-                    now.Add((fresh, []));
-                }
-                return [.. now.OrderBy(_ => random.Next())];
-            }
         }
         Assert.True(moved > 100 && merged > 100 && reused > 100 && gone > 100, $"{moved} moves, {merged} merges, {gone} values of no member, {reused} plans rewrote drafts");
+    }
+
+    /// <summary>An enum's next members: some renamed, removed or added, with the attributes kept or not.</summary>
+    private static List<(string Key, string[] From)> Next(Random random, string[] keys, List<(string Key, string[] From)> members)
+    {
+        var before = members.Select(m => m.Key).ToHashSet();
+        var now = new List<(string Key, string[] From)>();
+        string? Free() => keys.Where(k => !before.Contains(k) && now.All(m => m.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+        foreach (var member in members)
+        {
+            var from = random.Next(3) == 0 ? [] : member.From;
+            switch (random.Next(10))
+            {
+                case 0 or 1 or 2 when Free() is { } key:
+                    now.Add((key, [member.Key, .. from.Where(k => k != key && !before.Contains(k))]));
+                    break;
+                case 3 when members.Count > 1:
+                    break;
+                default:
+                    now.Add((member.Key, from));
+                    break;
+            }
+        }
+        if ((now.Count == 0 || random.Next(2) == 0) && Free() is { } fresh)
+        {
+            now.Add((fresh, []));
+        }
+        return [.. now.OrderBy(_ => random.Next())];
+    }
+
+    /// <summary>
+    /// Two plain object classes, each with an enum field that can move between enums, become one (#402): every version is read as the member it was written as (or no member, once that is
+    /// gone), but for the keys the plan refuses to have stored in one of them, which would be misread there.
+    /// </summary>
+    [Fact]
+    public void Object_classes_that_become_one_read_every_member_key_right_but_those_the_plan_refuses()
+    {
+        string[] keys = ["p", "q", "r", "s"];
+        var (accepted, refusals, advised) = (0, 0, 0);
+        for (var seed = 0; seed < 600; seed++)
+        {
+            var random = new Random(seed);
+            string[] of = ["Mood", "Pace"];
+            var enums = new Dictionary<string, List<(string Key, string[] From)>> { ["Mood"] = [("p", []), ("q", [])], ["Pace"] = [("p", []), ("q", [])] };
+            var (revisions, log) = (new Dictionary<string, int>(), new List<string>());
+            var versions = new List<(string Hash, int Field, string Key, string? Now, string? Gone)>();
+            var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+            var last = random.Next(3, 8);
+            for (var revision = 1; revision <= last; revision++)
+            {
+                var had = of.Select(name => enums[name].Select(m => m.Key).ToHashSet()).ToArray();
+                if (revision > 1)
+                {
+                    foreach (var name in enums.Keys.ToList())
+                    {
+                        enums[name] = Next(random, keys, enums[name]);
+                    }
+                    var to = random.Next(2);
+                    of = revision == last ? [of[to], of[to]] : random.Next(3) == 0 ? [of[random.Next(2)], of[1]] : random.Next(3) == 0 ? [of[0], of[random.Next(2)]] : of;
+                    versions = [.. versions.Select(v => (v with { Now = Now(v.Field, v.Now), Gone = v.Now ?? v.Gone }) is { Now: null, Gone: { } gone } none &&
+                        !enums[of[v.Field]].Any(m => m.From.Append(m.Key).Intersect([gone, v.Key]).Any()) ? none : v with { Now = Now(v.Field, v.Now), Gone = null })];
+                }
+                string? Now(int field, string? key)
+                {
+                    var members = enums[of[field]];
+                    if (key is null || members.Any(m => m.Key == key))
+                    {
+                        return key;
+                    }
+                    var naming = members.Where(m => m.From.Contains(key)).Select(m => m.Key).ToList();
+                    return naming.LastOrDefault(m => !had[field].Contains(m)) ?? naming.LastOrDefault();
+                }
+                ContentSchema Model(IEnumerable<KeyValuePair<string, List<(string Key, string[] From)>>> with)
+                {
+                    var specs = with.Select(e => $"{e.Key} {string.Join(' ', e.Value.Select(m => m.From.Length == 0 ? m.Key : $"{m.Key}<{string.Join('|', m.From)}"))}").ToArray();
+                    log.Add($"{string.Join(' ', of)}: {string.Join("; ", specs)}");
+                    var manifest = JsonNode.Parse((revision == last ? Holding("a:Nav b:Nav", $"Nav mood={of[0]}", mood: "Unused", enums: specs)
+                        : Holding("a:Link b:Card", $"Link mood={of[0]}; Card mood={of[1]}", mood: "Unused", enums: specs)).Json)!;
+                    manifest["hash"] = $"sha256:{revision}";
+                    return ContentSchema.Parse(manifest.ToJsonString());
+                }
+                var bare = Model(enums);
+                var refused = SchemaPlanner.Plan(applied, bare).Steps.Where(s => !s.Supported).ToList();
+                Assert.All(refused, s => Assert.Equal((SchemaCheck.MergedMembers, last), (s.Check, revision)));
+                revisions[bare.Hash] = revision;
+                var before = history;
+                history = SchemaHistory.Fold(before, applied, bare, revision);
+                var code = bare.With(new SchemaHistory(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), revisions));
+                foreach (var (hash, field, key, now, gone) in versions.Where(v => v.Now is not null || v.Gone is not null))
+                {
+                    var article = code.FindType("article")!;
+                    string at = field == 0 ? "a" : "b", from = field == 0 ? "Link" : "Card";
+                    var read = (string)article.FindField(at)!.UpgradeValue(code.History.Rekey(article, new JsonObject { [at] = new JsonObject { ["mood"] = key } }, hash)[at])!["mood"]!;
+                    var right = now is not null ? read == now : enums[of[field]].All(m => m.Key != read);
+                    var step = refused.FirstOrDefault(s => s.From == key && s.StoredObjects.Contains(from));
+                    accepted += step is null && revision == last ? 1 : 0;
+                    refusals += step is null ? 0 : 1;
+                    Assert.True(right || step is not null, $"seed {seed}, {hash} {from} '{key}' is '{read}', not '{now}': {string.Join(" / ", log)}");
+                }
+                foreach (var step in refused.Where(s => s.Description.Contains("put [RenamedFrom", StringComparison.Ordinal)))
+                {
+                    // What the step says to do instead makes the plan pass, for this key.
+                    advised++;
+                    var advice = step.Description.Split("put [RenamedFrom(\"")[1].Split('"', '\'');
+                    var with = enums.ToDictionary(e => e.Key, e => e.Key == of[0] ? e.Value.Select(m => m.Key == advice[2] ? (m.Key, [.. m.From, advice[0]]) : m).ToList() : e.Value);
+                    Assert.False(SchemaPlanner.Plan(applied, Model(with)).Steps.Any(s => !s.Supported && (s.From, s.StoredObjects[0]) == (step.From, step.StoredObjects[0])), $"seed {seed}, {step.Description}: {string.Join(" / ", log)}");
+                }
+                for (var field = 0; field < 2 && revision < last; field++)
+                {
+                    versions.AddRange(enums[of[field]].Select(m => (code.Hash, field, m.Key, (string?)m.Key, (string?)null)));
+                }
+                applied = code;
+            }
+        }
+        Assert.True(accepted > 1000 && refusals > 1000 && advised > 20, $"{accepted} versions read, {refusals} refused, {advised} times with the attribute as the way out");
     }
 
     /// <summary>
@@ -1408,19 +1495,59 @@ public sealed class SchemaPlannerTests
         }
     }
 
-    /// <summary>Object types that become one, of an enum that renamed a member before one of them had it (#402): refused where the key is a removed member's in one and the renamed one's in the other.</summary>
+    /// <summary>
+    /// Object types that become one, of an enum that renamed a member before one of them had it (#402): the key is the member of the type that knows it, and the other is refused where it
+    /// has the key stored, also when the enum it had isn't known to have had it (it can have been pruned). Putting the attribute back is the other way out.
+    /// </summary>
     [Theory]
-    [InlineData("calm loud", true)]
-    [InlineData("slow loud", false)]
-    public void Two_plain_object_classes_do_not_become_one_of_an_enum_that_renamed_a_key_only_one_of_them_had(string pace, bool refused)
+    [InlineData("calm loud", "Pace", "")]
+    [InlineData("slow loud", "Pace", "")]
+    // Of the enum already when they become one.
+    [InlineData("calm loud", "Mood", "")]
+    [InlineData("slow loud", "Mood", "")]
+    [InlineData("calm loud", "Mood", "<calm")]
+    public void Object_classes_become_one_of_an_enum_that_renamed_a_key_one_of_them_didnt_have_as_the_one_that_did(string pace, string moved, string attribute)
     {
-        ContentSchema Model(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Pace", mood: "Unused", enums: [$"Mood {mood}", $"Pace {pace}"]);
-        ContentSchema[] models = [Model("calm loud"), Model("quiet<calm loud"), Model("quiet loud")];
-        var applied = models[^1].With(new SchemaHistory(History(models), new Dictionary<string, int>()));
+        ContentSchema Model(string mood, string card) => Holding("a:Link b:Card", $"Link mood=Mood; Card mood={card}", mood: "Unused", enums: [$"Mood {mood}", $"Pace {pace}"]);
+        var code = Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: [$"Mood quiet{attribute} loud"]);
+        ContentSchema[] models = [Model("calm loud", "Pace"), Model("quiet<calm loud", "Pace"), Model("quiet loud", "Pace"), Model("quiet loud", moved)];
 
-        var steps = SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud"])).Steps.Where(s => !s.Supported).ToList();
-        Assert.Equal(refused ? ["Link"] : [], steps.SelectMany(s => s.StoredObjects));
-        Assert.All(steps, s => Assert.Contains("would read values stored under it in 'Link.mood' as a removed member's", s.Description, StringComparison.Ordinal));
+        var steps = Become(models, code, out var after).Where(s => !s.Supported).ToList();
+        Assert.Equal("quiet", after.Objects.Single().FindField("mood")!.EnumRenames["calm"]);
+        if (attribute.Length > 0)
+        {
+            Assert.Empty(steps);
+            return;
+        }
+        var step = Assert.Single(steps);
+        Assert.Equal(("Card", "calm", SchemaCheck.MergedMembers), (step.StoredObjects.Single(), step.From, step.Check));
+        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", step.Description, StringComparison.Ordinal);
+        Assert.EndsWith("or, if they are the same member, put [RenamedFrom(\"calm\")] back on 'quiet')", step.Description, StringComparison.Ordinal);
+    }
+
+    /// <summary>Object types whose fields moved to the enum in different deploys say the same of the key: it is no member's, whenever that began. Nor is it when the member that had it is gone.</summary>
+    [Theory]
+    [InlineData("Pace", "quiet loud", false)]
+    [InlineData("Mood", "loud", true)]
+    public void Object_classes_that_read_a_key_as_no_member_become_one(string link, string mood, bool known)
+    {
+        ContentSchema Model(string of, string card, string members) =>
+            Holding("a:Link b:Card", $"Link mood={of}; Card mood={card}", mood: "Unused", enums: [$"Mood {members}", "Pace calm loud"]);
+        ContentSchema[] models =
+        [
+            Model(link, "Pace", "calm loud"), Model(link, "Pace", "quiet<calm loud"), Model(link, "Pace", "quiet loud"), Model("Mood", "Pace", "quiet loud"), Model("Mood", "Mood", mood),
+        ];
+
+        Assert.DoesNotContain(Become(models, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: [$"Mood {mood}"]), out var after), s => !s.Supported);
+        Assert.Equal(known, after.History.MembersTakenIn(after.Objects.Single(), "mood") is null);
+        Assert.False(after.Objects.Single().FindField("mood")!.EnumRenames.ContainsKey("calm"));
+    }
+
+    /// <summary>The plan from the last of some models to one more, with the history of them all.</summary>
+    private static IReadOnlyList<SchemaStep> Become(ContentSchema[] models, ContentSchema code, out ContentSchema after)
+    {
+        after = code.With(new SchemaHistory(History([.. models, code]), new Dictionary<string, int>()));
+        return SchemaPlanner.Plan(models[^1].With(new SchemaHistory(History(models), new Dictionary<string, int>())), code).Steps;
     }
 
     [Fact]

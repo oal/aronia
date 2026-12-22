@@ -279,6 +279,7 @@ public sealed class ReusedEnumMemberTests
             await AssertDraftedAsync(now, drafted, null, "calm");
         }
     }
+
     /// <summary>
     /// Two plain object classes that become one, where only one's member key has been used again: refused while the other has values stored that would be read by it, also when
     /// they are under an earlier key of the field.
@@ -304,7 +305,7 @@ public sealed class ReusedEnumMemberTests
 
         EditedModel.Use(m =>
         {
-            Objects(m, ["quiet", "loud", "calm"], renamed: false, ("Nav", Enum("mood", "Mood", "tone")));
+            Objects(m, ["quiet", "loud", "calm"], renamed: false, ("Nav", [Enum("mood", "Mood", "tone")]));
             Holders(m, 4, "Nav", "Nav");
         });
         var error = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
@@ -312,45 +313,198 @@ public sealed class ReusedEnumMemberTests
 
         static Action<JsonObject> Two(int version, string[] members, bool renamed, string cardKey, string? from = null) => m =>
         {
-            Objects(m, members, renamed, ("Link", Enum("mood", "Mood")), ("Card", Enum(cardKey, "Pace", from == cardKey ? null : from)));
+            Objects(m, members, renamed, ("Link", [Enum("mood", "Mood")]), ("Card", [Enum(cardKey, "Pace", from == cardKey ? null : from)]));
             Holders(m, version, "Link", "Card");
         };
+    }
 
-        static void Objects(JsonObject m, string[] members, bool renamed, params (string Name, JsonNode Field)[] objects)
-        {
-            m["enums"]!.AsArray().Add(new JsonObject
-            {
-                ["name"] = "Mood", ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]), ["renamedFrom"] = renamed ? new JsonObject { ["quiet"] = new JsonArray("calm") } : null,
-            });
-            m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Pace", ["values"] = new JsonArray("calm", "quiet"), ["renamedFrom"] = null });
-            foreach (var (name, field) in objects)
-            {
-                m["objects"]!.AsArray().Add(new JsonObject { ["name"] = name, ["fields"] = new JsonArray(field) });
-            }
-        }
-
-        static void Holders(JsonObject m, int version, string link, string card)
-        {
-            var fields = SchemaPlanTests.Type(m, "note")["fields"]!.AsArray();
-            fields.Add(Of("link", "object", link));
-            fields.Add(Of("card", "object", card));
-            EditedModel.Field(m, "note", "tagline")["placeholder"] = $"Model {version}";
-        }
-
-        static JsonNode Enum(string key, string name, string? from = null)
+    /// <summary>
+    /// A field that came to an enum after it had renamed a member is in a class that becomes one with another, whose field was always of the enum (#402): the renamed member's values stay
+    /// that one's, and the plan is refused only while the other class has the key itself stored, also as an item of a list, until the model says that it is the same member.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Classes_become_one_where_a_member_key_only_one_of_them_knows_is_stored_in_that_one(bool inBoth)
+    {
+        static JsonNode List(string key, string name)
         {
             var field = Of(key, "enum", name);
-            if (from is not null)
-            {
-                field["renamedFrom"] = new JsonArray(from);
-            }
+            (field["kind"], field["enum"], field["item"], field["nullable"]) = ("list", null, new JsonObject { ["kind"] = "enum", ["enum"] = name }, false);
             return field;
         }
-
-        static JsonNode Of(string key, string kind, string name) => new JsonObject
+        static Action<JsonObject> Two(int version, string[] members, bool renamed, string card) => m =>
         {
-            ["key"] = key, ["kind"] = kind, ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
-            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, [kind] = name,
+            Objects(m, members, renamed, ("Link", [Enum("mood", "Mood"), List("moods", "Mood")]), ("Card", [Enum("mood", card), List("moods", card)]));
+            Holders(m, version, "Link", "Card");
         };
+        static Action<JsonObject> One(bool renamed) => m =>
+        {
+            Objects(m, ["quiet", "loud"], renamed, ("Nav", [Enum("mood", "Mood"), List("moods", "Mood")]));
+            Holders(m, 5, "Nav", "Nav");
+        };
+        EditedModel.Use(Two(1, ["calm", "loud"], renamed: false, "Pace"));
+        await using var first = await EditedModel.StartAsync();
+        var note = await Entries.CreateAndPublishAsync(first, new JsonObject
+        {
+            ["type"] = "note", ["locale"] = "en",
+            ["fields"] = new JsonObject
+            {
+                ["heading"] = "Note",
+                ["link"] = new JsonObject { ["mood"] = "calm", ["moods"] = new JsonArray("loud", "calm") },
+                ["card"] = new JsonObject { ["mood"] = "quiet", ["moods"] = inBoth ? new JsonArray("quiet", "calm") : new JsonArray("quiet") },
+            },
+        });
+        EditedModel.Use(Two(2, ["quiet", "loud"], renamed: true, "Pace"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Two(3, ["quiet", "loud"], renamed: false, "Pace"));
+        await using var third = await second.RestartAsync();
+        EditedModel.Use(Two(4, ["quiet", "loud"], renamed: false, "Mood"));
+        await using var moved = await third.RestartAsync();
+        await AssertHeldAsync(moved, inBoth ? "quiet calm" : "quiet");
+
+        EditedModel.Use(One(renamed: false));
+        if (inBoth)
+        {
+            var error = (await Assert.ThrowsAnyAsync<Exception>(() => moved.RestartAsync())).ToString();
+            Assert.Contains("would read values stored under it in 'Card.moods' as 'quiet'", error, StringComparison.Ordinal);
+            Assert.Contains("put [RenamedFrom(\"calm\")] back on 'quiet'", error, StringComparison.Ordinal);
+            Assert.DoesNotContain("'Card.mood'", error, StringComparison.Ordinal);
+            EditedModel.Use(One(renamed: true));
+        }
+        await using var host = await moved.RestartAsync();
+        await AssertHeldAsync(host, inBoth ? "quiet quiet" : "quiet");
+        await EditAsync(host, note);
+        await AssertHeldAsync(host, inBoth ? "quiet quiet" : "quiet");
+
+        async Task AssertHeldAsync(AroniaTestHost now, string card)
+        {
+            var fields = (await now.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+            Assert.Equal(("quiet: loud quiet", $"quiet: {card}"), (Held(fields["link"]!), Held(fields["card"]!)));
+        }
+
+        static string Held(JsonNode value) => $"{value["mood"]}: {string.Join(' ', value["moods"]!.AsArray())}";
     }
+
+    /// <summary>
+    /// A plan projects a type with computed values again while an entry holds a member that is gone (#407): it is no value where they are computed from it, and served as it is stored until
+    /// the entry is published again, which asks for a member the enum has. Also at the first start on a database that a version of Aronia before #345 applied it all to (#402).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Computed_values_are_projected_again_where_an_entry_holds_a_member_that_is_gone(bool upgraded)
+    {
+        // The page's fields are of an enum of their own; the other one has had its key and renamed it.
+        static Action<JsonObject> Page(int version, string[] members, bool renamed, string of) => m =>
+        {
+            var status = m["enums"]!.AsArray().Single(e => (string?)e!["name"] == "PageStatus")!;
+            (status["values"], status["renamedFrom"]) = (new JsonArray([.. members.Select(v => (JsonNode)v)]), renamed ? new JsonObject { ["inReview"] = new JsonArray("calm") } : null);
+            m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Pace", ["values"] = new JsonArray("draft", "calm", "published"), ["renamedFrom"] = null });
+            EditedModel.Field(m, "landingPage", "status")["enum"] = of;
+            EditedModel.Field(m, "landingPage", "history")["item"]!["enum"] = of;
+            EditedModel.Field(m, "landingPage", "tagline")["placeholder"] = $"Model {version}";
+        };
+        string[] now = ["draft", "inReview", "published"];
+        EditedModel.Use(Page(1, ["draft", "calm", "published"], renamed: false, "Pace"));
+        await using var first = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(first, new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2026-01-01", ["history"] = new JsonArray("draft") },
+        });
+        // Stored by hand: the C# enum never had the member.
+        await Database.ExecuteAsync(first, "UPDATE aronia.versions SET data = jsonb_set(jsonb_set(data, '{status}', '\"calm\"'), '{history}', '[\"calm\", \"draft\"]') WHERE entry_id = $1::uuid AND locale = ''", page);
+        EditedModel.Use(Page(2, now, renamed: true, "Pace"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Page(3, now, renamed: false, "Pace"));
+        await using var third = await second.RestartAsync();
+        EditedModel.Use(Page(4, now, renamed: false, "PageStatus"));
+        await using var moved = await third.RestartAsync();
+        if (upgraded)
+        {
+            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
+        }
+        else
+        {
+            EditedModel.Use(m =>
+            {
+                Page(5, now, renamed: false, "PageStatus")(m);
+                // One value less, so the type's documents are projected again.
+                var computed = SchemaPlanTests.Type(m, "landingPage")["computed"]!.AsArray();
+                computed.Remove(computed.Single(c => (string?)c!["key"] == "words"));
+            });
+        }
+        await using var host = await moved.RestartAsync();
+        var fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal(("HOME", "calm", "calm draft"), ((string?)fields["headingUpper"], (string?)fields["status"], string.Join(' ', fields["history"]!.AsArray())));
+
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["tagline"] = "Edited" })).Expect(HttpStatusCode.OK);
+        var refused = (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.UnprocessableEntity).Json;
+        Assert.Contains("'status' is 'calm', which isn't one of: draft, inReview, published", (string?)refused["detail"], StringComparison.Ordinal);
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["status"] = "published", ["history"] = new JsonArray() })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>A getter that fails on what a published entry no longer has doesn't stop the host: its type's computed values are null until the entry is published again (#407).</summary>
+    [Fact]
+    public async Task Computed_values_that_cant_be_projected_again_are_null_where_the_model_refuses_the_entrys_values()
+    {
+        EditedModel.Use(m =>
+        {
+            var heading = EditedModel.Field(m, "landingPage", "heading");
+            (heading["required"], heading["nullable"]) = (false, true);
+            SchemaPlanTests.Type(m, "landingPage")["computed"] = new JsonArray();
+        });
+        await using var older = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(older, new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en", ["fields"] = new JsonObject { ["slug"] = "home", ["publishedOn"] = "2026-01-01" },
+        });
+
+        EditedModel.Use(_ => { });
+        await using var host = await older.RestartAsync();
+        var fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Null(fields["headingUpper"]);
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Home" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("HOME", (string?)fields["headingUpper"]);
+    }
+
+    private static void Objects(JsonObject m, string[] members, bool renamed, params (string Name, JsonNode[] Fields)[] objects)
+    {
+        m["enums"]!.AsArray().Add(new JsonObject
+        {
+            ["name"] = "Mood", ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]), ["renamedFrom"] = renamed ? new JsonObject { ["quiet"] = new JsonArray("calm") } : null,
+        });
+        m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Pace", ["values"] = new JsonArray("calm", "quiet"), ["renamedFrom"] = null });
+        foreach (var (name, fields) in objects)
+        {
+            m["objects"]!.AsArray().Add(new JsonObject { ["name"] = name, ["fields"] = new JsonArray(fields) });
+        }
+    }
+
+    private static void Holders(JsonObject m, int version, string link, string card)
+    {
+        var fields = SchemaPlanTests.Type(m, "note")["fields"]!.AsArray();
+        fields.Add(Of("link", "object", link));
+        fields.Add(Of("card", "object", card));
+        EditedModel.Field(m, "note", "tagline")["placeholder"] = $"Model {version}";
+    }
+
+    private static JsonNode Enum(string key, string name, string? from = null)
+    {
+        var field = Of(key, "enum", name);
+        if (from is not null)
+        {
+            field["renamedFrom"] = new JsonArray(from);
+        }
+        return field;
+    }
+
+    private static JsonNode Of(string key, string kind, string name) => new JsonObject
+    {
+        ["key"] = key, ["kind"] = kind, ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+        ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, [kind] = name,
+    };
 }
