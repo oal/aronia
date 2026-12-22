@@ -30,7 +30,8 @@ internal static class MovedEventLog
     // an entry's stay in the order they were written, and no event changes sides of any cursor. A cursor goes to the end of the
     // events it had passed. All the new ids are below those of this server's transactions, so what is written here comes after.
     //
-    // A consumer that read some of what was written here before this ran gets that again, and nothing is skipped.
+    // A consumer that read some of what was written here before this ran gets that again, and nothing is skipped. Nothing is changed when
+    // this server has counted past the last of the other's ids since the check.
     private const string Rank = "(SELECT count(*) FROM cursors c WHERE (c.tx_id, c.position) < (t.tx_id, t.position))::text::xid8";
 
     private const string Renumber = $"""
@@ -40,7 +41,7 @@ internal static class MovedEventLog
         cursors AS MATERIALIZED (SELECT DISTINCT tx_id, position FROM consumers),
         e AS (UPDATE events t SET tx_id = {Rank} FROM moved WHERE t.position <= moved.last RETURNING 1),
         f AS (UPDATE handler_failures t SET tx_id = {Rank} FROM moved WHERE t.position <= moved.last),
-        c AS (UPDATE consumers t SET tx_id = {Rank}, position = moved.last FROM moved WHERE (t.tx_id, t.position) > ('0', 0) RETURNING 1)
+        c AS (UPDATE consumers t SET tx_id = {Rank}, position = moved.last FROM moved WHERE moved.last IS NOT NULL AND (t.tx_id, t.position) > ('0', 0) RETURNING 1)
         SELECT (SELECT count(*) FROM e), (SELECT count(*) FROM c)
         """;
 

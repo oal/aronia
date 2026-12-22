@@ -87,8 +87,8 @@ public sealed class MovedServerTests
 
             await RunAsync(host);
 
-            // What was waiting, then what came after, once each; nothing of what they had before.
-            Assert.Equal([waiting, published], receiver.Requests.Select(r => (string)JsonNode.Parse(r.Body)!["data"]!["entryId"]!));
+            // What was waiting and what came after, once each (in any order: the sender sends several at a time); nothing of what they had before.
+            Assert.Equal(new[] { waiting, published }.Order(), receiver.Requests.Select(r => (string)JsonNode.Parse(r.Body)!["data"]!["entryId"]!).Order());
             Assert.Equal(2, host.Services.GetRequiredService<HandlerProbe>().CallsOf("test.queue"));
             Assert.Equal([waiting], await SearchAsync(host, "Waiting"));
             Assert.Equal([published], await SearchAsync(host, "Published"));

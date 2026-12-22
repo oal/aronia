@@ -279,13 +279,16 @@ At startup, after the migrations and under their lock, a CMS host looks for an e
 (`MovedEventLog`) numbers again every event up to the last position that has such an id, the cursors, and the handlers'
 failures. **An event's new id is the number of distinct cursors before it**, and a cursor moves to the end of the events it had passed. So:
 
-- no event changes sides of any cursor: nothing is skipped and nothing is delivered twice;
+- no event changes sides of any cursor: nothing is skipped and nothing is delivered twice (except that when the new server had already counted into the restored ids, the last
+  few restored events can keep theirs and come again);
 - the events between two cursors share an id and follow their positions, which is the order an entry's events were written in
   (unrelated transactions may swap, as they may anyway);
 - the new ids are below those of any transaction that writes an event (making a server takes some hundreds), so new events follow.
 
-What was written on the new server before a host with this ran is after the restored positions (the sequence is in the dump) and keeps
-its ids. It is read after what was restored. A consumer that had read some of it already gets that again.
+What was written on the new server before a host with this ran is after the restored positions (the sequence is in a dump; with logical
+replication, which leaves it out, the operator sets it) and keeps its ids. It is read after what was restored. A consumer that had read some of it already gets that again.
+
+No older host may be running meanwhile: a batch it had open would move its cursor by the ids from before.
 
 If the new server's counter is already past every restored id, the order holds as it is and nothing is changed.
 
