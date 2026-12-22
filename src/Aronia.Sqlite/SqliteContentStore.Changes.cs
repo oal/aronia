@@ -56,12 +56,30 @@ internal sealed partial class SqliteContentStore
         return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
     }
 
-    public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson,
+        IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        var result = new Guid?[valuesJson.Count];
+        var value = DocumentSql.Scalar(field, "doc");
         // A unique field is a scalar (ARN's constraint kinds), so its values compare as SQLite's own, as its index has them.
-        (await ListAsync(
-            $"SELECT d.entry_id FROM published_documents d WHERE d.type = {DocumentSql.Literal(type)} AND d.site_id IS $1 AND d.locale = $2 " +
-            $"AND {DocumentSql.Scalar(field, "doc")} = ($3 ->> '$') AND d.entry_id NOT IN (SELECT value FROM json_each($4)) ORDER BY d.entry_id LIMIT 1",
-            r => (Guid?)r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(valueJson), Sql.UuidArray(except)).ConfigureAwait(false)).FirstOrDefault();
+        var rows = result.Length == 0 ? [] : await ListAsync(
+            $"""
+            WITH held AS MATERIALIZED (
+                SELECT {value} AS value, min(d.entry_id) AS entry_id FROM published_documents d
+                WHERE d.type = {DocumentSql.Literal(type)} AND d.site_id IS $1 AND d.locale = $2
+                  AND {value} IN (SELECT value FROM json_each($3)) AND d.entry_id NOT IN (SELECT value FROM json_each($4))
+                GROUP BY {value}
+            )
+            SELECT k.key, h.entry_id FROM json_each($3) k CROSS JOIN held h ON h.value = k.value
+            """,
+            r => (Index: r.GetInt32(0), Entry: r.GetGuid(1)), ct,
+            Sql.Text(siteId), Sql.Text(locale), Sql.Text($"[{string.Join(',', valuesJson)}]"), Sql.UuidArray(except)).ConfigureAwait(false);
+        foreach (var (index, entry) in rows)
+        {
+            result[index] = entry;
+        }
+        return result;
+    }
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
@@ -220,6 +238,13 @@ internal sealed partial class SqliteContentStore
             ORDER BY r.entry_id LIMIT $5
             """,
             r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+        await ExistsAsync(
+            """
+            EXISTS (SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                    WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind = 'anchor' AND a.anchor_entry_id = $4 AND r.entry_id NOT IN (SELECT value FROM json_each($5)))
+            """, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.UuidArray(except)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.anchor_key = $3 AND r.path = $4",
@@ -404,7 +429,7 @@ internal sealed partial class SqliteContentStore
             MapVersion, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Time(at));
 
     public async ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) =>
-        await ListAsync("SELECT site_id, locale, doc -> 'sys' ->> 'title', doc -> 'sys' ->> 'url' FROM published_documents WHERE entry_id = $1",
+        await ListAsync("SELECT site_id, locale, head -> 'sys' ->> 'title', head -> 'sys' ->> 'url' FROM published_documents WHERE entry_id = $1",
             r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
     public async ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)

@@ -150,6 +150,136 @@ public sealed class BaseRevisionTests
         (await Send((long)read["sys"]!["revision"]!)).Expect(HttpStatusCode.OK);
     }
 
+    /// <summary>
+    /// A published author drafted in a view (null: the shared draft), whose name was written there before another view's
+    /// revision, returned, and whose handle after it: the number is no newer than the view's, and the name hasn't changed since.
+    /// </summary>
+    private static async Task<(string Author, long Other)> OverlappingAsync(AroniaTestHost host, string? view, string? other)
+    {
+        var author = await Entries.CreateAsync(host, Entries.Author("Kari"));
+        (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "here" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, author, view, new JsonObject { ["name"] = "Kari here", ["handle"] = "first" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, author, other, new JsonObject { ["handle"] = "elsewhere" })).Expect(HttpStatusCode.OK);
+        var revision = await RevisionAsync(host, author, other);
+        (await Cs.PatchAsync(host, author, view, new JsonObject { ["handle"] = "here" })).Expect(HttpStatusCode.OK);
+        Assert.True(await RevisionAsync(host, author, view) > revision);
+        return (author, revision);
+    }
+
+    private static Task<Reply> NameAsync(AroniaTestHost host, string author, string? view, long revision, string name = "Kari N.")
+    {
+        var body = new JsonObject { ["set"] = new JsonObject { ["name"] = name }, ["baseRevision"] = revision };
+        body[view is null ? "target" : "changeset"] = view ?? "shared";
+        return host.Authoring.PatchJson($"entries/{author}", body);
+    }
+
+    [Theory]
+    [InlineData("shared", "changeset")]
+    [InlineData("changeset", "shared")]
+    [InlineData("changeset", "another changeset")]
+    [InlineData("changeset", "a closed changeset")]
+    public async Task A_revision_written_in_another_layer_is_refused_though_it_is_no_newer_than_the_views(string written, string read)
+    {
+        await using var host = await Hosts.StartAsync();
+        var view = written == "shared" ? null : await Cs.CreateAsync(host);
+        var other = read == "shared" ? null : await Cs.CreateAsync(host, "Another");
+        var (author, revision) = await OverlappingAsync(host, view, other);
+        if (read == "a closed changeset")
+        {
+            (await host.Authoring.PostConfirmed($"changesets/{other}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+        }
+
+        var problem = (await NameAsync(host, author, view, revision)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("was read in another view", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains(view ?? "the shared draft", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Equal("Kari here", (string?)(await Cs.EntryAsync(host, author, view))["fields"]!["name"]);
+
+        // Sent as it is there, it changes nothing: never a conflict.
+        Assert.True((bool)(await NameAsync(host, author, view, revision, "Kari here")).Expect(HttpStatusCode.OK).Json["unchanged"]!);
+
+        // A restore is a patch too (this one changes the name alone).
+        var version = (string)(await host.Authoring.GetJson($"entries/{author}/versions?locale=invariant&kind=published")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"]!;
+        var restore = new JsonObject { ["baseRevision"] = revision, [view is null ? "target" : "changeset"] = view ?? "shared" };
+        (await host.Authoring.PostJson($"entries/{author}/versions/{version}/restore", restore)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+
+        var there = await FollowAsync(host.Authoring, problem);
+        (await NameAsync(host, author, view, (long)there["sys"]!["revision"]!)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task An_older_revision_of_the_same_view_and_a_publishs_are_taken()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var author = await Entries.CreateAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        // Read in the changeset without a draft there: what is published. Others then write the handle in every view.
+        var published = await RevisionAsync(host, author, changeset);
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["handle"] = "changeset" })).Expect(HttpStatusCode.OK);
+        var drafted = await RevisionAsync(host, author, changeset);
+        (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "shared" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["handle"] = "again" })).Expect(HttpStatusCode.OK);
+
+        (await NameAsync(host, author, changeset, published, "Kari 1")).Expect(HttpStatusCode.OK);
+        (await NameAsync(host, author, null, published, "Kari 2")).Expect(HttpStatusCode.OK);
+        // And the changeset's own, once the entry's draft there was discarded and made again.
+        (await host.Authoring.PostJson($"entries/{author}/drafts/discard", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["handle"] = "once more" })).Expect(HttpStatusCode.OK);
+        (await NameAsync(host, author, changeset, drafted, "Kari 3")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Moving_a_shared_draft_into_a_changeset_gives_each_a_revision_of_its_own()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+
+        async Task<(string Changeset, long Shared, long Moved)> MoveAsync(string handle)
+        {
+            var changeset = await Cs.CreateAsync(host);
+            (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = handle })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject { ["entry"] = author, ["move"] = true })).Expect(HttpStatusCode.OK);
+            return (changeset, await RevisionAsync(host, author), await RevisionAsync(host, author, changeset));
+        }
+        async Task LaterAsync(string changeset)
+        {
+            (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "shared later" })).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["handle"] = "changeset later" })).Expect(HttpStatusCode.OK);
+        }
+
+        var (first, shared, moved) = await MoveAsync("first");
+        Assert.NotEqual(shared, moved);
+        await LaterAsync(first);
+        (await NameAsync(host, author, null, moved)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        (await NameAsync(host, author, first, shared)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        (await NameAsync(host, author, null, shared, "Kari 1")).Expect(HttpStatusCode.OK);
+        (await NameAsync(host, author, first, moved, "Kari 2")).Expect(HttpStatusCode.OK);
+
+        // As an earlier version wrote it: one revision for both, which the changeset's event didn't name. It is both views'.
+        (var second, shared, moved) = await MoveAsync("second");
+        await Database.ExecuteAsync(host, "UPDATE aronia.events SET payload = jsonb_set(payload, '{revision}', to_jsonb($2::bigint)) WHERE entry_id = $1 AND type = 'entry.draftSaved' AND (payload ->> 'revision')::bigint = $3",
+            Guid.Parse(author), moved, shared);
+        await Database.ExecuteAsync(host, "UPDATE aronia.events SET payload = payload - 'revision' WHERE entry_id = $1 AND type = 'changeset.entryAdded' AND changeset_id = $2",
+            Guid.Parse(author), Guid.Parse(second));
+        await LaterAsync(second);
+        (await NameAsync(host, author, second, moved, "Kari 3")).Expect(HttpStatusCode.OK);
+        (await NameAsync(host, author, null, moved, "Kari 4")).Expect(HttpStatusCode.OK);
+        (await NameAsync(host, author, first, moved, "Kari 5")).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+    }
+
+    [Fact]
+    public async Task A_revision_whose_event_retention_removed_is_checked_as_before()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var (author, revision) = await OverlappingAsync(host, changeset, null);
+        (await NameAsync(host, author, changeset, revision)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.events WHERE entry_id = $1 AND retention = 'draft'", Guid.Parse(author));
+        (await NameAsync(host, author, changeset, revision)).Expect(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task Resolving_conflicts_with_a_revision_of_another_view_names_the_one_to_read()
     {

@@ -381,7 +381,7 @@ below). The principles below hold in both.
   with the same 10-second cache; refresh tokens (`aror_`) and codes are stored hashed in `oauth_grants`. The actor is the
   user (grants by the user id: the provider's email when it says it is verified, or its subject), narrowed by the consented scopes, an
   agent with the client's name and host as its client (except the first-party CLI's, below). Hardening as built: exact redirect URI matching (loopback on any
-  port), errors shown as a page until the redirect URI is trusted, `state` and `iss` (RFC 9207) on every redirect,
+  port; one with a control character never matches or registers), errors shown as a page until the redirect URI is trusted, `state` and `iss` (RFC 9207) on every redirect,
   the authorization request bound to the browser that started it, consent posts checked for same origin and a CSRF
   value, `HttpOnly`, `SameSite=Lax` (Secure over https) cookies, a strict CSP and `frame-ancestors 'none'` on the auth
   pages, repeated parameters ignored (a repeated `resource` refused), a parameter holding U+0000 (or a form that can't be

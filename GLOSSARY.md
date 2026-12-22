@@ -212,8 +212,8 @@ _Avoid_: Migration (for the schema), sync
 
 **Key history**:
 The record, kept with every applied schema revision, of where stored values live: each earlier key of a type, a field
-or an enum member, the field keys that were pruned, and keys added again after a prune (with the revision from which
-values under them count). Reads and writes go through it, so versions are never rewritten when keys change.
+or an enum member, the field keys that were pruned, and the keys that went from one field, component type or enum member to another (with the revision,
+and whose the values from before it are). Reads and writes go through it, so versions are never rewritten when keys change.
 _Avoid_: Rename map (outside 04), alias table
 
 **Retired**:

@@ -181,10 +181,10 @@ internal sealed partial class PostgresContentStore
     /// </summary>
     private static readonly string FindTitleKey = $"""
         SELECT left(nullif(lower(coalesce(
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE dd.layer_id = coalesce($5, $21) AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone ORDER BY dd.site_id LIMIT 1),
-            (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1),
             ({FindUnprojectedTitle("l.locale")}))), ''), 200) AS key
@@ -195,8 +195,8 @@ internal sealed partial class PostgresContentStore
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text IS NULL
-             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.doc -> 'sys' ->> 'title' ILIKE $4)
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.doc -> 'sys' ->> 'title' ILIKE $4)
+             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE $4)
+             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE $4)
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
@@ -1077,18 +1077,30 @@ internal sealed partial class PostgresContentStore
             r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, int limit, CancellationToken ct) =>
-        await ListAsync(
-            """
-            SELECT t.entry_id, r.entry_id, t.path
-            FROM routes a
-            JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
-            JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
-                         AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
-            WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
-            ORDER BY t.path LIMIT $6
-            """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit)).ConfigureAwait(false);
+        string newPath, string below, int limit, CancellationToken ct) =>
+        await ListAsync(AnchorCollisionsSql,
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit), Sql.Text(below)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Looks the path of each route below the anchor up, whatever the statistics say: with ones from before the site had its pages, every
+    /// index looks like it leads to one row, also one that only narrows to the site, and the join read the site's routes again for each
+    /// page. No partial index is chosen for an <c>IS TRUE</c>, which leaves <c>routes_path_prefix</c>.
+    /// </summary>
+    internal const string AnchorCollisionsSql =
+        """
+        SELECT t.entry_id, r.entry_id, t.path
+        FROM routes a
+        JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+        CROSS JOIN LATERAL (
+            SELECT t.entry_id, t.path FROM routes t
+            WHERE t.site_id = $1 AND t.locale = $2 AND t.path = CASE WHEN $5 = '/' THEN '/' ELSE $5 || '/' END || substr(r.path, length($7) + 1)
+              AND (t.kind = 'canonical' AND t.anchor_route_id IS NULL) IS TRUE
+            LIMIT 1
+        ) t
+        WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
+          AND substr(r.path, 1, length($7)) = $7
+        ORDER BY t.path LIMIT $6
+        """;
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct) =>
         places.Count == 0 ? [] : await ListAsync(
@@ -1158,6 +1170,16 @@ internal sealed partial class PostgresContentStore
             ) c
             ORDER BY p.n, c.path LIMIT $6
             """;
+    }
+
+    public async ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct,
+            """
+            SELECT EXISTS (SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                           WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind = 'anchor' AND a.anchor_entry_id = $4 AND r.entry_id <> ALL ($5))
+            """, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.UuidArray(except));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>
@@ -1444,8 +1466,8 @@ internal sealed partial class PostgresContentStore
             r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT layer_id, entry_id, (doc -> 'sys' ->> 'parent')::uuid FROM draft_documents " +
-            "WHERE layer_id = ANY($1) AND doc -> 'sys' ->> 'parent' = ANY($2::text[]) AND NOT tombstone ORDER BY layer_id, entry_id",
+        await ListAsync("SELECT DISTINCT layer_id, entry_id, (head -> 'sys' ->> 'parent')::uuid FROM draft_documents " +
+            "WHERE layer_id = ANY($1) AND head -> 'sys' ->> 'parent' = ANY($2::text[]) AND NOT tombstone ORDER BY layer_id, entry_id",
             r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2)), ct, Sql.UuidArray(layerIds), Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
@@ -1454,7 +1476,7 @@ internal sealed partial class PostgresContentStore
             : await ListAsync(DraftedChildrenSql, r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
-    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
+    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
 
     public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = ANY($1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",

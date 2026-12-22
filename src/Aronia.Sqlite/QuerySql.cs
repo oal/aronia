@@ -58,7 +58,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var limit = Param(Sql.Int(query.Limit + 1));
         string Select(string columns, string from, Part part) =>
             $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Missing ? Order(keys.Skip(1)) : order)} LIMIT {limit}";
-        var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d.doc", "d.type", query.Fields, Param);
+        var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", query.Fields, Param);
         var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
         var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
         var stack = query.Source is StackSource && query.Chain.Count == 1;
@@ -68,7 +68,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         }
         // Each side of a stack, the site's documents and the shared ones, and each part of the order are in order and limited on
         // their own, so each reads its index from where the page starts.
-        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.published_at";
+        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.published_at";
         var sides = sites.Select(site => From(stack ? "published_documents" : documents, site + rest + (stack ? " AND " + PreviewStack.Untouched : ""))).ToList();
         if (stack)
         {
@@ -178,10 +178,10 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     private static string System(SystemField field) => field switch
     {
         SystemField.PublishedAt => "d.published_at",
-        SystemField.UpdatedAt => "time_text(d.doc -> 'sys' ->> 'updatedAt')",
-        SystemField.CreatedAt => "time_text(d.doc -> 'sys' ->> 'createdAt')",
-        SystemField.FirstPublishedAt => "time_text(d.doc -> 'sys' ->> 'firstPublishedAt')",
-        SystemField.Title => "(d.doc -> 'sys' ->> 'title')",
+        SystemField.UpdatedAt => "time_text(d.head -> 'sys' ->> 'updatedAt')",
+        SystemField.CreatedAt => "time_text(d.head -> 'sys' ->> 'createdAt')",
+        SystemField.FirstPublishedAt => "time_text(d.head -> 'sys' ->> 'firstPublishedAt')",
+        SystemField.Title => "(d.head -> 'sys' ->> 'title')",
         _ => throw new InvalidOperationException($"'{field}' isn't sortable."),
     };
 
@@ -288,7 +288,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
 
     private string SystemComparison(SystemField system, Comparison c)
     {
-        const string parent = "(d.doc -> 'sys' ->> 'parent')";
+        const string parent = "(d.head -> 'sys' ->> 'parent')";
         if (c.Operator == "exists")
         {
             return system == SystemField.Parent ? (bool)c.Values[0]! ? $"{parent} IS NOT NULL" : $"{parent} IS NULL"

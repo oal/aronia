@@ -49,7 +49,7 @@ internal sealed partial class SqliteContentStore
             """, ct, Sql.Text(type), Sql.Text(jsonPath));
 
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
-        // Compared as SQLite's own values, as FindLiveDuplicateAsync and the field's index have them.
+        // Compared as SQLite's own values, as FindLiveDuplicatesAsync and the field's index have them.
         await ListAsync(
             $"""
             WITH held AS MATERIALIZED (
@@ -60,6 +60,14 @@ internal sealed partial class SqliteContentStore
             SELECT DISTINCT h.entry_id FROM held h JOIN dup ON h.site_id IS dup.site_id AND h.locale = dup.locale AND h.value = dup.value ORDER BY h.entry_id
             """,
             r => r.GetGuid(0), ct, Sql.Text(type)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesWithDraftsAsync(string type, Guid? after, int limit, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT e.id FROM entries e WHERE e.type = $1 AND e.id > coalesce($2, '') AND EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id)
+            ORDER BY e.id LIMIT $3
+            """,
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
         string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken ct) =>

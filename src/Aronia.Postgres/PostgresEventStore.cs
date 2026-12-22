@@ -55,6 +55,30 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
         await ExecuteAsync("SELECT pg_notify('aronia_events', '')", ct).ConfigureAwait(false);
     }
 
+    // An entry's writes take their revisions and their positions in one order (its lock), so the walk back over events_entry
+    // ends at the revision's own event, or the first one below it. The entry is given as a range of (entry_id, position), which only that
+    // index has in order: with an equality, the planner may walk the whole log back by position instead.
+    // Until 0.1.0-preview.15, changesets.addEntry took one revision for the changeset's draft and the shared draft it threw away, and its
+    // changeset.entryAdded (written at the same time) didn't name it: such a revision is the changeset's too.
+    public async ValueTask<bool> IsRevisionOfAnotherLayerAsync(Guid entryId, long revision, Guid? changeset, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct,
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM (
+                    SELECT (payload ->> 'revision')::bigint AS revision, changeset_id, at, position FROM events
+                    WHERE entry_id IS NOT NULL AND (entry_id, position) >= ($1, 0) AND (entry_id, position) <= ($1, 9223372036854775807)
+                      AND type IN ('entry.draftSaved', 'changeset.entryAdded') AND (payload ->> 'revision')::bigint <= $2
+                    ORDER BY entry_id DESC, position DESC LIMIT 1) w
+                WHERE w.revision = $2 AND w.changeset_id IS DISTINCT FROM $3
+                  AND NOT EXISTS (
+                      SELECT 1 FROM events a
+                      WHERE w.changeset_id IS NULL AND a.entry_id IS NOT NULL AND (a.entry_id, a.position) > ($1, w.position) AND (a.entry_id, a.position) <= ($1, 9223372036854775807)
+                        AND a.type = 'changeset.entryAdded' AND a.changeset_id = $3 AND a.at = w.at AND a.payload ->> 'revision' IS NULL))
+            """, Sql.Uuid(entryId), Sql.Long(revision), Sql.Uuid(changeset)).ConfigureAwait(false);
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     // Event handlers: the claim, the cursor and the failures, all in this session's transaction.
 
     private const string ClaimKey = "hashtextextended('aronia:consumer:' || current_schema() || ':' || $1, 0)";

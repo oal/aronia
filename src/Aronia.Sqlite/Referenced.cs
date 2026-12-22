@@ -99,8 +99,7 @@ internal static class Referenced
 
     /// <summary>What a stub shows of a document (<see cref="ReferencedRow.Whole"/>), read in the database: the rest never becomes a string.</summary>
     private const string Cut = """
-        json_object('sys', json_object('title', d.doc -> '$.sys.title', 'url', d.doc -> '$.sys.url'),
-                    'fields', json_object('blob', d.doc -> '$.fields.blob', 'alt', d.doc -> '$.fields.alt'))
+        json_object('sys', json_object('title', d.head -> '$.sys.title', 'url', d.head -> '$.sys.url'), 'fields', d.head -> '$.fields')
         """;
 
     /// <summary>An entry's document in the first of the locales that has one, in the site or shared: whole (or cut by <paramref name="fields"/>), or cut to what a stub shows.</summary>
@@ -113,7 +112,7 @@ internal static class Referenced
             parameters.Add(p);
             return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         }
-        var expression = whole ? (fields is null ? "d.doc" : DocumentCutSql.Expression("d.doc", "d.type", fields, Next)) : Cut;
+        var expression = whole ? (fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", fields, Next)) : Cut;
         var rows = db.List(
             $"""
             SELECT d.locale, {expression}, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale

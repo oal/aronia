@@ -943,7 +943,7 @@ internal static class SyncApplier
             {
                 return (ex.Problem.Detail ?? ex.Problem.Title) + (locale is null ? "" : $" (in '{locale}')");
             }
-            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema, targetType: targetType) is { Count: > 0 } issues)
+            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema, ctx.Patterns, targetType: targetType) is { Count: > 0 } issues)
             {
                 return string.Join(" ", issues.Select(i => i.Message + (locale is null ? "" : $" in '{locale}'") + "."));
             }
@@ -1053,7 +1053,7 @@ internal static class SyncApplier
         {
             var version = published.FirstOrDefault(v => v.Locale == part.Locale)
                 ?? await ctx.Content.GetVersionAsOfAsync(entry, part.Locale, at, ct).ConfigureAwait(false);
-            version = version is null ? null : version with { Data = ctx.Schema.History.DropStale(loaded.Type, version.Data, version.SchemaHash) };
+            version = version is null ? null : version with { Data = ctx.Schema.History.Rekey(loaded.Type, version.Data, version.SchemaHash) };
             return part with { Draft = null, Published = version, LastPublished = null, DraftFallback = null };
         }
         var asPublished = loaded with { Entry = loaded.Entry with { Lifecycle = "active" }, Invariant = await AsPublished(loaded.Invariant).ConfigureAwait(false) };

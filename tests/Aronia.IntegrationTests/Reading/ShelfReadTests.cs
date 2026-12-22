@@ -367,26 +367,22 @@ public sealed class ShelfReadTests : IDisposable
         var includes = Includes();
         async Task<double> MeasureAsync(ReadIncludes? with)
         {
+            var watch = Stopwatch.StartNew();
             await ResolveAsync<Note>(await OpenAsync(host, includes: with), "/en");
-            var best = double.MaxValue;
-            for (var round = 0; round < 5; round++)
-            {
-                var watch = Stopwatch.StartNew();
-                for (var i = 0; i < 20; i++)
-                {
-                    await ResolveAsync<Note>(await OpenAsync(host, includes: with), "/en");
-                }
-                best = Math.Min(best, watch.Elapsed.TotalMilliseconds / 20);
-            }
-            return best;
+            return watch.Elapsed.TotalMilliseconds;
         }
-        var without = await MeasureAsync(null);
-        var first = Stopwatch.StartNew();
-        await ResolveAsync<Note>(await OpenAsync(host, includes: includes), "/en");
-        var cold = first.Elapsed.TotalMilliseconds;
-        var declared = await MeasureAsync(includes);
-        TestContext.Current.TestOutputHelper?.WriteLine($"A resolve with twelve component types: {without:0.00} ms without includes, {declared:0.00} ms with one in every container ({cold:0.0} ms the first time).");
-        // Twelve types nested four deep are twenty thousand places: checked again per read that was 23 ms.
-        Assert.InRange(declared - without, double.MinValue, 5);
+        await MeasureAsync(null);
+        var cold = await MeasureAsync(includes);
+        // The cost is the processor's, so no statement shows it. Each pair is read under the same load, and the median leaves out the pairs it changed in.
+        var pairs = new List<(double Without, double Declared)>();
+        for (var i = 0; i < 101; i++)
+        {
+            pairs.Add((await MeasureAsync(null), await MeasureAsync(includes)));
+        }
+        static double Median(IEnumerable<double> values) => values.Order().ElementAt(50);
+        var more = Median(pairs.Select(p => p.Declared - p.Without));
+        TestContext.Current.TestOutputHelper?.WriteLine($"A resolve with twelve component types: {Median(pairs.Select(p => p.Without)):0.00} ms without includes, {more:0.00} ms more with one in every container ({cold:0.0} ms the first time).");
+        // Twelve types nested four deep are twenty thousand places: every one checked again per read was 23 ms.
+        Assert.InRange(more, double.MinValue, 5);
     }
 }

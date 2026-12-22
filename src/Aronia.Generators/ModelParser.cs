@@ -196,9 +196,9 @@ internal static class ModelParser
     /// <summary>The built-in asset types, included in a manifest when a field references them.</summary>
     public static readonly string[] BuiltInAssetTypes = ["Aronia.Assets.Image", "Aronia.Assets.Video", "Aronia.Assets.Audio", "Aronia.Assets.File"];
 
-    private static readonly Regex KeyPattern = new("^[a-z][A-Za-z0-9]{0,63}$", RegexOptions.CultureInvariant);
-    private static readonly Regex SiteIdPattern = new("^[a-z][a-z0-9-]{0,63}$", RegexOptions.CultureInvariant);
-    private static readonly Regex LocalePattern = new("^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
+    private static readonly Regex KeyPattern = new(@"^[a-z][A-Za-z0-9]{0,63}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex SiteIdPattern = new(@"^[a-z][a-z0-9-]{0,63}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex LocalePattern = new(@"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*\z", RegexOptions.CultureInvariant);
 
     private static readonly Dictionary<string, string> AssetInterfaces = new(StringComparer.Ordinal)
     {
@@ -579,7 +579,7 @@ internal static class ModelParser
     }
 
     /// <summary>A visibility group's name: a lowercase letter, then letters, digits and hyphens, at most 64 characters.</summary>
-    private static readonly Regex GroupPattern = new("^[a-z][A-Za-z0-9-]{0,63}$", RegexOptions.CultureInvariant);
+    private static readonly Regex GroupPattern = new(@"^[a-z][A-Za-z0-9-]{0,63}\z", RegexOptions.CultureInvariant);
 
     /// <summary>The names no group can have: the visibilities that aren't groups.</summary>
     private static readonly string[] ReservedGroups = ["public", "signedIn", "nobody"];
@@ -1446,9 +1446,20 @@ internal static class ModelParser
             {
                 return $"the placeholder '{placeholder}' doesn't fit its length";
             }
-            if (pattern is not null && IsValidPattern(pattern) && !new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+            if (pattern is not null && IsValidPattern(pattern))
             {
-                return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
+                try
+                {
+                    if (!new Regex(Content.PatternEnd.For(pattern, sample), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+                    {
+                        return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Left unchecked, for the other samples too: a build mustn't fail by how busy the machine is, and publishing checks the value.
+                    pattern = null;
+                }
             }
             if (kind == "slug" && !SlugValue.IsMatch(sample))
             {
@@ -1461,7 +1472,7 @@ internal static class ModelParser
     /// <summary>Values {hash} may take that a placeholder is checked with: all digits, all letters, and mixed both ways.</summary>
     private static readonly string[] HashSamples = ["00000000", "99999999", "aaaaaaaa", "ffffffff", "0123abcd", "abcd0123"];
 
-    private static readonly Regex SlugValue = new("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
+    private static readonly Regex SlugValue = new(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant);
 
     /// <summary>The rich-text node and mark names in the order of <c>RichTextFeatures</c>' bits: nine nodes, then the marks.</summary>
     private static readonly string[] RichTextFeatureNames =
@@ -1725,8 +1736,8 @@ internal static class ModelParser
             .Select(a => a.ConstructorArguments[0].Value as string)
             .FirstOrDefault() ?? CamelCase(member.Name);
 
-    private static readonly Regex LiteralPattern = new("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
-    private static readonly Regex DateFormatPattern = new("^(?:yyyy|MM|dd)(?:[/-](?:yyyy|MM|dd))*$", RegexOptions.CultureInvariant);
+    private static readonly Regex LiteralPattern = new(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex DateFormatPattern = new(@"^(?:yyyy|MM|dd)(?:[/-](?:yyyy|MM|dd))*\z", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Reads a page type's static <c>Route</c> builder chain into manifest tokens: <c>parent</c>, <c>slug</c>,

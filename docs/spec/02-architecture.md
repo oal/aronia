@@ -532,6 +532,9 @@ again. Until then `aronia doctor` warns (`systemSchema`).
 until it is replaced. If it restarts in the middle of the deploy (a crash, a node drained), it is refused, unless it has the setting: the deploy then goes on
 with the replicas that are left. `aronia doctor` warns of such a replica too.
 
+**Not every upgrade can be a rolling deploy.** Migration 0019 (Postgres) writes the tables of documents anew: stop every host of the older version before it. One that is still running
+can answer a listing that waited for the rewrite as if there were no entries, and caches can keep that answer ([05](05-storage.md#document-heads)).
+
 ## Technology choices
 
 | Concern | Choice | Notes |

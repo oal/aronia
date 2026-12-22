@@ -15,7 +15,7 @@ namespace Aronia.Operations.Changesets;
     Summary = "Ask for the changeset to be reviewed: it is validated as publishing would, a checkpoint (reason review) is kept of each of its drafts, and it moves to in_review. A person then approves it (changesets.approve, on the approval page) or rejects it.")]
 [HttpEndpoint("POST", "changesets/{changeset}/request-review")]
 [OperationExample("Ask for a review", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "comment": "Ready for Monday's launch" }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ValidationReason.RequiredMissing,
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid,
     ValidationReason.RequiredRefNotLive, ValidationReason.InvariantNotPublished, ValidationReason.BreaksScheduled)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValidatableOperation
@@ -41,7 +41,7 @@ public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValida
 [HttpEndpoint("POST", "changesets/{changeset}/approve")]
 [OperationExample("Approve what you reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "comment": "Looks good" }""")]
 [OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.ContentChanged, RefusedReason.PersonRequired, RefusedReason.StepUpRequired,
-    RefusedReason.AuthorCannotApprove, ValidationReason.RequiredMissing, ValidationReason.BreaksScheduled)]
+    RefusedReason.AuthorCannotApprove, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.BreaksScheduled)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableOperation
 {

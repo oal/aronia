@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Aronia.Events;
 using Aronia.Storage;
@@ -110,7 +112,7 @@ public sealed partial class PostgresStorageOptions
         }
     }
 
-    [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
+    [GeneratedRegex(@"^[a-z_][a-z0-9_]{0,62}\z")]
     private static partial Regex SchemaPattern();
 }
 
@@ -131,7 +133,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     /// <c>statement_timeout</c> (<see cref="Aronia.Query.QueryOptions.StatementTimeout"/>), so one slow read can't hold a
     /// pooled connection for long.
     /// </summary>
-    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null, NewerDatabase? newer = null)
+    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null, NewerDatabase? newer = null, ILogger<PostgresStorage>? logger = null)
     {
         options.Validate();
         Options = options;
@@ -146,7 +148,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         options.CloseIdleConnections(builder.ConnectionStringBuilder);
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
         _dataSource = builder.Build();
-        _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase());
+        _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase(), logger ?? NullLogger<PostgresStorage>.Instance);
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;

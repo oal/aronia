@@ -225,6 +225,11 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
+        // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
+        // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
+        long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
+            ? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false)
+            : null;
         long? revision = null;
         var forked = new List<string?>();
         foreach (var part in parts)
@@ -247,7 +252,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                     await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
                         $"Moved into the changeset {changeset.Id}", loaded.SharedParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, revision.Value, ct).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct).ConfigureAwait(false);
             }
         }
 
@@ -259,7 +264,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             {
                 await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
             }
-            ctx.Emit(EventTypes.ChangesetEntryAdded, loaded.Entry.Id, changeset.Id, new ChangesetEntryPayload(loaded.Entry.Id, forked, from),
+            ctx.Emit(EventTypes.ChangesetEntryAdded, loaded.Entry.Id, changeset.Id, new ChangesetEntryPayload(loaded.Entry.Id, forked, from) { Revision = revision },
                 AroniaJson.Context.ChangesetEntryPayload);
         }
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);

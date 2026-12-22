@@ -118,6 +118,9 @@ public sealed class OperationContext
     /// </summary>
     internal bool InStep { get; private set; }
 
+    /// <summary>What everything the operation checks matches <c>[Pattern]</c>s with, so its second tries have one allowance.</summary>
+    internal global::Aronia.Content.PatternCheck Patterns { get; } = new();
+
     /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
     internal HashSet<Guid> LimitChecked { get; } = [];
 
@@ -313,6 +316,12 @@ public sealed class OperationContext
 
     /// <summary>The content schema the code declares. A schema apply works with a copy of its own, which it sets here.</summary>
     public ContentSchema Schema { get; internal set; }
+
+    /// <summary>
+    /// The manifest a version written now is stamped with: this model's, or on a host running an older one the applied one's. It carries the newer
+    /// model's values, whose keys mean what they do there (<see cref="SchemaHistory.Rekey(ContentTypeSchema, System.Text.Json.Nodes.JsonObject, string)"/>).
+    /// </summary>
+    internal string VersionHash => View.IsOlder && ReferenceEquals(Schema, View.Schema) ? View.AppliedHash : Schema.Hash;
 
     internal IReadOnlyList<EventRecord> Events => _events;
 

@@ -31,7 +31,7 @@ Names and columns are a starting point, not a final DDL.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys added again), null for revisions applied before it was recorded (folded from their manifests) |
+| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys that changed hands), null for revisions applied before it was recorded (folded from their manifests) |
 | `content_migrations` | `id`, `changeset_id`, `applied_at`, `applied_by` | Content migrations that have run, with the migration changeset each wrote (a published one doesn't run again) |
 | `sites` | `id text`, `config_hash` | A mirror of the code-declared sites, for foreign keys and joins |
 | `locales` | `code`, `fts_config regconfig` | Per-locale text-search configuration. As built (M4-B), applying the schema adds the sites' locales with their language's configuration (`english` for `en`, `norwegian` for `nb`, `simple` when Postgres has none); an operator may change it, and it is kept |
@@ -58,7 +58,7 @@ Names and columns are a starting point, not a final DDL.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `published_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `doc jsonb`, `ref_ids uuid[]`, `cache_tags text[]`, `schema_hash`, `published_at`, `etag` (derived from `doc` by SQL, so every rewrite of a document changes it), `parent_id` and `sort_key` (a tree page's placement, null for other entries) | The invariant part and the variant merged, computed fields included, references kept as ids. One row per site and locale where a site-scoped entry is live. **Shared entries have one row per locale, with `site_id` null**, and the site context (fallback chain, `[AllowedIn<…>]`) is applied when read. `published_at` is the document's `sys.publishedAt` (what `publishedAt` sorts and filters on), not when the row was written: a document projected again without its parts publishing (another locale's publish, a schema action) keeps its place in listings. `parent_id` and `sort_key` repeat the page's `placements` row on each of its live documents, so the tree index holds only pages live in a locale (06, [trees](06-api.md#trees)); every writer keeps them in step. The property suite checks it (`Invariants.TreeColumnsSql`, every site and locale) after every step of the route programs (moves, renames, unpublishes, republishes, deletes and restores), and after each case of the stack properties (`TreeProperties`, and `QueryProperties`, whose cases also publish a second locale's variant). |
+| `published_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `doc jsonb`, `head jsonb` (generated from `doc`: [Document heads](#document-heads)), `ref_ids uuid[]`, `cache_tags text[]`, `schema_hash`, `published_at`, `etag` (derived from `doc` by SQL, so every rewrite of a document changes it), `parent_id` and `sort_key` (a tree page's placement, null for other entries) | The invariant part and the variant merged, computed fields included, references kept as ids. One row per site and locale where a site-scoped entry is live. **Shared entries have one row per locale, with `site_id` null**, and the site context (fallback chain, `[AllowedIn<…>]`) is applied when read. `published_at` is the document's `sys.publishedAt` (what `publishedAt` sorts and filters on), not when the row was written: a document projected again without its parts publishing (another locale's publish, a schema action) keeps its place in listings. `parent_id` and `sort_key` repeat the page's `placements` row on each of its live documents, so the tree index holds only pages live in a locale (06, [trees](06-api.md#trees)); every writer keeps them in step. The property suite checks it (`Invariants.TreeColumnsSql`, every site and locale) after every step of the route programs (moves, renames, unpublishes, republishes, deletes and restores), and after each case of the stack properties (`TreeProperties`, and `QueryProperties`, whose cases also publish a second locale's variant). |
 | `routes` | `(site_id, locale, path)`, `entry_id`, `kind` (`canonical`, `mount`, `anchor`, `redirect`, `prefixRedirect`, `fallback`), `anchor_route_id null`, `anchor_key null`, `anchor_entry_id null`, `status`, `location null`, `source_entry_id null`, `expires_at` | Unique on canonical routes. Tree pages store full paths. **Anchored routes store a path relative to their anchor** (`anchor_route_id` + `2027/hello`). An anchor is a `mount` row (keyed by `anchor_key`, the singleton field that chooses the mount page, with the page as `entry_id`) or an `anchor` row: a non-resolving prefix taken from a referenced entry (`anchor_key` and `anchor_entry_id`, such as a category). Moving an anchor changes one row and adds one prefix redirect (whose `anchor_route_id` is the anchor). A `redirect` row sends its path to `entry_id`'s current URL (or to `location`); history redirects expire, manual ones carry their `Redirect` entry in `source_entry_id`. Canonical uniqueness is a deferred exclusion constraint, checked at commit, so a publish can swap subtrees row by row. |
 | `draft_documents` | `(layer_id, site_id null, entry_id, locale)`, `tombstone bool`, plus the columns of `published_documents` (`published_at` null for a part never published) | The same shape as published documents, for one **layer**: `layer_id` is the changeset id, or the nil UUID for the shared drafts. Written with every draft write, and reprojected when a publish changes the entry. A tombstone marks an unpublish or delete inside a changeset. |
 | `draft_routes` | `(layer_id, site_id, locale, path)`, `entry_id`, `kind`, `anchor_key`, `anchor_entry_id`, `derived_from` | Draft routes per layer, so preview resolves draft-only paths and draft slug changes: each drafted page's full path in the layer, routes a drafted tree page derives for its descendants (`derived_from`), and the layer's own `mount` rows. Not unique: drafts may collide until a publish validates them. |
@@ -103,7 +103,7 @@ visibility doesn't admit the reader — and is built once per selection, schema,
 type arrays are bind parameters, never spliced field names), keeps every other top-level key (`id`, `type`, `locale`,
 `sys`) whole, and cuts `fields` to `{}` for a type the selection doesn't know. Listings (`QuerySql.Compile`), preview
 stacks, overlays, trees, search hits, singleton and entry reads and field-fallback lender documents all use it;
-`where`, `sort`, keyset paging and counts still read the whole stored document. Postgres excerpts a search snippet
+`where`, `sort`, keyset paging and counts by a field still read the whole stored document; what isn't a field comes from its [head](#document-heads). Postgres excerpts a search snippet
 from the whole stored document in SQL before cutting the returned document; SQLite computes the excerpt in the process
 from a document cut to the type's searchable fields. When that cut leaves out searchable fields of a type that has
 rich-text searchable fields, the hit carries a searchable-fields document internally for the snippet's section (never
@@ -283,6 +283,55 @@ sorted index, which made listings about 20 times slower in the M24 spike.
   the user's writes in flight and then deletes what they made; the authorization server locks the user's row
   `FOR KEY SHARE` before issuing a token (a deletion locks it `FOR UPDATE`).
 
+## Document heads
+
+A stored document is mostly its fields, and much of what is read isn't one: a title, a URL, a date, a page's parent, a reference's stub.
+Postgres keeps a document of more than about 2 KB compressed and out of line, and unpacks all of it each time an expression reads something
+from it; SQLite reads its pages and parses it again. So `published_documents`, `draft_documents` and `overlay_documents` have a second column,
+**`head`: the document with `fields` cut to an asset's `blob` and `alt`** (null where it has none), which are what a stub shows of fields. A document
+without a `fields` object, as a tombstone's, is its own head. (#354; Postgres migration 0019, SQLite 0008.)
+
+- **It is generated by the database** (`GENERATED ALWAYS AS … STORED`; `document_head(doc)` on Postgres, `DocumentHead.Sql` on SQLite), not written
+  by the stores. Documents are written by publishing, drafts, overlays, schema actions and URL rewrites, some in SQL that changes `doc` in place. None of them can leave the head behind.
+- **What isn't a field is read from `head`, never from `doc`:** sorts and filters by `title`, `createdAt`, `updatedAt` and `firstPublishedAt` (`publishedAt` has a column of its own), stubs, breadcrumbs, the tree, titles in the admin's
+  lists, and everything but `fields` in a document cut to a selection. A selection that names no stored field doesn't open the document.
+- Preview relations carry both columns through their `UNION ALL`; the rows a request's overlay sends get their head in the statement, by the same function.
+- Expression indexes of fields and the EF Core bridge read `doc` as before.
+
+**LZ4.** On Postgres `doc` is compressed with LZ4, which unpacks about three times faster than pglz, the default, for tables some 10 to 20 % larger. The setting is for new values
+only, and a value that is copied keeps its compression, so the migration writes the documents there again. A server built without LZ4 (the migration
+looks at what `default_toast_compression` accepts) keeps pglz and gets the heads alone. To restore a dump on such a server, use `pg_restore --no-toast-compression`.
+
+**Stop every host of the older version before this upgrade on Postgres**, site-only ones too, and start the new version then; the site is down meanwhile. The migration writes the three tables anew, which
+a transaction with an older snapshot can't read: a listing or a tree of an older host that waits for the rewrite finds the table empty when it is done, and answers with no entries or a 404, which caches can keep.
+
+**What the migration takes on Postgres.** Heads and compression come from one rewrite of each table with its indexes, at about 130 MB of table a second on a fast disk
+(40 MB in 0.3 s). It reads and writes about the tables' size, needs that much free disk until it commits, and locks the three tables meanwhile. A view of a site's own that reads `doc` makes it fail,
+which leaves the database as it was: drop the view first, and make it again after. Once it commits, the migrator runs `VACUUM (ANALYZE)` on the tables, outside any transaction, since a rewritten table has no statistics of its new columns and
+answers nothing from its indexes alone until then. If that fails, the host logs a warning and starts: only the speed of some reads suffers. It isn't tried again, nor done later if the host is stopped before it: run it yourself then.
+
+Measured on Postgres 18, per row in microseconds, before → after (the documents in memory, the best of 15 runs):
+
+| Document | Tables | Title and URL | One field | Whole, as text |
+|---|---|---|---|---|
+| 1 KB, not compressed | 3.3 → 3.3 MB | 0.1 → 0.1 | 0.2 → 0.1 | 2.5 → 2.5 |
+| 5 KB | 5.7 → 6.8 MB | 15 → 0.1 | 10 → 3 | 20 → 13 |
+| 23 KB | 12.3 → 13.9 MB | 59 → 0.2 | 34 → 11 | 78 → 43 |
+| 113 KB | 15.5 → 18.4 MB | 386 → 0.2 | 196 → 73 | 416 → 278 |
+
+**On SQLite** the tables are made anew, as SQLite can't add a stored generated column: about their size in the write-ahead log and in the file, whose old
+pages are used again. Views of a site's own over them, and triggers on other tables that name them, make the
+upgrade fail, which leaves the file as it was: drop them first. **Indexes and triggers of a site's own on these three tables go with the old tables**,
+without a word (the content model's indexes are made again). Make them all again after the upgrade; the copy from before it has their SQL. `head` comes before `doc`, which is last, since a row is read from its start. It helps there too, and more
+the longer the documents are. Per row, in microseconds, before → after (SQLite 3.53, everything in memory):
+
+| Document | Stub | Breadcrumb | Cut to no fields | Cut to one field | Sort all rows by title |
+|---|---|---|---|---|---|
+| 1 KB (2 000 rows) | 7 → 3 | 5 → 4 | 6 → 5 | 12 → 15 | 6.2 → 3.5 ms |
+| 4 KB (2 000 rows) | 8 → 3 | 6 → 3 | 8 → 4 | 14 → 14 | 8.6 → 2.2 ms |
+| 20 KB (1 000 rows) | 14 → 2 | 15 → 4 | 21 → 4 | 26 → 28 | 13.5 → 1.4 ms |
+| 100 KB (300 rows) | 80 → 2 | 101 → 3 | 89 → 3 | 196 → 174 | 32.3 → 0.5 ms |
+
 ## Indexes worth calling out
 
 - `versions (entry_id, locale, number desc)`, and `versions (changeset_id)`.
@@ -308,6 +357,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
   below it, though, so its own mounts have an index too: `(layer_id, site_id, locale, anchor_key) WHERE kind = 'mount'` (Postgres
   migration 0018, SQLite 0007).
 - `search_documents USING gin (tsv)`; HNSW on `embedding` when vector search is enabled.
+- `draft_documents ((head->'sys'->>'parent'))`: the drafted children of a page.
 - Field indexes on scalars are built on `NULLIF(doc->'fields'->'key', 'null'::jsonb)` (M4-B), so a `null` field sorts like a missing one and the listing expressions match the indexes.
 - `events (position)`, `(tx_id, position)` for consumers, plus `(entry_id, position)` for an entry's history.
 
@@ -332,7 +382,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 | Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
 | Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end when those paths' prefix redirects do, or would have if another anchor hadn't come to the path) |
 | Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
-| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
+| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints. They also say which layer a `baseRevision` was written in ([06](06-api.md#concurrency-and-idempotency)): one older than this is no longer checked for that |
 | Webhook deliveries | 30 days |
 | Job runs | 30 days |
 | Idempotency keys | 24 hours |

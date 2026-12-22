@@ -145,7 +145,11 @@ public interface IStorageSession : IAsyncDisposable
 public interface ISchemaStore
 {
     /// <summary>Serialises schema changes across replicas for the rest of the transaction.</summary>
-    ValueTask AcquireSchemaLockAsync(CancellationToken cancellationToken);
+    /// <param name="waits">
+    /// Called when another session has the lock, before waiting for it. The wait has no limit of its own: a plan (or putting right what an earlier version of
+    /// Aronia misread, #345) takes as long as there is content to write.
+    /// </param>
+    ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken cancellationToken);
 
     ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken cancellationToken);
 
@@ -155,6 +159,9 @@ public interface ISchemaStore
     ValueTask<IReadOnlyList<SchemaRevisionRow>> GetRevisionsAsync(bool withManifests, CancellationToken cancellationToken);
 
     ValueTask InsertRevisionAsync(SchemaRevisionRow revision, CancellationToken cancellationToken);
+
+    /// <summary>Records a revision's key history again, completed from the manifests: one written by a version of Aronia that recorded less.</summary>
+    ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken cancellationToken);
 
     ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken cancellationToken);
 
@@ -634,6 +641,9 @@ public interface IContentStore
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetAnchoredEntriesAsync(string siteId, string locale, string key, Guid? anchorEntry, int limit, CancellationToken cancellationToken);
 
+    /// <summary>Whether an entry not among <paramref name="except"/> has a route (canonical or fallback) stored below a reference prefix.</summary>
+    ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+
     /// <summary>The anchor rows of a key at a path in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken cancellationToken);
 
@@ -655,10 +665,11 @@ public interface IContentStore
 
     /// <summary>
     /// Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to
-    /// <paramref name="newPath"/>, up to <paramref name="limit"/>.
+    /// <paramref name="newPath"/>, up to <paramref name="limit"/>. With <paramref name="below"/> (<c>2027/</c>; else empty) only the routes
+    /// whose rest begins with it count, and what comes after it is what would be at <paramref name="newPath"/>.
     /// </summary>
     ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, int limit, CancellationToken cancellationToken);
+        string newPath, string below, int limit, CancellationToken cancellationToken);
 
     /// <summary>The anchor rows at, above or below any of these paths, each once.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken cancellationToken);
@@ -698,8 +709,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
 
-    /// <summary>Whether a live entry of a type, other than those in <paramref name="except"/>, has a field value in a site and locale (for <c>[Unique]</c>).</summary>
-    ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+    /// <summary>
+    /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a
+    /// site and locale (for <c>[Unique]</c>), or null. One statement, whose cost is the type's published documents there, however many values it asks for.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson, IReadOnlyCollection<Guid> except,
+        CancellationToken cancellationToken);
 
 
     /// <summary>Replaces the reference rows of a draft (the shared draft when <paramref name="changesetId"/> is null).</summary>
@@ -1052,6 +1067,9 @@ public interface IContentStore
     /// <summary>Entries of the type whose published documents share a non-empty value of the field with another entry's, in one site and locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 
+    /// <summary>A page of the entries of a type, deleted ones included, that have a draft in any layer, after <paramref name="after"/>, in id order.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesWithDraftsAsync(string type, Guid? after, int limit, CancellationToken cancellationToken);
+
     /// <summary>
     /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with
     /// <paramref name="variants"/>) of a page of active entries of a type after <paramref name="after"/>: an object of the keys the
@@ -1161,6 +1179,14 @@ public interface IEventStore
 {
     /// <summary>Appends events in the session's transaction, so they commit (or roll back) with the change.</summary>
     ValueTask AppendAsync(IReadOnlyList<EventRecord> events, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the log says that an entry's <paramref name="revision"/> was written in another layer than
+    /// <paramref name="changeset"/> (null: the shared draft): a draft saved, or a part added to a changeset, there. False for a
+    /// revision the log doesn't place: one a publish or a schema plan took (each layer may show it), or whose event retention
+    /// removed. Reads the entry's events back from the newest to the revision's, so the caller holds the entry's lock.
+    /// </summary>
+    ValueTask<bool> IsRevisionOfAnotherLayerAsync(Guid entryId, long revision, Guid? changeset, CancellationToken cancellationToken);
 
     // Event handlers (docs/spec/10-platform.md#event-handlers, ADR 0030): a handler's consumer is claimed, read and moved in
     // the transaction that holds the handler's writes, so they commit together.

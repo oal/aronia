@@ -209,13 +209,13 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private static bool Selected(Selection selection, FieldSchema field) =>
         selection.IncludesAll
-        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+        || selection.Fields.Any(p => !p.Value.ComputedInput && field.GoesBy(p.Key));
 
     /// <summary>Whether a selection returns a field's value (a computed input is not returned).</summary>
     private static bool Returned(Selection? selection, FieldSchema field) =>
         selection is null
         || selection.IncludesAll
-        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+        || selection.Fields.Any(p => !p.Value.ComputedInput && field.GoesBy(p.Key));
 
     /// <summary>
     /// Whether a selection reads a visible field only as a computed value's input: it isn't returned under <c>*</c>
@@ -224,7 +224,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     private bool ComputedInputOnly(Selection? selection, FieldSchema field) =>
         selection is not null
         && !selection.IncludesAll
-        && selection.Fields.Any(p => p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)))
+        && selection.Fields.Any(p => p.Value.ComputedInput && field.GoesBy(p.Key))
         && (field.Visibility is null || field.Admits(scope.Reader));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)

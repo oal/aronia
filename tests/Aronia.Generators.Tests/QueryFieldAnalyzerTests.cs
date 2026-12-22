@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Aronia.Generators.Tests;
 
-/// <summary>ARN0038: a <c>SiteQuery&lt;T&gt;</c> filter or sort on a field the query engine refuses, reported at build time.</summary>
+/// <summary>ARN0038: a typed query's filter or sort, before or after <c>Select</c>, on a field the query engine refuses, reported at build time.</summary>
 public sealed class QueryFieldAnalyzerTests
 {
     private const string Model = """
@@ -57,6 +57,7 @@ public sealed class QueryFieldAnalyzerTests
     {
         var usage = $$"""
             using System;
+            using System.Linq;
             using Aronia;
             using Aronia.Reading;
             using Shop;
@@ -208,5 +209,67 @@ public sealed class QueryFieldAnalyzerTests
             site.Query<Article>().WhereIn("type", Guid.Empty);
             site.Query<Article>().WhereIn("id", "x");
             """, modelApart));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_the_same_after_Select(bool modelApart)
+    {
+        Assert.Equal([
+            "ARN0038 Error OrderBy on 'rank' fails whenever the query is read: it isn't [Sortable] on Article; mark the field [Sortable] [a.Rank]",
+            "ARN0038 Error OrderByDescending on 'price' fails whenever the query is read: a decimal field can't be sorted on [a.Price]",
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
+            "ARN0038 Error Where on 'price' fails whenever the query is read: a decimal field doesn't take 'gt'; its operators: eq, ne, in, nin, exists [a.Price]",
+            "ARN0038 Error WhereIn on 'featured' fails whenever the query is read: a boolean field doesn't take 'in'; its operators: eq, ne, exists [a.Featured]",
+            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, match [a.Heading]",
+            "ARN0038 Error WhereExists on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [l.Rank]",
+            "ARN0038 Error Where on 'ancestor' fails whenever the query is read: it doesn't take 'ne'; its operators: eq [\"ancestor\"]",
+            "ARN0038 Error WhereIn on 'type' fails whenever the query is read: WhereIn with these values takes the system field id or parent; name a content field with a lambda [\"type\"]",
+            "ARN0038 Error WhereIn on 'id' fails whenever the query is read: WhereIn with these values takes the system field type or locale; name a content field with a lambda [\"id\"]",
+            "ARN0038 Error OrderByDescending on 'publishAt' fails whenever the query is read: it isn't a system field you can sort on (publishedAt, updatedAt, createdAt, firstPublishedAt, title); name a content field with a lambda [\"publishAt\"]",
+        ], await RunAsync("""
+            site.Query<Article>().Select(a => a.Heading).OrderBy(a => a.Rank).OrderByDescending(a => a.Price);
+            site.Query<Article>().Select(a => new { a.Heading, a.Rank }).Where(a => a.Rank, 3).Where(a => a.Price, Is.GreaterThan, 1m)
+                .WhereIn(a => a.Featured, true).WhereContains(a => a.Heading, 'x').WhereExists(a => a.Rank);
+            site.Query<IListed>().Select(l => l.Heading).Take(3).Where(l => l.Rank, 1);
+            site.Query<Article>().Select(a => a.Heading).Where("ancestor", Is.NotEqualTo, Guid.Empty).WhereIn("type", Guid.Empty).WhereIn("id", "x").OrderByDescending("publishAt");
+            """, modelApart));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_what_the_engine_takes_after_Select_alone(bool modelApart)
+    {
+        // The selector itself, and LINQ in it, may read any field; only the queried type's fields decide, never the result's.
+        Assert.Empty(await RunAsync("""
+            site.Query<Article>().Select(a => new { a.Rank, Labels = a.Labels.Where(l => l.Length > 2).OrderBy(l => l.Length).ToList() })
+                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Price, 10m)
+                .Where(a => a.Tone, Is.LessThan, Tone.Loud).Where(a => a.Editor, null).Where(a => a.Featured, comparison, false)
+                .WhereIn(a => a.Heading, "a", "b").WhereContains(a => a.Authors, person).WhereContains(a => a.Labels, "x")
+                .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)
+                .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).Where("parent", Guid.Empty).Where("locale", comparison, "nb")
+                .WhereIn("id", Guid.Empty).WhereIn("locale", "nb", "nn").OrderBy("heading, -title").OrderByDescending("publishedAt")
+                .Where(comparison.ToString(), "x").OrderBy(comparison.ToString());
+            site.Query<Note>().Select(n => new Guide { Heading = n.Heading, Rank = n.Rank }).Where(n => n.Rank, Is.AtLeast, 1);
+            // Heading is [Sortable] on every type but Note, which only one site has.
+            site.Query<IListed>().Select(l => l.Rank).Where(l => l.Heading, "x").OrderBy(l => l.Heading);
+            site.Query<Listed>().Select(l => l.Name).Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
+            // The entries once read are a list of objects, not a query.
+            site.Query<Article>().Select(a => a.Rank).ToListAsync().Result.Where(r => r.Value > 1).OrderBy(r => r.Value).ToList();
+            """, modelApart));
+    }
+
+    [Fact]
+    public async Task Leaves_a_query_over_a_type_parameter_alone()
+    {
+        // Which type is read isn't known here.
+        Assert.Empty(await RunAsync("""
+            static void Read<T>(SiteReader site) where T : class, IListed =>
+                site.Query<T>().Where(l => l.Rank, 1).Select(l => l.Heading).Where(l => l.Rank, 1).OrderBy(l => l.Rank);
+            Read<Article>(site);
+            """));
     }
 }
