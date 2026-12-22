@@ -1202,8 +1202,9 @@ public interface IQueryStore
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one
-    /// layer whose tree parent has a canonical draft route in another (ADR 0013). One indexed query over the layers' rows.
+    /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document
+    /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, and mounted
+    /// pages in one layer under a mount another moves (ADR 0013). One indexed query over the layers' rows.
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, CancellationToken cancellationToken);
 

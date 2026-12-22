@@ -138,19 +138,31 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     public ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(StackSource stack, string siteId, CancellationToken ct) =>
         stack.Layers.Count < 2 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(
-            // Entries with documents in more than one layer, pages whose parent (as their highest layer has it) has a
-            // canonical route in another, and mounted pages with a route in one layer under a mount that another moves.
-            """
+            // Entries that more than one layer changes, by their drafts and recorded changes (a layer that drafts an entry's
+            // invariant part alone has no document of it while the variants are in another); pages whose parent (as their
+            // highest layer has it) has a canonical route in another; and mounted pages with a route in one layer under a
+            // mount that another moves. What the changesets change is looked up in the shared drafts by entry.
+            $"""
+            SELECT o.entry_id FROM (
+                SELECT entry_id, count(*) AS layers FROM (
+                    SELECT d.entry_id, l.n FROM temp.stack_layers l CROSS JOIN drafts d ON d.changeset_id = l.id
+                    UNION
+                    SELECT c.entry_id, l.n FROM temp.stack_layers l CROSS JOIN changesets s ON s.id = l.id CROSS JOIN changes c ON c.changeset_id = s.id
+                    WHERE s.state NOT IN ('published', 'abandoned')
+                ) GROUP BY entry_id
+            ) o CROSS JOIN entries e ON e.id = o.entry_id
+            WHERE (e.site_id = $1 OR e.site_id IS NULL)
+                AND (o.layers > 1 {(stack.Layers.Contains(StackSource.SharedLayer) ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "")})
+            UNION
             SELECT t.entry_id FROM (
                 SELECT dd.entry_id, dd.site_id, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
-                       count(*) OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale) AS layers,
                        row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
                 FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
-                WHERE dd.site_id = $1 OR dd.site_id IS NULL
+                WHERE dd.site_id = $1
             ) t
-            WHERE t.rank = 1 AND (t.layers > 1 OR (t.parent IS NOT NULL AND t.site_id IS NOT NULL AND EXISTS (
+            WHERE t.rank = 1 AND t.parent IS NOT NULL AND EXISTS (
                 SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
-                WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
+                WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
             UNION
             SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
             WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (

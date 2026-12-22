@@ -9,7 +9,7 @@ namespace Aronia.Operations.Entries;
 
 /// <summary>
 /// A preview stack's overlay (ADR 0013): where a stack's layers overlap, what publishing them in order would give. The
-/// query store names the overlap (entries drafted in more than one layer, pages drafted in one layer whose parent has a
+/// query store names the overlap (entries changed in more than one layer, pages drafted in one layer whose parent has a
 /// route in another, mounted pages drafted in one layer whose mount another layer moves); for each such entry this
 /// merges its layers' drafts field by field, bottom layer first (a higher layer's change to a field wins, the others
 /// keep the lower layers' changes, as publishing merges them), takes the structural changes as publishing them in order

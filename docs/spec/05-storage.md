@@ -128,9 +128,10 @@ listing merges the same way: published routes no layer touches, and the layers' 
 order and limited on its own.
 
 As built (M5-A), where a stack's layers overlap the engine first builds an **overlay** per request (ADR 0013,
-amended): `FindStackOverlapAsync` names the entries with documents in more than one layer and the pages drafted in one
-layer whose parent has a canonical draft route in another; the domain core merges and projects those entries; and the
-merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
+amended): `FindStackOverlapAsync` names the entries that more than one layer changes (by their drafts and recorded changes,
+since a layer may change an entry it has no document of: the invariant part of one whose variants are drafted only in
+another layer) and the pages drafted in one layer whose parent has a canonical draft route in another; the domain core
+merges and projects those entries; and the merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
 'UTF8')::jsonb)`. In `Relation` they replace the layers' rows of their keys (those keys are already out of the
 published branch); in `Effective` an overlay route (or a null path, meaning "no path in the stack") wins over every
 other route of its (site, locale, entry). Without overlap the statements are unchanged. An overlay document's

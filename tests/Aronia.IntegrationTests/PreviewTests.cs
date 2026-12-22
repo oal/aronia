@@ -348,4 +348,112 @@ public sealed class StackOverlayTests
         Assert.Equal("overlayLimited", (string?)batch.Json["meta"]!["warnings"]![0]!["code"]);
         Assert.Null((await host.Query.GetJson("entries?site=main&type=landingPage")).Expect(HttpStatusCode.OK).Json["meta"]!["warnings"]);
     }
+
+    /// <summary>
+    /// Layers that change an entry together, where one of them alone has no document of it (#270): the entry was never
+    /// published, and a changeset writes its invariant part or moves the page while the variants are only in the shared
+    /// drafts, or adds a variant while the invariant part is only there.
+    /// </summary>
+    [Theory]
+    [InlineData("author's invariant part")]
+    [InlineData("author's variant")]
+    [InlineData("invariant part")]
+    [InlineData("variant")]
+    [InlineData("move")]
+    [InlineData("variant, with a page below in each changeset")]
+    public async Task A_layer_that_has_no_document_of_an_entry_of_its_own_previews_its_change(string change)
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish")).Expect(HttpStatusCode.OK);
+        var section = await Entries.CreateAndPublishAsync(host, Entries.Article("section", "Section", author, parent: root));
+        var lower = await Cs.CreateAsync(host, "Lower");
+        var upper = await Cs.CreateAsync(host, "Upper");
+        var shared = new List<string>();
+        async Task<string> SharedAsync(JsonObject body)
+        {
+            shared.Add(await Entries.CreateAsync(host, body));
+            return shared[^1];
+        }
+        async Task AddNbAsync(string entry, string changeset, JsonObject fields) =>
+            (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = fields, ["changeset"] = changeset })).Expect(HttpStatusCode.Created);
+        async Task PatchAsync(string entry, string? changeset, JsonObject set, string locale = "en") =>
+            (await Cs.PatchAsync(host, entry, changeset, set, locale)).Expect(HttpStatusCode.OK);
+        switch (change)
+        {
+            case "author's invariant part":
+            {
+                var per = await SharedAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Per" } });
+                await PatchAsync(per, null, new JsonObject { ["bio"] = "Shared draft" });
+                await PatchAsync(per, lower, new JsonObject { ["handle"] = "per-n" });
+                break;
+            }
+            case "author's variant":
+            {
+                var per = await SharedAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Per" } });
+                await AddNbAsync(per, lower, new JsonObject { ["bio"] = "Fra endringssettet" });
+                break;
+            }
+            case "invariant part":
+                await PatchAsync(await SharedAsync(Entries.Article("x", "X", author, parent: root)), lower, new JsonObject { ["related"] = new JsonObject { ["id"] = section } });
+                break;
+            case "variant":
+                await AddNbAsync(await SharedAsync(Entries.Article("x", "X", author, parent: root)), lower, new JsonObject { ["slug"] = "x", ["heading"] = "X nb" });
+                break;
+            case "move":
+            {
+                var page = await SharedAsync(Entries.Article("x", "X", author, parent: root));
+                (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = section, ["changeset"] = lower })).Expect(HttpStatusCode.OK);
+                break;
+            }
+            case "variant, with a page below in each changeset":
+            {
+                var page = await SharedAsync(Entries.Article("x", "X", author, parent: root));
+                await AddNbAsync(page, lower, new JsonObject { ["slug"] = "x", ["heading"] = "X nb" });
+                foreach (var changeset in new[] { lower, upper })
+                {
+                    var name = changeset == lower ? "lower" : "upper";
+                    await Entries.CreateAsync(host, Entries.Article(name, name, author, parent: page, locale: "nb").With("changeset", changeset));
+                }
+                break;
+            }
+        }
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true, lower, upper);
+        var preview = await SiteAsync(host, token);
+        foreach (var id in shared)
+        {
+            (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        }
+        (await host.Authoring.PostJson($"changesets/{lower}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{upper}/publish")).Expect(HttpStatusCode.OK);
+        var published = await SiteAsync(host, await PreviewTests.PreviewTokenAsync(host, "docs", shared: true));
+        Assert.Equal(published, preview);
+    }
+
+    /// <summary>The docs site's authors, articles, routes and tree in both locales, a line for each, without what only a publish sets.</summary>
+    private static async Task<List<string>> SiteAsync(AroniaTestHost host, string token)
+    {
+        var lines = new List<string>();
+        foreach (var read in new[] { "entries?site=docs&type=author&sort=title", "entries?site=docs&type=article&sort=title", "sites/docs/routes?limit=50", "sites/docs/tree?depth=5" })
+        {
+            foreach (var locale in read.Contains("routes", StringComparison.Ordinal) ? [""] : new[] { "&locale=en", "&locale=nb" })
+            {
+                foreach (var item in (await host.Query.GetJson(read + locale, With(token))).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())
+                {
+                    if (item!["sys"] is JsonObject sys)
+                    {
+                        foreach (var key in new[] { "version", "status", "publishedAt", "firstPublishedAt", "updatedAt" })
+                        {
+                            sys.Remove(key);
+                        }
+                    }
+                    ((JsonObject)item).Remove("lastModified");
+                    lines.Add($"{read}{locale}: {item.ToJsonString()}");
+                }
+            }
+        }
+        return lines;
+    }
 }
