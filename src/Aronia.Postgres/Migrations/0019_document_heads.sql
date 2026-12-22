@@ -5,10 +5,10 @@
 -- there are written again with it: a column's setting is for new values only.
 --
 -- This rewrites the three tables of documents, their indexes included, once: it reads and writes about their size, needs that
--- much free disk beside them until it commits, and holds them exclusively meanwhile (reads wait).
+-- much free disk beside them until it commits, and holds them exclusively meanwhile. HOSTS OF THE VERSION BEFORE MUST BE STOPPED FIRST: a
+-- rewrite isn't MVCC-safe, so a listing whose snapshot is from before it, and that waited for the table, finds it empty.
 
--- All three at once, in the order the reads of a preview take them: a host of the version before may be reading meanwhile. Taken one by
--- one as the script goes, drafts would be held while published documents are waited for, and a reader the other way round.
+-- All three at once, in the order the reads of a preview take them.
 LOCK TABLE published_documents, draft_documents, overlay_documents IN ACCESS EXCLUSIVE MODE;
 
 -- Null, not left out, where there is no file or text, as a stub shows them. jsonb_build_object isn't immutable, which a generated column needs.
@@ -33,26 +33,9 @@ BEGIN
             EXECUTE format('ALTER TABLE %I %s', documents, head);
             CONTINUE;
         END IF;
-        BEGIN
-            -- One rewrite for both. The expression unpacks each document: copied as it is, it would keep its compression.
-            EXECUTE format('ALTER TABLE %I ALTER COLUMN doc TYPE jsonb USING doc || ''{}''::jsonb, ALTER COLUMN doc SET COMPRESSION lz4, %s', documents, head);
-        EXCEPTION WHEN feature_not_supported THEN
-            -- Someone's own view reads the column, which can't be given a type then: two rewrites, the same result.
-            EXECUTE format('ALTER TABLE %I ALTER COLUMN doc SET COMPRESSION lz4', documents);
-            EXECUTE format('UPDATE %I SET doc = doc || ''{}''::jsonb', documents);
-            EXECUTE format('ALTER TABLE %I %s', documents, head);
-        END;
+        -- One rewrite for both. The expression unpacks each document: copied as it is, it would keep its compression.
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN doc TYPE jsonb USING doc || ''{}''::jsonb, ALTER COLUMN doc SET COMPRESSION lz4, %s', documents, head);
     END LOOP;
-END $$;
-
--- A table written anew has no visibility map, which index-only scans (the tree's) need, and its new column no statistics. Autovacuum
--- counts changes since, so it wouldn't come for long. VACUUM can't run here: the migrator does it when it finds this, however
--- often it was stopped before it had. A new database gets neither: statistics taken of empty tables would plan for empty ones.
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM published_documents) OR EXISTS (SELECT 1 FROM draft_documents) OR EXISTS (SELECT 1 FROM overlay_documents) THEN
-        COMMENT ON FUNCTION document_head(jsonb) IS 'vacuum pending';
-    END IF;
 END $$;
 
 CREATE INDEX draft_documents_parent ON draft_documents (((head -> 'sys') ->> 'parent'));
