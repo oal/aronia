@@ -186,6 +186,54 @@ public sealed class ReusedEnumMemberTests
     }
 
     /// <summary>
+    /// A field moves to an enum that once renamed a member whose key the field still holds, with the attribute gone (#402): the key is a removed member's, in what is served, drafted,
+    /// found and published again, also where a version of Aronia before #345 applied it all.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_a_field_held_before_it_moved_is_not_read_by_the_other_enums_earlier_renames(bool upgraded)
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"], places: "Pace"));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        var drafted = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        EditedModel.Use(Model(2, ["quiet", "loud"], "calm", places: "Pace"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Model(3, ["quiet", "loud"], places: "Pace"));
+        await using var third = await second.RestartAsync();
+        EditedModel.Use(Model(4, ["quiet", "loud"], places: "Mood"));
+        await using var moved = await third.RestartAsync();
+        if (upgraded)
+        {
+            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
+            // A document the older version projected again after the move.
+            var document = (await Database.ScalarTextAsync(moved, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note))!;
+            await Database.ExecuteAsync(moved, "UPDATE aronia.published_documents SET doc = $2::jsonb WHERE entry_id = $1::uuid AND locale = 'en'", note, document.Replace("\"calm\"", "\"quiet\"", StringComparison.Ordinal));
+            await AssertServedAsync(moved, note, "quiet");
+        }
+        else
+        {
+            await CheckAsync(moved);
+        }
+        await using var host = await moved.RestartAsync();
+        await CheckAsync(host);
+
+        // Another field is edited and published.
+        await EditAsync(host, note);
+        await CheckAsync(host);
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            await AssertServedAsync(now, note, "calm");
+            await AssertDraftedAsync(now, note, null, "calm");
+            await AssertDraftedAsync(now, drafted, null, "calm");
+            Assert.Equal("", await FoundAsync(now, "quiet"));
+        }
+    }
+
+    /// <summary>
     /// A database where a version of Aronia before #345 has used the key again: the first start reads published versions as what they were written as, and leaves drafts
     /// alone, which don't say.
     /// </summary>

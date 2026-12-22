@@ -925,19 +925,19 @@ public static class SchemaPlanner
             }
             // Nor can the members of an enum, where a key meant one in one of the types and another in the other.
             var members = previous.Select(p => (Of: p, Taken: SchemaHistory.FoldMembers(p, obj, applied.History.Data.ObjectMembersTaken?.GetValueOrDefault(p.Name),
-                applied.History.Data.Enums, history.Data.Enums, Next))).ToList();
+                applied.History.Data.Enums, history.Data.Enums, Next, merges: true))).ToList();
             foreach (var field in obj.Fields)
             {
                 foreach (var (of, taken) in members)
                 {
                     if (obj.EarlierField(field, of) is { } old && history.MembersTakenIn(obj, field.Key) is { } merged &&
-                        merged.FirstOrDefault(m => !m.Value.Select(r => (r.Until, r.Fields[0])).SequenceEqual((taken.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) ?? []).Select(r => (r.Until, r.Fields[0])))) is { Key: { } key })
+                        merged.FirstOrDefault(m => !m.Value.Select(r => (r.Until, r.Fields.FirstOrDefault())).SequenceEqual((taken.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) ?? []).Select(r => (r.Until, r.Fields.FirstOrDefault())))) is { Key: { } key })
                     {
                         steps.Add(new SchemaStep
                         {
                             Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, Check = SchemaCheck.MergedMembers, StoredObjects = [of.Name],
-                            Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's in '{field.Key}' of one of them, and " +
-                                $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as '{merged[key][0].Fields[0]}' (keep '{of.Name}' on the fields that hold it, add new fields of type " +
+                            Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's, or a removed one's, in '{field.Key}' of one of them, and " +
+                                $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as {(merged[key][0].Fields is [var other, ..] ? $"'{other}'" : "a removed member's")} (keep '{of.Name}' on the fields that hold it, add new fields of type " +
                                 $"'{obj.Name}', migrate the content with a content migration, then retire the old ones)",
                         });
                     }
@@ -1161,8 +1161,8 @@ public static class SchemaPlanner
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterType, Type = type?.Key, Object = obj?.Name, ConsumerSafe = true, ExpandCompatible = true,
-                    Description = $"Read published values of {string.Join(", ", fields.Select(f => $"'{type?.Key ?? obj!.Name}.{f.Key}'"))} stored under a member key another member has taken since as " +
-                        "the renamed member's: the documents of the entries that have any are written again (a draft doesn't say which member it means, and stays as it is)",
+                    Description = $"Read published values of {string.Join(", ", fields.Select(f => $"'{type?.Key ?? obj!.Name}.{f.Key}'"))} stored under a member key another member has taken since, or that the field's enum renamed before the field was of it, as " +
+                        "the member's they were written as: the documents of the entries that have any are written again (a draft doesn't say which member it means, and stays as it is)",
                     Actions = type is not null ? RebuildForRename(code, type) : RebuildEmbedding(code, null, obj!.Name),
                 });
             }
@@ -1620,7 +1620,7 @@ public static class SchemaPlanner
             foreach (var field in set.Fields)
             {
                 var taken = (history.MembersTakenIn(set, field.Key) ?? new Dictionary<string, List<KeyReading>>())
-                    .SelectMany(m => m.Value.Where(r => r.Until == Next).Select(r => (Key: m.Key, Owner: r.Fields[0]))).ToList();
+                    .SelectMany(m => m.Value.Where(r => r.Until == Next && r.Fields.Count > 0).Select(r => (Key: m.Key, Owner: r.Fields[0]))).ToList();
                 if (taken.Count == 0)
                 {
                     continue;
