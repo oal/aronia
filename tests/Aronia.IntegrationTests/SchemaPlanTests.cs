@@ -258,7 +258,12 @@ public sealed class SchemaPlanTests
     }
 
     /// <summary>A person approves the plan: the local developer in a session on the host's pages that stepped up just now (what the approval page does).</summary>
-    private static async Task ApproveAsPersonAsync(AroniaTestHost host, string planHash)
+    private static async Task ApproveAsPersonAsync(AroniaTestHost host, string planHash) =>
+        await host.Executor.ExecuteAsync(new ApproveSchemaPlan { PlanHash = planHash },
+            new Operations.ExecutionOptions(await SteppedUpPersonAsync(host)), TestContext.Current.CancellationToken);
+
+    /// <summary>The local developer in a session that stepped up just now, who may approve.</summary>
+    internal static async Task<Operations.Actor> SteppedUpPersonAsync(AroniaTestHost host)
     {
         var now = host.Clock.GetUtcNow();
         var session = Guid.CreateVersion7(now);
@@ -267,8 +272,7 @@ public sealed class SchemaPlanTests
             INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
             VALUES ($1, 'local-developer', $2, 'passkey', $3, $3, $4, $3, 'passkey')
             """, session, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
-        await host.Executor.ExecuteAsync(new ApproveSchemaPlan { PlanHash = planHash },
-            new Operations.ExecutionOptions(Operations.Actor.LocalDeveloper("aronia-admin") with { SessionId = session }), TestContext.Current.CancellationToken);
+        return Operations.Actor.LocalDeveloper("aronia-admin") with { SessionId = session };
     }
 
     private static Task PretendLegacyFieldsAsync(AroniaTestHost host, params string[] fields) =>

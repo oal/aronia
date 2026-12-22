@@ -92,12 +92,32 @@ const start = (): { [key: string]: Json } => ({
   sections: [{ key: "s1", type: "banner", fields: { headline: "Welcome", text: null } }],
 });
 
-function host({ readOnlyFields = [] }: { readOnlyFields?: string[] } = {}) {
+/** The author (an entry without a page of its own), and the article as a page that uses it. */
+const ingrid: Json = {
+  id: AUTHOR,
+  type: "author",
+  locale: null,
+  sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+  fields: { name: "Ingrid" },
+};
+const authorUse: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
+
+/** `uses` holds back the answer of which pages use the author, `sites` the sites' (and with them whether there is a preview). */
+function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[] } = {}) {
   let fields = start();
   let revision = 2;
   const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
-  return fakeHost((call) => {
+  return fakeHost(async (call) => {
     const path = pathOf(call);
+    if (path === `${BASE}/sites`) {
+      await sitesRead;
+      return undefined;
+    }
+    if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: ingrid };
+    if (path === `${BASE}/entries/${AUTHOR}/references`) {
+      await uses;
+      return { status: 200, body: { items: [authorUse], next: null } };
+    }
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...(readOnlyFields.length > 0 ? { sites } : {}) }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
@@ -109,7 +129,7 @@ function host({ readOnlyFields = [] }: { readOnlyFields?: string[] } = {}) {
       ];
       fields = applyAsPatch(fields as JsonObject, changes) as { [key: string]: Json };
       revision++;
-      return { status: 200, body: { entry: article("en", fields, revision), warnings: [] } };
+      return { status: 200, body: { entry: article("en", fields, revision), warnings } };
     }
     if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
@@ -273,6 +293,27 @@ describe("write mode", () => {
     expect(document.activeElement?.closest('[data-path="hero"]')).toBeNull();
     // Enter wrote no line break and sent no form.
     expect(patches(fake)).toHaveLength(0);
+  });
+
+  it("shows a problem with a block itself on the block, and marks the chip of a field with one inside it", async () => {
+    const says = "'sections' doesn't allow the component type 'banner'";
+    const fake = host({
+      warnings: [
+        { code: "fieldInvalid", path: "/fields/sections/0/type", message: says },
+        { code: "fieldInvalid", path: "/fields/note/content/0/content/1/type", message: "'note' doesn't allow the node 'heading'" },
+      ],
+    });
+    await open(fake);
+    const heading = screen.getByRole("textbox", { name: /Heading/ });
+    fireEvent.change(heading, { target: { value: "Again" } });
+    fireEvent.blur(heading);
+    const block = document.querySelector('[data-item-path="sections[k:s1]"]') as HTMLElement;
+    await within(block).findByText(says);
+    const described = block.querySelector(".item-toggle")!.getAttribute("aria-describedby")!;
+    expect(document.getElementById(described)?.textContent).toContain(says);
+    expect(document.querySelector('[data-chip="note"]')!.hasAttribute("data-attention")).toBe(true);
+    expect(document.querySelector('[data-chip="author"]')!.hasAttribute("data-attention")).toBe(false);
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("opens a chip's field in a popover, which Escape closes back to the chip; Go to field opens it too", async () => {
@@ -448,5 +489,60 @@ describe("write mode", () => {
     expect(screen.getByRole("group", { name: "Om denne: artikkel" })).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "Hvordan redigeringen er lagt opp" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("an entry opened at a field (?field=)", () => {
+  const focused = () => document.activeElement?.closest("[data-path]")?.getAttribute("data-path") ?? null;
+  const gate = () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    return { held, release };
+  };
+
+  it("keeps the field focused when an entry without a page, opened from the preview, settles in its own arrangement", async () => {
+    const pages = gate();
+    const fake = host({ uses: pages.held });
+    await open(fake);
+    const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const site = { postMessage: () => {} };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    const say = (data: Json) => window.dispatchEvent(new MessageEvent("message", { data, origin: "https://www.example.com", source: site as unknown as Window }));
+    act(() => {
+      say({ type: "aronia:ready", version: 2, path: "/news/hello" });
+      iframe.focus();
+      say({ type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    });
+    // Its form shows in the article's arrangement until the pages that use it are read.
+    await waitFor(() => expect(focused()).toBe("name"));
+    expect(layoutOf()).toBe("write");
+    const name = document.activeElement;
+    act(() => pages.release());
+    await waitFor(() => expect(layoutOf()).toBe("canvas"));
+    expect(focused()).toBe("name");
+    // The same input, so what was typed and where the caret was stay too.
+    expect(document.activeElement).toBe(name);
+    expect(screen.getByTestId("preview-frame")).toBe(iframe);
+  });
+
+  // Opened by its address (a link, a reload): the form is there before the sites are, and with them the arrangement.
+  it.each([
+    { layout: "write", width: 1440, choice: null, path: "summary" },
+    { layout: "write", width: 1440, choice: null, path: "sections[k:s1].headline" },
+    { layout: "write", width: 1440, choice: null, path: "publishedOn" },
+    { layout: "canvas", width: 1440, choice: "canvas", path: "summary" },
+    { layout: "canvas", width: 1440, choice: "canvas", path: "sections[k:s1].headline" },
+    { layout: "narrow", width: 900, choice: null, path: "sections[k:s1].headline" },
+  ])("focuses $path in the $layout arrangement once that is known", async ({ layout, width, choice, path }) => {
+    viewport(width);
+    const sites = gate();
+    const fake = host({ sitesRead: sites.held });
+    if (choice) for (const user of ["-", "ola@example.com"]) localStorage.setItem(`aronia:arrangement:${user}:article`, choice);
+    renderAt(`/admin/entries/${ID}?locale=en&field=${encodeURIComponent(path)}`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(focused()).toBe(path), { timeout: 3000 });
+    expect(layoutOf()).toBe("plain");
+    act(() => sites.release());
+    await waitFor(() => expect(layoutOf()).toBe(layout));
+    expect(focused()).toBe(path);
   });
 });

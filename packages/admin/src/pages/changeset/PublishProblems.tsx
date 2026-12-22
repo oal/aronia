@@ -6,7 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { errorText } from "../../api.js";
+import { cyclePages, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -60,12 +60,13 @@ export function PublishProblems({ error, changeset, entry }: { error: unknown; c
   const i18n = useI18n();
   const { t } = i18n;
   const model = useFormModel();
-  const errors: readonly ProblemError[] = isAroniaError(error) ? error.fieldErrors : [];
+  // The notice lists a loop's pages itself; its one error says no more.
+  const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
   const ids = useMemo(() => errors.flatMap((e) => [e.entry ?? entry, e.target].filter((id): id is string => typeof id === "string")), [errors, entry]);
   const titles = useEntryTitles(ids, changeset);
   const untitled = t("entry.untitled");
   return (
-    <ProblemNotice error={error}>
+    <ProblemNotice error={error} changeset={changeset}>
       {errors.length > 0 ? (
         <ul className="problem-list publish-problems" data-testid="publish-problems">
           {errors.map((e, i) => {

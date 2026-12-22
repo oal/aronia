@@ -447,8 +447,10 @@ internal static partial class EntryLoader
     }
 
     /// <summary>The locales an entry can have documents and variants in: its site's, or every site's for a shared entry.</summary>
-    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) =>
-        entry.SiteId is { } siteId ? schema.FindSite(siteId)?.Locales ?? [] : schema.AllLocales;
+    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) => EntryLocales(schema, entry.SiteId);
+
+    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, string? siteId) =>
+        siteId is not null ? schema.FindSite(siteId)?.Locales ?? [] : schema.AllLocales;
 
     /// <summary>The locale a read or write uses when none is named: the site's default (the first site's for a shared entry).</summary>
     public static string DefaultLocale(ContentSchema schema, string? siteId) =>
@@ -548,7 +550,7 @@ internal static partial class EntryLoader
         if (type.Computed.Count > 0)
         {
             var source = (JsonObject)fields.DeepClone();
-            ComputedValues.Add(ctx.Registry, type, source, strict: false);
+            ComputedValues.AddDraft(ctx.Registry, type, source);
             foreach (var c in type.Computed)
             {
                 computed[c.Key] = source[c.Key]?.DeepClone();
@@ -622,6 +624,21 @@ internal static partial class EntryLoader
     };
 
     /// <summary>
+    /// An entry's title as a layer has it, in the locale it is summarised in, or null when it isn't the actor's to read there: it was
+    /// created in another changeset, or a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21).
+    /// </summary>
+    public static string? TitleIn(OperationContext ctx, EntryInputs input, Guid? layer)
+    {
+        var entry = input.Entry;
+        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
+        {
+            return null;
+        }
+        var loaded = Load(ctx, input, layer);
+        return Title(type, loaded.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, loaded)));
+    }
+
+    /// <summary>
     /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a
     /// <c>[Title]</c> its first text field that isn't blank and that every reader gets. An asset whose title field is
     /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is
@@ -668,6 +685,28 @@ internal static partial class EntryLoader
     /// </summary>
     internal static bool IsBlank(string? title) => title is null || title.AsSpan().Trim(" \t\n\r").IsEmpty;
 
-    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields) =>
-        [.. FieldValues.Check(type, fields, ctx.Schema).Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+    /// <summary>
+    /// What publishing a write's values would refuse. In a step of another operation nobody reads them (a plan says it once, of
+    /// its entries' final states), so they aren't looked for.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<WriteWarning>> WarningsAsync(OperationContext ctx, ContentTypeSchema type, JsonObject fields, CancellationToken ct) =>
+        ctx.InStep ? [] : Warnings(ctx, type, fields, await TargetTypesAsync(ctx, FieldValues.DoubtfulTargets(ctx.Schema, type, fields), ct).ConfigureAwait(false));
+
+    /// <param name="targetTypes">The types of the values' doubtful targets (<see cref="TargetTypesAsync"/>).</param>
+    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes) =>
+        [.. FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
+            .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+
+    /// <summary>
+    /// The types entries have now, under their current keys, for the references whose stored type doesn't settle it
+    /// (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>): one read for all of them, and none when there are none.
+    /// </summary>
+    public static async ValueTask<Dictionary<Guid, string>> TargetTypesAsync(OperationContext ctx, IEnumerable<Guid> targets, CancellationToken ct)
+    {
+        var ids = targets.Distinct().ToList();
+        return ids.Count == 0 ? [] : (await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false)).ToDictionary(h => h.Key, h => CurrentType(ctx.Schema, h.Value.Type));
+    }
+
+    /// <summary>An entry's stored type under the model's key.</summary>
+    public static string CurrentType(ContentSchema schema, string type) => schema.FindTypeOrAlias(type)?.Key ?? type;
 }

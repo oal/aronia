@@ -49,7 +49,7 @@ internal sealed partial class SqliteContentStore
             """, ct, Sql.Text(type), Sql.Text(jsonPath));
 
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
-        // Compared as SQLite's own values, as FindLiveDuplicateAsync and the field's index have them.
+        // Compared as SQLite's own values, as FindLiveDuplicatesAsync and the field's index have them.
         await ListAsync(
             $"""
             WITH held AS MATERIALIZED (
@@ -61,18 +61,27 @@ internal sealed partial class SqliteContentStore
             """,
             r => r.GetGuid(0), ct, Sql.Text(type)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
+        string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken ct) =>
         await ListAsync(
             """
             WITH page AS MATERIALIZED (
                 SELECT e.id FROM entries e WHERE e.type = $1 AND e.lifecycle = 'active' AND e.id > coalesce($3, '') ORDER BY e.id LIMIT $4
             )
-            SELECT p.entry_id, p.locale, v.data -> $2
-            FROM page JOIN parts p ON p.entry_id = page.id JOIN versions v ON v.id = p.published_version_id
-            WHERE (p.locale = '') <> $5
-            ORDER BY p.entry_id, p.locale
+            SELECT page.id, p.locale, v.schema_hash,
+                (SELECT json_group_object(k.value, json(v.data -> k.value)) FROM json_each($2) k WHERE v.data -> k.value IS NOT NULL)
+            FROM page LEFT JOIN parts p ON p.entry_id = page.id AND ($5 OR p.locale = '') LEFT JOIN versions v ON v.id = p.published_version_id
+            ORDER BY page.id, p.locale
             """,
-            r => (r.GetGuid(0), r.GetString(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(key), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetText(1), r.GetText(2), r.GetText(3)), ct, Sql.Text(type), Sql.TextArray(keys), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync(
+            """
+            SELECT e.id, e.type, e.site_id, p.locale FROM entries e JOIN parts p ON p.entry_id = e.id
+            WHERE e.id IN (SELECT value FROM json_each($1)) AND e.lifecycle = 'active' AND e.created_in IS NULL AND p.published_version_id IS NOT NULL
+            """,
+            r => (r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3)), ct, Sql.UuidArray(ids)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
         await ListAsync(

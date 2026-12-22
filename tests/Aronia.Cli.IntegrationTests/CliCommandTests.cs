@@ -208,6 +208,37 @@ public sealed class CliCommandTests
         Assert.Equal("entry", (string?)notFound.Problem["reason"]);
     }
 
+    [Theory]
+    [InlineData("never published")]
+    [InlineData("published")]
+    [InlineData("drafted in the changeset")]
+    public async Task An_agents_stale_base_revision_is_refused_with_a_read_that_works(string state)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var person = new CliSession(host);
+        await person.LoginAsync();
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var author = (string)(await person.RunAsync("create", "author", "name=Kari")).Ok().Data!["entry"]!["id"]!;
+        if (state != "never published")
+        {
+            var token = (string)(await person.RunAsync("op", "entries.publish", $"entry={author}", "--dry-run")).Ok().Envelope["meta"]!["confirmToken"]!;
+            (await person.RunAsync("op", "entries.publish", $"entry={author}", "--confirm", token)).Ok();
+        }
+        var other = (string)(await person.RunAsync("create", "author", "name=Per")).Ok().Data!["entry"]!["id"]!;
+        (await agent.RunAsync("set", state == "drafted in the changeset" ? author : other, "name=Drafted")).Ok();
+        (await person.RunAsync("set", author, "name=Shared")).Ok();
+
+        Task<CliRun> UpdateAsync(JsonNode revision) => agent.RunAsync("op", "entries.update", $"entry={author}", """set={"name":"Proposed"}""", $"baseRevision={revision}");
+        var problem = (await UpdateAsync((await agent.RunAsync("get", author)).Ok().Data!["sys"]!["revision"]!)).Problem;
+        Assert.Equal("revisionMismatch", (string?)problem["reason"]);
+        // The fix as aronia op runs it.
+        var fix = problem["fix"]!;
+        var read = (await agent.RunAsync("op", (string)fix["operation"]!, "--input", fix["input"]!.ToJsonString())).Ok();
+        var written = (await UpdateAsync(read.Data!["sys"]!["revision"]!)).Ok();
+        Assert.Equal((string?)fix["input"]!["changeset"], (string?)written.Envelope["meta"]!["changeset"]);
+    }
+
     [Fact]
     public async Task Changesets_take_writes_as_the_current_target_and_preview_them()
     {
@@ -390,6 +421,27 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Webhooks_deliveries_show_what_a_test_answered()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        // Nothing listens on the port: no answer at all.
+        var id = (string)(await cli.RunAsync("webhooks", "create", "build", "--url", "http://127.0.0.1:9/hook", "--event", "changeset.published")).Ok().Data!["webhook"]!["id"]!;
+        var asked = await cli.RunAsync("webhooks", "test", id);
+        Assert.Equal(6, asked.Exit);
+        Assert.Empty((await cli.RunAsync("webhooks", "deliveries", id)).Ok().Data!["items"]!.AsArray());
+        var tested = (await cli.RunAsync("webhooks", "test", id, "--confirm", (string)asked.Problem["details"]!["confirmToken"]!)).Ok().Data!;
+        Assert.Equal("dead", (string?)tested["state"]);
+        Assert.NotEmpty((string)tested["lastError"]!);
+        var listed = Assert.Single((await cli.RunAsync("webhooks", "deliveries", id)).Ok().Data!["items"]!.AsArray())!;
+        foreach (var key in new[] { "id", "state", "lastStatus", "lastResponse", "lastError", "deliveredAt" })
+        {
+            Assert.True(JsonNode.DeepEquals(tested[key], listed[key]), key);
+        }
+    }
+
+    [Fact]
     public async Task Webhooks_create_and_update_take_headers_without_printing_their_values()
     {
         await using var host = await SampleHost.StartAsync();
@@ -466,6 +518,17 @@ public sealed class CliCommandTests
         Assert.True((bool)grant["limits"]!["ownOnly"]!);
         Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "site=main")).Problem["code"]);
         Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "editor,colour=blue")).Problem["code"]);
+        // The same operations with their input as JSON: a limit the input doesn't take is refused, not left out of the grant.
+        foreach (var (operation, input) in new[]
+        {
+            ("users.invite", """{ "email": "kai@example.com", "grants": [ { "role": "editor", "limits": { "site": "main" } } ] }"""),
+            ("users.setRoles", """{ "user": "ola@example.com", "roles": [], "grants": [ { "role": "editor", "limits": { "site": "main" } } ] }"""),
+        })
+        {
+            var unlimited = (await cli.RunAsync("op", operation, "--input", input)).Problem;
+            Assert.Equal(("usage", "badInput"), ((string?)unlimited["code"], (string?)unlimited["reason"]));
+            Assert.Contains("'limits' isn't a property here (properties: role, site, subtree, types, locales, ownOnly)", unlimited.ToJsonString(Aronia.Json.AroniaJson.Options), StringComparison.Ordinal);
+        }
         Assert.Equal("disabled", (string?)(await cli.RunAsync("users", "disable", "ola@example.com")).Ok().Data!["user"]!["state"]);
         Assert.Equal("invited", (string?)(await cli.RunAsync("users", "enable", "ola@example.com")).Ok().Data!["state"]);
         // Deleting is confirmed first: without a terminal, the CLI stops with the dry run's token, then runs with it.

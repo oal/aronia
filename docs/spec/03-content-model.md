@@ -51,7 +51,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   take turns on the changeset's draft-routes lock (ADR 0022), so the second sees the first. A loop can still form across
   layers: a changeset moves `a` under `b`, then `b` is published under `a`. Each move was fine where it was made; the
   changeset then can't publish as it stands (`treeCycle`, from `changesets.validate`, its publish and a scheduled
-  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. Its pages
+  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. The refusal
+  names the loop's pages and has a hint of its own for it ([06](06-api.md#errors), #222). Its pages
   have no place in that changeset's tree, and every walk of it is bounded: `sites.tree` and the Query API's tree step
   over a page already on the walk's path, and walks up stop at a page met twice.
 - **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key
@@ -175,7 +176,8 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
   - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
     locale with `from`). The locale must be one of the entry's site locales.
   - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
-    parts) and field revisions compare across parts.
+    parts) and field revisions compare across parts. A changeset's view has its own: its draft's, or the published view's
+    for a part it doesn't draft ([06](06-api.md#concurrency-and-idempotency)).
   - `entries.publish` publishes the invariant part and, by default, every variant with unpublished changes;
     `locales` picks variants (`[]` for the invariant part alone) and `invariant: false` leaves the invariant draft out.
   - Unpublishing a part keeps its values: its drafts stay based on the version it was last published as (their
@@ -336,8 +338,11 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
 
 - **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
   approval, scheduling and publishing. It checks the resulting published state as a whole:
-  - field validation on every merged result;
+  - field validation on every merged result (required fields, constraints, and the component types, reference targets, and
+    rich-text nodes and marks each field allows now), apart from retired fields and everything in them
+    ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
+  - computed values, of every document an entry will have ([Computed values](#computed-values));
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);
@@ -451,11 +456,13 @@ comes due.
   nothing else (the page comes back after its siblings). Drafts of a layer where the entry is still deleted don't
   count (a shared draft left over on a deleted entry, or drafts below a lower layer's delete, don't publish): the merge
   starts at the layer that restores it (M10-C2), and a changeset's recorded restore shows nothing of its own once the
-  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames or
-  moves takes its path under the parent's path in the stack, and pages below a merged page whose path changed move
-  with it. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
-  category whose slug changes) drafted in a layer moves the pages below it in that layer; a mounted page takes its
-  mount's path from the highest layer that moves the mount (else the published one); reference prefixes of a merged
+  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames,
+  moves or creates takes its path under the parent's path in the stack, and so does everything below a merged page,
+  however deep, along the stack's own tree: a page that has an address only once the layers are read together gives the
+  pages below it theirs. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
+  category whose slug changes) drafted in a layer moves the pages below it in that layer. A mount is at the path, in the
+  stack, of the page the merged settings point to, whichever layers point the settings there and rename or move that page,
+  and the mounted pages, published or drafted in any layer, are below it. Reference prefixes of a merged
   entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
   the rest read as their highest layer has them and the response carries an `overlayLimited` warning
   ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
@@ -472,7 +479,32 @@ comes due.
   changesets that key has had, so a dry run of the write that creates it reports the id the real call will use. Every write result says which target it used. Writing into a changeset
   needs it `open` (or `in_review`/`approved`); otherwise the write is `conflict`/`changesetNotOpen`.
 - **Forking.** The first write to a part in a changeset forks it from the published version; a part that was never
-  published forks from the shared draft, since there is nothing published to start from. `changesets.addEntry` forks
+  published (or isn't any more) forks from the shared draft, since there is nothing published to start from.
+  - **What a changeset shows.** A part it has no draft of shows what is published, else the version it was last published
+    as, else its defaults. `entries.get` with `changeset` never lays the shared draft over it. The one exception is an
+    entry's summary: in lists, the tree and pickers, an entry that was never published and that the changeset holds no
+    draft of is summarized from its shared draft, marked `layer: "shared"` ([06](06-api.md#finding-entries),
+    [13](13-admin.md)).
+  - **What a write is compared with.** Every write into a changeset, the first included, is compared with what the
+    changeset shows. A write equal to that is `unchanged` and saves nothing. Any other value is a change, also when the
+    shared draft has the same one: it forks the part, and publishing the changeset publishes it. `changes` and `undo` are
+    relative to that view. A part the write names but leaves as shown isn't forked.
+  - **What a fork of the shared draft holds.** The fields the write gives whole (`set` of a top-level field, or `unset`)
+    are as it gives them; where the changeset shows nothing for such a field, items without keys take those of the shared
+    draft's items, and read-only values the write leaves out are kept. A list operation or a nested path starts from the shared draft's field, so an agent that read
+    the shared draft can address its items by key, and is a change when the result differs from what the changeset
+    shows. The other fields are the shared draft's.
+  - **Protected values inside an object.** A nested field with `[RequiresPermission]` that a whole value leaves out, and the
+    writer may not change, is the shared draft's too ([09](09-security.md#permissions)), so publishing the changeset doesn't
+    drop it; where the shared draft has none (its object is null, or the item gone) it is the default, whatever the changeset
+    showed. A writer who may change it resets it by leaving it out. One the write names is compared with what the changeset
+    shows, like any field: the shown value needs no permission and is written as given, any other does, the shared draft's
+    included.
+  - **Read-only values.** Retired fields and a keyed singleton's own key are always the shared draft's in such a fork. A
+    write may send them back, as the shared draft or as the changeset has them, without being refused as read-only.
+  - The comparison is the core's, so patches, whole-part replacements, `entries.restoreVersion` and plan steps share it.
+
+  `changesets.addEntry` forks
   explicitly (`parts`: `invariant` and locale codes; `from`: `published` or `shared`), and `discardShared: true` moves
   the shared draft into the changeset. A changeset draft stays in the changeset even when it changes nothing, until
   `changesets.removeEntry` takes it out.
@@ -538,7 +570,9 @@ comes due.
   shared view's revisions live on the part; a changeset draft carries its own view revisions; a part a changeset
   hasn't forked reads with the published view's revisions (`parts.published_revision`, `published_field_revisions`),
   so a stale patch into a changeset is checked against publishes too. A publish that changes the view under any draft
-  bumps that view's revisions.
+  bumps that view's revisions. A write to a draft takes a number for one layer only (moving a shared draft into a
+  changeset takes two), and its event records which; a publish's number belongs to every view
+  ([06](06-api.md#concurrency-and-idempotency)).
 - **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
   parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
   published base versions (the content of fields the draft doesn't change), own and effective visibility, placement or
@@ -723,8 +757,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
-  target of a required `Link`), and always for a shared component. A required reference from a document in locale L
-  is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are
+  target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
+  a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
+  lists the published entries whose target isn't live, [04](04-schema.md#schema-migrations); the
+  index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
+  field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
+  on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
+  is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
+  the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
   text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
   allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
@@ -748,7 +788,18 @@ A `[Computed]` get-only property of an entry type (`public int ReadingMinutes =>
 evaluated by the model's generated code from the entry's complete fields when it is published, stored in its
 published documents beside the fields, and returned and typed with them. A value that can't be computed fails the
 publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
-as the C# type yet (a required field is missing). Computed values in input are ignored. Until a schema change's
+as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
+back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
+and one that fails on that fails the publish as any other failure in it does.
+
+Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
+request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)
+reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the type's computed
+fields, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
+an entry, so a field that breaks a rule is reported as that. A publish writes all of an entry's documents again, so a value that can't
+be computed in a live locale it doesn't change refuses it too; a draft it doesn't publish never does. The publish stores the values
+validation computed, and so runs the code once for each document. Sync sets such an entry aside
+([11](11-dx-testing.md#environment-sync)). Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
 ## Assets
@@ -890,9 +941,9 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 |---|---|
 | `.Slug()` | The entry's localized slug |
 | `.Parent()` | The path of the tree parent. A pattern that uses it makes the type a **tree page**. |
-| `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required. |
-| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to |
-| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives |
+| `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required, and shouldn't be `[Retired]`: a new page can't have a value there, so it can't be published (`ARN0040`, [04](04-schema.md#retired-fields-that-are-still-needed)). |
+| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to. The build warns when the reference, that slug or every type it can point to is `[Retired]` (`ARN0040`) |
+| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives. The build warns when the settings type, the reference or every type it can point to is `[Retired]` (`ARN0040`) |
 | `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
 
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
@@ -1009,7 +1060,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   adds one prefix redirect. A change that would leave pages mounted under nothing is refused (`mountInUse`).
 - **Reference prefixes.** The anchor row of `products/{category.slug}` is keyed by the anchor key and the category, and
   is created with the first route below it. Publishing the category with a new slug updates the row (one prefix
-  redirect); an anchor nothing is below any more is removed, and its prefix redirects become fixed ones to its last
+  redirect; a row and a prefix redirect per page type with pages below the category, however many pages there are); an anchor nothing is below any more is removed, and its prefix redirects become fixed ones to its last
   path (where each route that was below it left a redirect of its own), so old URLs keep working for the retention
   period. Two prefixes of one key can't share a path (two categories with one slug would share their products' URLs):
   a publish that would move an anchor onto another's path, or publish a route below a prefix another category holds,
@@ -1021,20 +1072,48 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Collisions** are checked against the future state with the moves a publish causes: a stored route that moves with
   an ancestor or an anchor doesn't hold its old path, and the stored descendants of a page whose path changes are checked
   at their new paths, so whole subtrees can swap in one changeset. A collision is `conflict`/`routeTaken` with the
-  `path`, `entry` and `conflictingEntry`. Uniqueness is also enforced in the database at commit.
+  `path`, `entry` and `conflictingEntry`. That goes for pages below two anchors too (#311): two mounts, or a mount and a
+  reference prefix, can be at one path or one below the other as long as no two pages below them get one URL. A publish that moves an
+  anchor compares its stored routes with those of the anchors at, above or below its new path, from the one with fewer, and nothing
+  when there is none; anchors that move together aren't compared. The database enforces uniqueness at commit among tree pages and
+  below one anchor only: the rest is the publish's validation, so a database from before that check can have two pages at one URL.
+  Other publishes go on there; publishing one of the two is refused until its slug or place, or an anchor's path, changes.
+  Over the changes of changesets scheduled before (and, for those, of the publish made now), the pages below everything those move
+  count at their new paths too, whichever of the two moves the section, the mount or the prefix (#327): a page, a prefix or a manual
+  redirect that comes to the new URL of a page below a scheduled section is refused, and a page that one change publishes goes along with what a
+  later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
+  A manual redirect is held against the pages that come along with a scheduled prefix or mount, or with anything its own changeset moves,
+  in the same way (#344), once those moves are checked.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
-  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there.
+  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
+  does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
+  reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
+  too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
+  below (one row per move, dated and expiring as that move's prefix
+  redirect): a prefix redirect only leads below the prefix's present path, where the page's old path is unknown once the
+  prefix moves again. A path's prefix redirects from history lead to one place, so another mount or reference prefix that comes to the
+  path, or leaves it, takes the place of the earlier one's: each page still below the earlier prefix that was there with it then
+  gets the same kind of redirect of its own. Prefixes that are at one path and move together (two page types with the same pattern up to the
+  reference segment, below one category, or two mounts at one page) don't take each other's place: each keeps a prefix redirect of its own from there, and none of
+  their pages needs one. When a schema plan or a setting parts them, the pages of the one that moves get redirects of their own
+  from the paths they shared, and the other's prefix redirects stay. A URL so leads to the page that had it last, whichever prefixes have been at
+  its path since. A publish works these out once for all its pages, and a schema plan does the same. A preview leads each old URL
+  to the page that publishing the preview's changes would.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
-  one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
-  from history at the same path. A redirect to a page that is live only in a fallback locale goes to its URL there,
-  at publish and at resolve alike.
+  one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
+  back to its own path, directly or through other manual redirects, is `redirectLoop`. Control characters in an address (a line
+  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. Only the publish of the redirect is refused, an edit of a live one included: a
+  page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
+  waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
+  from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
+  locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
+  goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
   and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its
@@ -1053,12 +1132,14 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   edits) below a page take that page's path in the layer as it is now: they are projected again when it stops being
   drafted there (discarded, undone, taken out of the changeset), and when a publish elsewhere moves it or one above it, or
   makes it live. A layer that moves a mount (the
-  singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve draft-only
+  singleton's reference, also to another page at the published mount's path, or the mount page's path) records its own
+  `mount` row, with the page it is at (a publish that moves that page moves the row too, and one that moves the published
+  mount away from a path they share doesn't), so preview (M4) can resolve draft-only
   paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
-  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings holds the layer's
-  draft-routes lock, as a publish of a page below the mount holds every layer's, so neither misses what the other writes
-  (ADR 0022). A layer that clears the reference records a `mount` row without a path: the
+  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings, or one that changes a
+  tree page's path in the layer, holds the layer's draft-routes lock, as a publish of a page below the
+  mount holds every layer's, so neither misses what the other writes (ADR 0022). A layer that clears the reference records a `mount` row without a path: the
   pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
   layer moves or clears the mount: once the settings, or the
   page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,

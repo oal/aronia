@@ -80,7 +80,14 @@ const problem = (status: number, code: string, reason: string, more: object = {}
 
 const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list"];
 
-function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
+/** The manifest with an article's own fields changed. */
+function articleWith(changes: { [key: string]: { [key: string]: Json } }): Json {
+  const edited = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { [key: string]: Json }[] }[] };
+  for (const f of edited.types[0]!.fields) Object.assign(f, changes[String(f["key"])]);
+  return edited as unknown as Json;
+}
+
+function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[]; manifest?: Json; readOnlyFields?: string[] } = {}) {
   let fields = start();
   let revision = 2;
   const entry = (): Json => ({
@@ -100,8 +107,11 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
   const host: { refuse: (patch: (typeof patches)[number]) => boolean; heldBy: Json | null } = { refuse: () => false, heldBy: null };
   const fake = fakeHost((call) => {
     const path = pathOf(call);
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: options.operations ?? operations }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({
+        operations: options.operations ?? operations,
+        ...(options.readOnlyFields ? { sites: [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write"], publishDirectly: true, publishApproval: null, readOnlyFields: options.readOnlyFields }] }] } : {}),
+      }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
     if (path === "/api/query/v1/sites/main/resolve")
       return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
@@ -121,7 +131,7 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
       for (const [at, value] of Object.entries(body.set ?? {})) fields = setAt(fields, at, value);
       for (const at of body.unset ?? []) fields = setAt(fields, at, null);
       revision++;
-      return { status: 200, body: { entry: entry(), warnings: [] } };
+      return { status: 200, body: { entry: entry(), warnings: options.warnings ?? [] } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
@@ -245,6 +255,26 @@ describe("a field open over the page (M23)", () => {
     fireEvent.click(screen.getByTestId("field-surface-done"));
     await waitFor(() => expect(site.fields()["sections"]).toEqual(start()["sections"]));
     for (const patch of site.patches) expect(patch.set ?? {}).toEqual({});
+  });
+
+  it("shows a list item's own problem above its fields, and on its card in the whole list", async () => {
+    const says = "'sections' doesn't allow the component type 'banner'";
+    const { ask } = await open(cms({ warnings: [{ code: "fieldInvalid", path: "/fields/sections/0/type", message: says }] }));
+    ask("sections[k:a]");
+    const item = screen.getByRole("dialog", { name: "Banner: Spring" });
+    const field = headline();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Springtime" } });
+    await within(item).findByText(says, {}, { timeout: 3000 });
+    // The fields stay as they were when it comes: the person is typing in one.
+    expect(document.activeElement).toBe(field);
+    const group = within(item).getByRole("group", { name: /^Banner: Spring/ });
+    expect(document.getElementById(group.getAttribute("aria-describedby")!)?.textContent).toContain(says);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(item).getByRole("button", { name: "All of Sections" }));
+    const card = document.querySelector('[data-item-path="sections[k:a]"]') as HTMLElement;
+    expect(within(card).getByText(says)).toBeTruthy();
+    expect(within(document.querySelector('[data-item-path="sections[k:b]"]') as HTMLElement).queryByText(says)).toBeNull();
   });
 
   it("is a dialog where it would cover its region as it opens, and never becomes one under the person's typing", async () => {
@@ -378,6 +408,30 @@ describe("a field open over the page (M23)", () => {
     const { ask } = await open(cms({ operations: operations.filter((o) => o !== "entries.update") }));
     ask("featured");
     expect(screen.getByTestId("field-surface-why").textContent).toBe("You can read this page, but not change it");
+  });
+
+  it.each([
+    ["a retired field", { manifest: articleWith({ sections: { retired: true }, seo: { retired: true } }) }, "No longer used"],
+    ["a field the person may not change", { readOnlyFields: ["sections", "seo"] }, "You can't change this field"],
+  ])("shows what is inside %s read-only, with what the form says beside that field, and required no more", async (_, options, why) => {
+    const site = cms(options);
+    const { ask } = await open(site);
+    for (const [path, name] of [["sections[k:a].headline", /Headline/], ["sections[k:a]", /Headline/], ["seo.title", /Search title/]] as const) {
+      ask(path);
+      const field = within(surface()).getByRole("textbox", { name }) as HTMLInputElement;
+      expect(field.readOnly).toBe(true);
+      expect(screen.getByTestId("field-surface-why").textContent).toBe(why);
+      expect(surface().querySelector("[id$=-required]")).toBeNull();
+      expect(await axeViolations()).toEqual([]);
+      fireEvent.keyDown(field, { key: "Escape" });
+      none();
+    }
+    // The other fields are written as before.
+    ask("featured");
+    expect(screen.queryByTestId("field-surface-why")).toBeNull();
+    fireEvent.click(within(surface()).getByRole("switch"));
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    await waitFor(() => expect(site.patches).toEqual([expect.objectContaining({ set: { featured: true } })]));
   });
 
   it("leaves a site with an older overlay as it was: the editor offered, nothing opened, plain text in place on a phone", async () => {
@@ -806,6 +860,11 @@ describe("what a path opens, undoing and placing (M23)", () => {
     expect(place("sections[k:b]")).toMatchObject({ label: "Banner: Autumn", item: true, around: { path: "sections" } });
     expect(place("sections[k:b]")!.rows.map((r) => r.path)).toEqual(["sections[k:b].headline", "sections[k:b].wide"]);
     for (const path of ["internal", "nothing", "sections[k:gone]", "sections[k:s]", "sections[k:s].headline", "heading.x", "heading[k:a]"]) expect(place(path)).toBeNull();
+  });
+
+  it("says which fields are around it", () => {
+    const inside = (path: string) => place(path)?.inside.map((r) => [r.path, r.depth]);
+    expect([inside("sections"), inside("sections[k:b]"), inside("sections[k:b].headline"), inside("seo.title")]).toEqual([[], [["sections", 0]], [["sections", 0]], [["seo", 0]]]);
   });
 
   // What the person has (`last`), what it held without their changes, and what others did meanwhile: what Undo leaves.

@@ -82,7 +82,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. Projecting the drafts of published pages or of a mount's settings (a publish, a discard, a move, a schema
    apply) takes it exclusive; a write that moves pages in a layer (a slug or a place there that differs from the published one,
-   or stops doing so), drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
+   or stops doing so), changes a tree page's path in the layer (its mount can be at that page or below it, also when the page is
+   only drafted, or be put there at the same time) or gives a page its first path in a layer with a mount of its own, drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
    settings, whose layer mount the published pages below it derive their routes from there, takes it shared, with its layer's
    own (`draftRoutes:{layer}`) exclusive, and so does removing a changeset's drafts and routes (an abandon, the end of its
    publish), so a publish never derives routes into a layer that is gone. A move recorded in a changeset under another parent
@@ -197,8 +198,9 @@ larger operations run beside the writers of other entries.
   thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. So the
   writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections, as
   before this. That can be all of its entries: a changeset publish of up to 1,600 entries that locking its pages' subtrees tips over the
-  number holds every entry of the changeset one by one. A writer in its turn has its share first, so it waits for the entries of that
-  statement for less than half of `deadlock_timeout` in all, and gives up after that.
+  number holds every entry of the changeset one by one. When that transaction ends, Postgres releases its locks some at a time, so such a
+  writer can have its entry a moment before the covering lock is free: it then finds no share and runs again in its turn, like any other.
+  A writer in its turn has its share first, so it waits for the entries of that statement for less than half of `deadlock_timeout` in all, and gives up after that.
 - **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
   out of order, or the draft-routes lock, whose holders don't wait for the covering lock. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
   so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses

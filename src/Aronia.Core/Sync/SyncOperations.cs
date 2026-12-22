@@ -707,6 +707,9 @@ internal static class SyncApplier
         var conflicts = new List<SyncConflict>();
         var unchanged = new List<(Guid Entry, string Hash)>();
         var accepted = new List<Accepted>();
+        // The page's entries have the types it says, and the others it refers to those they have here.
+        var incomingTypes = items.GroupBy(i => i.Entry).ToDictionary(g => g.Key, g => g.Last().Type);
+        string? TargetType(Guid id) => incomingTypes.GetValueOrDefault(id) ?? (heads.TryGetValue(id, out var target) ? EntryLoader.CurrentType(ctx.Schema, target.Type) : null);
         foreach (var item in items)
         {
             var type = ctx.Schema.FindType(item.Type);
@@ -764,7 +767,7 @@ internal static class SyncApplier
                 // Nothing here to take down.
                 continue;
             }
-            if (item.Live && Invalid(ctx, type!, item) is { } why)
+            if (item.Live && Invalid(ctx, type!, item, TargetType) is { } why)
             {
                 // It wouldn't write or publish here (its values break a rule of the model): set aside, the rest goes on.
                 conflicts.Add(new SyncConflict(item.Entry, item.Type, "invalid", why));
@@ -919,7 +922,7 @@ internal static class SyncApplier
     /// Why an incoming live entry wouldn't write or publish here, or null: its values don't normalise for the model (a
     /// write would refuse them), or break a field rule publishing checks (a required value missing, a pattern, a length).
     /// </summary>
-    private static string? Invalid(OperationContext ctx, ContentTypeSchema type, SyncItem item)
+    private static string? Invalid(OperationContext ctx, ContentTypeSchema type, SyncItem item, Func<Guid, string?> targetType)
     {
         var parts = new List<(PartSchema Schema, JsonObject Values, string? Locale)>();
         if (item.Invariant is { } invariant)
@@ -940,7 +943,7 @@ internal static class SyncApplier
             {
                 return (ex.Problem.Detail ?? ex.Problem.Title) + (locale is null ? "" : $" (in '{locale}')");
             }
-            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema) is { Count: > 0 } issues)
+            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema, ctx.Patterns, targetType: targetType) is { Count: > 0 } issues)
             {
                 return string.Join(" ", issues.Select(i => i.Message + (locale is null ? "" : $" in '{locale}'") + "."));
             }

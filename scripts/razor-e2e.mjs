@@ -176,8 +176,8 @@ async function compare() {
 
   // Beyond them: a page that asks not to be found, nothing at all (per locale, deep, with odd characters), redirects (one page,
   // a whole section), other spellings of an address, queries, and what neither site may let through.
-  const settings = await (await fetch(`${SITE}/api/query/v1/sites/main/routes?limit=500`)).json();
-  const hidden = settings.items.map((r) => r.path).filter((p) => !paths.includes(p));
+  const routes = await (await fetch(`${SITE}/api/query/v1/sites/main/routes?limit=500`)).json();
+  const hidden = routes.items.map((r) => r.path).filter((p) => !paths.includes(p));
   expect(hidden.length > 0, 'no page is hidden from search engines, so nothing here checks one');
   const edges = [
     ...hidden,
@@ -187,15 +187,17 @@ async function compare() {
     '/About', '/about?utm_source=x', '/?page=2', '/journal?page=2', '/favicon.ico', '/index.html',
   ];
 
-  // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus), ten articles
-  // for the front page's three, and each article's tags as entries, where the Razor one shows their reference's title.
+  // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus; a singleton
+  // is tagged by its entry and by its type's list in the page's locale), ten articles for the front page's three, and each
+  // article's tags as entries, where the Razor one shows their reference's title.
   const entriesOf = async (type) => (await (await fetch(`${SITE}/api/query/v1/entries?site=main&locale=en&type=${type}&limit=100`)).json()).items.map((e) => `e:${e.id}`);
-  const settingsTags = new Set(['l:main:siteSettings:en', 'l:main:siteSettings:nb', `e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`]);
+  const settings = `e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`;
+  const settingsTags = (path) => [settings, `l:main:siteSettings:${/^\/nb(\/|$)/.test(path) ? 'nb' : 'en'}`];
   const tagTags = new Set(await entriesOf('tag'));
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
   const images = new Set();
-  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags.has(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
+  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
   ok(`${paths.length + edges.length} addresses say the same on both front ends`);
 
@@ -268,6 +270,12 @@ async function until(what, test, seconds = 20) {
   }
   fail(typeof what === 'function' ? await what() : what);
 }
+
+/**
+ * The admin looks for each site's favicon at its origin (/favicon.ico, then /favicon.svg; its mark is its letters without
+ * one), and the sample's Razor site has none: those two 404s are the look, not an error. For pages of the admin only.
+ */
+const isFaviconLook = (error) => /status of 404 .*\/favicon\.(ico|svg)\)$/.test(error);
 
 /** A browser page that collects its errors and CSP violations, its frames' too. */
 async function open(options = {}) {
@@ -406,7 +414,8 @@ async function preview() {
   expect(published.body.replace(MARKS, '') === published.body && !published.body.includes('aronia-preview') && !published.body.includes('data-aronia'), 'the published page has preview markup');
   expect(/s-maxage=31536000/.test(published.headers.get('cache-control')) && tagsOf(published).has(`e:${entry}`), 'the published page isn\'t cacheable by its tags');
   ok('published from the editor, the live page shows it, without marks');
-  expect(errors.length === 0, `the admin or its frame logged ${errors.join(' | ')}`);
+  const logged = errors.filter((e) => !isFaviconLook(e));
+  expect(logged.length === 0, `the admin or its frame logged ${logged.join(' | ')}`);
   await context.close();
 
   // A preview of its own, from a link: the badge, the next page still in preview, and out again.
@@ -548,9 +557,7 @@ async function refused() {
   expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
   await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
   // The pane asks for the page at /admin, which is the CMS's own there and never framed: the browser says so, sooner or later.
-  // The admin looks for each site's favicon at its origin (/favicon.ico, then /favicon.svg; its mark is its letters without
-  // one), and the sample's Razor site has none: those two 404s are the look, not an error.
-  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !/status of 404 .*\/favicon\.(ico|svg)\)$/.test(e));
+  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !isFaviconLook(e));
   expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
   await context.close();
   ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');

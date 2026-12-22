@@ -2,10 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Runs;
 using Aronia.Problems;
 using Aronia.Storage;
@@ -60,6 +63,7 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
         }
+        PlanExecutor.ValidatePublishedTimes(plan, new PlanNames(plan));
         var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
         var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
@@ -147,6 +151,24 @@ internal static class PlanRuns
         new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run), Migration = migration };
 
     /// <summary>
+    /// How a run's plan is read back: with the properties this version doesn't know left out, where input is refused for one.
+    /// During an upgrade a newer host may have queued the run, and it writes every property its steps have, set or not.
+    /// </summary>
+    private static readonly JsonTypeInfo<PlanDocument> StoredPlan = (JsonTypeInfo<PlanDocument>)new JsonSerializerOptions(AroniaJson.Options)
+    {
+        TypeInfoResolver = AroniaJson.Context.WithAddedModifier(static type =>
+        {
+            if (type.Kind == JsonTypeInfoKind.Object)
+            {
+                type.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
+            }
+        }),
+    }.GetTypeInfo(typeof(PlanDocument));
+
+    /// <summary>The plan a run applies, as its row keeps it.</summary>
+    internal static PlanDocument Stored(RunRow run) => run.Input["plan"].Deserialize(StoredPlan)!;
+
+    /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
     /// transaction checks the run still belongs to this worker (it is still running, and no other worker has claimed it
     /// since: <c>attempts</c> is the fencing token) and writes its checkpoint with a fenced update that never touches
@@ -156,7 +178,7 @@ internal static class PlanRuns
     /// </summary>
     public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
     {
-        var plan = run.Input["plan"].Deserialize(AroniaJson.Context.PlanDocument)!;
+        var plan = Stored(run);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;
@@ -264,7 +286,7 @@ internal static class PlanRuns
         catch (ProblemException ex)
         {
             // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
-            await FailAsync(executor, run, JsonSerializer.SerializeToNode(ex.Problem, AroniaJson.Context.Problem)!.AsObject(), clock, ct).ConfigureAwait(false);
+            await FailAsync(executor, run, TreeCycles.ToStored(ex.Problem), clock, ct).ConfigureAwait(false);
         }
     }
 

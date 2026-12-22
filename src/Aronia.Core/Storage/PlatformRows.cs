@@ -204,7 +204,8 @@ public interface IPlatformStore
 
     /// <summary>
     /// Removes a blob's row and its cached transforms', and records their files as removed (<see cref="ListRemovedFilesAsync"/>),
-    /// when the blob is still unreferenced and last uploaded before <paramref name="before"/>; false otherwise.
+    /// when the blob is still unreferenced and last uploaded before <paramref name="before"/>; false otherwise. The file of a
+    /// blob that falls through to a sync source is recorded pending: a fetch that began earlier may still put it.
     /// </summary>
     ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, DateTimeOffset before, DateTimeOffset at, CancellationToken ct);
 
@@ -214,15 +215,16 @@ public interface IPlatformStore
     ValueTask AddRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>
-    /// Records the key of a file an upload is about to put before its transaction writes its row: pending until the row
-    /// commits (or the upload's grace passes), so the collector leaves a file an upload is finishing alone.
+    /// Records a key somebody may still be putting a file under, which the collector leaves alone until its grace passes: an
+    /// upload's, before its transaction writes its row (forgotten when the row commits), or one a blob that falls through to
+    /// a sync source had, which a fetch may be about to put.
     /// </summary>
     ValueTask AddPendingRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>
     /// Files waiting to be deleted from the blob store, by storage key after <paramref name="after"/>. One that a blob or a
     /// transform has now is forgotten instead: only a host from before storage keys were unique takes a key again. A pending
-    /// upload file is only listed once it was recorded before <paramref name="pendingBefore"/> (its grace passed).
+    /// file is only listed once it was recorded before <paramref name="pendingBefore"/> (its grace passed).
     /// </summary>
     ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, DateTimeOffset pendingBefore, CancellationToken ct);
 
@@ -348,6 +350,7 @@ public interface IPlatformStore
 
     ValueTask<IReadOnlyList<WebhookRow>> ListWebhooksAsync(CancellationToken ct);
 
+    /// <summary>Records deliveries as given: pending ones to send, or one already sent (a webhook's test) with what its attempt got. One the webhook already has (its message id) stays as it is.</summary>
     ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct);
 
     /// <summary>Claims due deliveries (pending, or sending with an expired lease) with <c>FOR UPDATE SKIP LOCKED</c>: they become sending under a lease, attempts up by one.</summary>

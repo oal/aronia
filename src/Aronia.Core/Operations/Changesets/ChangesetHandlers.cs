@@ -61,22 +61,8 @@ internal static class ChangesetViews
         };
     }
 
-    private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row)
-    {
-        var entry = input.Entry;
-        if (ctx.Schema.FindType(entry.Type) is not { } type)
-        {
-            return null;
-        }
-        var layer = row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? (Guid?)null : row.Id;
-        // A site a grant's site limit leaves out: its entries' titles aren't the reader's (M21-B's verification).
-        if ((entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
-        {
-            return null;
-        }
-        var loaded = EntryLoader.Load(ctx, input, layer);
-        return EntryLoader.Title(type, loaded.CurrentFields(Entries.FindEntriesHandler.SummaryLocale(ctx, loaded)));
-    }
+    private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row) =>
+        EntryLoader.TitleIn(ctx, input, row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? null : row.Id);
 
     public static ChangesetSummary Summary(ChangesetRow row, ActorNames names) =>
         new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), row.PublishAt, row.Version, row.CreatedAt, row.UpdatedAt, row.PublishedAt);
@@ -239,6 +225,11 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
+        // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
+        // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
+        long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
+            ? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false)
+            : null;
         long? revision = null;
         var forked = new List<string?>();
         foreach (var part in parts)
@@ -261,7 +252,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                     await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
                         $"Moved into the changeset {changeset.Id}", loaded.SharedParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, revision.Value, ct).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct).ConfigureAwait(false);
             }
         }
 
@@ -273,7 +264,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             {
                 await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
             }
-            ctx.Emit(EventTypes.ChangesetEntryAdded, loaded.Entry.Id, changeset.Id, new ChangesetEntryPayload(loaded.Entry.Id, forked, from),
+            ctx.Emit(EventTypes.ChangesetEntryAdded, loaded.Entry.Id, changeset.Id, new ChangesetEntryPayload(loaded.Entry.Id, forked, from) { Revision = revision },
                 AroniaJson.Context.ChangesetEntryPayload);
         }
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);

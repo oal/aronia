@@ -1,5 +1,8 @@
 using System.Collections;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +19,7 @@ using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 using Aronia.Statistics;
+using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
 
@@ -229,6 +233,7 @@ public sealed class WithheldResultTests
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
+        "WebhookCreated", "WebhookList", "WebhookView",
     };
 
     /// <summary>The result types that carry JSON or warnings of something else, or withhold where they are made.</summary>
@@ -240,9 +245,6 @@ public sealed class WithheldResultTests
         ["SystemStatus"] = "the host's own state",
         ["PasskeyCreationOptions"] = "the browser's passkey options",
         ["SchemaResult"] = "the model",
-        ["WebhookCreated"] = "a webhook's settings",
-        ["WebhookList"] = "a webhook's settings",
-        ["WebhookView"] = "a webhook's settings",
     };
 
     [Fact]
@@ -289,12 +291,17 @@ public sealed class WithheldResultTests
     /// <summary>A value of a type with every property set: the author's email and text that names it where values and messages go.</summary>
     private static object? Make(Type type, Type owner, string name, int depth)
     {
+        if (name == "LastStatus")
+        {
+            return null; // without one, the delivery's error is an exception's text
+        }
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (type == typeof(string))
         {
             return name switch
             {
-                "Message" or "Detail" or "Error" or "LastResponse" => Refusal,
+                "Message" or "Detail" or "Error" or "LastResponse" or "LastError" => Refusal,
+                "DisabledReason" => WebhookRules.Disabled(3, TimeSpan.FromDays(1), Refusal),
                 "Reason" when owner == typeof(PlanSkipped) => Refusal,
                 "Reason" when owner == typeof(Sync.SyncConflict) => "invalid",
                 "Type" or "EntryType" => "author",
@@ -382,6 +389,105 @@ public sealed class WithheldResultTests
             Assert.False(own.Problem.ContainsKey("errors"));
             Assert.All([read, run], r => Assert.True(JsonNode.DeepEquals(own.Problem, r.Problem), r.Problem?.ToJsonString()));
         }
+    }
+
+    /// <summary>A receiver whose answer isn't HTTP: the exception about it quotes what it sent.</summary>
+    [Fact]
+    public async Task A_disabled_webhooks_reason_is_told_without_what_its_receiver_answered()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var answering = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                await using var stream = client.GetStream();
+                _ = await stream.ReadAsync(new byte[8192], stop.Token);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"kari@{Mark}\r\n\r\n"), stop.Token);
+            }
+        }, Ct);
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Webhooks:FailureThreshold"] = "1", ["Aronia:Webhooks:FailurePeriod"] = "00:00:00",
+        });
+        var id = (await host.ExecuteAsync(new CreateWebhook { Name = "search", Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/", Events = ["entry.published"] })).Webhook.Id;
+        await host.PublishAsync((await host.ExecuteAsync(new CreateEntry { Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari" } })).Entry.Id);
+        var own = await host.ExecuteAsync(new GetWebhook { Webhook = id });
+        for (var i = 0; i < 200 && own.Enabled; i++)
+        {
+            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+            await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+            own = await host.ExecuteAsync(new GetWebhook { Webhook = id });
+            await Task.Delay(own.Enabled ? 50 : 0, Ct);
+        }
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => answering);
+        Assert.Contains(Mark, own.DisabledReason, StringComparison.Ordinal);
+
+        // Every operation about webhooks, in its result or its problem.
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var shown = new List<string>();
+        foreach (var operation in catalog.Operations.Where(o => o.Name.StartsWith("webhooks.", StringComparison.Ordinal)))
+        {
+            foreach (var actor in new[] { Withholding, Person })
+            {
+                var input = JsonNode.Parse(operation.Metadata.Examples[0].Input)!.AsObject();
+                if (input.ContainsKey("webhook"))
+                {
+                    input["webhook"] = id.ToString();
+                }
+                if (input.ContainsKey("delivery"))
+                {
+                    input["delivery"] = (await host.ExecuteAsync(new ListDeliveries { Webhook = id })).Items[0].Id.ToString();
+                }
+                if (operation.Name == "webhooks.create")
+                {
+                    input["name"] = "search";
+                }
+                if (operation.Name == "webhooks.update")
+                {
+                    input = new JsonObject { ["webhook"] = id.ToString(), ["types"] = new JsonArray("author") };
+                }
+                string answer;
+                try
+                {
+                    var ran = await host.Executor.RunAsync(operation, host.Executor.BindInput(operation, input), new ExecutionOptions(actor, DryRun: operation.Metadata.Effect != Effect.Read), Ct);
+                    answer = Text(host, operation, ran.Result);
+                }
+                catch (ProblemException ex)
+                {
+                    answer = Text(ex.Problem);
+                }
+                if (actor == Person && answer.Contains(Mark, StringComparison.Ordinal))
+                {
+                    shown.Add(operation.Name);
+                }
+                Assert.True(actor == Person || !answer.Contains(Mark, StringComparison.Ordinal), $"{operation.Name}: {answer}");
+            }
+        }
+        Assert.Superset(new HashSet<string> { "webhooks.get", "webhooks.list", "webhooks.update", "webhooks.deliveries" }, shown.ToHashSet());
+
+        // The rest of the reason stays.
+        var read = await host.Executor.ExecuteAsync(new GetWebhook { Webhook = id }, new ExecutionOptions(Withholding), Ct);
+        Assert.Equal($"Disabled after 1 or more failed attempts in a row over at least 00:00:00 (the last: {EntryLoader.WithheldText}).", read.DisabledReason);
+
+        // A person's result, kept under their key, for the withholding actor.
+        var update = catalog.Get(typeof(UpdateWebhook));
+        var write = new UpdateWebhook { Webhook = id, Types = ["author"] };
+        Assert.Contains(Mark, Text(host, update, (await host.Executor.RunAsync(update, write, new ExecutionOptions(Person) { IdempotencyKey = "once" }, Ct)).Result), StringComparison.Ordinal);
+        var replay = await host.Executor.RunAsync(update, write, new ExecutionOptions(Withholding) { IdempotencyKey = "once" }, Ct);
+        Assert.True(replay.Replayed);
+        Assert.DoesNotContain(Mark, Text(host, update, replay.Result), StringComparison.Ordinal);
+
+        // No event says it, so neither do the change feed, webhooks or event handlers.
+        Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.events WHERE payload::text LIKE '%{Mark}%'"));
+
+        // A reason as an earlier version stored it.
+        await Database.ExecuteAsync(host, $"UPDATE aronia.webhooks SET disabled_reason = 'Disabled after 20 failed attempts in a row (the last: kari@{Mark}).' WHERE id = '{id}'");
+        read = await host.Executor.ExecuteAsync(new GetWebhook { Webhook = id }, new ExecutionOptions(Withholding), Ct);
+        Assert.Equal($"Disabled after 20 failed attempts in a row (the last: {EntryLoader.WithheldText}).", read.DisabledReason);
     }
 
     private static bool Carries(Type type, HashSet<Type> seen)

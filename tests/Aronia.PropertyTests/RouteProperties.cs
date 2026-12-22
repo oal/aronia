@@ -50,6 +50,12 @@ public enum Dropping { Keep, Discard, Undo, InChangeset }
 /// </summary>
 public sealed record DraftMount(int? Page, Dropping Dropping) : RouteCommand;
 
+/// <summary>
+/// Creates an unpublished page beside the settings' news page, with its slug, and points the settings to it in a draft only:
+/// the layer has a mount of its own at the path the published one has (#292). It is dropped as above.
+/// </summary>
+public sealed record DraftMountTwin(Dropping Dropping) : RouteCommand;
+
 /// <summary>Changes a page's slug in a draft only (a mount below it moves in the layer), and drops the draft in one of the ways above.</summary>
 public sealed record DraftRename(int Page, int Slug, Dropping Dropping) : RouteCommand;
 
@@ -163,6 +169,7 @@ public static class RoutePrograms
         (2, Page.Select(p => (RouteCommand)new Mount(p))),
         (3, Slug.Select(s => (RouteCommand)new AddStory(s))),
         (4, Gen.Select(Gen.Int[-1, 6], Kept, (p, d) => (RouteCommand)new DraftMount(p < 0 ? null : p, d))),
+        (2, Kept.Select(d => (RouteCommand)new DraftMountTwin(d))),
         (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
         (3, Gen.Select(Page, Slug, Gen.Int[-1, 6], (p, s, a) => (RouteCommand)new AddDraftPage(p, s, a))),
         (4, Gen.Select(Page, Page, Gen.Bool, Gen.Bool, (p, n, b, c) => (RouteCommand)new PlacePage(p, n, b, c))),
@@ -648,6 +655,12 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     await DraftAndDropAsync(settings, "newsPage", page is { } p ? Page(p).ToString() : null, dropping);
                 }
                 break;
+            case DraftMountTwin(var dropping):
+                if (_settings is { } mounted && await TwinOfNewsPageAsync(mounted) is { } twin)
+                {
+                    await DraftAndDropAsync(mounted, "newsPage", twin.ToString(), dropping);
+                }
+                break;
             case DraftRename(var page, var slug, var dropping):
                 await DraftAndDropAsync(Page(page), "slug", RoutePrograms.Slugs[slug], dropping);
                 break;
@@ -869,6 +882,42 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 await ConfirmedAsync($"changesets/{changeset}/entries/{entry}/remove", []);
                 break;
         }
+    }
+
+    /// <summary>A new unpublished page with the parent and slug of the news page the settings point to in the shared draft; null when there is none, or it is deleted.</summary>
+    private async Task<Guid?> TwinOfNewsPageAsync(Guid settings)
+    {
+        var (_, drafted) = await SendAsync(HttpMethod.Get, $"entries/{settings}", null);
+        if (drafted?["fields"]?["newsPage"] is not JsonObject news)
+        {
+            return null;
+        }
+        var (read, page) = await SendAsync(HttpMethod.Get, $"entries/{news["id"]}", null);
+        if (read != HttpStatusCode.OK)
+        {
+            return null;
+        }
+        var body = new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = site, ["target"] = "shared",
+            ["fields"] = new JsonObject { ["slug"] = page!["fields"]!["slug"]?.DeepClone(), ["heading"] = "Twin", ["publishedOn"] = "2027-03-01" },
+        };
+        if ((string?)page["sys"]?["parent"] is { } parent)
+        {
+            body["parent"] = parent;
+        }
+        var (status, json) = await SendAsync(HttpMethod.Post, "entries", body);
+        Expect(status == HttpStatusCode.Created || ((int)status is >= 400 and < 500 && json?["code"] is not null), $"creating a page beside the news page answered {(int)status}: {json}");
+        if (status != HttpStatusCode.Created)
+        {
+            return null;
+        }
+        var created = Guid.Parse((string)json!["entry"]!["id"]!);
+        lock (_gate)
+        {
+            _pages.Add(created);
+        }
+        return created;
     }
 
     private async Task<Guid?> CreatePageAsync(string slug, Guid? parent)
@@ -1394,6 +1443,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             var stale = (long)(await command.ExecuteScalarAsync())!;
             Expect(stale == 0, $"{stale} published documents have a parent or sort key that isn't their placement's.");
         }
+        await using (var command = connection.Command(Invariants.SharedUrlsSql))
+        {
+            var shared = (long)(await command.ExecuteScalarAsync())!;
+            Expect(shared == 0, $"{shared} URLs are more than one page's.");
+        }
         // Every tree page without a placement has a drafted place with a key, under a parent that exists in the shared
         // draft's view (M14-A2, M14-A4: whatever happened to its drafts), and only those pages have one.
         await using (var command = connection.Command(Invariants.DraftPlacesSql))
@@ -1406,7 +1460,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             }
             Expect(broken.Count == 0, $"Drafted places are wrong: {string.Join("; ", broken)}.");
         }
-        // A layer's own mount is where its drafts put it, and there is none without such a draft. (Concurrent writes may each
+        // A layer's own mount is where its drafts put it: there is none without such a draft, and none is missing. (Concurrent writes may each
         // project what the other hasn't committed.)
         if (!_concurrent)
         {
@@ -1417,7 +1471,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             {
                 stale.Add($"{reader.GetString(1)} ({reader.GetString(2)}) in {reader.GetGuid(0)}");
             }
-            Expect(stale.Count == 0, $"Layers have mounts that aren't theirs: {string.Join("; ", stale)}.");
+            Expect(stale.Count == 0, $"Layers' own mounts are wrong: {string.Join("; ", stale)}.");
         }
         // What a layer previews below a mount, also after concurrent rounds: whatever derives the routes below a mount holds
         // the layer's draft-routes lock until it commits (ADR 0022), so each sees what the other wrote.

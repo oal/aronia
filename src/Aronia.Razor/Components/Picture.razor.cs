@@ -53,17 +53,6 @@ public sealed partial class Picture : ComponentBase
     /// <inheritdoc/>
     protected override void OnParametersSet() => _picture = ImageRules.Of(Source?.File, new ImageRules.Options
     {
-        Preset = Named(Preset), Sizes = Sizes, Alt = Alt, Priority = Priority, Widths = Media.Widths,
+        Preset = ImageRules.Named(Registry.Schema, Preset), Sizes = Sizes, Alt = Alt, Priority = Priority, Widths = Media.Widths,
     });
-
-    private ImageRules.Preset? Named(string? name)
-    {
-        if (name is null)
-        {
-            return null;
-        }
-        var presets = Registry.Schema.Manifest.Presets ?? [];
-        return presets.FirstOrDefault(p => p.Name == name) is { } preset ? new ImageRules.Preset(preset.Name, preset.Width, preset.Height, ImageTransform.Formats(preset))
-            : throw new InvalidOperationException($"The model has no image preset '{name}'{(presets.Count == 0 ? "" : $" (it has {string.Join(", ", presets.Select(p => p.Name))})")}. Add it to the model's presets, or leave Preset out.");
-    }
 }

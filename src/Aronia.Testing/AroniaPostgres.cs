@@ -52,6 +52,9 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// <summary>A connection string to the server's maintenance database, as a superuser.</summary>
     public string AdminConnectionString { get; }
 
+    /// <summary>The container's id, or null for a server that was already there.</summary>
+    internal string? ContainerId => _container?.Id;
+
     /// <summary>The server shared by every test in the process, started on first use.</summary>
     public static async Task<AroniaPostgres> GetSharedAsync()
     {
@@ -136,26 +139,54 @@ public sealed class AroniaPostgres : IAsyncDisposable
         string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300", .. (changed ?? new Dictionary<string, string>()).SelectMany(c => new[] { "-c", $"{c.Key}={c.Value}" })];
         if (ContainerRuntime.UseHostNetwork)
         {
-            // On the host's network Postgres listens on a free port of 127.0.0.1 itself; the wait is pg_isready over TCP
-            // (the image's init phase listens on its Unix socket only).
-            var port = FreePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var hosted = new ContainerBuilder(image)
-                .WithEnvironment("POSTGRES_PASSWORD", "postgres")
-                .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
-                .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
-                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("pg_isready", "-h", "127.0.0.1", "-p", port, "-U", "postgres"))
-                .Build();
-            await hosted.StartAsync().ConfigureAwait(false);
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => hosted.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            return new AroniaPostgres($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=postgres", hosted);
+            return await StartOnHostNetworkAsync(image, settings, FreePort).ConfigureAwait(false);
         }
         var container = new PostgreSqlBuilder(image)
             .WithCommand(settings)
+            .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .Build();
         await container.StartAsync().ConfigureAwait(false);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
         var builder = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = "postgres" };
         return new AroniaPostgres(builder.ConnectionString, container);
+    }
+
+    /// <summary>
+    /// On the host's network Postgres listens on a free port of 127.0.0.1 itself. It binds the port only a second or more after
+    /// <paramref name="freePort"/> found it, so another process can take it meanwhile: then it starts again on another one.
+    /// Any other failure is thrown at once, with the server's log.
+    /// </summary>
+    internal static async Task<AroniaPostgres> StartOnHostNetworkAsync(string image, IReadOnlyList<string> settings, Func<int> freePort)
+    {
+        const int Attempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = freePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // Ready is pg_isready over TCP (the image's init phase listens on its Unix socket only), and the address in this
+            // server's own postmaster.pid, written once it has the port: another server that took it answers pg_isready too. (The
+            // images set PGDATA; one that doesn't is only asked pg_isready.)
+            var container = new ContainerBuilder(image)
+                .WithEnvironment("POSTGRES_PASSWORD", "postgres")
+                .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
+                .WithCreateParameterModifier(ContainerRuntime.KeepLog)
+                .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("sh", "-c",
+                    $"{{ [ -z \"$PGDATA\" ] || grep -qx 127.0.0.1 \"$PGDATA/postmaster.pid\"; }} && pg_isready -h 127.0.0.1 -p {port} -U postgres"))
+                .Build();
+            try
+            {
+                await container.StartAsync().ConfigureAwait(false);
+            }
+            // "Address already in use", or "Address in use" on Alpine.
+            catch (ContainerNotRunningException e) when (attempt < Attempts && e.Message.Contains("could not bind", StringComparison.Ordinal)
+                && e.Message.Contains("in use", StringComparison.Ordinal))
+            {
+                await container.DisposeAsync().ConfigureAwait(false);
+                continue;
+            }
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            return new AroniaPostgres($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=postgres", container);
+        }
     }
 
     private static int FreePort()
@@ -303,6 +334,14 @@ public static class ContainerRuntime
                 && Environment.GetEnvironmentVariable("DOCKER_HOST") == "unix://" + Path.Combine(runtimeDir, "podman", "podman.sock");
         }
     }
+
+    /// <summary>
+    /// Keeps a container's log in a file of its own, for <c>WithCreateParameterModifier</c>. Podman's default is often journald, which
+    /// drops lines when much is logged at once, and with them the reason a server didn't start or the line a wait strategy looks for.
+    /// Docker always has <c>json-file</c>, whatever its default is, and Podman takes the name for its own <c>k8s-file</c>.
+    /// </summary>
+    internal static void KeepLog(Docker.DotNet.Models.CreateContainerParameters parameters) =>
+        (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).LogConfig = new Docker.DotNet.Models.LogConfig { Type = "json-file" };
 
     public static void Configure()
     {

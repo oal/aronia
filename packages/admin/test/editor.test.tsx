@@ -172,6 +172,25 @@ describe("the entry editor's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows everything inside a retired field read-only, with nothing marked as required", async () => {
+    // Only the retired list, the retired object and what is in them.
+    const retired = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { [key: string]: Json }[] }[]; objects: { fields: { [key: string]: Json }[] }[] };
+    const article = retired.types.find((ty) => ty.key === "article")!;
+    article.fields = article.fields
+      .filter((f) => ["heading", "sections", "seo"].includes(f["key"] as string))
+      .map((f) => (f["key"] === "heading" ? { ...f, required: false } : { ...f, retired: true, required: true }));
+    retired.objects[0]!.fields[0]!["required"] = true;
+    const fake = host({
+      more: (call) => (pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: retired as unknown as Json } } : undefined),
+    });
+    await open(fake);
+    for (const name of ["Headline", "Title"]) expect(screen.getByRole("textbox", { name })).toHaveProperty("readOnly", true);
+    expect(screen.getByRole("textbox", { name: "Heading" })).toHaveProperty("readOnly", false);
+    expect(document.querySelector(".field-required-mark")).toBeNull();
+    expect(document.querySelector(".form-legend")?.textContent ?? "").not.toContain("Required");
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("shows the model's labels in Norwegian", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
@@ -442,6 +461,120 @@ describe("the problems panel", () => {
     fireEvent.click(within(panel).getAllByRole("button", { name: "Go to field" })[0]!);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Headline" })));
     expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("a problem with a list item itself", () => {
+  const says = "'sections' doesn't allow the component type 'hero'";
+  const more = "'sections' has 3 more values it doesn't allow";
+
+  it("is on the item's card from the save's warnings, collapsed or not, beside the list's own", async () => {
+    const warnings: Json = [
+      { code: "fieldInvalid", path: "/fields/sections/0/type", message: `${says} (enforced when publishing)` },
+      { code: "fieldInvalid", path: "/fields/sections", message: "'sections' has 9 items; the maximum is 8 (enforced when publishing)" },
+      { code: "fieldInvalid", path: "/fields/sections", message: `${more} (enforced when publishing)` },
+    ];
+    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody({ ...startFields(), heading: "Again" }, 4), warnings } }) });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Again" } });
+    fireEvent.blur(heading);
+    const card = document.querySelector('[data-item-path="sections[k:a1]"]') as HTMLElement;
+    await within(card).findByText(new RegExp(says));
+    const toggle = within(card).getByRole("button", { name: "Collapse Hero: Welcome" });
+    expect(document.getElementById(toggle.getAttribute("aria-describedby")!)?.textContent).toContain(says);
+    fireEvent.click(toggle);
+    expect(within(card).getByText(new RegExp(says)).closest("[hidden]")).toBeNull();
+    const own = document.querySelectorAll('[data-path="sections"] > .field-problems > li');
+    expect([...own].map((li) => li.textContent)).toEqual([expect.stringContaining("the maximum is 8"), expect.stringContaining(more)]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  describe("stays with its item until the next save answers", () => {
+    const item = (key: string, headline: string): Json => ({ key, type: "hero", sys: { ref: null }, fields: { headline } });
+    const cardAt = (key: string) => document.querySelector(`[data-item-path="sections[k:${key}]"]`) as HTMLElement;
+    const invalid = () => [...document.querySelectorAll(".item-card-invalid")].map((c) => c.getAttribute("data-item-path"));
+    const first: Json = { code: "fieldInvalid", path: "/fields/sections/0/type", message: says };
+
+    /** The editor after a save whose warning is about the first of three items; the saves after it answer as `next` does. */
+    async function warned(next: () => Answer | Promise<Answer>) {
+      const start = { ...startFields(), sections: [item("a1", "One"), item("a2", "Two"), item("a3", "Three")] };
+      const saved = entryBody({ ...start, heading: "Again" }, 4);
+      let read = entryBody(start, 3);
+      const fake = host({
+        read: () => read,
+        update: (_, n) => {
+          if (n > 1) return next();
+          read = saved;
+          return { status: 200, body: { entry: saved, warnings: [first] } };
+        },
+      });
+      const heading = await open(fake);
+      fireEvent.change(heading, { target: { value: "Again" } });
+      fireEvent.blur(heading);
+      await within(cardAt("a1")).findByText(says);
+      return { fake, saves: () => updates(fake).length };
+    }
+    const never = () => new Promise<Answer>(() => {});
+
+    it("when the item is removed: no other takes it over", async () => {
+      await warned(never);
+      fireEvent.click(screen.getByRole("button", { name: "Remove Hero: One" }));
+      await waitFor(() => expect(cardAt("a1")).toBeNull());
+      expect(invalid()).toEqual([]);
+      expect(screen.queryByText(says)).toBeNull();
+    });
+
+    it("when the item is moved", async () => {
+      await warned(never);
+      fireEvent.click(screen.getByRole("button", { name: "Move Hero: One down" }));
+      await waitFor(() => expect(document.querySelectorAll("[data-item-path]")[1]).toBe(cardAt("a1")));
+      expect(invalid()).toEqual(["sections[k:a1]"]);
+    });
+
+    it("when another is put in before it", async () => {
+      await warned(never);
+      fireEvent.click(screen.getByRole("button", { name: "More for Hero: One" }));
+      const above = await screen.findByRole("menuitem", { name: "Add above" });
+      fireEvent.keyDown(above, { key: "ArrowRight" });
+      fireEvent.click(above);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
+      await waitFor(() => expect(document.querySelectorAll("[data-item-path]")).toHaveLength(4));
+      expect(invalid()).toEqual(["sections[k:a1]"]);
+    });
+
+    it("when the next save fails", async () => {
+      const { saves } = await warned(() => ({ status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" } }));
+      fireEvent.click(screen.getByRole("button", { name: "Move Hero: One down" }));
+      fireEvent.blur(screen.getByRole("textbox", { name: /Heading/ }));
+      await waitFor(() => expect(saves()).toBeGreaterThan(1));
+      await screen.findByText("Not saved");
+      expect(invalid()).toEqual(["sections[k:a1]"]);
+      fireEvent.click(screen.getByRole("button", { name: "Remove Hero: One" }));
+      await waitFor(() => expect(cardAt("a1")).toBeNull());
+      expect(invalid()).toEqual([]);
+    });
+  });
+
+  it("is where Go to field goes, from the Problems tab", async () => {
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      more: (call) =>
+        pathOf(call) === `${BASE}/entries/${ID}/publish`
+          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: says, entry: ID }] } }
+          : undefined,
+    });
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Hero: Welcome" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    await within(panel).findByText(says);
+    fireEvent.click(within(panel).getByRole("button", { name: "Go to field" }));
+    const card = document.querySelector('[data-item-path="sections[k:a1]"]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Collapse Hero: Welcome" })));
+    expect(card.hasAttribute("data-target")).toBe(true);
+    expect(within(card).getByText(says)).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });

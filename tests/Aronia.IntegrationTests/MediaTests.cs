@@ -403,6 +403,23 @@ public sealed class MediaTests : IDisposable
         }
     }
 
+    [Theory]
+    // libvips' error buffer is the process's: a line about another file handled at the same moment can be in it.
+    [InlineData("VipsForeignLoad: \"/tmp/aronia-uploads/0123.upload\" is not a known file format\nVipsJpeg: premature end of JPEG image\n", "VipsJpeg: premature end of JPEG image")]
+    [InlineData("VipsForeignLoad: \"/srv/up loads/mine.upload\" is not a known file format\n", "VipsForeignLoad: \"the file\" is not a known file format")]
+    [InlineData("VipsForeignLoad: \"/srv/up loads/mine.upload.clean\" is bad\n", "VipsForeignLoad: \"the file\" is bad")]
+    [InlineData("unable to open /srv/blobs/ab/cd\n\n", "the file can't be read as an image")]
+    [InlineData("C:\\Temp\\0123.upload: bad header\nwebp: image/webp 3/4 rows", "webp: image/webp 3/4 rows")]
+    [InlineData("VipsForeignLoad: \"data/staging/0123.upload\" is not a known file format\nVipsJpeg: bad", "VipsJpeg: bad")]
+    [InlineData("0123.upload.clean: bad header", "the file can't be read as an image")]
+    [InlineData("", "the file can't be read as an image")]
+    public void An_images_error_names_no_other_file(string error, string expected) =>
+        Assert.Equal(expected, NetVipsImageProcessor.Message(error, "/srv/up loads/mine.upload", "/srv/up loads/mine.upload.clean"));
+
+    [Fact]
+    public void A_relative_staging_folder_is_used_by_its_full_path() =>
+        Assert.Equal(Path.Combine(Directory.GetCurrentDirectory(), "data", "staging"), new MediaOptions { StagingDirectory = Path.Combine("data", "staging") }.Staging);
+
     [Fact]
     public async Task The_blob_collector_removes_unreferenced_blobs_after_the_grace_period_and_only_by_allow_destructive()
     {
@@ -464,6 +481,48 @@ public sealed class MediaTests : IDisposable
         // A file path is the CLI's to upload; the API refuses it.
         plan["plan"]!["steps"]![0]!["fields"]!["portrait"]!["$asset"] = "@files/kari.jpg";
         (await host.Authoring.PostJson("plans/apply", plan)).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+    }
+
+    [Fact]
+    public async Task An_asset_value_of_a_plan_is_compared_with_what_its_changeset_shows()
+    {
+        await using var host = await StartAsync();
+        var sha = (string)(await UploadAsync(host, Jpeg(800, 600), "kari.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        const string Id = "0197a000-0000-7000-8000-00000000a001";
+        JsonObject Plan(string? changeset, string name) => new()
+        {
+            ["plan"] = new JsonObject
+            {
+                ["version"] = 1, ["namespace"] = "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                ["changeset"] = changeset is null ? null : new JsonObject { ["id"] = changeset, ["title"] = "Portraits" },
+                ["steps"] = new JsonArray(new JsonObject
+                {
+                    ["create"] = "author", ["id"] = Id,
+                    ["fields"] = new JsonObject
+                    {
+                        ["name"] = name,
+                        ["portrait"] = new JsonObject { ["$asset"] = new JsonObject { ["sha256"] = sha, ["name"] = "kari.jpg" }, ["alt"] = "Kari by the sea" },
+                    },
+                }),
+            },
+        };
+        var first = (await host.Authoring.PostJson("plans/apply", Plan(null, "Kari"))).Expect(HttpStatusCode.OK).Json;
+        (await host.Authoring.PostJson($"changesets/{first["changeset"]}/publish")).Expect(HttpStatusCode.OK);
+        var portrait = (string)(await Cs.EntryAsync(host, Id))["fields"]!["portrait"]!["id"]!;
+        // Both taken down, with drafts of their own in the shared layer.
+        foreach (var (entry, set) in new[] { (Id, new JsonObject { ["name"] = "Kari N." }), (portrait, new JsonObject { ["alt"] = "Shared" }) })
+        {
+            (await host.Authoring.PostConfirmed($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, entry, null, set)).Expect(HttpStatusCode.OK);
+        }
+
+        // As last published, so a changeset shows the plan's values already.
+        Assert.Null((await host.Authoring.PostJson("plans/apply", Plan(null, "Kari"))).Expect(HttpStatusCode.OK).Json["changeset"]);
+        var changed = (await host.Authoring.PostJson("plans/apply", Plan(null, "Kari M."))).Expect(HttpStatusCode.OK).Json;
+        var changeset = (string)changed["changeset"]!;
+        Assert.Equal("Kari M.", (string?)(await Cs.EntryAsync(host, Id, changeset))["fields"]!["name"]);
+        Assert.Equal("Kari by the sea", (string?)(await Cs.EntryAsync(host, portrait, changeset))["fields"]!["alt"]);
+        Assert.Equal("unchanged", (string?)(await host.Authoring.PostJson("plans/apply", Plan(changeset, "Kari M."))).Expect(HttpStatusCode.OK).Json["steps"]![0]!["outcome"]);
     }
 
     [Fact]

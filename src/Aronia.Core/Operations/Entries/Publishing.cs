@@ -51,6 +51,11 @@ internal static class Publishing
     {
         var type = after.Type;
         var live = state.LiveKeys(after);
+        if (type.IsRedirect && live.Count > 0)
+        {
+            // A manual redirect's `to` is checked in the locale its from-path is among, not each document's locale.
+            live = Routing.RedirectLocale(ctx.Schema, after) is { } redirectLocale ? [live[0] with { Locale = redirectLocale }] : [];
+        }
         var required = live
             .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale)))
                 .Where(r => r.Required)
@@ -119,7 +124,7 @@ internal static class Publishing
         var was = VisibilityRule.Parse(before.Entry.EffectiveVisibility);
         if (!was.Implies(own))
         {
-            var referrers = await state.RequiredReferrersAsync(after.Entry.Id, ct).ConfigureAwait(false);
+            var referrers = await state.RequiredReferrersAsync([after.Entry.Id], ct).ConfigureAwait(false);
             await state.PrefetchEffectiveAsync(referrers.Select(r => r.FromEntryId), ct).ConfigureAwait(false);
             foreach (var row in referrers)
             {
@@ -156,23 +161,7 @@ internal static class Publishing
     private static async ValueTask CheckDescendantReferrersAsync(OperationContext ctx, FutureState state, Guid root, VisibilityRule rootAfter,
         List<(string Pointer, string Message, Guid Target, VisibilityRule Needs)> problems, CancellationToken ct)
     {
-        var computed = new Dictionary<Guid, VisibilityRule> { [root] = rootAfter };
-        var narrowed = new Dictionary<Guid, VisibilityRule>();
-        foreach (var row in await ctx.Content.GetVisibilityTreeAsync([root], ct).ConfigureAwait(false))
-        {
-            if (state.Get(row.EntryId) is not null)
-            {
-                computed[row.EntryId] = await state.EffectiveVisibilityAsync(row.EntryId, ct).ConfigureAwait(false);
-                continue;
-            }
-            var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
-            var now = Visibilities.Effective(ctx.Schema, row.Type, row.Visibility, above);
-            computed[row.EntryId] = now;
-            if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
-            {
-                narrowed[row.EntryId] = now;
-            }
-        }
+        var (computed, narrowed) = await NarrowedBelowAsync(ctx, state, new() { [root] = rootAfter }, ct).ConfigureAwait(false);
         if (narrowed.Count == 0)
         {
             return;
@@ -193,14 +182,81 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// The placed descendants of tree pages (<paramref name="computed"/>, with what they will be, which it adds the descendants' to) that the
+    /// publish doesn't change itself and whose effective visibility narrows with theirs.
+    /// </summary>
+    private static async ValueTask<(Dictionary<Guid, VisibilityRule> Computed, Dictionary<Guid, VisibilityRule> Narrowed)> NarrowedBelowAsync(OperationContext ctx, FutureState state,
+        Dictionary<Guid, VisibilityRule> computed, CancellationToken ct)
+    {
+        var narrowed = new Dictionary<Guid, VisibilityRule>();
+        foreach (var row in await ctx.Content.GetVisibilityTreeAsync([.. computed.Keys], ct).ConfigureAwait(false))
+        {
+            if (state.Get(row.EntryId) is not null)
+            {
+                computed[row.EntryId] = await state.EffectiveVisibilityAsync(row.EntryId, ct).ConfigureAwait(false);
+                continue;
+            }
+            var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
+            var now = Visibilities.Effective(ctx.Schema, row.Type, row.Visibility, above);
+            computed[row.EntryId] = now;
+            if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
+            {
+                narrowed[row.EntryId] = now;
+            }
+        }
+        return (computed, narrowed);
+    }
+
+    /// <summary>
+    /// Reads what requires the entries a publish takes down or narrows, all at once, for <see cref="CheckReferrersAsync"/> and
+    /// <see cref="CheckReferenceVisibilityAsync"/>: one of many pages listed in the same places would otherwise read each version that lists it again.
+    /// </summary>
+    public static async ValueTask PrefetchReferrersAsync(OperationContext ctx, FutureState state, IEnumerable<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var ids = new HashSet<Guid>();
+        var roots = new Dictionary<Guid, VisibilityRule>();
+        foreach (var (before, after) in outcomes.Select(o => (o.Before, o.After)))
+        {
+            var live = state.LiveKeys(after);
+            if (state.LiveKeys(before).Any(k => !live.Contains(k)))
+            {
+                ids.Add(after.Entry.Id);
+            }
+            if (live.Count == 0)
+            {
+                continue;
+            }
+            var own = await state.EffectiveVisibilityAsync(after.Entry.Id, ct).ConfigureAwait(false);
+            if (!VisibilityRule.Parse(before.Entry.EffectiveVisibility).Implies(own))
+            {
+                ids.Add(after.Entry.Id);
+                if (after.Type.IsTreePage && after.Placement is not null)
+                {
+                    roots[after.Entry.Id] = own;
+                }
+            }
+        }
+        // Alone, its own check reads the same.
+        if (roots.Count > 0 && ids.Count > 1)
+        {
+            ids.UnionWith((await NarrowedBelowAsync(ctx, state, roots, ct).ConfigureAwait(false)).Narrowed.Keys);
+        }
+        if (ids.Count > 0)
+        {
+            await state.PrefetchReferrersAsync(ids, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// The other direction: an entry can't stop being live where published content requires it. Every required
     /// reference published content will hold to the entry must still resolve, through the referrer's locale fallback
-    /// chain, once the change is made (a referrer changed by the same publish counts as it will be). No force flag.
+    /// chain (a manual redirect's <c>to</c> through its from-path's locale chain), once the change is made (a referrer
+    /// changed by the same publish counts as it will be). No force flag.
     /// </summary>
     public static async ValueTask CheckReferrersAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
         var entryId = after.Entry.Id;
-        var referrers = await state.RequiredReferrersAsync(entryId, ct).ConfigureAwait(false);
+        var referrers = await state.RequiredReferrersAsync([entryId], ct).ConfigureAwait(false);
         if (referrers.Count == 0)
         {
             return;
@@ -208,9 +264,23 @@ internal static class Publishing
 
         var stillLive = state.LiveKeys(after);
         var referrerDocs = await state.LiveDocumentsAsync([.. referrers.Select(r => r.FromEntryId).Distinct()], ct).ConfigureAwait(false);
+        // Only redirects of the entry's own site point to it: a target needs a URL there.
+        var siteId = after.Entry.SiteId;
+        var storedRedirects = siteId is null ? new Dictionary<Guid, string>() : await state.StoredRedirectLocalesAsync(siteId, ct).ConfigureAwait(false);
         var broken = new List<(ReferenceRow Row, DocumentKey Doc)>();
         foreach (var row in referrers)
         {
+            var changed = state.Get(row.FromEntryId);
+            if (changed is { Type.IsRedirect: true } || (changed is null && storedRedirects.ContainsKey(row.FromEntryId)))
+            {
+                // One changed here whose from-path doesn't say its locale is refused when its route is planned.
+                var redirectLocale = changed is null ? storedRedirects[row.FromEntryId] : Routing.RedirectLocale(ctx.Schema, changed);
+                if (redirectLocale is not null && !IsLiveIn(stillLive, siteId, EntryLoader.FallbackChain(ctx.Schema, siteId, redirectLocale)))
+                {
+                    broken.Add((row, new DocumentKey(siteId, redirectLocale)));
+                }
+                continue;
+            }
             // A reference in the invariant part applies wherever the referrer is live; one in a variant, in its locale.
             foreach (var doc in referrerDocs.GetValueOrDefault(row.FromEntryId) ?? [])
             {
@@ -264,12 +334,12 @@ internal static class Publishing
 
     /// <summary>
     /// Refuses <c>[Unique]</c> values another live entry of the type will have in the same site and locale. Runs under
-    /// the publish lock, so two publishes can't both take a value.
+    /// the publish lock, so two publishes can't both take a value. A retired field's value, which nobody can change, isn't checked.
     /// </summary>
     public static async ValueTask CheckUniqueAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
         var type = after.Type;
-        var unique = type.Fields.Where(f => f.Constraints.Unique).ToList();
+        var unique = type.Fields.Where(f => f.Constraints.Unique && !f.Retired).ToList();
         if (unique.Count == 0)
         {
             return;
@@ -295,6 +365,17 @@ internal static class Publishing
             throw Fail.Validation(ValidationReason.NotUnique, "The entry can't be published",
                 string.Join(" ", errors.Select(e => e.Message + ".")), "Choose a value no other live entry of the type has.", errors);
         }
+    }
+
+    /// <summary>
+    /// The computed values of every document the entry will have, or the problem that they can't be computed: a publish writes all of
+    /// an entry's documents again, also those in locales it doesn't change. Null for a type without computed values.
+    /// </summary>
+    public static IReadOnlyDictionary<DocumentKey, JsonObject?>? CheckComputed(OperationContext ctx, FutureState state, LoadedEntry after)
+    {
+        var type = after.Type;
+        return type.Computed.Count == 0 ? null : state.LiveKeys(after).ToDictionary(key => key,
+            key => ComputedValues.Published(ctx.Registry, type, type.Upgrade(PublishedValues(after, key.Locale)), after.Entry.Id, key.Locale));
     }
 
     /// <summary>
@@ -324,16 +405,18 @@ internal static class Publishing
     /// <summary>
     /// Projects an entry's published documents from its state: one per (site, locale) where it is live, with the
     /// invariant part and the variant merged, references kept as ids, and its URL and alternates. Documents in
-    /// locales where it is no longer live are removed.
+    /// locales where it is no longer live are removed. <paramref name="computed"/> are the computed values validation found
+    /// (<see cref="CheckComputed"/>); without them they are computed here.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null)
+    public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null,
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
     {
         var entry = after.Entry;
         var type = after.Type;
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? LiveKeys(ctx.Schema, after) : [];
         var routes = canonicalRoutes ?? (type.IsPage ? await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false) : []);
         var stubs = new List<DocumentStub>();
-        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false))
+        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false, computed))
         {
             await ctx.Content.UpsertPublishedDocumentAsync(row, ct).ConfigureAwait(false);
             stubs.Add(stub);
@@ -349,7 +432,7 @@ internal static class Publishing
     /// (what it was when those versions were published).
     /// </summary>
     public static List<(PublishedDocumentRow Row, DocumentStub Stub)> BuildDocuments(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live,
-        IReadOnlyList<RouteRow> routes, bool updatedAtPublish)
+        IReadOnlyList<RouteRow> routes, bool updatedAtPublish, IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
     {
         var entry = after.Entry;
         var type = after.Type;
@@ -362,7 +445,12 @@ internal static class Publishing
             // them; replicas on that manifest serve it as is, and this one hides those fields when reading.
             var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
             var fields = carriesUnknown ? type.Invariant.Carry(merged, raw) : merged;
-            ComputedValues.Add(ctx.Registry, type, fields, strict: true);
+            if (type.Computed.Count > 0)
+            {
+                ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var values)
+                    ? values
+                    : ComputedValues.Published(ctx.Registry, type, fields, entry.Id, key.Locale));
+            }
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);

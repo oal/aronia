@@ -15,7 +15,7 @@ public static class LeadsSomewhere
 {
     /// <summary>
     /// Asks both ways about every stored route's full path on a site (redirects and history included), a path below each and
-    /// <paramref name="more"/>, in no locale and in each, as somebody who isn't signed in. Returns how many lead somewhere, how many
+    /// <paramref name="more"/>, each also with its letters percent-encoded, in no locale and in each, as somebody who isn't signed in. Returns how many lead somewhere, how many
     /// don't, and what differs.
     /// </summary>
     public static async Task<(int Somewhere, int Nowhere, IReadOnlyList<string> Differences)> CompareAsync(AroniaTestHost host, string site, params string[] more)
@@ -35,6 +35,8 @@ public static class LeadsSomewhere
                 paths.Add(reader.GetString(0).TrimEnd('/') + "/nothing-here");
             }
         }
+        // Each still encoded too: resolve then tries the path it decodes to.
+        paths.UnionWith([.. paths.Select(Encoded)]);
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var scope = await host.Services.GetRequiredService<ReadScopes>().CreateAsync(new ReadRequest { Site = site }, CancellationToken.None).ConfigureAwait(false);
         var now = host.Clock.GetUtcNow();
@@ -60,4 +62,8 @@ public static class LeadsSomewhere
         }
         return (together.Count(t => t == true), together.Count(t => t == false), differences);
     }
+
+    /// <summary>The path with its ASCII letters percent-encoded, which no route is stored as.</summary>
+    private static string Encoded(string path) =>
+        string.Concat(path.Select(c => char.IsAsciiLetter(c) ? string.Create(CultureInfo.InvariantCulture, $"%{(int)c:X2}") : c.ToString()));
 }

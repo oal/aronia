@@ -1,4 +1,5 @@
 using Npgsql;
+using NpgsqlTypes;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -713,19 +714,41 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         ids.Count == 0 ? [] : await ListAsync(Referenced.Sql, Referenced.Map, ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(null), Sql.NullTextArray(), Sql.NullTextArray(),
             whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole)).ConfigureAwait(false);
 
-    public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson,
+        IReadOnlyCollection<Guid> except, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, 
-            "SELECT entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3 " +
-            "AND doc->'fields'->$4 = $5::jsonb AND NOT (entry_id = ANY($6)) ORDER BY entry_id LIMIT 1",
-            Sql.Text(type), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field), Sql.Jsonb(valueJson), Sql.UuidArray(except));
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as Guid?;
+        var result = new Guid?[valuesJson.Count];
+        var rows = result.Length == 0 ? [] : await ListAsync(
+            // The documents are read once, whatever the join does: each value's first holder, then which of the values asked for it is.
+            // IS TRUE keeps each IN a hashed subquery; = ANY of an array is hashed only when the plan is made for these parameters.
+            """
+            WITH held AS MATERIALIZED (
+                SELECT DISTINCT ON (value) value, entry_id
+                FROM (SELECT doc->'fields'->$4 AS value, entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3) d
+                WHERE (value IN (SELECT unnest($5::jsonb[]))) IS TRUE AND (entry_id IN (SELECT unnest($6::uuid[]))) IS NOT TRUE
+                ORDER BY value, entry_id
+            )
+            SELECT k.n, h.entry_id FROM unnest($5::jsonb[]) WITH ORDINALITY AS k(value, n) JOIN held h ON h.value = k.value
+            """,
+            r => (Index: (int)r.GetInt64(0) - 1, Entry: r.GetGuid(1)), ct,
+            Sql.Text(type), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field), new() { Value = valuesJson.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Jsonb },
+            Sql.UuidArray(except)).ConfigureAwait(false);
+        foreach (var (index, entry) in rows)
+        {
+            result[index] = entry;
+        }
+        return result;
     }
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 
+    /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
+    private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
+
     private static ReferenceRow MapReference(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+
+    private static ReferenceRow MapTypedReference(NpgsqlDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -770,17 +793,17 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
             "ORDER BY from_entry_id, from_locale COLLATE \"C\", draft, field_path",
-            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+            MapTypedReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0
             ? []
             : await ListAsync(
-                $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = ANY ($1) AND published " +
+                $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = ANY ($1) AND published " +
                 "ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", field_path",
-                MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+                MapTypedReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0
@@ -816,14 +839,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var after = query.After;
         return await ListAsync(
             $"""
-            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, ri.id
+            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
             WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
               AND ($4::uuid IS NULL OR ({key}) > ($4, $5 COLLATE "C", $6, $7, $8 COLLATE "C", $10))
             ORDER BY {key}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapReference(r), r.GetInt64(10)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(11)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
             Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
             Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
     }
@@ -1173,8 +1196,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         const string current = "$9 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $3 AND changeset_id IS NOT DISTINCT FROM $12), 0)";
         await WriteAsync("DELETE FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
             ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
-            ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync(DeleteProjectedDraftRoutesSql, ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
         foreach (var d in documents)
         {
             await WriteAsync(

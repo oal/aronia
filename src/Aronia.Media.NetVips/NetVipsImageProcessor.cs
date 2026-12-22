@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using NetVips;
 using Aronia.Hosting;
@@ -9,7 +10,7 @@ namespace Aronia.Media.NetVips;
 /// headers are read without decoding (so the pixel limit holds before anything is decoded), images are turned upright
 /// by their EXIF orientation, converted to sRGB, rendered with shrink-on-load, and saved without metadata.
 /// </summary>
-public sealed class NetVipsImageProcessor : IImageProcessor
+public sealed partial class NetVipsImageProcessor : IImageProcessor
 {
     private readonly int _avifEffort;
 
@@ -108,7 +109,8 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         {
             using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
             var (sourceWidth, sourceHeight) = Oriented(header);
-            var (resizeWidth, resizeHeight, boxWidth, boxHeight) = Plan(sourceWidth, sourceHeight, request);
+            var (resizeWidth, resizeHeight, boxWidth, boxHeight) =
+                ImagePlan.Of(sourceWidth, sourceHeight, request.Width, request.Height, request.Fit, request.Enlarge);
             // Shrink-on-load and upright by EXIF orientation, to exactly the resized size.
             using var resized = Image.Thumbnail(path, resizeWidth, height: resizeHeight, size: Enums.Size.Force, failOn: Enums.FailOn.Error);
             using var srgb = resized.Interpretation is Enums.Interpretation.Srgb or Enums.Interpretation.Bw ? resized.Copy() : resized.Colourspace(Enums.Interpretation.Srgb);
@@ -118,61 +120,6 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         catch (VipsException ex)
         {
             throw Invalid(ex, path);
-        }
-    }
-
-    /// <summary>The size to resize to and the box to crop or pad it into, by fit.</summary>
-    internal static (int ResizeWidth, int ResizeHeight, int BoxWidth, int BoxHeight) Plan(int width, int height, RenderRequest request)
-    {
-        var plan = PlanAtSize(width, height, request);
-        if (request.Enlarge || (plan.ResizeWidth <= width && plan.ResizeHeight <= height))
-        {
-            return plan;
-        }
-        // Unsigned: never larger than the source. The whole plan shrinks by one factor, so a crop keeps its aspect.
-        var factor = Math.Min(width / (double)plan.ResizeWidth, height / (double)plan.ResizeHeight);
-        static int Scale(int value, double factor) => Math.Max(1, (int)Math.Round(value * factor));
-        var (rw, rh) = (Math.Min(width, Scale(plan.ResizeWidth, factor)), Math.Min(height, Scale(plan.ResizeHeight, factor)));
-        var (bw, bh) = (Scale(plan.BoxWidth, factor), Scale(plan.BoxHeight, factor));
-        // A crop's box stays inside the resized image (rounding could push it a pixel over).
-        return plan.BoxWidth <= plan.ResizeWidth && plan.BoxHeight <= plan.ResizeHeight ? (rw, rh, Math.Min(bw, rw), Math.Min(bh, rh)) : (rw, rh, bw, bh);
-    }
-
-    private static (int ResizeWidth, int ResizeHeight, int BoxWidth, int BoxHeight) PlanAtSize(int width, int height, RenderRequest request)
-    {
-        static int Px(double value) => Math.Max(1, (int)Math.Round(value));
-        var (w, h) = (request.Width, request.Height);
-        if (w is null && h is null)
-        {
-            return (width, height, width, height);
-        }
-        if (w is null || h is null)
-        {
-            // One side given: scale to it, keeping the aspect (every fit agrees).
-            var scale = w is { } ww ? ww / (double)width : h!.Value / (double)height;
-            var (rw, rh) = (Px(width * scale), Px(height * scale));
-            return (rw, rh, rw, rh);
-        }
-        switch (request.Fit)
-        {
-            case "fill":
-                return (w.Value, h.Value, w.Value, h.Value);
-            case "inside":
-            {
-                var scale = Math.Min(w.Value / (double)width, h.Value / (double)height);
-                var (rw, rh) = (Px(width * scale), Px(height * scale));
-                return (rw, rh, rw, rh);
-            }
-            case "contain":
-            {
-                var scale = Math.Min(w.Value / (double)width, h.Value / (double)height);
-                return (Px(width * scale), Px(height * scale), w.Value, h.Value);
-            }
-            default:
-            {
-                var scale = Math.Max(w.Value / (double)width, h.Value / (double)height);
-                return (Math.Max(w.Value, Px(width * scale)), Math.Max(h.Value, Px(height * scale)), w.Value, h.Value);
-            }
         }
     }
 
@@ -225,16 +172,26 @@ public sealed class NetVipsImageProcessor : IImageProcessor
 
     private static int Orientation(Image image) => image.Contains("orientation") ? (int)image.Get("orientation") : 1;
 
-    /// <summary>libvips' message with every non-empty line kept, and a staged file's path left out.</summary>
-    private static InvalidImageException Invalid(VipsException ex, params string[] paths)
+    private static InvalidImageException Invalid(VipsException ex, params string[] paths) => new(Message(ex.Message, paths), ex);
+
+    /// <summary>
+    /// libvips' message with every non-empty line kept, and the file's own path left out. libvips has one error buffer for the
+    /// process, so an error can carry lines of another image handled at the same moment: a line that names another file is dropped.
+    /// </summary>
+    internal static string Message(string error, params string[] paths)
     {
-        var message = string.Join(": ", ex.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         foreach (var path in paths.Where(p => p.Length > 0).OrderByDescending(p => p.Length))
         {
-            message = message.Replace(path, "the file", StringComparison.Ordinal);
+            error = error.Replace(path, "the file", StringComparison.Ordinal);
         }
-        return new InvalidImageException(message, ex);
+        var lines = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !RootedPath().IsMatch(line) && !line.Contains(".upload", StringComparison.Ordinal));
+        return string.Join(": ", lines) is { Length: > 0 } message ? message : "the file can't be read as an image";
     }
+
+    /// <summary>A path from a root (<c>/…</c>, <c>C:\…</c>, <c>\\…</c>) at the start of a word; <c>image/jpeg</c> isn't one.</summary>
+    [GeneratedRegex(@"(?<![\w.:/\\])(?:/|[A-Za-z]:[\\/]|\\\\)[\w.~-]", RegexOptions.CultureInvariant)]
+    private static partial Regex RootedPath();
 }
 
 public static class NetVipsBuilderExtensions

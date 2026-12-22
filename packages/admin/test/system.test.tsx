@@ -1,12 +1,13 @@
 // The System section (M18-C, docs/spec/13-admin.md#system): tabs by permission, the webhook form checked by dry runs
 // with refusals under their fields, the secret shown once, redeliver, jobs with input and the step-up round trip for a
 // destructive run, and the handlers' replay and confirmed skip.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AroniaError } from "@aronia-cms/client";
-import { systemHost, webhooks } from "../testing/fixtures.js";
+import { deliveryList, systemHost, webhooks } from "../testing/fixtures.js";
+import { I18nProvider } from "../src/i18n/i18n.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
-import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
+import { errorsByField, groupEvents, onlyEntryEvents, TestResult, type Delivery, type EventType } from "../src/pages/system/Webhooks.js";
 import { axeViolations, fakeHost, renderAt } from "./harness.js";
 
 afterEach(() => {
@@ -79,6 +80,32 @@ describe("the System section", () => {
     expect(secret.value).toBe("whsec_9f8e7d6c5b4a39281706f5e4d3c2b1a0");
     const created = host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/webhooks`);
     expect(created?.body).toEqual({ name: "crm", url: "https://crm.example.com/in", kind: "events", events: ["entry.published"] });
+  });
+
+  it("lists a failed test with the answer the test showed", async () => {
+    renderAt(`/system/webhooks/${webhooks.search.id}`, fakeHost(systemHost({ testFails: true })));
+    await screen.findByTestId("delivery-list");
+    fireEvent.click(screen.getByTestId("webhook-test"));
+    expect((await screen.findByTestId("webhook-test-result")).textContent).toContain("HTTP 500");
+    const row = await waitFor(() => {
+      const found = within(screen.getByTestId("delivery-list")).getByText("webhook.test").closest("tr");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(row.dataset["state"]).toBe("dead");
+    expect(row.textContent).toContain("HTTP 500");
+    expect(row.textContent).toContain("Internal Server Error");
+  });
+
+  it("says which header a refused delivery went out without", () => {
+    const error = "HTTP 401 (sent without 'Allow': a request can't carry a header with that name)";
+    const first = (deliveryList(webhooks.search.id) as unknown as { items: Delivery[] }).items[0]!;
+    render(
+      <I18nProvider lang="en">
+        <TestResult delivery={{ ...first, state: "dead", lastStatus: 401, lastError: error, lastResponse: null }} />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("webhook-test-result").textContent).toContain(error);
   });
 
   it("redelivers a delivery from a webhook's page", async () => {

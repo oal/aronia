@@ -74,8 +74,7 @@ internal static class SiteHost
         }
     }
 
-    public static Task<AroniaTestHost> StartAsync(Action<RazorSiteOptions>? configure = null, Dictionary<string, string?>? configuration = null, string? site = "main", Action<AroniaBuilder>? more = null,
-        bool listen = false)
+    public static Task<AroniaTestHost> StartAsync(Action<RazorSiteOptions>? configure = null, Dictionary<string, string?>? configuration = null, string? site = "main", Action<AroniaBuilder>? more = null, bool listen = false)
     {
         var blobs = Path.Combine(Path.GetTempPath(), "aronia-razor-tests");
         return AroniaTestHost.StartAsync<SiteModel>(cms =>

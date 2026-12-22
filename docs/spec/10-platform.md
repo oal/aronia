@@ -45,7 +45,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   `entry.restored`, `entry.draftRebased` (draft retention: a publish changed the base under a draft; the fields that
   left it, got conflict markers, or changed in its view), `entry.checkpointSaved` (draft retention: an explicit save;
   the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
-  `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
+  `changeset.entryAdded` (with the `revision` its drafts were written at), `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
   `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
   `changeset.failed` (a scheduled publish that couldn't run: the problem's code and reason, and its `places`, up to 100
   of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's
@@ -111,7 +111,16 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 ## Webhooks
 
 - Configured through the Authoring API or code. Each webhook has event types, optional filters (site, type,
-  locale), a URL, a secret and headers.
+  locale), a URL, a secret and headers. A header's name is 1 to 64 letters, digits and `-`, and not `webhook-*` or
+  `Content-Type`, which Aronia sets, nor one that describes a message's content and a request can't carry as a header of its own
+  (`Allow`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Location`, `Content-MD5`,
+  `Content-Range`, `Expires`, `Last-Modified`): `badInput` on
+  `/headers`. Its value is printable ASCII and tabs: a line break, another
+  control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value). A webhook
+  stored with another value sends nothing until its headers are set again (and it is enabled again, if its failures disabled it), so no request goes out without its authentication:
+  each attempt fails, with a `lastError` that names the header (`Not sent: …`), never the value. One stored with another name keeps
+  working without that header, as it always has, and a failed delivery's `lastError` ends with which header was left out. Either
+  is a warning in the log, once per webhook and header in a host's life.
 - Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
   `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
@@ -150,7 +159,8 @@ As built (M6-A):
   `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
   keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
   should also refuse timestamps more than five minutes off.
-- **Outcomes.** A 2xx succeeds. Anything else (or no response within `Aronia:Webhooks:Timeout`, default 10 s) is
+- **Outcomes.** A 2xx succeeds. The status is the receiver's answer: a body that isn't finished within `Aronia:Webhooks:Timeout`
+  (default 10 s, for the whole attempt), or whose connection ends first, is kept as far as it came and fails nothing. Any other status (or none within the timeout) is
   retried after 30 s, doubling (±10% jitter, at most 6 h) until `Aronia:Webhooks:MaxAttempts` (default 8), then the
   delivery is `dead`. `Aronia:Webhooks:FailureThreshold` (default 20) failed attempts in a row disable the webhook
   with its reason, once that run of failures also spans `Aronia:Webhooks:FailurePeriod` (since v1; default 24 h, kept
@@ -162,6 +172,14 @@ As built (M6-A):
   message before its transaction opens, waits no lock or connection on the receiver, and records the delivery after
   with the receiver's answer (a concurrent revoke or deletion can't retract a request already going out; recording it
   still needs the operation's checks); `webhooks.redeliver` queues a delivery again, dead ones too.
+- **A connection closed under a delivery** ([#316](https://github.com/oal/aronia/issues/316)). A receiver, or a proxy before
+  it, may close an idle connection just as a delivery goes out on it. When a connection that has answered before ends with
+  nothing at all read back, the sender posts the message once more at once, on a new connection (its address checked again), with the same
+  `webhook-id` and a signature made then, and within the attempt's one timeout. Both are one attempt: the delivery's count, the
+  webhook's failures and the metrics see only what the second got (the delivery's trace has an `aronia.webhook.connection_closed` event).
+  A timeout, a status or any part of an answer is never sent again this way, nor a connection that couldn't be made or a new one
+  that ends without an answer (a receiver that fails on the message); those wait for the retry. The receiver may have handled the first
+  one, so it tells duplicates by `webhook-id` here too.
 - **SSRF guards.** `SafeHttp`'s connect callback resolves the host and connects only to an address it checked:
   private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges (IPv4, IPv6, mapped and NAT64)
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
@@ -632,7 +650,7 @@ decompression-bomb checks):
   `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. So copying
   another host's folder of blobs gives this host no file: a site moved by environment sync fetches its files from the old one
   with `aronia sync files` ([11](11-dx-testing.md#environment-sync)), whatever its blob store is. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
-  reach) fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
+  reach), or a host that can't stage the upload (`Aronia:Media:StagingDirectory` full or not writable), fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
   host's log, not the answer), while what it holds is still served; a transform it can't keep is served anyway,
   uncached, and rendered again next time (the AVIF job lets the failure stand, so its run retries).
 - **Blob stores** (the v0 gap phase, G-B). Two packages implement `IBlobStore` with the file system store's
@@ -702,6 +720,10 @@ decompression-bomb checks):
     before the row commits: the transaction that named it removes the pending row, and otherwise the collector takes the file
     once its grace has passed (an hour), checking again for a row naming it. Its own cleanup after commit runs outside the
     transaction, and a failure there leaves the pending row for the collector.
+  - The file of a blob that falls through to a sync source ([11](11-dx-testing.md#environment-sync)) is put by a fetch that
+    holds no lock and may end after its row is gone. So when the collector removes such a row, or an upload gives it
+    another file, its old key is recorded pending too and its file goes once the grace has passed. A fetch has ended by
+    then (`Aronia:Sync:Timeout`, 30 seconds; keep it well under the hour), and fetching writes nothing for this.
   - A run that stops part way leaves rows in `removed_files`, and the next run of either job finishes them. A file that can't be
     deleted keeps no other from going, and the run fails with its reason.
   - A render is stored before it is recorded. When its blob was collected meanwhile, or another request recorded the same
@@ -719,6 +741,10 @@ decompression-bomb checks):
 - **Transforms** (`Aronia.Media.NetVips`, `cms.UseNetVips()`, libvips 8.17 from `NetVips.Native`): `w`, `h`, `fit`
   (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).
+  A bucket scales the preset to that width; a preset that sets only a width or only a height keeps the image's shape at
+  every bucket. With both sides, `cover`, `contain` and `fill` render the preset's box (`contain` pads the image to it, so the file of a small image can be wider or higher than the image), and `inside`
+  renders the image scaled to fit in the box, so its file can be narrower than the box or the bucket. `ImagePlan` in the core has the
+  arithmetic; the processor, Razor's `<Picture>` and the `transforms.avif` job go by it, and `@aronia-cms/client`'s helpers by a copy.
   Images are turned upright by their EXIF orientation, converted to sRGB, shrunk on load, cropped around the focal
   point (the asset's, or `fp`), padded for `contain` (white for JPEG, transparent otherwise), and saved without
   metadata. Each render is kept in the blob store and `transform_cache`, so it runs once (a
@@ -738,8 +764,8 @@ decompression-bomb checks):
     `MaxQueuedTransforms`, 10 000) for the `transforms.avif` job, which a fallback wakes. Browsers negotiate formats
     themselves through `<picture>` sources, so URLs stay cacheable without `Vary: Accept` (there is no `fmt=auto`).
   - **Pre-generation.** `transforms.avif` (every 15 minutes and when a fallback queues work) queues, for every preset
-    that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket up to
-    the preset's and the image's width, as `<Image>` asks for them), then renders the queue, waiting for AVIF slots, at
+    that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket
+    `<Image>` asks for: those up to the preset's width that don't repeat a file, or the smallest one when all are wider), then renders the queue, waiting for AVIF slots, at
     most 200 a run; a render that fails three times is dropped. Since M10-B: a run looks at
     `Aronia:Media:PresetSweepImages` (2 000) published images from a cursor it keeps in `jobs.state`, starting over after
     the last, so a run's cost doesn't grow with the library; renders made for a preset (and cached ones the sweep finds)

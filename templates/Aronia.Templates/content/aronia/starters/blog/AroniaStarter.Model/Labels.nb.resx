@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The model's labels in Norwegian Bokmål, for whoever uses the admin in that language; the defaults are the model's own. Copy the
+  file for another language (Labels.de.resx), or delete it. Keys: {type}, {type}.{field} and group:{name}, with :description and
+  :placeholder after a type's or a field's. A key the model doesn't have fails the build.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="frontPage" xml:space="preserve">
+    <value>Forside</value>
+  </data>
+  <data name="frontPage:description" xml:space="preserve">
+    <value>Bloggens navn og de nyeste innleggene.</value>
+  </data>
+  <data name="frontPage.name" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="frontPage.name:description" xml:space="preserve">
+    <value>Hva bloggen heter, øverst på sidene og i søkeresultater.</value>
+  </data>
+  <data name="frontPage.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="frontPage.intro" xml:space="preserve">
+    <value>Ingress</value>
+  </data>
+  <data name="category" xml:space="preserve">
+    <value>Kategori</value>
+  </data>
+  <data name="category:description" xml:space="preserve">
+    <value>En del av bloggen. Hvert innlegg er i én.</value>
+  </data>
+  <data name="category.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="category.intro" xml:space="preserve">
+    <value>Ingress</value>
+  </data>
+  <data name="page" xml:space="preserve">
+    <value>Side</value>
+  </data>
+  <data name="page:description" xml:space="preserve">
+    <value>En side med tekst, for eksempel Om.</value>
+  </data>
+  <data name="page.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="page.summary" xml:space="preserve">
+    <value>Sammendrag</value>
+  </data>
+  <data name="page.body" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="post" xml:space="preserve">
+    <value>Innlegg</value>
+  </data>
+  <data name="post.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="post.heading:placeholder" xml:space="preserve">
+    <value>Gi det en overskrift</value>
+  </data>
+  <data name="post.summary" xml:space="preserve">
+    <value>Sammendrag</value>
+  </data>
+  <data name="post.summary:description" xml:space="preserve">
+    <value>En setning eller to til lister, søkeresultater og nyhetsstrømmen.</value>
+  </data>
+  <data name="post.summary:placeholder" xml:space="preserve">
+    <value>Si hva det handler om i en setning eller to</value>
+  </data>
+  <data name="post.hero" xml:space="preserve">
+    <value>Bilde</value>
+  </data>
+  <data name="post.hero:description" xml:space="preserve">
+    <value>Valgfritt. Et innlegg uten bilde viser sammendraget i lister i stedet.</value>
+  </data>
+  <data name="post.body" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="post.body:placeholder" xml:space="preserve">
+    <value>Begynn å skrive, eller skriv / for overskrifter, lister og bokser</value>
+  </data>
+  <data name="post.publishedOn" xml:space="preserve">
+    <value>Publisert</value>
+  </data>
+  <data name="post.category" xml:space="preserve">
+    <value>Kategori</value>
+  </data>
+  <data name="post.tags" xml:space="preserve">
+    <value>Emneord</value>
+  </data>
+  <data name="post.author" xml:space="preserve">
+    <value>Forfatter</value>
+  </data>
+  <data name="group:Details" xml:space="preserve">
+    <value>Detaljer</value>
+  </data>
+  <data name="photo" xml:space="preserve">
+    <value>Bilde</value>
+  </data>
+  <data name="photo.blob" xml:space="preserve">
+    <value>Fil</value>
+  </data>
+  <data name="photo.alt" xml:space="preserve">
+    <value>Alternativ tekst</value>
+  </data>
+  <data name="photo.alt:description" xml:space="preserve">
+    <value>Hva bildet viser, for dem som ikke kan se det.</value>
+  </data>
+  <data name="photo.credit" xml:space="preserve">
+    <value>Kreditering</value>
+  </data>
+  <data name="photo.credit:description" xml:space="preserve">
+    <value>Hvem som tok det, vist under bildet i et innlegg.</value>
+  </data>
+  <data name="tag" xml:space="preserve">
+    <value>Emneord</value>
+  </data>
+  <data name="tag.label" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="author" xml:space="preserve">
+    <value>Forfatter</value>
+  </data>
+  <data name="author.name" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="author.bio" xml:space="preserve">
+    <value>Om forfatteren</value>
+  </data>
+  <data name="box" xml:space="preserve">
+    <value>Boks</value>
+  </data>
+  <data name="box:description" xml:space="preserve">
+    <value>En liste eller et notat, skilt ut fra teksten.</value>
+  </data>
+  <data name="box.title" xml:space="preserve">
+    <value>Tittel</value>
+  </data>
+  <data name="box.text" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="menu" xml:space="preserve">
+    <value>Meny</value>
+  </data>
+  <data name="menu.key" xml:space="preserve">
+    <value>Nøkkel</value>
+  </data>
+  <data name="menu.items" xml:space="preserve">
+    <value>Lenker</value>
+  </data>
+  <data name="menuItem" xml:space="preserve">
+    <value>Menypunkt</value>
+  </data>
+  <data name="menuItem.label" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="menuItem.link" xml:space="preserve">
+    <value>Lenker til</value>
+  </data>
+  <data name="menuItem.items" xml:space="preserve">
+    <value>Undermeny</value>
+  </data>
+  <data name="redirect" xml:space="preserve">
+    <value>Omdirigering</value>
+  </data>
+  <data name="redirect.from" xml:space="preserve">
+    <value>Fra adresse</value>
+  </data>
+  <data name="redirect.to" xml:space="preserve">
+    <value>Til</value>
+  </data>
+  <data name="redirect.status" xml:space="preserve">
+    <value>Statuskode</value>
+  </data>
+  <data name="redirect.fromLocale" xml:space="preserve">
+    <value>Språk for adressen</value>
+  </data>
+</root>

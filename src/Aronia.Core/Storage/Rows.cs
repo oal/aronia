@@ -133,6 +133,9 @@ public sealed record VersionRow(
     public string? Visibility { get; init; }
 }
 
+/// <summary>An entry in a preview stack's tree: its parent there (null at the top, and for one that isn't in the tree), and whether a layer has a document of it.</summary>
+public sealed record StackPageRow(Guid EntryId, Guid? ParentId, bool Drafted);
+
 /// <summary>
 /// The published placement of a tree page: its parent, its sort key among its siblings, and its materialised path (the
 /// ids from the site's root page down to it, separated by '/').
@@ -189,6 +192,13 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>The visibility of the route's document, when the Query API reads canonical routes (alternates follow it).</summary>
     public string? Visibility { get; init; }
 
+    /// <summary>
+    /// A redirect's address as a browser reads a URL: without the line breaks, tabs and other control characters in it. One stored
+    /// before it was written this way is read through this too.
+    /// </summary>
+    public static string? CleanLocation(string? location) =>
+        location is not null && location.Any(char.IsControl) ? string.Concat(location.Where(c => !char.IsControl(c))) : location;
+
     /// <summary>The path below the anchor (<c>2027/hello</c>), or the full path without one.</summary>
     public string StoredPath => AnchorPath is { } anchor ? RelativeTo(anchor, Path) : Path;
 
@@ -198,6 +208,13 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>An anchor's path joined with the rest below it.</summary>
     public static string Join(string anchor, string rest) => anchor == "/" ? "/" + rest : anchor + "/" + rest;
 }
+
+/// <summary>
+/// Two anchors of a site's locale, by id, one at the other's path or below it. <paramref name="Below"/> is the way from the upper to the
+/// lower, empty at one path and else ending with a slash (<c>2027/</c>): a page at <c>x</c> below the lower one has the URL
+/// of a page at <c>{Below}x</c> below the upper.
+/// </summary>
+public sealed record AnchorPair(string SiteId, string Locale, Guid Upper, Guid Lower, string Below);
 
 /// <summary>The query-ready form of one entry in one locale. Storage derives the ETag from the document's content.</summary>
 public sealed record PublishedDocumentRow(
@@ -252,7 +269,8 @@ public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Life
 
 /// <summary>
 /// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the
-/// draft's entry, locale and changeset) to an entry, with its field path.
+/// draft's entry, locale and changeset) to an entry, with its field path. <see cref="Required"/> is as the model had it when the row
+/// was written: a rule goes by <see cref="Aronia.Operations.Entries.RequiredReferences"/>.
 /// </summary>
 public sealed record ReferenceRow(
     Guid FromEntryId,
@@ -264,7 +282,11 @@ public sealed record ReferenceRow(
     string FieldPath,
     Guid ToEntryId,
     string Kind,
-    bool Required);
+    bool Required)
+{
+    /// <summary>The stored type of the referring entry, where a read of the references to an entry, or of a where-used page, says it.</summary>
+    public string? FromType { get; init; }
+}
 
 /// <summary>
 /// What entries.whereUsed reads: the references to <see cref="EntryId"/> (incoming) or from it, published only or with the

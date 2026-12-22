@@ -279,7 +279,10 @@ As built (M6-B):
   `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
   touching the container or files; in a pipe or for an agent the flag confirms.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
-  while it waits for the first start. Child output is prefixed (`[host]`,
+  while it waits for the first start. Before each start of the host it removes
+  what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
+  and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
+  host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
@@ -350,6 +353,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   doesn't register are ignored, so a referenced host project's `appsettings.Development.json` doesn't break a test
   that serves another site; a site named in the test's own `configuration` argument is still refused, as a typo there
   should be (real hosts refuse either).
+  The host reads its appsettings files once and doesn't watch them: on Linux each watching host would hold an inotify instance,
+  and many test runs at once would use up what a user has (`fs.inotify.max_user_instances`).
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
@@ -383,7 +388,10 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   Podman socket under `$XDG_RUNTIME_DIR/podman/podman.sock`. Testcontainers' reaper (Ryuk) works there; set
   `TESTCONTAINERS_RYUK_DISABLED=true` if it doesn't on a machine. With that socket the Postgres servers run on the
   host's network, on a free port of 127.0.0.1 (`ContainerRuntime.UseHostNetwork`; `ARONIA_TEST_HOST_NETWORK=0` or `1`
-  decides instead), for the reason `aronia dev` does. `ARONIA_TEST_POSTGRES` (a superuser connection
+  decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
+  on another one. It learns that from the container's log, so test containers log with the `json-file` driver (which Docker always has, and Podman takes
+  for its `k8s-file`): Podman's default is often journald, which drops lines on a busy machine. Testcontainers starts Ryuk itself, with the machine's default
+  driver, and waits for a line in its log: where that times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
@@ -733,7 +741,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
     entry the target lacks) are reported `missingReference`. Before the changeset publishes or goes to review, it is
     validated as publishing would; an entry the validation names (its route taken here, a unique value another entry
-    here has) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
+    here has, a computed value the code here can't compute) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
     created, and the next step publishes the rest. The cursor has moved on: an entry set aside comes again when it
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
@@ -772,9 +780,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     `refused` (restricted there, and the source refused the token the signed URL), `unreachable` or `unknownSource` (the
     source it came from is no longer configured). The fetches happen before the operation's transaction opens (the
     executor's preparation step, `IOperationPreparer`): the page is read in a short read of its own and the sources are
-    asked with no connection, lock or SQLite writer held. The transaction then only writes: a fetched blob's grace
-    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes to
-    `removed_files`), and a present or fetched blob's `metadata.fallthrough` is removed. The answer lists each file and
+    asked with no connection, lock or SQLite writer held. The transaction then only writes: a present or fetched blob's grace
+    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes
+    with [the removed files](10-platform.md#removing-files), after their grace), and its `metadata.fallthrough` is removed. The answer lists each file and
     says how many still fall through from every source (`left`, the failed ones included), with `next` and `more`. Running it again is safe: it looks only at what still falls through, so it fetches what failed
     and nothing twice. A dry run lists what it would fetch (`wouldFetch`). On a restored database it is
     `unavailable`/`restoredDatabase`. Transforms aren't fetched: they are derived, and this host renders them from the

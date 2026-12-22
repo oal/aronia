@@ -1,57 +1,109 @@
 using System.Text.Json.Nodes;
 using Aronia.Problems;
 using Aronia.Schema;
+using Aronia.Serialization;
 
 namespace Aronia.Content;
 
 /// <summary>
 /// <c>[Computed]</c> values: evaluated by the model's generated code from an entry's complete fields when it is
 /// published, stored in its published documents beside the fields, and returned (and typed) with them. Authoring reads
-/// and draft documents compute them too, as null when the draft can't be read as the C# type yet.
+/// and draft documents compute them too, as null when the draft can't be read as the C# type yet. A required value missing inside a retired
+/// field, which nobody can fill in, stops neither: there a getter reads null, or a value type's default (<see cref="FieldJson.Lenient"/>).
 /// </summary>
 public static class ComputedValues
 {
+    /// <summary>The message on each computed field of a type whose code threw; the problem's detail has the exception's.</summary>
+    internal const string NotComputed = "Couldn't be computed";
+
     /// <summary>
-    /// Adds the type's computed values to <paramref name="fields"/> (the entry's fields in the type's shape). With
-    /// <paramref name="strict"/>, a value that can't be computed fails with a problem; otherwise it is null.
+    /// Adds the computed values of a draft's (or a read's) <paramref name="fields"/>, the entry's fields in the type's shape: null for those that
+    /// can't be computed yet.
     /// </summary>
-    public static void Add(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, bool strict)
+    public static void AddDraft(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields)
     {
         if (type.Computed.Count == 0)
         {
             return;
         }
         JsonObject? values = null;
-        if (registry.Model.Types.FirstOrDefault(t => t.Key == type.Key) is { HasComputed: true } info)
+        if (Info(registry, type) is { } info)
         {
             try
             {
                 values = info.Compute(fields);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && strict)
-            {
-                throw Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
-                    $"'{type.Key}' couldn't compute {string.Join(", ", type.Computed.Select(c => $"'{c.Key}'"))}: {ex.Message}",
-                    "Check the fields it is computed from, or the computed property in the model.",
-                    [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", "Couldn't be computed"))]);
-            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                values = null;
+                values = Draft(registry, type, info, fields);
             }
         }
+        Set(type, fields, values);
+    }
+
+    /// <summary>
+    /// The computed values of an entry's published <paramref name="fields"/> (in the type's shape) in a locale, or the problem that refuses the
+    /// publish when they can't be computed. Validating a publish computes them (<c>Publishing.CheckComputed</c>), and writing its documents takes those.
+    /// Null for a type without any.
+    /// </summary>
+    public static JsonObject? Published(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, Guid entry, string locale)
+    {
+        if (type.Computed.Count == 0 || Info(registry, type) is not { } info)
+        {
+            return null;
+        }
+        try
+        {
+            // Publishing has refused a value missing from a field that is written in the parts it publishes, so what is missing is in a
+            // retired one, or in a part that isn't being published (or, where a plan projects published values again, in any), whose
+            // field was made required since: that holds back only the part's next publish.
+            using (FieldJson.Lenient())
+            {
+                return info.Compute(fields);
+            }
+        }
+        catch (Exception ex)
+        {
+            var variant = type.HasVariants ? locale : null;
+            throw Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
+                $"'{type.Key}' couldn't compute {string.Join(", ", type.Computed.Select(c => $"'{c.Key}'"))} of '{entry}'{(variant is null ? "" : $" in '{variant}'")}: {ex.Message}",
+                "Check the fields it is computed from, or the computed property in the model (a value missing from a retired field reads as null there).",
+                [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", NotComputed) { Entry = entry, Locale = variant })]);
+        }
+    }
+
+    /// <summary>Puts computed values beside the fields they are computed from: null for one that isn't among them.</summary>
+    public static void Set(ContentTypeSchema type, JsonObject fields, JsonObject? values)
+    {
         foreach (var computed in type.Computed)
         {
             fields[computed.Key] = values?[computed.Key]?.DeepClone();
         }
     }
 
-    /// <summary>Copies the stored computed values of a published document into fields read in the current shape.</summary>
-    public static void Keep(ContentTypeSchema type, JsonObject stored, JsonObject fields)
+    private static IContentTypeInfo? Info(SchemaRegistry registry, ContentTypeSchema type) =>
+        registry.Model.Types.FirstOrDefault(t => t.Key == type.Key) is { HasComputed: true } info ? info : null;
+
+    /// <summary>The computed values of a draft that can't be read as the C# type: null, unless only values in retired fields are missing, as when publishing.</summary>
+    private static JsonObject? Draft(SchemaRegistry registry, ContentTypeSchema type, IContentTypeInfo info, JsonObject fields)
     {
-        foreach (var computed in type.Computed)
+        if (FieldValues.Check(type, fields, registry.Schema, patterns: null).Any(i => i.Code == "requiredMissing"))
         {
-            fields[computed.Key] = stored[computed.Key]?.DeepClone();
+            return null;
+        }
+        try
+        {
+            using (FieldJson.Lenient())
+            {
+                return info.Compute(fields);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
         }
     }
+
+    /// <summary>Copies the stored computed values of a published document into fields read in the current shape.</summary>
+    public static void Keep(ContentTypeSchema type, JsonObject stored, JsonObject fields) => Set(type, fields, stored);
 }

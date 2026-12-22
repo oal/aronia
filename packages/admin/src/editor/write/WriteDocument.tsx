@@ -371,7 +371,7 @@ function Chip({ field, name, value, open, buttonRef, onPress }: { field: FieldDe
   const { t } = useI18n();
   const ctx = useForm();
   const empty = isEmpty(value);
-  const attention = ctx.warningsAt(field.key).length > 0 || ctx.heldAt(field.key).length > 0 || ctx.conflictAt(field.key) !== undefined || ctx.markerAt(field.key) !== undefined;
+  const attention = ctx.hasProblems(field.key) || ctx.heldAt(field.key).length > 0 || ctx.conflictAt(field.key) !== undefined || ctx.markerAt(field.key) !== undefined;
   const popover = `${idFor(field.key)}-chip`;
   return (
     <button

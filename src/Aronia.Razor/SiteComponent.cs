@@ -69,6 +69,9 @@ public abstract class SiteComponent : ComponentBase
     /// <inheritdoc cref="SiteRequest.UrlOf(Breadcrumb)"/>
     protected string? UrlOf(Breadcrumb? crumb) => Request.UrlOf(crumb);
 
+    /// <inheritdoc cref="SiteRequest.ShareImageOf"/>
+    protected ShareImage? ShareImageOf(IAssetReference? source, string? preset = null) => Request.ShareImageOf(source, preset);
+
     /// <summary>
     /// The attributes that make an element open a field of an entry that was read (a listing's item, a singleton) in the
     /// admin's preview pane: <c>&lt;h2 @attributes="Edit(item, a => a.Heading)"&gt;</c>. Null outside a preview.

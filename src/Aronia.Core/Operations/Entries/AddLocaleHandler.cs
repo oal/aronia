@@ -61,7 +61,8 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             view[key] = value?.DeepClone();
         }
-        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, ct, stored).ConfigureAwait(false);
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, rights, ct, stored).ConfigureAwait(false);
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
@@ -105,7 +106,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             Target = target.ToResult(),
             Draft = draft is null ? null : new DraftInfo(revision, draft.ChangedFields, []),
             Changes = outcome.Changes,
-            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,

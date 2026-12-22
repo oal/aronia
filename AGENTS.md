@@ -166,7 +166,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   Podman socket under `$XDG_RUNTIME_DIR`, and with that socket runs the servers on the host's network on a free
   loopback port (published ports stall 8–32 KB results by ~40 ms there; `ARONIA_TEST_HOST_NETWORK=0` turns it off,
   as `ARONIA_DEV_HOST_NETWORK=0` does for `aronia dev`). Each test clones its own database from a template, so tests run in
-  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)).
+  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)). A new test container takes
+  `.WithCreateParameterModifier(ContainerRuntime.KeepLog)`: journald, often Podman's default, drops log lines on a busy machine.
 - Generator output is snapshot-tested. After an intended change to generated code, run the generator tests with
   `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
 - A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;
@@ -179,8 +180,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
-  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`. Don't
-  check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
+  keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
+  `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
@@ -278,7 +280,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
-  broke CI's locked restore. Their versions follow the SDK's runtime (10.0.15 now, the same in CI); after an SDK
+  broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK
   update, restore with `--force-evaluate` (and `-p:PublishAot=true` on `src/Aronia.Cli` for its AOT lock file).
 - On some Linux setups (rootless Podman, a source-built SDK), set `MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0` in shells that run dotnet (the
   E2E script does), and run `dotnet build-server shutdown` when done.
@@ -288,7 +290,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   requests), checked against an in-memory model (`NoteModel`,
   which predicts every refusal's reason) and storage invariants after every step; route programs (moves, renames,
   mounts) checked against the route invariants; and concurrent rounds of both (`ConcurrentProperties`), where the model
-  must explain each round in some order (linearizability). The note programs also make throwaway entries in changesets
+  must explain each round in some order (linearizability). `UrlHistoryProperties` moves reference prefixes and a mount over a few
+  paths and checks that every URL a page ever had leads to the page that had it last, published and in the changeset's preview. Its `Join` brings a
+  category and the mount to one path, where the model says whether two pages would share a URL (`AnchorCollisions`, `Invariants.SharedUrlsSql`). The note programs also make throwaway entries in changesets
   (`CreateIn`) and run the search indexer after every step, checking the draft search documents against the draft
   documents (`Invariants.CheckDraftSearchAsync`), so a removal path that forgets a derived table fails there.
   `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure
@@ -305,12 +309,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
   - A change to the system schema is a new file in both `Migrations` folders, after which older versions refuse to start on the database
-    (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. A change to an invariant
+    (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
+    is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved, and when many pages of one parent are published; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
     `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
-    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`), and full-text search: Postgres' own
+    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
+    which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
     functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
   - On SQLite a session inside another joins its transaction, and whoever writes is the only writer: do slow work (HTTP, files, email) before the first write or
     after the commit.
@@ -352,6 +358,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
   (docs/perf/v2.md).
+- Which layer a revision was written in is read from the event log (`IEventStore.IsRevisionOfAnotherLayerAsync`, both providers; [06](docs/spec/06-api.md#concurrency-and-idempotency)),
+  and a `baseRevision` of another layer is refused. So a write to a draft takes a revision for one layer only and emits `entry.draftSaved` (or
+  `changeset.entryAdded`) with it, in the order of the entry's revisions; a number every view may show (a publish's, a schema plan's) has no such event.
+  The property suite's `RevisionModel` holds it.
 - Edit leases (M11-D, `EditLeases`, docs/spec/13-admin.md#edit-leases): every draft write to a part checks its live
   leases with `EditLeases.CheckWriteAsync`, called from the core's draft-writing helpers only (`EntryWrites.SaveDraftAsync`,
   `DraftDiscards`, `Forking.WriteForkAsync`), never from handlers; a new way to write, discard or fork drafts goes
@@ -400,18 +410,24 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
   its own entries' rows (`DeriveForAsync`, from each page's ancestors in bulk); the whole subtree is derived only when the moved page
-  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish.
+  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for a list of
+  entries' draft routes in a layer, site or locale goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
+  often just written them all, so the statistics are from before (`StaleStatisticsTests`).
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
   (`GetEntryInputsAsync`), validation prefetches routes, holders and anchors (`FutureState.PrefetchRoutesAsync`,
-  `PrefetchHoldersAsync`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
+  `PrefetchHoldersAsync`), a check asked for each entry never goes through the values of every entry the state overlays (index them once in `FutureState`, dropped by `Apply`; `FutureStateCostTests`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
   by `PublishWrites`) and defers its writes (`IContentStore.DeferWrites`: statements whose result nothing reads go as
   one `NpgsqlBatch` before the session's next statement of any store, at `FlushWritesAsync`, or at commit). Keep reads
   out of the per-entry write loop: a read there flushes the batch and costs a round trip per entry (count statements
   with a throwaway counter in `PostgresStoreBase` and `QualityBarBenchmark` when in doubt). Store writes whose result
   isn't read use `WriteAsync`, everything else `CommandAsync`/`ExecuteAsync` (which send held-back writes first);
   draft documents are projected again once, after all writes (`DraftProjection.RefreshAsync(ctx, ids)`).
+  `FutureState` is laid over by several changes in turn (scheduled changesets): what one of them moves without changing it is in the state for the next as
+  a section (`FutureState.Sections`, looked up through `StoredPaths`), and pages planned before follow a later move (`Routing.FollowRoutesAsync`). Whether
+  a change moves a page is asked of the state before it (`WasAtAsync`), never of what is stored alone. A new way a
+  publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
 - GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
   validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
   SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a
@@ -515,6 +531,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
   maxBytes)`).
+- A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
+  others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd.For`. `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate
   pair and a property given twice and throws when they are first read (a 500). Stored JSON keeps `JsonNode.Parse`. `MalformedJsonTests` check the surfaces.
 - Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
@@ -617,7 +635,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   per run). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
 - Files and rows ([10](docs/spec/10-platform.md#removing-files)): a storage key is never used twice (`BlobKeys.NewBlob`, `NewTransform`), and a file is found by its
   row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
-  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own. `BlobCollectTests` holds the interleavings.
+  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own.
+  A fall-through fetch puts under its row's key with no lock, so code that removes such a row's key records it pending (`AddPendingRemovedFileAsync`). `BlobCollectTests` holds the interleavings.
 - Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
   must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
   `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is
@@ -699,15 +718,19 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
-  compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
-  host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
+  compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last
+  release's commit too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+  host and CLI (the seed, then content `upgrade.mjs` makes itself, since the seed's keys change between versions:
+  `ownContent`; shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
   in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'
-  titles (published, `entries.find`, `entries.search`) and the scheduled publishes (`upgrade.mjs`, with
-  every allowed difference named there; trees are compared as pre-order lists and routes in path order, since both
-  changed shape with the paged tree), and last runs expand/contract on scratch copies of the sample model
-  (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`, prune the old field) under a steady
-  read load across restarts. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
+  titles (published, `entries.find`, `entries.search`) and the scheduled publishes, and last runs expand/contract on
+  scratch copies of the sample model (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`,
+  prune the old field) under a steady read load across restarts. A value that changed or went since the old version
+  fails, unless `CHANGED` in `upgrade.mjs` names it with the commit that changed it on purpose (then only versions
+  without that commit may differ): add one only for a change the spec describes, never for an upgrade bug. A key an
+  answer gained fails too, unless `ADDED` names it with the value it must have. Trees are compared as pre-order
+  lists and routes in path order. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
 - `scripts/stress/large.sh` is the large-content harness (`large.mjs`): 100 000 pages in bulk under 10 sections, then
   10 000 children (listings, deep pages, tree pages and the whole site's walk with a 15 ms bar per page, the routes
   listing, moves), a 5 000-change changeset (get, validate, diff, dry run,
@@ -743,7 +766,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - A headless host publishes as native AOT, as an opt-in ([02](docs/spec/02-architecture.md#native-aot)): its packages set `IsAotCompatible`
   (a new one does too), so write `jsonArray.Add((JsonNode)value)`, bind configuration with `EnableConfigurationBindingGenerator`
   and map endpoints with a `RequestDelegate` (route values from `HttpContext`). The analyzers miss a `JsonArray` collection
-  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); only the publish finds that. `scripts/e2e-aot.sh` is the proof: the sample host
+  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
   (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
@@ -819,7 +842,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   and `@aronia-cms/preview`'s `withMarksInTextOnly` (`markup.ts`, used by Astro's middleware with `astro-island` kept whole). A change
   to one is a change to both and to `tests/fixtures/stega/markup.json` (`FixtureTests`, `markup.test.ts`).
 - Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
-  `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
+  `ImageRules` (with the core's `ImagePlan`, which the image processor renders by) and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
   (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
 - The overlay's script that `Aronia.Razor` serves is the build of `packages/razor` (private) over `@aronia-cms/preview`, made and
@@ -1029,6 +1052,30 @@ both. Both front ends pick the site by host name: the TanStack site serves main 
 http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://docs.localhost:5190 (`*.localhost` is loopback in
 browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
 root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
+
+## Pull requests
+
+Every pull request shows its change; prose alone isn't enough. Put both of these in the description:
+
+- **An overview, in every pull request.** Open with the smallest visual that makes the change clear: a `diff` sketch of a
+  call tree, component tree or file layout, pseudocode, or a Mermaid diagram, with a sentence or two beside it. Use
+  the `show-me` skill ([.claude/skills/show-me](.claude/skills/show-me/SKILL.md); read the file if your tool doesn't load skills
+  from there). GitHub doesn't render HTML files, so use its Markdown forms, or attach a screenshot of the HTML.
+- **Screenshots, when anything a person sees changes** (the admin, the host's pages and emails, the preview overlay, the
+  sample sites, the starters, the CLI's output): before and after, of the same state at the same size, or only after for something new.
+  Add dark mode, a phone or Norwegian where the change differs there. Attach a short video when a still can't show it: motion,
+  dragging, a flow over several steps. Take them from the running change, never a mock-up, and look at each one before you attach it.
+
+Good sources for the pictures are Storybook, the admin demonstration's scenes (`?scene=`), and the shots the E2E scripts leave in
+`artifacts/`. Never commit them: upload them with `--attach` (`gh pr create`, `gh pr edit` and `gh pr comment` take it, in recent
+versions of `gh`), which rewrites the body's references to local files:
+
+```sh
+gh pr create --title "…" --body-file body.md --attach before.png --attach after.png   # body.md has ![Before: …](before.png)
+```
+
+The repository is public, so pictures show sample content only: no real sites, names, email addresses or tokens. When a
+later push changes what a picture or the overview shows, replace it.
 
 ## Ground rules
 

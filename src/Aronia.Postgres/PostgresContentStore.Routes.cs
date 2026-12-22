@@ -826,6 +826,62 @@ internal sealed partial class PostgresContentStore
             Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken ct) =>
+        anchorIds.Count == 0 ? [] :
+        await ListAsync(
+            """
+            SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r
+            WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id = ANY ($1)
+            """,
+            r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors,
+        DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
+            FROM routes x JOIN routes c ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path = ANY ($3) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
+              AND NOT (x.anchor_route_id = ANY ($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
+            """,
+            r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
+            {
+                AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
+            },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.UuidArray(exceptAnchors), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1 AND kind = 'prefixRedirect' AND path = ANY ($2)", ct, Sql.Uuid(anchorId), Sql.TextArray(paths)).ConfigureAwait(false);
+
+    public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    {
+        if (redirects.Count == 0)
+        {
+            return;
+        }
+        // OFFSET 0 keeps the look-ups one per path by index: as a join, over statistics from before a large publish, it compared
+        // every path with every redirect the transaction had written.
+        await WriteAsync(
+            """
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+            SELECT e.site_id, e.locale, e.path, e.entry_id, 'redirect', 301, e.expires_at, e.created_at
+            FROM unnest($1::text[], $2::text[], $3::text[], $4::uuid[], $5::timestamptz[], $6::timestamptz[], $7::text[], $8::jsonb[])
+                 AS e(site_id, locale, path, entry_id, expires_at, created_at, below, prefixes)
+            WHERE NOT EXISTS (SELECT 1 FROM routes x
+                              WHERE x.site_id = e.site_id AND x.locale = e.locale AND x.path = e.path AND x.kind = 'redirect' AND x.source_entry_id IS NULL OFFSET 0)
+              AND NOT EXISTS (SELECT 1 FROM routes p
+                              WHERE p.site_id = e.site_id AND p.locale = e.locale AND p.kind = 'prefixRedirect' AND p.path = ANY (ARRAY(SELECT jsonb_array_elements_text(e.prefixes)))
+                                AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length(e.below)
+                                    ELSE p.created_at >= e.created_at AND EXISTS (
+                                        SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                          AND c.path = CASE WHEN p.path = '/' THEN substr(e.path, 2) ELSE substr(e.path, length(p.path) + 2) END OFFSET 0) END
+                              OFFSET 0)
+            """,
+            ct, Sql.TextArray(redirects.Select(r => r.SiteId)), Sql.TextArray(redirects.Select(r => r.Locale)), Sql.TextArray(redirects.Select(r => r.Path)),
+            Sql.UuidArray(redirects.Select(r => r.EntryId)), Sql.TimeArray(redirects.Select(r => r.ExpiresAt)), Sql.TimeArray(redirects.Select(r => (DateTimeOffset?)r.CreatedAt)),
+            Sql.TextArray(redirects.Select(r => r.AnchorPath!)), PrefixesOf(redirects.Select(r => r.Path))).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
@@ -882,6 +938,20 @@ internal sealed partial class PostgresContentStore
             """,
             ct, Sql.UuidArray([.. entryIds]), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
+    public async ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken ct)
+    {
+        // From the redirects below the path (usually none), each looked up among the anchor's routes: there can be many of
+        // those. OFFSET 0 keeps that one look-up by index per redirect.
+        var prefix = anchor.Path == "/" ? "" : anchor.Path;
+        await WriteAsync(
+            """
+            DELETE FROM routes x
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path ~>=~ $3 AND x.path ~<~ $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6) OFFSET 0)
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(
             $"""
@@ -917,7 +987,7 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsOfEntryAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.kind = 'anchor' AND r.anchor_entry_id = $1 ORDER BY r.site_id, r.locale, r.anchor_key", MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken ct)
+    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken ct)
     {
         var rows = await ListAsync(
             "SELECT id, path, entry_id FROM routes WHERE site_id = $1 AND locale = $2 AND kind = $3 AND anchor_key = $4 AND anchor_entry_id IS NOT DISTINCT FROM $5",
@@ -940,9 +1010,7 @@ internal sealed partial class PostgresContentStore
             if (row.Path != anchor.Path)
             {
                 // One prefix redirect for everything below the old path.
-                await WriteAsync(
-                    "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-                    ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(row.Path)).ConfigureAwait(false);
+                await DeleteLeftBehindAsync(row.Path).ConfigureAwait(false);
                 await WriteAsync(
                     "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, expires_at, created_at) " +
                     "VALUES ($1, $2, $3, $4, 'prefixRedirect', $5, $6, $7, 301, $8, $9)",
@@ -950,11 +1018,20 @@ internal sealed partial class PostgresContentStore
                     Sql.Uuid(anchor.AnchorEntryId), Sql.Time(redirectExpiry), Sql.Time(anchor.CreatedAt)).ConfigureAwait(false);
             }
         }
-        // A prefix redirect from the anchor's new path would send its own routes away.
-        await WriteAsync(
-            "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(anchor.Path)).ConfigureAwait(false);
+        if (existing?.Path != anchor.Path)
+        {
+            // A prefix redirect from the anchor's new path would send its own routes away. One where it already was is of a prefix
+            // that left the path since: the URLs below that one still need it when the mount only gets another page.
+            await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
+        }
         return existing?.Path;
+
+        async ValueTask DeleteLeftBehindAsync(string path) => await WriteAsync(
+            """
+            DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL
+              AND (anchor_route_id IS NULL OR NOT (anchor_route_id = ANY ($4)))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(path), Sql.UuidArray(along)).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> DeleteAnchorIfUnusedAsync(string siteId, string locale, string kind, string key, Guid? anchorEntry, CancellationToken ct)
@@ -972,7 +1049,14 @@ internal sealed partial class PostgresContentStore
             }
         }
         // The anchor's prefix redirects (its earlier paths) keep working for their retention period: they become prefix
-        // redirects to the anchor's last path, where each route that was below it left a redirect of its own.
+        // redirects to the anchor's last path, where each route that was below it left a redirect of its own. One
+        // from a path that another anchor left along with it isn't needed: that one's says the same, and goes on following it.
+        await WriteAsync(
+            """
+            DELETE FROM routes x WHERE x.anchor_route_id = $1 AND x.kind = 'prefixRedirect'
+              AND EXISTS (SELECT 1 FROM routes o WHERE o.site_id = x.site_id AND o.locale = x.locale AND o.path = x.path AND o.kind = 'prefixRedirect'
+                                                   AND o.source_entry_id IS NULL AND o.id <> x.id)
+            """, ct, Sql.Uuid(id)).ConfigureAwait(false);
         await WriteAsync(
             """
             UPDATE routes x SET anchor_route_id = NULL, location = a.path
@@ -993,18 +1077,100 @@ internal sealed partial class PostgresContentStore
             r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken ct) =>
-        await ListAsync(
-            """
-            SELECT t.entry_id, r.entry_id, t.path
-            FROM routes a
-            JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
-            JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
-                         AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
-            WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
-            ORDER BY t.path LIMIT 20
+        string newPath, string below, int limit, CancellationToken ct) =>
+        await ListAsync(AnchorCollisionsSql,
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit), Sql.Text(below)).ConfigureAwait(false);
+
+    /// <summary>
+    /// Looks the path of each route below the anchor up, whatever the statistics say: with ones from before the site had its pages, every
+    /// index looks like it leads to one row, also one that only narrows to the site, and the join read the site's routes again for each
+    /// page. No partial index is chosen for an <c>IS TRUE</c>, which leaves <c>routes_path_prefix</c>.
+    /// </summary>
+    internal const string AnchorCollisionsSql =
+        """
+        SELECT t.entry_id, r.entry_id, t.path
+        FROM routes a
+        JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+        CROSS JOIN LATERAL (
+            SELECT t.entry_id, t.path FROM routes t
+            WHERE t.site_id = $1 AND t.locale = $2 AND t.path = CASE WHEN $5 = '/' THEN '/' ELSE $5 || '/' END || substr(r.path, length($7) + 1)
+              AND (t.kind = 'canonical' AND t.anchor_route_id IS NULL) IS TRUE
+            LIMIT 1
+        ) t
+        WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
+          AND substr(r.path, 1, length($7)) = $7
+        ORDER BY t.path LIMIT $6
+        """;
+
+    public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct) =>
+        places.Count == 0 ? [] : await ListAsync(
+            // "0" is the character after "/": a range of routes_path_prefix per place.
+            $"""
+            {RouteSelect} WHERE r.id IN (
+                SELECT near.id FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) AS k(site_id, locale, path, above)
+                CROSS JOIN LATERAL (
+                    SELECT a.id FROM routes a WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                      AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.above)))
+                    UNION ALL
+                    SELECT a.id FROM routes a WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                      AND a.path ~>=~ (rtrim(k.path, '/') || '/') AND a.path ~<~ (rtrim(k.path, '/') || '0')
+                ) near)
             """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath)).ConfigureAwait(false);
+            MapRoute, ct, Sql.TextArray(places.Select(p => p.SiteId)), Sql.TextArray(places.Select(p => p.Locale)), Sql.TextArray(places.Select(p => p.Path)),
+            PrefixesOf(places.Select(p => RouteRow.Join(p.Path, "-")))).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken ct)
+    {
+        var found = new List<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>();
+        foreach (var group in pairs.Select((pair, n) => (Pair: pair, N: n)).GroupBy(p => p.Pair.Below.Length > 0))
+        {
+            var some = group.ToList();
+            found.AddRange(await ListAsync(SharedPathsSql(nested: group.Key), r => (some[(int)r.GetInt64(0) - 1].N, r.GetGuid(1), r.GetGuid(2), r.GetString(3)), ct,
+                Sql.TextArray(some.Select(p => p.Pair.SiteId)), Sql.TextArray(some.Select(p => p.Pair.Locale)), Sql.UuidArray(some.Select(p => p.Pair.Upper)),
+                Sql.UuidArray(some.Select(p => p.Pair.Lower)), Sql.TextArray(some.Select(p => p.Pair.Below)), Sql.Int(limit)).ConfigureAwait(false));
+        }
+        return [.. found.OrderBy(f => f.Pair).Take(limit)];
+    }
+
+    /// <summary>
+    /// Goes through the routes of the pair's anchor that has fewer and looks each up below the other. Which one that is comes from asking both
+    /// whether they have more than 64, 512, … until one hasn't, so a page below a mount with many isn't paid for by all of them.
+    /// The planner knows neither (an anchor's routes are what an average one has), so the lookups are written as such. Below a longer
+    /// way only the upper anchor's routes that begin with it count: a range of <c>routes_path_prefix</c>.
+    /// </summary>
+    private static string SharedPathsSql(bool nested)
+    {
+        const string lowers = "l.anchor_route_id = p.lower_id AND l.kind = 'canonical'";
+        // IS NOT DISTINCT FROM uses no index: the planner would read all the anchor's routes to combine them with the range.
+        var uppers = nested
+            ? "u.anchor_route_id IS NOT DISTINCT FROM p.upper_id AND u.kind = 'canonical' AND u.site_id = p.site_id AND u.locale = p.locale AND u.path ~>=~ p.below AND u.path ~<~ (rtrim(p.below, '/') || '0')"
+            : "u.anchor_route_id = p.upper_id AND u.kind = 'canonical'";
+        var order = nested ? "u.path USING ~<~" : "u.path";
+        string More(string size) =>
+            $"EXISTS (SELECT 1 FROM routes l WHERE {lowers} ORDER BY l.path OFFSET {size} LIMIT 1), EXISTS (SELECT 1 FROM routes u WHERE {uppers} ORDER BY {order} OFFSET {size} LIMIT 1)";
+        return $"""
+            SELECT p.n, c.upper_entry, c.lower_entry, c.path
+            FROM unnest($1::text[], $2::text[], $3::uuid[], $4::uuid[], $5::text[]) WITH ORDINALITY AS p(site_id, locale, upper_id, lower_id, below, n)
+            CROSS JOIN LATERAL (
+                WITH RECURSIVE more (size, lowers, uppers) AS (
+                    SELECT 64, {More("64")}
+                    UNION ALL
+                    SELECT m.size * 8, {More("m.size * 8")} FROM more m WHERE m.lowers AND m.uppers
+                )
+                SELECT NOT lowers AS from_lower FROM more WHERE NOT (lowers AND uppers)
+            ) s
+            CROSS JOIN LATERAL (
+                (SELECT o.entry_id AS upper_entry, l.entry_id AS lower_entry, l.path FROM routes l
+                 CROSS JOIN LATERAL (SELECT u.entry_id FROM routes u WHERE u.anchor_route_id = p.upper_id AND u.path = p.below || l.path AND u.kind = 'canonical' LIMIT 1) o
+                 WHERE s.from_lower AND {lowers} ORDER BY l.path LIMIT $6)
+                UNION ALL
+                (SELECT u.entry_id, o.entry_id, o.path FROM routes u
+                 CROSS JOIN LATERAL (SELECT l.entry_id, l.path FROM routes l WHERE l.anchor_route_id = p.lower_id AND l.path = substr(u.path, length(p.below) + 1) AND l.kind = 'canonical' LIMIT 1) o
+                 WHERE NOT s.from_lower AND {uppers} ORDER BY {order} LIMIT $6)
+            ) c
+            ORDER BY p.n, c.path LIMIT $6
+            """;
+    }
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.anchor_key = $3 AND r.path = $4",
@@ -1114,9 +1280,43 @@ internal sealed partial class PostgresContentStore
 
     private const string DraftRouteColumns = "layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from";
 
+    // Drafting a move writes a route for every page below it, so the statistics of draft_routes are often from when it held next to nothing.
+    // Every index then looks like it leads to one row, also one that only narrows to the layer, and reading the layer again for each
+    // page is quadratic. So what asks for some entries' routes finds them by entry (OFFSET 0 keeps the other conditions out of the
+    // choice of an index) and doesn't join a list of keys: whatever the planner believes, the table is read once at most.
+
+    /// <summary>The draft routes of some entries (<paramref name="entries"/>: a parameter with their ids), in every layer, to select from.</summary>
+    private static string DraftRoutesOf(string entries) => $"(SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY({entries}) OFFSET 0) r";
+
+    /// <summary>
+    /// Deletes the draft routes of some entries for which <paramref name="condition"/> holds. No index is chosen for an <c>IS TRUE</c>, so
+    /// the rows are found by entry here too. Not by ctid: a row another transaction updates meanwhile (a type's rename) gets a new one,
+    /// and would be left beside the route that is written next.
+    /// </summary>
+    private static string DeleteDraftRoutesOf(string entries, string condition) =>
+        $"DELETE FROM draft_routes WHERE entry_id = ANY({entries}) AND ({condition}) IS TRUE";
+
+    internal static readonly string EntryDraftRoutesSql =
+        $"SELECT {DraftRouteColumns} FROM {DraftRoutesOf("$1")} WHERE kind = 'canonical' AND ($2::uuid IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale";
+
+    /// <summary>An entry's own draft route wins over one a drafted ancestor derived for it.</summary>
+    internal static readonly string DraftRouteSql =
+        $"SELECT path FROM {DraftRoutesOf("ARRAY[$4::uuid]")} WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'canonical' ORDER BY derived_from IS NOT NULL LIMIT 1";
+
+    /// <summary>Per site, locale and entry: the first layer's, and in it the entry's own draft route before one a drafted ancestor derived for it.</summary>
+    internal static readonly string CanonicalDraftRoutesSql =
+        $"SELECT DISTINCT ON (site_id, locale, entry_id) {DraftRouteColumns} FROM {DraftRoutesOf("$2")} WHERE layer_id = ANY($1) AND kind = 'canonical' " +
+        "ORDER BY site_id, locale, entry_id, array_position($1, layer_id), derived_from IS NOT NULL";
+
+    internal static readonly string DeleteDerivedDraftRoutesSql = DeleteDraftRoutesOf("$4", "layer_id = $1 AND site_id = $2 AND locale = $3 AND derived_from IS NOT NULL");
+
+    /// <summary>An entry's draft routes in a layer but a mount at it, while the drafts they were projected from are the newest.</summary>
+    internal static readonly string DeleteProjectedDraftRoutesSql = DeleteDraftRoutesOf("ARRAY[$2::uuid]",
+        "layer_id = $1 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)");
+
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
-            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY($1) AND kind = 'canonical' AND ($2::uuid IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale",
+            EntryDraftRoutesSql,
             MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct) =>
@@ -1126,15 +1326,10 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask SaveDerivedDraftRoutesAsync(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written, CancellationToken ct)
     {
-        var keys = removed.Concat(written).Select(r => (r.LayerId, r.SiteId, r.Locale, r.EntryId)).Distinct().ToList();
-        if (keys.Count > 0)
+        foreach (var group in removed.Concat(written).GroupBy(r => (r.LayerId, r.SiteId, r.Locale), r => r.EntryId))
         {
-            await WriteAsync(
-                """
-                DELETE FROM draft_routes r USING unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[]) AS k(layer_id, site_id, locale, entry_id)
-                WHERE r.entry_id = k.entry_id AND r.layer_id = k.layer_id AND r.site_id = k.site_id AND r.locale = k.locale AND r.derived_from IS NOT NULL
-                """,
-                ct, Sql.UuidArray(keys.Select(k => k.LayerId)), Sql.TextArray(keys.Select(k => k.SiteId)), Sql.TextArray(keys.Select(k => k.Locale)), Sql.UuidArray(keys.Select(k => k.EntryId))).ConfigureAwait(false);
+            await WriteAsync(DeleteDerivedDraftRoutesSql, ct, Sql.Uuid(group.Key.LayerId), Sql.Text(group.Key.SiteId), Sql.Text(group.Key.Locale), Sql.UuidArray(group.Distinct()))
+                .ConfigureAwait(false);
         }
         if (written.Count > 0)
         {
@@ -1177,22 +1372,14 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
     {
-        // An entry's own draft route wins over one a drafted ancestor derived for it.
-        await using var command = await CommandAsync(ct, 
-            "SELECT path FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND entry_id = $4 AND kind = 'canonical' " +
-            "ORDER BY derived_from IS NOT NULL LIMIT 1",
+        await using var command = await CommandAsync(ct, DraftRouteSql,
             Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 || layerIds.Count == 0 ? [] : await ListAsync(
-            // Per site, locale and entry: the first layer's, and in it the entry's own draft route before one a drafted
-            // ancestor derived for it.
-            "SELECT DISTINCT ON (site_id, locale, entry_id) layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from " +
-            "FROM draft_routes WHERE layer_id = ANY($1) AND entry_id = ANY($2) AND kind = 'canonical' " +
-            "ORDER BY site_id, locale, entry_id, array_position($1, layer_id), derived_from IS NOT NULL",
-            MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            CanonicalDraftRoutesSql, MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken ct) =>
         await ListAsync(
@@ -1229,13 +1416,10 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct)
-    {
-        await using var command = await CommandAsync(ct, 
-            "SELECT path FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1",
-            Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key));
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-    }
+    public async ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct) =>
+        (await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1",
+            MapDraftRoute, ct, Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key)).ConfigureAwait(false)).FirstOrDefault();
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
         keys.Count == 0 ? [] : await ListAsync(
@@ -1283,6 +1467,10 @@ internal sealed partial class PostgresContentStore
 
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
     internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = ANY($1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",
+            r => r.GetGuid(0), ct, Sql.UuidArray(layerIds), Sql.TextArray(types)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1::uuid IS NULL OR layer_id = $1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",

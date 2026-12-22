@@ -148,28 +148,51 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         LIMIT 1
         """;
 
-    public ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(StackSource stack, string siteId, CancellationToken ct) =>
-        stack.Layers.Count < 2 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(
-            // Entries with documents in more than one layer, pages whose parent (as their highest layer has it) has a
-            // canonical route in another, and mounted pages with a route in one layer under a mount that another moves.
-            """
-            SELECT t.entry_id FROM (
-                SELECT dd.entry_id, dd.site_id, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
-                       count(*) OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale) AS layers,
-                       row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
-                FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
-                WHERE dd.site_id = $1 OR dd.site_id IS NULL
-            ) t
-            WHERE t.rank = 1 AND (t.layers > 1 OR (t.parent IS NOT NULL AND t.site_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
-                WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
-            UNION
-            SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
-            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
-                SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
-                WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
-            ORDER BY 1
-            """, r => r.GetGuid(0), Sql.Text(siteId)), ct);
+    public ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(StackSource stack, string siteId, IReadOnlyCollection<string> mountSettings, CancellationToken ct) =>
+        stack.Layers.Count < 2 ? ValueTask.FromResult<IReadOnlyList<Guid>>([])
+            : ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(StackOverlapSql(stack.Layers.Contains(StackSource.SharedLayer)), r => r.GetGuid(0), Sql.Text(siteId), Sql.TextArray(mountSettings)), ct);
+
+    /// <summary>
+    /// Entries that more than one layer changes, by their drafts and recorded changes (a layer that drafts an entry's
+    /// invariant part alone has no document of it while the variants are in another); pages whose parent (as their highest
+    /// layer has it) has a canonical route in another; pages another layer derives a route for, from a page it moves above the
+    /// published place; mounted pages with a route in one layer under a mount that another moves; and, first, drafted settings
+    /// that say where a mount is. What the changesets change is looked up in the shared drafts by entry. The <c>+</c> before a document's site
+    /// keeps it a filter: as a key, SQLite would index every layer's documents for each read.
+    /// </summary>
+    internal static string StackOverlapSql(bool shared) =>
+        $"""
+        SELECT f.entry_id FROM (
+        SELECT o.entry_id FROM (
+            SELECT entry_id, count(*) AS layers FROM (
+                SELECT d.entry_id, l.n FROM temp.stack_layers l CROSS JOIN drafts d ON d.changeset_id = l.id
+                UNION
+                SELECT c.entry_id, l.n FROM temp.stack_layers l CROSS JOIN changesets s ON s.id = l.id CROSS JOIN changes c ON c.changeset_id = s.id
+                WHERE s.state NOT IN ('published', 'abandoned')
+            ) GROUP BY entry_id
+        ) o CROSS JOIN entries e ON e.id = o.entry_id
+        WHERE (e.site_id = $1 OR e.site_id IS NULL)
+            AND (o.layers > 1 {(shared ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "")})
+        UNION
+        SELECT t.entry_id FROM (
+            SELECT dd.entry_id, dd.site_id, dd.type, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
+                   row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
+            FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
+            WHERE +dd.site_id = $1
+        ) t
+        WHERE t.rank = 1 AND (t.type IN (SELECT value FROM json_each($2)) OR EXISTS (
+            SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
+            WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
+          OR EXISTS (
+            SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
+            WHERE r.entry_id = t.entry_id AND r.site_id = t.site_id AND r.kind = 'canonical' AND r.derived_from IS NOT NULL AND r.anchor_key IS NULL AND other.n <> t.n))
+        UNION
+        SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
+        WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
+            SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
+            WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
+        ) f ORDER BY EXISTS (SELECT 1 FROM entries e WHERE e.id = f.entry_id AND e.type IN (SELECT value FROM json_each($2))) DESC, f.entry_id
+        """;
 
     public ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(StackSource stack, string siteId, string locale, string path, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<Guid>>(stack, db => stack.Overlay?.Stored is not null
@@ -181,25 +204,52 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             WHERE r.site_id = $1 AND r.locale = $2 AND r.path = $3 AND r.kind = 'canonical' ORDER BY l.n DESC, r.entry_id
             """, r => r.GetGuid(0), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)), ct);
 
-    public ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(ReadSource source, string siteId, string locale, string path, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<RouteRow>>(source, db =>
+    /// <summary>The parent the stack's highest document of an entry (<c>$1</c>) in a site (<c>$2</c>) names, if a layer has one.</summary>
+    internal const string StackParentSql = """
+        SELECT dd.doc -> 'sys' ->> 'parent' FROM draft_documents dd JOIN temp.stack_layers l ON l.id = dd.layer_id
+        WHERE dd.entry_id = $1 AND dd.site_id = $2 AND NOT dd.tombstone ORDER BY l.n DESC LIMIT 1
+        """;
+
+    /// <summary>The pages the stack's layers draft under a page (<c>$1</c>) of a site (<c>$2</c>), whichever layer does.</summary>
+    internal const string StackDraftedChildrenSql = """
+        SELECT DISTINCT dd.entry_id FROM draft_documents dd
+        WHERE dd.doc -> 'sys' ->> 'parent' = $1 AND +dd.site_id = $2 AND NOT dd.tombstone AND EXISTS (SELECT 1 FROM temp.stack_layers l WHERE l.id = dd.layer_id)
+        """;
+
+    private static StackPageRow StackPlace(SqliteDb db, string siteId, Guid id)
+    {
+        var drafted = db.List(StackParentSql, r => r.GetUuid(0), Sql.Uuid(id), Sql.Text(siteId));
+        return drafted.Count > 0 ? new(id, drafted[0], true)
+            : new(id, db.List("SELECT parent_id FROM placements WHERE entry_id = $1 AND site_id = $2", r => r.GetUuid(0), Sql.Uuid(id), Sql.Text(siteId)).FirstOrDefault(), false);
+    }
+
+    public ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<StackPageRow>>([]) : ReadAsync<IReadOnlyList<StackPageRow>>(stack, db =>
         {
-            // '0' is the character after '/': the paths below one are a range. Published routes whose own path is below it, and
-            // those below anchors, compared joined.
-            var (from, to) = path == "/" ? ("/", "0") : (path + "/", path + "0");
-            var canonical = RouteSql.Canonical + (source is StackSource ? " AND " + PreviewStack.UntouchedRoute : "");
-            SqliteParameter[] parameters = [Sql.Text(siteId), Sql.Text(locale), Sql.Text(from), Sql.Text(to)];
-            var routes = db.List($"{canonical} AND r.anchor_route_id IS NULL AND r.site_id = $1 AND r.locale = $2 AND r.path >= $3 AND r.path < $4", RouteSql.Map, parameters);
-            routes.AddRange(db.List(
-                $"""
-                {canonical} AND r.anchor_route_id IN (SELECT id FROM routes WHERE site_id = $1 AND locale = $2 AND kind IN ('mount', 'anchor'))
-                AND r.site_id = $1 AND r.locale = $2 AND {RouteSql.FullPath} >= $3 AND {RouteSql.FullPath} < $4
-                """, RouteSql.Map, parameters));
-            if (source is StackSource)
+            // A page found before isn't followed again, which also ends a cycle of moves in the stack's layers.
+            var found = new Dictionary<Guid, StackPageRow>();
+            foreach (var start in ids)
             {
-                routes.AddRange(db.List("SELECT * FROM stack_own_routes r WHERE r.site_id = $1 AND r.locale = $2 AND r.path >= $3 AND r.path < $4", RouteSql.Map, parameters));
+                for (Guid? id = start; id is { } page && !found.ContainsKey(page); id = found[page].ParentId)
+                {
+                    found[page] = StackPlace(db, siteId, page);
+                }
             }
-            return [.. routes.Where(r => r.Path != path).OrderBy(r => r.Path, StringComparer.Ordinal)];
+            return [.. found.Values];
+        }, ct);
+
+    public ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken ct) =>
+        parents.Count == 0 ? ValueTask.FromResult<IReadOnlyList<StackPageRow>>([]) : ReadAsync<IReadOnlyList<StackPageRow>>(stack, db =>
+        {
+            var children = new List<StackPageRow>();
+            foreach (var parent in parents.Distinct())
+            {
+                children.AddRange(db.List(StackDraftedChildrenSql, r => r.GetGuid(0), Sql.Uuid(parent), Sql.Text(siteId))
+                    .Select(id => StackPlace(db, siteId, id)).Where(row => row.ParentId == parent));
+                children.AddRange(db.List("SELECT entry_id FROM placements WHERE site_id = $1 AND parent_id = $2", r => r.GetGuid(0), Sql.Text(siteId), Sql.Uuid(parent))
+                    .Select(id => StackPlace(db, siteId, id)).Where(row => !row.Drafted));
+            }
+            return children;
         }, ct);
 
     /// <summary>The visibility of an entry's document in a site and locale; null without one.</summary>

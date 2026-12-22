@@ -29,6 +29,12 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// <summary>Where the fake clock starts.</summary>
     public static readonly DateTimeOffset DefaultStart = new(2027, 3, 1, 9, 0, 0, TimeSpan.Zero);
 
+    /// <summary>
+    /// Arguments for a test's app that read its appsettings files once and don't watch them: each watching app holds an inotify
+    /// instance on Linux, of which a user has few, and past the limit no app starts.
+    /// </summary>
+    internal static readonly string[] WithoutFileWatching = ["--hostBuilder:reloadConfigOnChange=false"];
+
     private readonly WebApplication _app;
     private RemoteAddressHolder _remote = new();
     private Action<AroniaBuilder> _configure = _ => { };
@@ -208,8 +214,8 @@ public sealed class AroniaTestHost : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? configuration, bool listen = false, string? contentRoot = null)
     {
         var appOptions = contentRoot is null
-            ? new WebApplicationOptions { EnvironmentName = "Development" }
-            : new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = contentRoot };
+            ? new WebApplicationOptions { EnvironmentName = "Development", Args = WithoutFileWatching }
+            : new WebApplicationOptions { EnvironmentName = "Development", Args = WithoutFileWatching, ContentRootPath = contentRoot };
         var builder = WebApplication.CreateBuilder(appOptions);
         if (listen)
         {
@@ -464,6 +470,9 @@ internal sealed class FileLoggerProvider(string path) : ILoggerProvider
 {
     private static readonly Lock Gate = new();
 
+    /// <summary>UTF-8 that writes half a surrogate pair as U+FFFD: a message can quote one a test sent, and the default encoding throws on it, into the request that logged.</summary>
+    private static readonly System.Text.UTF8Encoding Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
     public ILogger CreateLogger(string categoryName) => new FileLogger(path, categoryName);
 
     public void Dispose()
@@ -484,7 +493,7 @@ internal sealed class FileLoggerProvider(string path) : ILoggerProvider
             }
             lock (Gate)
             {
-                File.AppendAllText(path, $"{logLevel} {category} [{System.Diagnostics.Activity.Current?.TraceId}]: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}");
+                File.AppendAllText(path, $"{logLevel} {category} [{System.Diagnostics.Activity.Current?.TraceId}]: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}", Encoding);
             }
         }
     }

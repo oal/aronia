@@ -452,8 +452,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 
+    /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
+    private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
+
     private static ReferenceRow MapReference(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+
+    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -483,9 +488,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
             "ORDER BY from_entry_id, from_locale, draft, field_path",
-            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+            MapTypedReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
     public async ValueTask SetCreatedInAsync(Guid entryId, Guid? changesetId, CancellationToken ct)
     {
@@ -1016,6 +1021,57 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken ct) =>
+        anchorIds.Count == 0 ? [] :
+        // By the index of prefix redirects, of which there are few: the one of anchored routes has every page below the anchor.
+        await ListAsync(
+            """
+            SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r INDEXED BY routes_prefix_redirect
+            WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id IN (SELECT value FROM json_each($1))
+            """,
+            r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors,
+        DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
+            FROM routes x INDEXED BY routes_prefix_redirect
+            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path IN (SELECT value FROM json_each($3)) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
+              AND x.anchor_route_id NOT IN (SELECT value FROM json_each($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
+            """,
+            r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
+            {
+                AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
+            },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.UuidArray(exceptAnchors), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1 AND kind = 'prefixRedirect' AND path IN (SELECT value FROM json_each($2))", ct,
+            Sql.Uuid(anchorId), Sql.TextArray(paths)).ConfigureAwait(false);
+
+    public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    {
+        foreach (var redirect in redirects)
+        {
+            await WriteAsync(
+                """
+                INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+                SELECT $1, $2, $3, $4, 'redirect', 301, $5, $6
+                WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM routes p
+                                  WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
+                                    AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
+                                        ELSE p.created_at >= $6 AND EXISTS (
+                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                              AND c.path = CASE WHEN p.path = '/' THEN substr($3, 2) ELSE substr($3, length(p.path) + 2) END) END)
+                """,
+                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt),
+                Sql.Text(redirect.AnchorPath), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(redirect.Path))).ConfigureAwait(false);
+        }
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
@@ -1066,6 +1122,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """,
             ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
+    public async ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken ct)
+    {
+        // From the redirects below the path (usually none), each looked up among the anchor's routes: there can be many of
+        // those.
+        var prefix = anchor.Path == "/" ? "" : anchor.Path;
+        await WriteAsync(
+            """
+            DELETE FROM routes AS x
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path >= $3 AND x.path < $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(
             $"""
@@ -1095,7 +1165,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsAsync(string siteId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.kind IN ('mount', 'anchor') ORDER BY r.anchor_key, r.locale", MapRoute, ct, Sql.Text(siteId)).ConfigureAwait(false);
 
-    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken ct)
+    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken ct)
     {
         var rows = await ListAsync(
             "SELECT id, path, entry_id FROM routes WHERE site_id = $1 AND locale = $2 AND kind = $3 AND anchor_key = $4 AND anchor_entry_id IS NOT DISTINCT FROM $5",
@@ -1118,9 +1188,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             if (row.Path != anchor.Path)
             {
                 // One prefix redirect for everything below the old path.
-                await WriteAsync(
-                    "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-                    ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(row.Path)).ConfigureAwait(false);
+                await DeleteLeftBehindAsync(row.Path).ConfigureAwait(false);
                 await WriteAsync(
                     "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, expires_at, created_at) " +
                     "VALUES ($1, $2, $3, $4, 'prefixRedirect', $5, $6, $7, 301, $8, $9)",
@@ -1128,26 +1196,90 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                     Sql.Uuid(anchor.AnchorEntryId), Sql.Time(redirectExpiry), Sql.Time(anchor.CreatedAt)).ConfigureAwait(false);
             }
         }
-        // A prefix redirect from the anchor's new path would send its own routes away.
-        await WriteAsync(
-            "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(anchor.Path)).ConfigureAwait(false);
+        if (existing?.Path != anchor.Path)
+        {
+            // A prefix redirect from the anchor's new path would send its own routes away. One where it already was is of a prefix
+            // that left the path since: the URLs below that one still need it when the mount only gets another page.
+            await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
+        }
         return existing?.Path;
+
+        async ValueTask DeleteLeftBehindAsync(string path) => await WriteAsync(
+            """
+            DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL
+              AND (anchor_route_id IS NULL OR anchor_route_id NOT IN (SELECT value FROM json_each($4)))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(path), Sql.UuidArray(along)).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken ct) =>
+        string newPath, string below, int limit, CancellationToken ct) =>
         await ListAsync(
             """
             SELECT t.entry_id, r.entry_id, t.path
             FROM routes a
             JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
             JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
-                         AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
+                         AND t.path = CASE WHEN $5 = '/' THEN '/' ELSE $5 || '/' END || substr(r.path, length($7) + 1)
             WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
-            ORDER BY t.path LIMIT 20
+              AND substr(r.path, 1, length($7)) = $7
+            ORDER BY t.path LIMIT $6
             """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit), Sql.Text(below)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, RouteRow>();
+        foreach (var (siteId, locale, path) in places)
+        {
+            var below = path.TrimEnd('/');
+            foreach (var anchor in await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.path IN (SELECT value FROM json_each($3))",
+                MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(RouteRow.Join(path, "-")))).ConfigureAwait(false))
+            {
+                found[anchor.Id!.Value] = anchor;
+            }
+            // "0" is the character after "/".
+            foreach (var anchor in await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.path >= $3 AND r.path < $4",
+                MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(below + "/"), Sql.Text(below + "0")).ConfigureAwait(false))
+            {
+                found[anchor.Id!.Value] = anchor;
+            }
+        }
+        return [.. found.Values];
+    }
+
+    /// <summary>
+    /// Goes through the routes of the pair's anchor that has fewer and looks each up below the other. Which one that is comes from asking both
+    /// whether they have more than 64, 512, … until one hasn't.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken ct)
+    {
+        var found = new List<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>();
+        for (var n = 0; n < pairs.Count && found.Count < limit; n++)
+        {
+            var pair = pairs[n];
+            const string lowers = "l.anchor_route_id = $2 AND l.kind = 'canonical'";
+            var uppers = "u.anchor_route_id = $1 AND u.kind = 'canonical'" + (pair.Below.Length > 0 ? " AND u.path >= $3 AND u.path < rtrim($3, '/') || '0'" : "");
+            var fromLower = false;
+            for (var size = 64L; ; size *= 8)
+            {
+                var (moreLowers, moreUppers) = (await ListAsync(
+                    $"SELECT EXISTS (SELECT 1 FROM routes l WHERE {lowers} ORDER BY l.path LIMIT 1 OFFSET $4), EXISTS (SELECT 1 FROM routes u WHERE {uppers} ORDER BY u.path LIMIT 1 OFFSET $4)",
+                    r => (r.GetBoolean(0), r.GetBoolean(1)), ct, Sql.Uuid(pair.Upper), Sql.Uuid(pair.Lower), Sql.Text(pair.Below), Sql.Long(size)).ConfigureAwait(false))[0];
+                if (!moreLowers || !moreUppers)
+                {
+                    fromLower = !moreLowers;
+                    break;
+                }
+            }
+            // CROSS JOIN keeps SQLite to the order written.
+            found.AddRange(await ListAsync(fromLower
+                ? $"SELECT u.entry_id, l.entry_id, l.path FROM routes l CROSS JOIN routes u ON u.anchor_route_id = $1 AND u.kind = 'canonical' AND u.path = $3 || l.path WHERE {lowers} ORDER BY l.path LIMIT $4"
+                : $"SELECT u.entry_id, l.entry_id, l.path FROM routes u CROSS JOIN routes l ON {lowers} AND l.path = substr(u.path, length($3) + 1) WHERE {uppers} ORDER BY u.path LIMIT $4",
+                r => (n, r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Uuid(pair.Upper), Sql.Uuid(pair.Lower), Sql.Text(pair.Below), Sql.Int(limit - found.Count)).ConfigureAwait(false));
+        }
+        return found;
+    }
 
     public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
         CancellationToken ct)
@@ -1231,12 +1363,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var keys = removed.Concat(written).Select(r => (r.LayerId, r.SiteId, r.Locale, r.EntryId)).Distinct().ToList();
         if (keys.Count > 0)
         {
+            // One list of keys, each an array: a list per column would be joined by position, which has no index.
             await WriteAsync(
                 """
-                DELETE FROM draft_routes WHERE derived_from IS NOT NULL AND entry_id IN (SELECT value FROM json_each($4)) AND (layer_id, site_id, locale, entry_id) IN (
-                    SELECT l.value, s.value, c.value, e.value FROM json_each($1) l JOIN json_each($2) s ON s.key = l.key JOIN json_each($3) c ON c.key = l.key JOIN json_each($4) e ON e.key = l.key)
+                DELETE FROM draft_routes WHERE derived_from IS NOT NULL AND entry_id IN (SELECT value ->> 3 FROM json_each($1)) AND (layer_id, site_id, locale, entry_id) IN (
+                    SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each($1))
                 """,
-                ct, Sql.UuidArray(keys.Select(k => k.LayerId)), Sql.TextArray(keys.Select(k => k.SiteId)), Sql.TextArray(keys.Select(k => k.Locale)), Sql.UuidArray(keys.Select(k => k.EntryId))).ConfigureAwait(false);
+                ct, Sql.TextRows(keys.Select(k => new[] { Sql.Id(k.LayerId), k.SiteId, k.Locale, Sql.Id(k.EntryId) }))).ConfigureAwait(false);
         }
         await InsertDraftRoutesAsync([.. written], ct).ConfigureAwait(false);
     }
@@ -1268,13 +1401,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             "WHERE n = 1 ORDER BY site_id, locale, entry_id",
             MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
-    public async ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct)
-    {
-        var rows = await ListAsync(
-            "SELECT path FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1", r => r.GetString(0), ct,
-            Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key)).ConfigureAwait(false);
-        return rows.Count > 0 ? rows[0] : null;
-    }
+    public async ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct) =>
+        (await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1",
+            MapDraftRoute, ct, Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key)).ConfigureAwait(false)).FirstOrDefault();
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
         keys.Count == 0 ? [] : await ListAsync(
@@ -1323,6 +1453,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
     internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) ORDER BY entry_id";
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT DISTINCT entry_id FROM draft_documents
+            WHERE layer_id IN (SELECT value FROM json_each($1)) AND type IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.UuidArray(layerIds), Sql.TextArray(types)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1 IS NULL OR layer_id = $1) AND type IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.TextArray(types)).ConfigureAwait(false);
@@ -1361,26 +1497,63 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => (r.GetGuid(0), r.GetString(1), r.GetInt32(2)), ct, IdsAndLayer()).ConfigureAwait(false);
         var placed = await ListAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id {entries}", MapPlacement, ct,
             Sql.UuidArray(ids.Concat(placements).Distinct())).ConfigureAwait(false);
-        var keys = new Aronia.Content.SiblingKeyProbes();
-        foreach (var probe in ids.Count > 0 ? siblings : [])
-        {
-            // The last sibling's key, or the first two at or after a key, without the pages being placed.
-            var found = await ListAsync(
-                $"SELECT sort_key FROM placements WHERE site_id = $2 AND parent_id IS $3 AND ($4 IS NULL OR sort_key >= $4) AND entry_id NOT {entries} " +
-                (probe.Key is null ? "ORDER BY sort_key DESC LIMIT 1" : "ORDER BY sort_key LIMIT 2"),
-                r => r.GetString(0), ct, new SqliteParameter { Value = some }, Sql.Text(probe.SiteId), Sql.Uuid(probe.ParentId), Sql.Text(probe.Key)).ConfigureAwait(false);
-            if (probe.Key is null)
-            {
-                keys.SetLast(probe.SiteId, probe.ParentId, found.Count > 0 ? found[0] : null);
-            }
-            else
-            {
-                keys.SetFrom(probe.SiteId, probe.ParentId, probe.Key, found.Count > 0 ? found[0] : null, found.Count > 1 ? found[1] : null);
-            }
-        }
+        var keys = await GetSiblingKeysAsync(some, ids.Count > 0 ? siblings : [], ct).ConfigureAwait(false);
         return new PublishInputs(revisions.ToDictionary(r => r.Item1, r => r.Item2), drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes,
             referrers.ToLookup(r => r.ToEntryId), last.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), checkpoints.ToDictionary(v => (v.EntryId, v.Locale)),
             layers.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), placed.ToDictionary(p => p.EntryId), keys, referrerSites);
+    }
+
+    /// <summary>
+    /// What the probes ask of the siblings outside <paramref name="placed"/> (a JSON list of ids): the last one's key, or the first two at or after a key.
+    /// A publish may place every page under a parent, and ask from each one's key: each probe reads only up to the next probe's key and takes
+    /// the rest from its answer, so no sibling is stepped over twice, and one statement reads the list of ids once.
+    /// </summary>
+    private async ValueTask<Aronia.Content.SiblingKeyProbes> GetSiblingKeysAsync(object? placed, IReadOnlyCollection<Aronia.Content.SiblingProbe> siblings, CancellationToken ct)
+    {
+        var answers = new Aronia.Content.SiblingKeyProbes();
+        if (siblings.Count == 0)
+        {
+            return answers;
+        }
+        // Under each parent the greatest key first, after the probe of the last key.
+        var probes = siblings.OrderBy(p => p.SiteId, StringComparer.Ordinal).ThenBy(p => p.ParentId).ThenBy(p => p.Key is not null).ThenByDescending(p => p.Key, StringComparer.Ordinal).ToList();
+        var ranges = probes.Select((probe, i) => new[]
+        {
+            probe.SiteId, probe.ParentId is { } parent ? Sql.Id(parent) : null, probe.Key, i > 0 && Together(probes[i - 1], probe) ? probes[i - 1].Key : null,
+        });
+        // A blob sorts after every text.
+        var found = await ListAsync(
+            $"""
+            WITH probes(n, site_id, parent_id, key, before) AS MATERIALIZED (
+                SELECT key, value ->> 0, value ->> 1, value ->> 2, coalesce(value ->> 3, x'') FROM json_each($2)
+            )
+            SELECT CASE WHEN k.key IS NULL
+                THEN (SELECT json_array(p.sort_key) FROM placements p WHERE p.site_id = k.site_id AND p.parent_id IS k.parent_id
+                    AND p.entry_id NOT IN (SELECT value FROM json_each($1)) ORDER BY p.sort_key DESC LIMIT 1)
+                ELSE (SELECT json_group_array(f.sort_key) FROM (SELECT p.sort_key FROM placements p WHERE p.site_id = k.site_id AND p.parent_id IS k.parent_id
+                    AND p.sort_key >= k.key AND p.sort_key < k.before AND p.entry_id NOT IN (SELECT value FROM json_each($1)) ORDER BY p.sort_key LIMIT 2) f)
+                END
+            FROM probes k ORDER BY k.n
+            """,
+            r => r.IsDBNull(0) ? [] : JsonNode.Parse(r.GetString(0))!.AsArray().Select(k => (string)k!).Order(StringComparer.Ordinal).ToList(), ct,
+            new SqliteParameter { Value = placed }, Sql.TextRows(ranges)).ConfigureAwait(false);
+        List<string> after = [];
+        for (var i = 0; i < probes.Count; i++)
+        {
+            var probe = probes[i];
+            if (probe.Key is null)
+            {
+                answers.SetLast(probe.SiteId, probe.ParentId, found[i].FirstOrDefault());
+                continue;
+            }
+            after = i > 0 && Together(probes[i - 1], probe) ? [.. found[i].Concat(after).Take(2)] : found[i];
+            answers.SetFrom(probe.SiteId, probe.ParentId, probe.Key, after.ElementAtOrDefault(0), after.ElementAtOrDefault(1));
+        }
+        return answers;
+
+        // Whether the one before asks from a later key under the same parent.
+        static bool Together(Aronia.Content.SiblingProbe before, Aronia.Content.SiblingProbe probe) =>
+            before.Key is not null && before.SiteId == probe.SiteId && before.ParentId == probe.ParentId;
     }
 
     public async ValueTask<ILookup<Guid, RouteRow>> GetEntryRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>

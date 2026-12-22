@@ -804,6 +804,8 @@ export interface ChangesetOptions {
   rejected?: boolean;
   /** Validation finds problems. */
   invalid?: boolean;
+  /** Validation finds a loop of pages: the changeset's moves and the published tree put each under the next. */
+  loop?: boolean;
   /** The diff is still loading (it never answers). */
   loading?: boolean;
   /** The changeset can't be read. */
@@ -880,8 +882,27 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
   return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries: items };
 }
 
+/** The changeset puts Board members under About us, published since under Board members. */
+const loopProblem: Json = {
+  code: "validation",
+  reason: "treeCycle",
+  title: "The changeset's moves make a loop of pages",
+  detail: `The changeset puts '${ids.board}' under '${ids.about}', which would itself be under '${ids.board}' once it publishes, so the page would be its own ancestor.`,
+  hint: "In the changeset, move one of these pages out of the loop, under a page that isn't one of them or below them (entries.move with the changeset).",
+  fix: null,
+  errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: ids.board }],
+  extensions: {
+    pages: [
+      { entry: ids.board, type: "landingPage", title: "Board members" },
+      { entry: ids.about, type: "landingPage", title: "About us" },
+    ],
+    acrossLayers: true,
+  },
+};
+
 /** changesets.validate: valid, or every problem publishing would hit, grouped by entry. */
 function validationOf(options: ChangesetOptions): Json {
+  if (options.loop) return { valid: false, contentHash: "c0ffee", problem: loopProblem, problems: [{ entry: ids.board, problem: loopProblem }], problemCount: 1 };
   if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0 };
   const springHours = {
     type: "about:blank",
@@ -1708,6 +1729,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
   const library = libraryHost();
   const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
   const steppedUp = !options.needsStepUp;
+  const tests: { [key: string]: Json }[] = [];
   return (call: Call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
@@ -1725,13 +1747,19 @@ export function systemHost(options: SystemOptions = {}): Handler {
     }
     const hook = Object.values(webhooks).find((w) => path.startsWith(`${BASE}/webhooks/${w.id}`));
     if (hook) {
-      if (path.endsWith("/deliveries")) return ok(deliveryList(hook.id));
-      if (path.endsWith("/test"))
-        return ok({
+      if (path.endsWith("/deliveries")) return ok({ items: [...tests.filter((d) => d["webhook"] === hook.id), ...(deliveryList(hook.id) as { items: Json[] }).items] });
+      if (path.endsWith("/test")) {
+        const delivery = {
           ...((deliveryList(hook.id) as { items: Json[] }).items[0] as { [key: string]: Json }),
+          id: `0195f3a2-1111-7000-8000-0000000001${String(tests.length).padStart(2, "0")}`,
+          messageId: `msg_test${String(tests.length).padStart(2, "0")}`,
           type: "webhook.test",
-          ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error" } : {}),
-        });
+          ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error", lastError: "HTTP 500", deliveredAt: null } : {}),
+        };
+        // Recorded with the receiver's answer, as the core does.
+        if (!dry) tests.unshift(delivery);
+        return ok(delivery);
+      }
       if (call.method === "PATCH") return ok({ ...hook, ...body, enabled: body["enabled"] === true ? true : hook.enabled });
       if (path.endsWith("/delete")) return ok({ webhook: hook.id, deliveries: 3 });
       return ok(hook);

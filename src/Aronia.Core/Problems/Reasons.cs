@@ -456,8 +456,9 @@ public static class Fail
     public static ProblemException NotFound(NotFoundReason reason, string detail, string? hint = null) =>
         Create(ProblemCode.NotFound, reason.ToString(), "Not found", detail, hint);
 
-    public static ProblemException Conflict(ConflictReason reason, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null) =>
-        Create(ProblemCode.Conflict, reason.ToString(), "The change conflicts with the current state", detail, hint, errors, extensions);
+    public static ProblemException Conflict(ConflictReason reason, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null,
+        ProblemFix? fix = null) =>
+        Create(ProblemCode.Conflict, reason.ToString(), "The change conflicts with the current state", detail, hint, errors, extensions, fix);
 
     public static ProblemException Validation(ValidationReason reason, string title, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
         System.Text.Json.Nodes.JsonObject? extensions = null) =>

@@ -12,6 +12,8 @@ import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { FormContext, useForm, type FormContextValue } from "../../editor/context.js";
+import { FieldProblems } from "../../editor/FieldProblems.js";
+import { whyReadOnly } from "../../editor/Form.js";
 import { focusTarget } from "../../editor/focusTarget.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
@@ -57,7 +59,7 @@ export interface FieldSurfaceProps {
   type: TypeDef;
   target: EditorTarget;
   channel: PreviewChannel;
-  /** Why nothing can be changed, in words (someone else has the entry, no permission); null when it can. */
+  /** Why nothing in the entry can be changed, in words (someone else has it, no permission); null when it can. */
   why: string | null;
   /** What a list says as it changes (an item moved, added, removed), for screen readers. */
   said: string;
@@ -129,7 +131,9 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const slug = path === type.titleField ? type.fields.find((f) => f.kind === "slug")?.key : undefined;
   useLayoutEffect(() => session.trackUndo(slug === undefined ? [path] : [path, slug]), [session, path, slug]);
   useLayoutEffect(() => () => session.trackUndo(null), [session]);
-  const readOnly = form.readOnly;
+  // Inside a field that can't be written nothing can be, as in the form; what the form says beside that field is said here.
+  const whyInside = placed?.inside.map((r) => whyReadOnly(r.field, r.depth === 0, form.readOnlyFields, t)).find((w) => w !== null) ?? null;
+  const readOnly = form.readOnly || whyInside !== null;
   const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
   const ctx = useMemo((): FormContextValue => {
@@ -137,8 +141,8 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
       typed.current = true;
       write();
     };
-    return { ...form, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
-  }, [form]);
+    return { ...form, readOnly, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
+  }, [form, readOnly]);
   // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
   const [undone, setUndone] = useState(0);
   const undo = () => {
@@ -267,7 +271,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
           key={undone}
           ctx={ctx}
           placed={placed}
-          why={why}
+          why={why ?? whyInside}
           onTouch={() => (typed.current = true)}
           onFocus={() => {
             if (asking) setAsking(null);
@@ -316,6 +320,15 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
 
 /** The form's rows for what is open. */
 function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; placed: PlacedField; why: string | null; onTouch: () => void; onFocus: () => void }) {
+  // An item's fields are here without its card: its own problems are above them, and read as the focus enters them.
+  const problems = placed.item ? ctx.warningsAt(placed.path) : [];
+  const rows = (
+    <div className="form-fields">
+      {placed.rows.map((r) => (
+        <div key={r.path}>{ctx.renderField(r.field, r.owner, r.path, { depth: r.depth })}</div>
+      ))}
+    </div>
+  );
   return (
     <FormContext.Provider value={ctx}>
       <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
@@ -325,11 +338,15 @@ function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; p
             {why}
           </p>
         ) : null}
-        <div className="form-fields">
-          {placed.rows.map((r) => (
-            <div key={r.path}>{ctx.renderField(r.field, r.owner, r.path, { depth: r.depth })}</div>
-          ))}
-        </div>
+        {placed.item ? (
+          // Always here for an item, so a problem that comes while the person types never makes its fields anew.
+          <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
+            <FieldProblems id="field-surface-problems" problems={problems} />
+            {rows}
+          </div>
+        ) : (
+          rows
+        )}
       </div>
     </FormContext.Provider>
   );

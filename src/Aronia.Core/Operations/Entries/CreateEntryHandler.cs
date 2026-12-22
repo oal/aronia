@@ -127,7 +127,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         var defaults = type.CreateDefaults();
-        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, ct, target.Layer, stored).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored).ConfigureAwait(false);
         const long revision = 1;
         // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
         await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);
@@ -187,7 +187,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             Target = target.ToResult(),
             Draft = new DraftInfo(revision, changed, []),
             Changes = outcome.Changes,
-            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,
@@ -218,12 +218,15 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             if (value is null || value.Trim().Length == 0)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{field}' within its site; set it when creating it.",
-                    $"Send fields.{field}.", [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
+                    type.FindField(field) is { Retired: true }
+                        ? $"'{field}' is retired, so no new {type.Key} can be created. Remove [Retired] in the model to create one."
+                        : $"Send fields.{field}.",
+                    [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
             }
             if (type.FindField(field) is { } keyField)
             {
                 // Check the value as stored (the untrimmed field value), so a key that would break its rules once published is refused now.
-                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields");
+                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields", null, ctx.Patterns);
                 if (issues.Count > 0)
                 {
                     throw Fail.Validation(ValidationReason.FieldInvalid, $"The {type.Key} can't be created",

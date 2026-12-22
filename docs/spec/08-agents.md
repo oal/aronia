@@ -395,6 +395,10 @@ publish: true
           fields: { label: Documentation }
         - fields: { label: Contact }      # a key is generated
   ```
+- **Unknown keys are refused.** A key the plan, its `changeset`, a step or a step's target (`{ $key }`, `{ id }`; a
+  `parent` also `{ path, locale? }`) doesn't take is `usage`/`badInput` before anything is written, naming it and the
+  ones it takes: `unpublish: { $key: home, locale: nb }` is a `locale` in the wrong place, not an unpublish of every
+  locale.
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's
@@ -435,9 +439,13 @@ publish: true
   (the local developer has it); a time later than now is refused. For an entry that exists it is upserted: replaced
   while the plan's changeset created the entry and it was never published, refused for a never-published entry outside
   the changeset, and for one published already it must be the time it first published, so applying the plan again
-  changes nothing; other steps refuse it.
+  changes nothing; other steps refuse it. The time belongs to the entry, not a variant: two create steps in one plan
+  that give one entry different `publishedAt` times are refused before any write, naming both steps.
 - `@file` paths are relative to the plan and can't leave its
-  folder. Files are content-addressed and only uploaded when their blob is missing.
+  folder. `--files <dir>` on `apply` and `seed` looks up `$asset` and `$blob` paths in that folder instead, under the
+  same rules (relative paths inside it, no drive, `..` or link that resolves out); the person names it on the command
+  line, never the plan, and `$markdown` files stay relative to the plan's folder. Files are content-addressed and only
+  uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
   of referenced entries. The same format then works for every flow.
 - **Typed plans in TS:** `definePlan({...} as const satisfies Plan<Schema>)` in `@aronia-cms/testing` gives typed keys
@@ -448,10 +456,12 @@ publish: true
   `--confirm`, `--idempotency-key`; a run, 202, is followed to its end, `--no-wait` returns it). The YAML is a subset
   read without reflection (block and flow collections, plain and quoted scalars with every YAML escape, `|` and `>`
   blocks with YAML's folding and chomping, comments, one document) and checked against js-yaml on shared fixtures
-  (`tests/fixtures/yaml`); anchors, aliases, tags, tab indentation, multi-line plain and quoted scalars, a second
-  document and nesting deeper than 128 levels are refused with the line named. `{ "$markdown": "@texts/hello.md" }` is read
-  from the file, relative to the plan's folder: the CLI refuses an absolute path, a drive, a `..` segment and a symbolic
-  link that resolves outside the folder, and the domain core refuses the same paths in any plan it is sent
+  (`tests/fixtures/yaml`); anchors, aliases, tags, tab indentation, multi-line plain and quoted scalars, a flow
+  collection left open on its line (an unclosed `{` says a plan written as JSON goes in a `.json` file), a second
+  document and nesting deeper than 128 levels are refused with the line named.
+  `{ "$markdown": "@texts/hello.md" }` is read from the file, relative to the plan's folder: the CLI refuses an absolute
+  path, a drive, a `..` segment and a symbolic link that resolves outside the folder, and the domain core refuses the
+  same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
@@ -493,13 +503,22 @@ publish: true
   person's approval (a plan that publishes is refused there, `refused`/`approvalRequired`, and nothing of it is kept;
   the hint names the flag), to be reviewed (`aronia cs review`) and published by a person.
 - **As built (M6-A): `$asset`.** `{ $asset: "@files/hero.jpg", alt: "…", type?: "image" }` in a field value: the CLI
-  resolves the path with the file-reference rule (relative, inside the plan's folder, symbolic links included), hashes
+  resolves the path with the file-reference rule (relative, inside the plan's folder or the `--files` folder, symbolic
+  links included), hashes
   the file, uploads it unless `uploads.get` finds its blob (also by the uploaded file's hash when the host stored it
   with its location stripped, so applying again uploads nothing), and sends `{ "$asset": { "sha256", "name" }, alt }`
   with the stored blob's hash. Files the host refuses as uploads (`usage`/`badUpload`, `uploadTooLarge` or
   `imageTooLarge`) don't stop the rest from being tried: afterwards the CLI fails before `plans.apply` with one `usage`
-  problem (the first refusal's reason) naming the refused files relative to the plan's folder (at most ten in the
-  message; `details.files` lists every one with `path`, `reason` and `message`). Files already uploaded stay on the
+  problem (the first refusal's reason) naming the refused files relative to the folder they were looked up in (at most
+  ten in the message; `details.files` lists every one with `path`, `reason` and `message`). With `--skip-refused-files`
+  on `apply` or `seed` the plan goes on instead where a refused file is an optional field's whole value (inside
+  components and plain objects too) or an item of a reference list: the field or the item is left out, with a warning
+  (`skippedFile`) naming the step, the place (a JSON Pointer into the plan as written, `/steps/0/fields/…`) and the file. A `set`
+  step then keeps what the entry has, and applying the plan again tries the files again. Where leaving the file out would lose more than the file, the plan is
+  refused as before, with every such place in `details.notSkippable`: a required field (or the last item of a required
+  list), the own file of an asset entry the plan creates, rich text around an embedded file, and a field the model
+  doesn't have. Only refusals of the file itself are skipped: a host that can't be reached or can't store files, a
+  missing right, a rate limit or a host without a blob store always stops at once. Files already uploaded stay on the
   host, so applying again doesn't send them again. Only values the CLI resolved from a file reference are uploaded (marked by object
   identity, never by a key a plan could write; a plan with `$localFile` is `usage`/`badPlan`). The
   domain core upserts one asset entry per blob (id UUIDv5(namespace, `asset:{sha256}`), so applying the plan again
@@ -508,7 +527,8 @@ publish: true
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
-  warning that the target needs the blob).
+  warning that the target needs the blob). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#
 
@@ -545,8 +565,13 @@ plan apply (M5-B) reads the files and sends their content. A `$markdown` value i
 inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that is exactly such a path is written with
 a backslash (`\@notes.md`). Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
-plan again finds its entries by id: steps whose values match report `unchanged` and change no content (not even an entry's
-revision), an empty changeset isn't published, and drifted values are written back. The entries a plan names are
+plan again finds its entries by id: steps whose values match report `unchanged` and change no content (nor the
+revision a read gives), an empty changeset isn't published, and drifted values are written back. A plan's values are compared
+with what its changeset shows ([03](03-content-model.md#as-built-m2-b)), so values that only the shared draft has are
+changes. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
+already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
+change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
+keeps its changeset either way). The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
 the steps before it wrote. Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
 `unpublished`. A plan that publishes needs `content:publish`; where the environment's policy needs a person's
@@ -764,6 +789,9 @@ metadata.
   take effect when it publishes, unless it names `target: "shared"` to apply them now. The development
   sign-in marks the agent with `Aronia-Agent: true` and names the client with `Aronia-Client` until OAuth clients
   carry their kind (M7).
+- **A `baseRevision` is read where the write goes.** `get_entry` without a changeset shows the shared draft, whose
+  revision isn't the one in the agent's changeset. The tool descriptions, the `baseRevision` input and the skill say so,
+  and a refused write's hint and `fix` name the changeset to read with ([06](06-api.md#concurrency-and-idempotency)).
 - **Resources:** `aronia://schema`, `aronia://types/{type}`, `aronia://entries/{id}{?locale,changeset}` and
   `aronia://changesets/{id}/diff`, for hosts that use resources.
 - Long-running operations (exports, large plans) map onto MCP tasks where the host supports them, and onto runs
@@ -1137,11 +1165,17 @@ a change to such a field sees that it changes, and its value in the entry's own 
 Diffs (`diff_versions`, `changesets.diff`) and the conflicts of a changeset (`get_changeset`, `validate_changeset`, a publish) go
 the same way, and so does a problem: a conflict on a personal field (`fieldConflict`) has `withheld: true` and null for `current` and
 `yours`, and a message that names such a field's value (a broken limit, a value another entry has) says that it is withheld, with the
-field, the code and the pointer as they are. That holds for a problem that tells of another (`breaksScheduled`), for one kept on a
+field, the code and the pointer as they are. A page a `treeCycle` names has `withheld: true` and a null title when its title comes from
+a personal field ([06](06-api.md#errors)). That holds for a problem that tells of another (`breaksScheduled`), for one kept on a
 failed changeset or a run, and for warnings. `sync.changes` is scrubbed for the assistant. Text that isn't the core's own and
 names no field to go by is withheld whole (`Withheld: the text may name personal data.`): an exception's (an event handler's
-failure, a job run's error, the detail of an `internal` problem kept on a changeset or a run, a content migration's skipped
-entry) and the start of a webhook receiver's answer (`lastResponse`).
+failure, a job run's error, a webhook delivery's `lastError` when it has no status, since the text may quote what the receiver
+sent, the detail of an `internal` problem kept on a changeset or a run or of one about a computed field's code, a content
+migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
+of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`, and the names of headers left out), which
+is the core's own, as does one that wasn't sent over a stored header's value (`Not sent: …`, which names the header only).
+A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
+same rule, and the rest of the reason stays.
 
 Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
 personal data. Members-only content is sent too: it is the site's

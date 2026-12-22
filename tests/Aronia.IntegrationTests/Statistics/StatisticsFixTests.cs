@@ -229,7 +229,7 @@ public sealed class StatisticsFixTests
             {
                 (await host.Authoring.PostConfirmed($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
             }
-            string[] more = ["/", "", "//", "/a/../b", "/a//b", "/stories/", "old/x?y=1#z", "/nb", "/en", "/nb/nothing", "/%2e", "/a\0b", "/" + new string('a', 2048), "/\ud83d\ude80", "/old/\"quoted\"/{x},y\\z"];
+            string[] more = ["/", "", "//", "/a/../b", "/a//b", "/stories/", "old/x?y=1#z", "/nb", "/en", "/nb/nothing", "/%2e", "/%6eb", "/a%00b", "/a/%2e%2e/b", "/%", "/a\0b", "/" + new string('a', 2048), "/\ud83d\ude80", "/old/\"quoted\"/{x},y\\z"];
             var (somewhere, nowhere, differences) = await LeadsSomewhere.CompareAsync(host, site, more);
             Assert.True(differences.Count == 0, site + ":\n" + string.Join('\n', differences));
             Assert.True(somewhere >= 15 && nowhere >= 15, $"{site}: {somewhere} and {nowhere}");

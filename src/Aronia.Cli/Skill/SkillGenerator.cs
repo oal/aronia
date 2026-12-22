@@ -70,7 +70,8 @@ internal static class SkillGenerator
         text.Append("- Orient first: `aronia whoami` (actor, scopes, environment kind), `aronia types` and `aronia type <name>`.\n");
         text.Append("- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it).\n");
         text.Append("- Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. ");
-        text.Append("As an agent your writes go to your per-client changeset; the result's `target` says which.\n");
+        text.Append("As an agent your writes go to your per-client changeset; the result's `target` says which. ");
+        text.Append("Read what you changed there with `--changeset <id>`: without it, `aronia get` shows the shared draft. A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.\n");
         text.Append("- Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it ");
         text.Append("and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).\n");
         text.Append("- Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.\n");
@@ -170,7 +171,7 @@ internal static class SkillGenerator
         }
         text.Append("\n- Keys are 1 to 16 letters, digits, `-` and `_`, starting with a letter or digit, and unique across **every** list and component of the entry's part, not only within one list; leave them out to have them made.\n");
         text.Append("- `$key` works forward and backward within one plan.\n");
-        text.Append("- `@file` paths are relative to the plan's folder.\n");
+        text.Append("- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` stays relative to the plan's folder).\n");
         text.Append("- For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.\n\n");
         text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types.md) and [Plans]({DocsBase}/topics/plans.md) for the whole story.\n\n");
         text.Append("## Operations\n\nRun any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` shows the full input schema.\n\n");

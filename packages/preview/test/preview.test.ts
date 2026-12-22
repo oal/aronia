@@ -417,6 +417,20 @@ describe("resolveOfRequest on a site whose paths name the locale", () => {
     expect(asked).toEqual(["url:https://example.com/nb/hello?page=2"]);
   });
 
+  it("keeps an alias's path and query as the request has them, whatever a router decoded of the path", async () => {
+    for (const [sent, path] of [["/a%5Bb%5D", "/a[b]"], ["/bl%c3%a5", "/blå"], ["/a%7Eb%20c", "/a~b c"], ["/a%2541%3F%2f", "/a%2541%3F%2f"], ["/a%zz", "/a%zz"], ["//example.org/a", "//example.org/a"]] as const) {
+      asked.length = 0;
+      await resolveOfRequest(site, request(`https://example.com${sent}?q=%3F`), { path, preview: false }, resolvers);
+      expect(asked).toEqual([`url:https://example.com${sent}?q=%3F`]);
+    }
+    // Another path than the request's (a rewrite) is that path alone.
+    for (const [sent, path] of [["/a%3Fb", "/a"], ["/a%2541", "/aA"], ["/a%2Fb", "/a/b"]] as const) {
+      asked.length = 0;
+      await resolveOfRequest(site, request(`https://example.com${sent}?q=1`), { path, preview: false }, resolvers);
+      expect(asked).toEqual([`url:https://example.com${path}`]);
+    }
+  });
+
   it("serves the path on the origin, a probe host, in preview, or without an origin, asking nothing by URL", async () => {
     asked.length = 0;
     await resolveOfRequest(site, request("https://www.example.com/"), { path: "/", preview: false }, resolvers);

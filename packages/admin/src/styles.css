@@ -3362,6 +3362,21 @@ select.input {
 .item-card:has(.item-body[hidden]) .item-head {
   border-radius: var(--radius);
 }
+/* A list item's own problems (a type its list doesn't take), under its head: they show while it is collapsed too. */
+.item-card > .field-problems {
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.item-card-invalid {
+  border-color: var(--danger);
+}
+.item-card.item-card-invalid:has(.item-body[hidden]) .item-head {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.item-card[data-target] {
+  border-color: var(--accent);
+  box-shadow: -2px 0 0 var(--accent);
+}
 .item-toggle {
   display: inline-grid;
   place-items: center;
@@ -5375,6 +5390,12 @@ a.editor-layer:hover {
   border-color: var(--border);
   background: var(--surface);
 }
+.keyed-list-place .item-card-invalid {
+  border-color: var(--danger);
+}
+.keyed-list-place .item-card[data-target] {
+  border-color: var(--accent);
+}
 .keyed-list-place .item-head {
   background: transparent;
 }
@@ -6501,7 +6522,8 @@ a.published-entry-title:hover {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.field-surface-rows {
+.field-surface-rows,
+.field-surface-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);

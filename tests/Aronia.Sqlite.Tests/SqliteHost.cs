@@ -40,7 +40,8 @@ internal sealed class SqliteHost : IAsyncDisposable
     {
         var folder = path is null ? Directory.CreateTempSubdirectory("aronia-sqlite-").FullName : null;
         path ??= System.IO.Path.Combine(folder!, "aronia.db");
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        // As AroniaTestHost: appsettings files aren't watched, which would take an inotify instance per host.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = ["--hostBuilder:reloadConfigOnChange=false"] });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>

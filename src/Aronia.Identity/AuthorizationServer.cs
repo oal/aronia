@@ -225,6 +225,11 @@ public sealed partial class AuthorizationServer(
     /// </summary>
     public static bool RedirectMatches(string registered, string requested)
     {
+        // Uri ignores a line break at the end, and the Location header can't carry one.
+        if (requested.Any(char.IsControl))
+        {
+            return false;
+        }
         if (string.Equals(registered, requested, StringComparison.Ordinal))
         {
             return true;
@@ -914,7 +919,7 @@ public sealed partial class AuthorizationServer(
     public static byte[] Hash(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
 
     // RFC 7636: 43 to 128 unreserved characters (a S256 challenge is 43 base64url characters).
-    [GeneratedRegex("^[A-Za-z0-9._~-]{43,128}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._~-]{43,128}\z")]
     private static partial Regex PkcePattern();
 }
 

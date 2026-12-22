@@ -153,10 +153,16 @@ internal static class SchemaAnalysis
         {
             return plan;
         }
+        var refused = await RefusedValuesAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         var steps = new List<SchemaStep>();
         foreach (var step in plan.Steps)
         {
-            steps.Add(step.Check == SchemaCheck.None ? step : await AnalyzeAsync(ctx, plan, step, applied, code, ct).ConfigureAwait(false));
+            if (step.Check == SchemaCheck.MergedObjects && !await HasInObjectsAsync(ctx, applied, step.StoredObjects, [step.Field!], ct).ConfigureAwait(false))
+            {
+                // Nothing the merge would misread is stored.
+                continue;
+            }
+            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.MergedObjects ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
     }
@@ -165,12 +171,16 @@ internal static class SchemaAnalysis
     private static string StoredKey(SchemaPlan plan, string type) =>
         plan.Steps.FirstOrDefault(s => s.Kind == SchemaStepKind.Rename && s.Type == type && s.Field is null)?.From ?? type;
 
-    private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
+    private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, IReadOnlyCollection<Guid>? refused, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
-        if (step.Object is { } objectName)
+        if (step is { Object: not null, Check: SchemaCheck.Values or SchemaCheck.Required })
+        {
+            return Affected(step, refused ?? []);
+        }
+        if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
-            var anyNested = await HasNestedAsync(ctx, applied, null, objectName, step.Field!, ct).ConfigureAwait(false);
+            var anyNested = await HasInObjectsAsync(ctx, applied, step.StoredObjects, applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.ReadKeys, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
         }
         if (step.Check == SchemaCheck.GroupInUse)
@@ -192,14 +202,14 @@ internal static class SchemaAnalysis
         {
             case SchemaCheck.Values or SchemaCheck.Required when type?.FindField(step.Field!) is { } field:
             {
-                var affected = await InvalidValuesAsync(ctx, stored, field, code, step.Check == SchemaCheck.Required, ct).ConfigureAwait(false);
-                if (step.Check == SchemaCheck.Values && field.Constraints.Unique && applied.FindType(stored)?.FindField(field.Key) is { Constraints.Unique: false })
+                if (step.Check == SchemaCheck.Values && field is { Constraints.Unique: true, Retired: false } && applied.FindType(stored) is { } was &&
+                    type.EarlierField(field, was) is { } old && (!old.Constraints.Unique || old.Retired))
                 {
-                    // [Unique] added: published entries that share a value are listed too.
-                    affected.AddRange(await ctx.Content.GetDuplicateValuesAsync(stored, field.Key, ct).ConfigureAwait(false));
-                    affected = [.. affected.Distinct().Order()];
+                    // [Unique] added, or counting again as the field is made writable: published entries that share a value are listed too
+                    // (their documents still have the field's applied key).
+                    refused = [.. refused ?? [], .. await ctx.Content.GetDuplicateValuesAsync(stored, old.Key, ct).ConfigureAwait(false)];
                 }
-                return Affected(step, affected);
+                return Affected(step, refused ?? []);
             }
             case SchemaCheck.Singleton when type is not null:
             {
@@ -240,8 +250,14 @@ internal static class SchemaAnalysis
             }
             case SchemaCheck.PruneData when step.Field is { } fieldKey:
             {
-                var any = await ctx.Content.HasStoredFieldAsync(stored, fieldKey, ct).ConfigureAwait(false) ||
-                    (applied.FindType(stored) is { IsComponent: true } && await HasNestedAsync(ctx, applied, stored, null, fieldKey, ct).ConfigureAwait(false));
+                // Versions keep a value under the key the field had when they were written.
+                var owner = applied.FindType(stored)!;
+                var keys = owner.FindField(fieldKey)!.ReadKeys.ToList();
+                var any = owner.IsComponent && await HasNestedAsync(ctx, applied, stored, null, keys, ct).ConfigureAwait(false);
+                foreach (var key in keys)
+                {
+                    any = any || await ctx.Content.HasStoredFieldAsync(stored, key, ct).ConfigureAwait(false);
+                }
                 return any ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
             }
             case SchemaCheck.PruneData:
@@ -357,14 +373,29 @@ internal static class SchemaAnalysis
 
     public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
 
-    /// <summary>Whether a field of a component type or a plain object type has a value in any stored instance (in any version or draft).</summary>
-    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, string field, CancellationToken ct)
+    private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct)
+    {
+        foreach (var obj in objects)
+        {
+            if (await HasNestedAsync(ctx, applied, null, obj, keys, ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Whether any stored instance of a component type or a plain object type (in any version or draft) has a value under one of the keys.</summary>
+    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, IEnumerable<string> keys, CancellationToken ct)
     {
         foreach (var (type, path) in SchemaPlanner.InstancePaths(applied, component, obj))
         {
-            if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{field}\"))", ct).ConfigureAwait(false))
+            foreach (var key in keys)
             {
-                return true;
+                if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{key}\"))", ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
             }
         }
         return false;
@@ -410,39 +441,228 @@ internal static class SchemaAnalysis
         return steps.Count == plan.Steps.Count ? plan : plan with { Steps = steps };
     }
 
-    /// <summary>Entries with a published value of the field its rules (constraints, allowed types and nodes, enum members, or being required) refuse.</summary>
-    private static async ValueTask<List<Guid>> InvalidValuesAsync(OperationContext ctx, string type, FieldSchema field, ContentSchema code, bool required, CancellationToken ct)
+    /// <summary>
+    /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
+    /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
+    /// that can hold it, at any depth, but not inside a retired field, whose values publishing doesn't check. A field made writable again
+    /// has the values refused inside it too, missing ones included. A step that makes references required (a field that becomes required, or
+    /// one made writable again around fields that are) has the entries whose references point to what won't be live where they are served, by
+    /// the rule publishing refuses them by (<see cref="Publishing.CheckRequiredReferencesAsync"/>). Each type is read once, whatever number of steps look at it, and only
+    /// the fields they look at.
+    /// </summary>
+    private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
-        var affected = new List<Guid>();
-        var single = new SingleField(field);
-        Guid? after = null;
-        while (true)
+        var refused = new Dictionary<SchemaStep, HashSet<Guid>>(ReferenceEqualityComparer.Instance);
+        // The entries still have the keys of before the plan, which may rename their types.
+        var renamed = plan.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null }).ToDictionary(s => s.From!, s => s.Type!, StringComparer.Ordinal);
+        var targetTypes = new Dictionary<Guid, string?>();
+        // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
+        var doubtful = new List<(Guid Entry, FieldSite Site)>();
+        // The references the plan's steps make required, with the locale of the variant that holds them (null: wherever the entry is
+        // live): checked once it is read where they and their entries are published, a page at a time too.
+        var required = new List<(Guid Entry, string? Locale, Guid Target, IReadOnlyList<SchemaStep> Steps)>();
+        var checks = plan.Steps.Where(s => s.Check is SchemaCheck.Values or SchemaCheck.Required && Checked(s) is not null).ToLookup(s => Checked(s)!);
+        var inside = checks.Where(c => c.Any(s => s.ChecksInside)).Select(c => c.Key).ToHashSet();
+        foreach (var type in code.Types.Where(t => t.CanBeEntry && checks.Count > 0))
         {
-            var page = await ctx.Content.GetPublishedValuesAsync(type, field.Key, field.Localized, after, Page, ct).ConfigureAwait(false);
-            foreach (var (entry, _, json) in page)
+            var holders = type.Fields.Where(f => checks.Contains(f) || SchemaPlanner.Embedded(code, new SingleField(f)).Any(set => set.Fields.Any(checks.Contains))).ToList();
+            if (holders.Count == 0)
             {
-                var value = json is null ? null : JsonNode.Parse(json);
-                var issues = FieldValues.Check(single, new JsonObject { [field.Key] = field.UpgradeValue(value) }, code);
-                if (issues.Any(i => (i.Code == "requiredMissing") == required) && (affected.Count == 0 || affected[^1] != entry))
+                continue;
+            }
+            // A field may be renamed in the same plan, or since a version was published: its values are under any of its keys.
+            var keys = holders.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal);
+            var variants = holders.Any(f => f.Localized);
+            Guid? after = null;
+            while (await ctx.Content.GetPublishedValuesAsync(StoredKey(plan, type.Key), keys, variants, after, Page, ct).ConfigureAwait(false) is { Count: > 0 } page)
+            {
+                foreach (var entry in page.GroupBy(p => p.Entry))
                 {
-                    affected.Add(entry);
+                    Check(entry.Key, type, holders, [.. entry.Where(p => p.SchemaHash is not null)
+                        .Select(p => (p.Locale!, code.History.DropStale(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
+                }
+                await CheckDoubtfulAsync().ConfigureAwait(false);
+                await CheckRequiredAsync().ConfigureAwait(false);
+                after = page[^1].Entry;
+            }
+        }
+        return refused;
+
+        FieldSchema? Checked(SchemaStep step) =>
+            (step.Object is { } name ? (IFieldSet?)code.Objects.FirstOrDefault(o => o.Name == name) : code.FindType(step.Type!))?.FindField(step.Field!);
+
+        void Check(Guid entry, ContentTypeSchema type, List<FieldSchema> holders, List<(string Locale, JsonObject Values)> parts)
+        {
+            var invariant = parts.FirstOrDefault(p => p.Locale == PartRow.Invariant).Values;
+            var localized = parts.Where(p => p.Locale != PartRow.Invariant).ToList();
+            foreach (var holder in holders)
+            {
+                if (!holder.Localized)
+                {
+                    if (invariant is not null)
+                    {
+                        CheckValue(holder, holder.TryRead(invariant, out var value) ? value : holder.CreateDefault(), null);
+                    }
+                    continue;
+                }
+                // As the entry loader reads it: a value from before the field was localized is in the invariant part, until a variant sets its own.
+                JsonNode? before = null;
+                var fallsBack = invariant is not null && holder.TryRead(invariant, out before);
+                foreach (var (locale, values) in localized)
+                {
+                    CheckValue(holder, holder.TryRead(values, out var value) ? value : fallsBack ? before : holder.CreateDefault(), locale);
+                }
+                if (localized.Count == 0 && fallsBack)
+                {
+                    // The type's first localized field: its variants are made when the plan applies.
+                    CheckValue(holder, before, null);
                 }
             }
-            if (page.Count == 0)
+
+            void CheckValue(FieldSchema holder, JsonNode? value, string? locale)
             {
-                return affected;
+                var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
+                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => !s.Retired && (checks.Contains(s.Field) || WritableAround(s).Any())))
+                {
+                    FindRequired(entry, site, locale);
+                    if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
+                    {
+                        doubtful.Add((entry, site));
+                        continue;
+                    }
+                    CheckSite(entry, site);
+                }
             }
-            var last = page[^1].Entry;
-            if (last == after)
+        }
+
+        async ValueTask CheckDoubtfulAsync()
+        {
+            if (doubtful.Count == 0)
             {
-                return affected;
+                return;
             }
-            after = last;
+            var wanted = doubtful.SelectMany(d => FieldValues.DoubtfulTargets(d.Site)).Where(t => !targetTypes.ContainsKey(t)).Distinct().ToList();
+            var heads = await ctx.Content.GetEntryHeadsAsync(wanted, ct).ConfigureAwait(false);
+            foreach (var id in wanted)
+            {
+                targetTypes[id] = heads.TryGetValue(id, out var head) ? renamed.GetValueOrDefault(head.Type, head.Type) : null;
+            }
+            foreach (var (entry, site) in doubtful)
+            {
+                CheckSite(entry, site);
+            }
+            doubtful.Clear();
+        }
+
+        void CheckSite(Guid entry, FieldSite site)
+        {
+            var (missing, wrong) = Refuses(site);
+            // A missing value of the step's own field is its require step's; one deeper inside has no other step in this plan.
+            var steps = checks[site.Field].Where(s => s.Check == SchemaCheck.Required ? missing : wrong)
+                .Concat(missing || wrong ? WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside) : []);
+            foreach (var step in steps)
+            {
+                Refuse(step, entry);
+            }
+        }
+
+        void Refuse(SchemaStep step, Guid entry) => (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+
+        void FindRequired(Guid entry, FieldSite site, string? locale)
+        {
+            if (site.Field.Kind is not (FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link or FieldKind.Component or FieldKind.Components or FieldKind.RichText))
+            {
+                return;
+            }
+            // As for a missing value: the step's own field is its require step's, when it is required.
+            List<SchemaStep> steps = [.. checks[site.Field].Where(s => s.Check == SchemaCheck.Required || (s.ChecksInside && !site.Required)),
+                .. WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside)];
+            if (steps.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                // An entry is live wherever it refers to itself.
+                required.AddRange(ValueWalker.References(site).Where(r => r.Required && r.Target != entry).Select(r => r.Target).Distinct().ToList()
+                    .Select(target => (entry, locale, target, (IReadOnlyList<SchemaStep>)steps)));
+            }
+            catch (InvalidOperationException)
+            {
+                // A value of another kind (see Refuses), which refers to nothing.
+            }
+        }
+
+        async ValueTask CheckRequiredAsync()
+        {
+            if (required.Count == 0)
+            {
+                return;
+            }
+            var live = await LiveAsync([.. required.SelectMany(r => new[] { r.Entry, r.Target }).Distinct()]).ConfigureAwait(false);
+            foreach (var (entry, locale, target, steps) in required)
+            {
+                var there = live.GetValueOrDefault(target);
+                if ((live.GetValueOrDefault(entry) ?? []).Any(d => (locale is null || d.Locale == locale) &&
+                    !Publishing.IsLiveIn(there, d.SiteId, EntryLoader.FallbackChain(code, d.SiteId, d.Locale))))
+                {
+                    foreach (var step in steps)
+                    {
+                        Refuse(step, entry);
+                    }
+                }
+            }
+            required.Clear();
+        }
+
+        // Where entries will have documents once the plan is applied (Publishing.LiveKeys): it may add locales, or give a type its first variants.
+        async ValueTask<Dictionary<Guid, IReadOnlyList<DocumentKey>>> LiveAsync(IReadOnlyCollection<Guid> ids)
+        {
+            var live = new Dictionary<Guid, IReadOnlyList<DocumentKey>>();
+            foreach (var parts in (await ctx.Content.GetPublishedPartsAsync(ids, ct).ConfigureAwait(false)).GroupBy(p => (p.Entry, p.Type, p.Site)))
+            {
+                var (id, stored, site) = parts.Key;
+                if (parts.Any(p => p.Locale == PartRow.Invariant))
+                {
+                    var variants = code.FindType(renamed.GetValueOrDefault(stored, stored)) is { HasVariants: true } && applied.FindType(stored) is { HasVariants: true };
+                    live[id] = [.. EntryLoader.EntryLocales(code, site).Where(l => !variants || parts.Any(p => p.Locale == l)).Select(l => new DocumentKey(site, l))];
+                }
+            }
+            return live;
+        }
+
+        // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items).
+        IEnumerable<FieldSchema> WritableAround(FieldSite site)
+        {
+            for (var around = inside.Count == 0 ? null : site.Around; around is not null; around = around.Around)
+            {
+                if (inside.Contains(around.Field))
+                {
+                    yield return around.Field;
+                }
+            }
+        }
+
+        (bool Missing, bool Wrong) Refuses(FieldSite site)
+        {
+            try
+            {
+                var issues = FieldValues.CheckField(site, targetTypes.GetValueOrDefault, ctx.Patterns);
+                return (issues.Any(i => i.Code == "requiredMissing"), issues.Any(i => i.Code != "requiredMissing"));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+            {
+                // A value of another kind: earlier versions applied a kind change inside a plain object (#288).
+                return (false, true);
+            }
         }
     }
 
-    private static SchemaStep Affected(SchemaStep step, IReadOnlyList<Guid> entries) =>
-        step with { Affected = [.. entries.Distinct().Take(Sample)], AffectedCount = entries.Distinct().Count() };
+    private static SchemaStep Affected(SchemaStep step, IEnumerable<Guid> entries)
+    {
+        var distinct = entries.Distinct().Order().ToList();
+        return step with { Affected = [.. distinct.Take(Sample)], AffectedCount = distinct.Count };
+    }
 
     private static SchemaStep Refused(SchemaStep step, string why) =>
         step with { Supported = false, Description = $"{step.Description}: refused, {why}" };
@@ -511,7 +731,9 @@ internal static class SchemaApplication
             if (reroutes.Any(a => a.Kind == SchemaActionKind.RerouteType))
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
-                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
+                var behind = new List<RouteRow>();
+                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], behind, ct).ConfigureAwait(false);
+                await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
                 // And one it names anew leaves nothing under the earlier key, published or in a layer (#191).
                 await Routing.PruneMountsAsync(ctx, ct).ConfigureAwait(false);
             }
@@ -927,7 +1149,8 @@ internal static class SchemaApplication
     }
 
     /// <summary>A reference prefix's path before and after its pattern's literals changed.</summary>
-    private sealed record PrefixMove(RouteRow Anchor, string Path);
+    /// <param name="Beside">The same entry's other prefixes in the site and locale, where the plan leaves them.</param>
+    private sealed record PrefixMove(RouteRow Anchor, string Path, IReadOnlyList<Routing.AnchorMove> Beside);
 
     /// <summary>
     /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>), or
@@ -941,13 +1164,17 @@ internal static class SchemaApplication
         var keys = types.Select(ctx.Schema.FindType).Where(t => t?.Route?.Reference is not null).Select(t => t!.Route!.AnchorKey!).ToHashSet(StringComparer.Ordinal);
         foreach (var site in ctx.Schema.Sites.Where(s => keys.Count > 0 || sites.Contains(s.Id)))
         {
-            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && (keys.Contains(a.AnchorKey!) || sites.Contains(site.Id))))
+            var anchors = (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a is { Kind: RouteRow.Anchor, AnchorEntryId: not null });
+            foreach (var group in anchors.GroupBy(a => (a.Locale, a.AnchorEntryId!.Value)))
             {
-                if (anchor.AnchorEntryId is { } entry &&
-                    await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
+                var there = new List<Routing.AnchorMove>();
+                foreach (var anchor in group)
                 {
-                    moves.Add(new PrefixMove(anchor, desired));
+                    var desired = keys.Contains(anchor.AnchorKey!) || sites.Contains(site.Id)
+                        ? await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, group.Key.Value, ct).ConfigureAwait(false) : null;
+                    there.Add(new Routing.AnchorMove(anchor, desired ?? anchor.Path));
                 }
+                moves.AddRange(there.Where(m => m.Path != m.Anchor.Path).Select(m => new PrefixMove(m.Anchor, m.Path, [.. there.Where(o => o != m)])));
             }
         }
         return moves;
@@ -989,6 +1216,7 @@ internal static class SchemaApplication
 
         var moves = await PrefixMovesAsync(ctx, types, [.. actions.Select(a => a.Site).OfType<string>()], ct).ConfigureAwait(false);
         var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
+        var behind = new List<RouteRow>();
         var earlierFallbacks = new Dictionary<Guid, Dictionary<(string, string), string>>();
         if (moves.Count > 0)
         {
@@ -1015,9 +1243,9 @@ internal static class SchemaApplication
                     }
                 }
             }
-            foreach (var (anchor, path) in moves)
+            foreach (var (anchor, path, beside) in moves)
             {
-                await ctx.Content.SetAnchorAsync(anchor with { Path = path, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
+                await Routing.MoveAnchorAsync(ctx, anchor, anchor with { Path = path, CreatedAt = ctx.Now }, beside, behind, ct, own: true).ConfigureAwait(false);
                 tags.Add($"a:{anchor.Id}");
                 tags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
             }
@@ -1036,10 +1264,11 @@ internal static class SchemaApplication
         }
         if (plans.Count > 0)
         {
-            await Publisher.RunAsync(ctx, plans, ct, rerouted).ConfigureAwait(false);
+            await Publisher.RunAsync(ctx, plans, ct, rerouted, behind).ConfigureAwait(false);
         }
         else
         {
+            await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
             // Nothing live moves, but a scheduled changeset's pages do.
             var state = new FutureState(ctx);
             await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);

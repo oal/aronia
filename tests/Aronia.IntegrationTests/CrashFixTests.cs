@@ -136,6 +136,36 @@ public sealed class CrashFixTests
         Assert.True((bool)(await MediaTests.UploadAsync(host, other, "other.jpg")).Expect(HttpStatusCode.Created).Json["created"]!);
     }
 
+    /// <summary>
+    /// A client tells an upload the host refused from one it couldn't take (<c>aronia apply --skip-refused-files</c> leaves
+    /// the first out of the plan): a staging folder that can't be written, or a body that stops on the way, is never <c>badUpload</c>.
+    /// </summary>
+    [Fact]
+    public async Task An_upload_the_host_cant_stage_or_read_to_its_end_is_not_a_refusal_of_the_file()
+    {
+        var file = Path.GetTempFileName();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+            cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Directory.CreateTempSubdirectory("aronia-blobs-").FullName),
+            configuration: new Dictionary<string, string?> { ["Aronia:Media:StagingDirectory"] = Path.Combine(file, "staging") }, listen: true);
+        var unstaged = await MediaTests.UploadAsync(host, MediaTests.Jpeg(320, 200), "lake.jpg");
+        unstaged.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "blobStoreUnavailable");
+        Assert.DoesNotContain(file, (string?)unstaged.Json["detail"]);
+        File.Delete(file);
+
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(host.Address!.Host, host.Address.Port, Ct);
+        await using var stream = tcp.GetStream();
+        await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"POST /api/authoring/v1/uploads HTTP/1.1\r\nHost: {host.Address.Authority}\r\nAuthorization: Bearer {AroniaTestHost.DevelopmentToken}\r\n" +
+            "Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n" +
+            "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nThe start of a file"), Ct);
+        // The rest never comes: Kestrel gives up on the body after its grace period (five seconds).
+        using var reader = new StreamReader(stream);
+        var response = await reader.ReadToEndAsync(Ct);
+        var body = JsonNode.Parse(response[response.IndexOf('{', StringComparison.Ordinal)..(response.LastIndexOf('}') + 1)])!;
+        Assert.Equal("usage", (string?)body["code"]);
+        Assert.Equal("badInput", (string?)body["reason"]);
+    }
+
     private static readonly Dictionary<string, string?> SmallRuns = new() { ["Aronia:Plans:DryRunStepLimit"] = "3", ["Aronia:Plans:ChunkSize"] = "2" };
 
     private static JsonObject AuthorsPlan(int count) => new()

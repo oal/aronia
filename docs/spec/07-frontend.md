@@ -67,7 +67,9 @@ export const schema = { /* filterable/sortable fields, selection metadata */ } a
 ```
 
 - **Nullable fields are `| null`, and nothing else is.** A field is `T | null` exactly when the manifest says
-  `nullable`, and a required field is never nullable. Never `?:`.
+  `nullable`, and a required field is never nullable. Never `?:`. The exception at run time is a retired field: a required
+  reference in one, its own or that of a field inside it, can read as `null` though its type isn't nullable, since nothing keeps
+  its target live ([04](04-schema.md#schema-migrations)).
 - **Component lists are discriminated unions.** Typing blocks as `{ _block_type: string; [k]: unknown }` is the
   biggest typegen gap to avoid.
 - Authoring types (`Draft<Article>`) are partial, because drafts may be incomplete.
@@ -552,11 +554,11 @@ change, and Razor can do nothing the Query API can't.
   `PageTemplate`, which is `Aronia.Razor`'s base class, so its template is `StandardPage.razor`. For the same reason,
   don't give model types the names of `Aronia.Razor`'s public types, for example its components (`PageHead`, `SiteHead`,
   `PageView`, `Picture`, `RichTextView`, `ComponentList`) or `PageTemplate`, `ComponentView`, `SiteComponent`,
-  `SiteRequest` and `RichTextNode`; or write the model type with its namespace where both are imported. Templates and
-  views also have members, such as `Entry`, `Value`, `Key`, `Page`, `Site`, `Request`, `UrlOf`, `Edit` and `JsonLd`,
+  `SiteRequest`, `ShareImage` and `RichTextNode`; or write the model type with its namespace where both are imported. Templates and
+  views also have members, such as `Entry`, `Value`, `Key`, `Page`, `Site`, `Request`, `UrlOf`, `ShareImageOf`, `Edit` and `JsonLd`,
   which a model type of the same name gives way to in expressions.
 - **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
-  description, canonical URL, `hreflang`, `noindex`, [structured data](#structured-data)), `Picture`,
+  description, canonical URL, `hreflang`, `noindex`, share image, [structured data](#structured-data)), `Picture`,
   `RichTextView`, `ComponentList` and the preview scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
 - **Structured data** is the same graph as the other front ends', from the same cases (`tests/fixtures/jsonld`). A template
   overrides `JsonLd` to say what its page is about, as `JsonObject`s, with the page's ids and a way to make a path absolute;
@@ -628,9 +630,16 @@ app.Run();
   URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
   `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
   locale it makes a link to another locale absolute.
-- **The head.** `PageHead` takes a title, a description, `Canonical` ([a paged list's](#the-canonical-url-of-a-paged-list)), `NoIndex`, `XDefault` and, as its content, any other tags (Open
-  Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
+- **The head.** `PageHead` takes a title, a description, `Canonical` ([a paged list's](#the-canonical-url-of-a-paged-list)), `NoIndex`, `XDefault`, `Image` and, as its content, any other tags (the
+  rest of Open Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
   page has one with the entry's title; the last one rendered counts, whole.
+- **The share image** is `PageHead`'s `Image`, a `ShareImage` (`Url`, `Alt`, `Width`, `Height`) or null:
+  `<PageHead Image="@ShareImageOf(Entry.Hero, "card")" />`. `ShareImageOf(source, preset)` is a member of templates and views (and
+  of `SiteRequest`) and makes what [`shareImageOf`](#images) makes, from the same cases (`shareImages` in
+  `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
+  widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
+  A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
+  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
@@ -699,7 +708,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site, the locale, the visitor's groups and a preview token. Groups are trusted as given (the caller has checked the
   visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
   too, so there is one definition of what a token or a group may read.
-- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`).
+- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`). A path that
+  is already decoded goes in as a `RequestedPath`, so that a prefix redirect keeps the rest as the visitor wrote it.
   `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
   the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
   (`where[id][in]`) per 100 and up to a page of the tree (500), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,
@@ -869,7 +879,7 @@ host names of their own, the preview trusts the admin's origin by `Aronia:Admin:
 **The starter** is `dotnet new aronia --frontend razor` ([11](11-dx-testing.md#project-template)): the templates, the layout and the
 styles are in the host's project, with no `web/` folder and no Node. `--starter blog` writes a finished blog the same way: lists with
 cursor paging, a search page, a feed and a component inside rich text, each in a file of its own to copy from. The same blog comes with
-TanStack Start and Astro.
+TanStack Start and Astro. Its posts open in the admin in [write mode](13-admin.md#write-mode), and its model is labelled in English and Norwegian.
 
 ### Visitors who sign in
 
@@ -1996,8 +2006,10 @@ against it. TipTap's own export format is not the contract.
   `DEFAULT_WIDTHS`), and `@aronia-cms/react`'s `<Image asset sizes preset widths formats alt priority pictureClassName>`
   renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
   it has fewer; since M10-A an AVIF source first, `ImageFormat` being `"avif" | "webp" | "jpeg"`, and with a preset only
-  when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (and the preset's), the rendered size (a preset's
-  box, shrunk to fit the file like the server does), the focal point as `object-position`, `alt` from the asset
+  when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (with a preset, up to its
+  width, without those that would repeat a file), each named with the width its file has (narrower than the bucket for an `inside`
+  preset whose height decides, and for an image too small for the preset), the rendered size (in a preset, that of the file the server makes by its fit,
+  [10](10-platform.md#media)), the focal point as `object-position`, `alt` from the asset
   (empty when it has none), `loading="lazy"` (`priority` loads eagerly with high fetch priority) and `decoding="async"`.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`

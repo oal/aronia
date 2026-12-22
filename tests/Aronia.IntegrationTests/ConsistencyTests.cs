@@ -59,6 +59,36 @@ public sealed partial class ConsistencyTests
         }
     }
 
+    /// <summary>
+    /// A pattern in an operation's schema is matched while the request waits, without backtracking and so without a limit on
+    /// the clock: one that needs backtracking can't be used there. What it matches doesn't depend on how.
+    /// </summary>
+    [Fact]
+    public async Task Every_pattern_in_the_operations_schemas_is_matched_without_backtracking()
+    {
+        await using var host = await StartAsync();
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var patterns = catalog.Operations.SelectMany(o => new[] { catalog.InputSchema(o), catalog.ResultSchema(o) })
+            .SelectMany(s => PatternsIn(JsonNode.Parse(s.GetRawText()))).ToHashSet();
+        var id = Guid.NewGuid();
+        string[] texts = ["", $"{id}", $"{id}".ToUpperInvariant(), $"{id}\n", $"{id}@{id}", $"{id}@nb", $"{id}:nb-NO", $"{id}:", "/", "/docs/routes", "/a\nb", "main:/docs", "https://example.com/docs", "1:/docs", "docs"];
+        Assert.NotEmpty(patterns);
+        Assert.All(patterns, p =>
+        {
+            var pattern = InputBinding.PatternOf(p);
+            Assert.True(pattern.Options.HasFlag(RegexOptions.NonBacktracking));
+            Assert.Equal(Regex.InfiniteMatchTimeout, pattern.MatchTimeout);
+            Assert.All(texts, t => Assert.Equal(Regex.IsMatch(t, p), pattern.IsMatch(t)));
+        });
+
+        static IEnumerable<string> PatternsIn(JsonNode? node) => node switch
+        {
+            JsonObject o => o.SelectMany(p => p is { Key: "pattern", Value: JsonValue v } ? [v.GetValue<string>()] : PatternsIn(p.Value)),
+            JsonArray a => a.SelectMany(PatternsIn),
+            _ => [],
+        };
+    }
+
     [Fact]
     public void Every_typed_reason_is_documented_with_a_description_and_a_hint()
     {

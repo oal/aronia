@@ -19,15 +19,14 @@ public static class RoutePaths
 
     /// <summary>
     /// Normalises a requested path: a leading slash, no trailing slash (except the root), no empty, <c>.</c> or
-    /// <c>..</c> segments. Returns null for a path that can never match a route.
+    /// <c>..</c> segments. A query string or a fragment ends it. Returns null for a path that can never match a route.
     /// </summary>
-    public static string? Normalize(string? path)
+    public static string? Normalize(string? path) => string.IsNullOrEmpty(path) ? null : NormalizePath(path.Split('?', '#')[0]);
+
+    /// <summary><see cref="Normalize"/> for a path that is only one: a <c>?</c> or <c>#</c> in it is a character of it.</summary>
+    internal static string? NormalizePath(string path)
     {
-        if (string.IsNullOrEmpty(path))
-        {
-            return null;
-        }
-        var trimmed = path.Split('?', '#')[0];
+        var trimmed = path;
         if (!trimmed.StartsWith('/'))
         {
             trimmed = "/" + trimmed;

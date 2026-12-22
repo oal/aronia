@@ -4,7 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -66,9 +66,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
             return;
         }
-        var path = context.Request.Path.Value is { Length: > 0 } value ? value : "/";
+        var path = PathOf(context.Request);
         var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
-        if (resolved is ResolvedNothing && pageEndpoints.Split(path) is var (parent, name) && await EndpointAsync(context, request, parent, name).ConfigureAwait(false))
+        if (resolved is ResolvedNothing && pageEndpoints.Split(path.Path) is var (parent, name) && await EndpointAsync(context, request, RequestedPath.OfServer(parent, ParentOf(path.Written)), name).ConfigureAwait(false))
         {
             return;
         }
@@ -101,7 +101,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// Answers an endpoint of the page at <paramref name="parent"/> (docs/spec/07-frontend.md#page-endpoints): its handler, or the
     /// parent's redirect with the endpoint's name after it, or the parent's refusal. False where the parent has no such endpoint.
     /// </summary>
-    private async Task<bool> EndpointAsync(HttpContext context, SiteRequest request, string parent, string name)
+    private async Task<bool> EndpointAsync(HttpContext context, SiteRequest request, RequestedPath parent, string name)
     {
         var earlier = request.Site;
         if (earlier.Scope.Stega)
@@ -253,7 +253,23 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     private static readonly Uri Nowhere = new("http://aronia.invalid/");
 
-    internal static Uri? UrlOf(HttpRequest request) => Uri.TryCreate(request.GetEncodedUrl(), UriKind.Absolute, out var url) ? url : null;
+    /// <summary>The request's URL, its path as it was written: a decoded one can't be told from one with other characters encoded.</summary>
+    internal static Uri? UrlOf(HttpRequest request) =>
+        Uri.TryCreate($"{request.Scheme}://{request.Host.ToUriComponent()}{request.PathBase.ToUriComponent()}{PathOf(request).Written}{request.QueryString.ToUriComponent()}", UriKind.Absolute, out var url) ? url : null;
+
+    /// <summary>The request's path below the app's own (<see cref="HttpRequest.PathBase"/>), with how the request line had it.</summary>
+    internal static RequestedPath PathOf(HttpRequest request)
+    {
+        var path = request.Path.Value is { Length: > 0 } value ? value : "/";
+        var target = request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
+        var query = target.IndexOf('?', StringComparison.Ordinal);
+        var written = query < 0 ? target : target[..query];
+        var above = request.PathBase.ToUriComponent();
+        return RequestedPath.OfServer(path, written.StartsWith('/') && written.StartsWith(above, StringComparison.OrdinalIgnoreCase) ? written[above.Length..] : null);
+    }
+
+    /// <summary>A path without its last segment.</summary>
+    private static string ParentOf(string path) => path.LastIndexOf('/') is > 0 and var at ? path[..at] : "/";
 
     internal static Func<string, string?> Header(HttpRequest request) => name => request.Headers.TryGetValue(name, out var values) ? values[0] : null;
 

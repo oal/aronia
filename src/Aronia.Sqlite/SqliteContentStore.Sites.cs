@@ -136,27 +136,31 @@ internal sealed partial class SqliteContentStore
     public async ValueTask<bool> AnyApprovedChangesetAsync(CancellationToken ct) =>
         (await ListAsync("SELECT EXISTS (SELECT 1 FROM changesets WHERE state = 'approved')", r => r.GetBoolean(0), ct).ConfigureAwait(false))[0];
 
+    // A term per kind of edge, each looked up from the entry it leaves, in this order (CROSS JOIN): one join over all the edges would read
+    // them all for each affected entry. What approved changesets draft has no index by parent, so it is read once and indexed by the statement.
     public async ValueTask<IReadOnlyList<Guid>> GetApprovedChangesetIdsAffectedByEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             """
-            WITH RECURSIVE affected(id) AS (
+            WITH RECURSIVE approved(id) AS MATERIALIZED (SELECT id FROM changesets WHERE state = 'approved'),
+            drafted(child, parent) AS MATERIALIZED (
+                SELECT d.entry_id, d.parent_id FROM approved l CROSS JOIN drafts d ON d.changeset_id = l.id WHERE d.parent_id IS NOT NULL
+                UNION SELECT ch.entry_id, json_extract(ch.payload, '$.parent') FROM approved l CROSS JOIN changes ch ON ch.changeset_id = l.id
+                    WHERE ch.kind IN ('create', 'move') AND json_extract(ch.payload, '$.parent') IS NOT NULL
+                UNION SELECT dr.entry_id, dr.anchor_entry_id FROM approved l CROSS JOIN draft_routes dr ON dr.layer_id = l.id WHERE dr.anchor_entry_id IS NOT NULL
+            ),
+            mounts(id, anchor_key) AS MATERIALIZED (SELECT id, anchor_key FROM routes WHERE kind = 'mount'),
+            drafted_mounts(entry_id, anchor_key) AS MATERIALIZED (
+                SELECT DISTINCT dr.entry_id, dr.anchor_key FROM approved l CROSS JOIN draft_routes dr ON dr.layer_id = l.id AND dr.kind = 'mount'
+            ),
+            affected(id) AS (
                 SELECT value FROM json_each($1)
-                UNION
-                SELECT e.child FROM (
-                    SELECT entry_id AS child, parent_id AS parent FROM placements WHERE parent_id IS NOT NULL
-                    UNION ALL SELECT entry_id, parent_id FROM draft_places WHERE parent_id IS NOT NULL
-                    UNION ALL SELECT d.entry_id, d.parent_id FROM drafts d JOIN changesets c ON c.id = d.changeset_id
-                        WHERE c.state = 'approved' AND d.parent_id IS NOT NULL
-                    UNION ALL SELECT ch.entry_id, json_extract(ch.payload, '$.parent') FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
-                        WHERE c.state = 'approved' AND ch.kind IN ('create', 'move') AND json_extract(ch.payload, '$.parent') IS NOT NULL
-                    UNION ALL SELECT r.entry_id, a.entry_id FROM routes r JOIN routes a ON a.id = r.anchor_route_id WHERE a.entry_id IS NOT NULL
-                    UNION ALL SELECT dr.entry_id, dr.anchor_entry_id FROM draft_routes dr JOIN changesets c ON c.id = dr.layer_id
-                        WHERE c.state = 'approved' AND dr.anchor_entry_id IS NOT NULL
-                    UNION ALL SELECT dr.entry_id, e.id FROM entries e JOIN draft_routes dr ON dr.kind = 'mount' AND dr.anchor_key LIKE 'mount:' || e.type || '.%'
-                        JOIN changesets c ON c.id = dr.layer_id AND c.state = 'approved'
-                    UNION ALL SELECT r.entry_id, e.id FROM entries e JOIN routes a ON a.kind = 'mount' AND a.anchor_key LIKE 'mount:' || e.type || '.%'
-                        JOIN routes r ON r.anchor_route_id = a.id
-                ) e JOIN affected a ON e.parent = a.id
+                UNION SELECT p.entry_id FROM affected a CROSS JOIN sites s CROSS JOIN placements p ON p.site_id = s.id AND p.parent_id = a.id
+                UNION SELECT dp.entry_id FROM affected a CROSS JOIN draft_places dp ON dp.parent_id = a.id
+                UNION SELECT d.child FROM affected a CROSS JOIN drafted d ON d.parent = a.id
+                UNION SELECT r.entry_id FROM affected a CROSS JOIN routes m ON m.entry_id = a.id CROSS JOIN routes r ON r.anchor_route_id = m.id
+                UNION SELECT m.entry_id FROM affected a CROSS JOIN entries e ON e.id = a.id CROSS JOIN drafted_mounts m ON m.anchor_key LIKE 'mount:' || e.type || '.%'
+                UNION SELECT r.entry_id FROM affected a CROSS JOIN entries e ON e.id = a.id CROSS JOIN mounts m ON m.anchor_key LIKE 'mount:' || e.type || '.%'
+                    CROSS JOIN routes r ON r.anchor_route_id = m.id
             )
             SELECT c.id FROM changesets c
             WHERE c.state = 'approved'

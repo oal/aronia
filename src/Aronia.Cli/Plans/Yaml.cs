@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Aronia.Cli.Plans;
 
@@ -14,8 +15,14 @@ namespace Aronia.Cli.Plans;
 /// Anchors, aliases, tags, multi-line plain and quoted scalars, tab indentation, a second document and nesting deeper
 /// than <see cref="MaxDepth"/> are refused with the line named.
 /// </summary>
-internal static class Yaml
+internal static partial class Yaml
 {
+    [GeneratedRegex(@"^[-+]?[0-9]+\z")]
+    private static partial Regex Integer();
+
+    [GeneratedRegex(@"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?\z")]
+    private static partial Regex Float();
+
     /// <summary>How deep collections may nest (a plan's deepest rich text needs far less).</summary>
     public const int MaxDepth = 128;
 
@@ -332,7 +339,7 @@ internal static class Yaml
                         SkipSpaces(text, ref position);
                         if (position >= text.Length)
                         {
-                            throw Error(line, "An unclosed '{' (flow mappings stay on one line in plan files).");
+                            throw Error(line, "An unclosed '{' (flow mappings stay on one line in plan files). A plan written as JSON goes in a .json file.");
                         }
                         if (text[position] == '}')
                         {
@@ -578,7 +585,7 @@ internal static class Yaml
                 case "false" or "False" or "FALSE":
                     return false;
             }
-            if (System.Text.RegularExpressions.Regex.IsMatch(plain, "^[-+]?[0-9]+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
+            if (Integer().IsMatch(plain)
                 && long.TryParse(plain, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer))
             {
                 return integer is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)integer) : JsonValue.Create(integer);
@@ -593,7 +600,7 @@ internal static class Yaml
                 }
                 return based is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)based) : JsonValue.Create(based);
             }
-            if (System.Text.RegularExpressions.Regex.IsMatch(plain, @"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))
+            if (Float().IsMatch(plain)
                 && double.TryParse(plain, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
             {
                 return number;

@@ -98,13 +98,17 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
                     AND EXISTS (SELECT 1 FROM json_tree(v.data) t WHERE t.atom = $2 AND {Hash}))
                 AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.data, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.data) t WHERE t.atom = $2 AND {Hash}))
                 AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.conflicts, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.conflicts) t WHERE t.atom = $2 AND {Hash}))
-            RETURNING storage_key
-            """, r => r.GetString(0), ct, Sql.Time(before), Sql.Text(sha256)).ConfigureAwait(false);
+            RETURNING storage_key, json_type(metadata, '$.fallthrough') IS NOT NULL
+            """, r => (Key: r.GetString(0), FallsThrough: r.GetBoolean(1)), ct, Sql.Time(before), Sql.Text(sha256)).ConfigureAwait(false);
         if (gone.Count == 0)
         {
             return false;
         }
-        foreach (var key in gone.Concat(transforms))
+        foreach (var (key, fallsThrough) in gone)
+        {
+            await (fallsThrough ? AddPendingRemovedFileAsync(sha256, key, at, ct) : AddRemovedFileAsync(sha256, key, at, ct)).ConfigureAwait(false);
+        }
+        foreach (var key in transforms)
         {
             await AddRemovedFileAsync(sha256, key, at, ct).ConfigureAwait(false);
         }
@@ -448,9 +452,10 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         foreach (var d in deliveries)
         {
             await ExecuteAsync(
-                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, created_at, reader) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (webhook_id, message_id) DO NOTHING",
+                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, last_status, last_response, last_error, created_at, delivered_at, reader) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (webhook_id, message_id) DO NOTHING",
                 ct, Sql.Uuid(d.Id), Sql.Uuid(d.WebhookId), Sql.Text(d.MessageId), Sql.Uuid(d.EventId), Sql.Text(d.Type), Sql.Jsonb(d.Payload), Sql.Text(d.State),
-                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Time(d.CreatedAt), Sql.Text(d.Reader)).ConfigureAwait(false);
+                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Int(d.LastStatus), Sql.Text(d.LastResponse), Sql.Text(d.LastError), Sql.Time(d.CreatedAt),
+                Sql.Time(d.DeliveredAt), Sql.Text(d.Reader)).ConfigureAwait(false);
         }
     }
 

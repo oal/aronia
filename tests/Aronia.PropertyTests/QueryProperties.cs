@@ -204,10 +204,33 @@ public sealed class QueryProperties
     /// <summary>
     /// A page that exists only in the layer, under the root (-1) or under page 0; created in a changeset under the root
     /// with <paramref name="After"/> 0, right after page 0 (which is never taken down) instead of after its siblings; with 1,
-    /// right after the last top-level page that wasn't deleted first, which records the key a page appended there gets
-    /// when it publishes: sort-key ties on purpose, which publishing moves on (finding 21).
+    /// right after the last of pages 0 to 2 the changeset still has at the top level (not one deleted first, nor one this
+    /// changeset has moved under another page, which isn't a sibling in its view any more, #329; one only the other changeset
+    /// moves still is), which records the key a page appended there gets when it publishes: sort-key ties on purpose,
+    /// which publishing moves on (finding 21).
     /// </summary>
     public sealed record NewPage(int Layer, int Minutes, int Parent = -1, int After = -1) : LayerChange(Layer);
+
+    /// <summary>
+    /// A page the layer creates under a new page it sees (its own or a shared draft's; <paramref name="Under"/> picks one), so
+    /// pages go levels deep below one that only another layer has (#283). Left out while there is none.
+    /// </summary>
+    public sealed record NewBelow(int Layer, int Under) : LayerChange(Layer);
+
+    /// <summary>
+    /// Moves a page in a changeset, with what is below it: under a page with a lower number, or (<paramref name="Target"/> from
+    /// <see cref="Pages"/> on) under a new page of the shared drafts, which the changeset doesn't have (#283).
+    /// </summary>
+    public sealed record MovePage(int Layer, int Page, int Target) : LayerChange(Layer);
+
+    /// <summary>
+    /// Points the settings in a layer at another page to mount the stories under (page 0 before): one that is never taken down, or
+    /// (<paramref name="Target"/> from <see cref="Pages"/> on) a new page the layer sees. Another layer may rename or move either (#301).
+    /// </summary>
+    public sealed record PointMount(int Layer, int Target) : LayerChange(Layer);
+
+    /// <summary>A story only the layer has; its address starts with the mount's.</summary>
+    public sealed record NewStory(int Layer) : LayerChange(Layer);
 
     /// <summary>Takes a page down in a changeset (a tombstone).</summary>
     public sealed record Unpublish(int Layer, int Page) : LayerChange(Layer);
@@ -220,6 +243,13 @@ public sealed class QueryProperties
 
     /// <summary>Unpublishes the localized article in a changeset: the whole entry (null) or its nb variant.</summary>
     public sealed record UnpublishArticle(int Layer, string? Locale) : LayerChange(Layer);
+
+    /// <summary>
+    /// Drafts a part of an author that was never published (created in the shared drafts, with an en variant): its invariant
+    /// <c>handle</c>, or the en or nb bio (nb is added by the layer). A changeset's layer alone has no document of it, or
+    /// one without the rest of the entry (#270).
+    /// </summary>
+    public sealed record SetAuthor(int Layer, string Part, int Value) : LayerChange(Layer);
 
     /// <summary>
     /// Restores in a changeset a page deleted before the layers were written (with a shared draft of its summary left over,
@@ -241,9 +271,14 @@ public sealed class QueryProperties
     private static Gen<LayerChange> ChangeFor(bool fallbackRouting) => Gen.Frequency(
         (6, Gen.Select(Gen.Int[0, 2], Gen.Int[0, Pages - 1], Gen.OneOfConst("readingMinutes", "summary", "slug"), Gen.Int[0, 60], (l, p, f, v) => (LayerChange)new SetField(l, p, f, v))),
         (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 60], Gen.Int[-1, 0], Gen.Int[-1, 1], (l, m, parent, after) => (LayerChange)new NewPage(l, m, parent, after))),
+        (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 5], (l, under) => (LayerChange)new NewBelow(l, under))),
+        (3, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], Gen.Int[0, Pages + 5], (l, p, target) => (LayerChange)new MovePage(l, p, target))),
+        (2, Gen.Select(Gen.Int[0, 2], Gen.Int[0, Pages + 5], (l, target) => (LayerChange)new PointMount(l, target))),
+        (2, Gen.Select(Gen.Int[0, 2], l => (LayerChange)new NewStory(l))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Unpublish(l, p))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Delete(l, p))),
         (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetArticle(l, part, v))),
+        (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetAuthor(l, part, v))),
         (1, Gen.Select(Gen.Int[1, 2], fallbackRouting ? Gen.Const((string?)null) : Gen.OneOfConst<string?>(null, "nb"), (l, locale) => (LayerChange)new UnpublishArticle(l, locale))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], Gen.Bool, (l, p, leftover) => (LayerChange)new RestorePage(l, p, leftover))));
 
@@ -256,7 +291,8 @@ public sealed class QueryProperties
     /// follows the same rules per part; after a whole-entry unpublish, a higher changeset that drafts a variant also drafts
     /// the invariant part (publishing a variant whose invariant part isn't published is refused, which would stop the
     /// changeset's other changes too). A page a changeset restores was deleted before the layers: nothing else takes it
-    /// down, and only the restoring changeset drafts it, after the restore.
+    /// down, and only the restoring changeset drafts it, after the restore. A page moves only under one before it, or a new one,
+    /// so the changesets' moves never make a cycle together.
     /// </summary>
     private static Gen<(int[] Minutes, LayerChange[] Changes)> PreviewProgram(bool fallbackRouting) => Gen.Select(Gen.Int[0, 60].Array[Pages], ChangeFor(fallbackRouting).Array[1, 14], (minutes, changes) =>
     {
@@ -280,9 +316,15 @@ public sealed class QueryProperties
             Delete d => !drafted.Any(x => x.Page == d.Page && x.Layer >= d.Layer) && takenDown.TryAdd(d.Page, d),
             SetArticle a when takenDown.TryGetValue(-1, out var down) && down.Layer == a.Layer => false,
             SetArticle a => (fieldOwner.TryAdd((-1, a.Part), a.Layer) || fieldOwner[(-1, a.Part)] == a.Layer) && (drafted.Add((-1, a.Layer)) || true),
+            SetAuthor a => fieldOwner.TryAdd((-2, a.Part), a.Layer) || fieldOwner[(-2, a.Part)] == a.Layer,
+            PointMount m => fieldOwner.TryAdd((-3, "newsPage"), m.Layer) || fieldOwner[(-3, "newsPage")] == m.Layer,
             UnpublishArticle u => !drafted.Contains((-1, u.Layer)) && takenDown.TryAdd(-1, u),
             _ => true,
         }).ToList();
+        // A page taken down or restored doesn't move, and has no pages moved under it nor stories mounted there (a page with pages below it isn't taken down).
+        bool Stays(int page) => !takenDown.ContainsKey(page) && !deletedFirst.ContainsKey(page);
+        kept.RemoveAll(c => c is MovePage m && (!Stays(m.Page) || (m.Target < Pages && (m.Target >= m.Page || !Stays(m.Target)))));
+        kept.RemoveAll(c => c is PointMount { Target: < Pages } m && !Stays(m.Target));
         if (takenDown.GetValueOrDefault(-1) is UnpublishArticle { Locale: null } whole)
         {
             kept.RemoveAll(c => c is SetArticle { Part: not "invariant" } variant && variant.Layer > whole.Layer
@@ -331,6 +373,8 @@ public sealed class QueryProperties
                     ["fields"] = new JsonObject { ["slug"] = $"page-{p}", ["heading"] = $"Page {p}", ["publishedOn"] = "2027-01-01", ["readingMinutes"] = program.Minutes[p] },
                 }));
             }
+            var settings = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = pages[0] } });
+            await api.CreateAndPublishAsync(Story("told"));
             var docsAuthor = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } });
             var docsRoot = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = localized, ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
             await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" });
@@ -365,8 +409,20 @@ public sealed class QueryProperties
                 }
                 await api.SendAsync(HttpMethod.Post, $"entries/{pages[restore.Page]}/delete", null, HttpStatusCode.OK);
             }
-            var sharedDrafts = new HashSet<string>();
+            var newAuthor = (string)(await api.SendAsync(HttpMethod.Post, "entries",
+                new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Per" } }, HttpStatusCode.Created))["entry"]!["id"]!;
+            var newAuthorInNb = false;
+            var sharedDrafts = new HashSet<string> { newAuthor };
+            // Published last: the settings may point to a new page, and a story needs its mount.
+            var (repoints, stories) = (false, new List<string>());
             var fresh = 0;
+            var created = new List<(int Layer, string Id)>();
+            // The pages each changeset has moved so far (always under another page, never to the top level).
+            var moved = new HashSet<(int Layer, int Page)>();
+            // How many new pages of the shared drafts are above each of them.
+            var depths = new Dictionary<string, int>();
+            // A new page the layer sees: its own, or the shared drafts'.
+            string? Seen(int layer, int pick) => created.Where(c => c.Layer == 0 || c.Layer == layer).ToList() is { Count: > 0 } seen ? seen[pick % seen.Count].Id : null;
             foreach (var change in program.Changes)
             {
                 switch (change)
@@ -404,13 +460,65 @@ public sealed class QueryProperties
                             body["changeset"] = changesets[added.Layer - 1];
                             if (added.After >= 0 && added.Parent < 0)
                             {
-                                body["after"] = pages[added.After == 0 ? 0 : new[] { 2, 1, 0 }.First(p => !deletedFirst.Contains(p))];
+                                body["after"] = pages[added.After == 0 ? 0 : new[] { 2, 1, 0 }.First(p => !deletedFirst.Contains(p) && !moved.Contains((added.Layer, p)))];
                             }
                         }
-                        var created = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                        var id = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                        created.Add((added.Layer, id));
                         if (added.Layer == 0)
                         {
-                            sharedDrafts.Add(created);
+                            sharedDrafts.Add(id);
+                        }
+                        break;
+                    }
+                    case NewBelow added when Seen(added.Layer, added.Under) is { } under:
+                    {
+                        var body = new JsonObject
+                        {
+                            ["type"] = "landingPage", ["site"] = "main", ["parent"] = under,
+                            ["fields"] = new JsonObject { ["slug"] = $"new-{fresh}", ["heading"] = $"New {fresh}", ["publishedOn"] = "2027-02-01" },
+                        };
+                        fresh++;
+                        if (added.Layer > 0)
+                        {
+                            body["changeset"] = changesets[added.Layer - 1];
+                        }
+                        var id = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                        created.Add((added.Layer, id));
+                        if (added.Layer == 0)
+                        {
+                            sharedDrafts.Add(id);
+                            depths[id] = depths.GetValueOrDefault(under) + 1;
+                        }
+                        break;
+                    }
+                    case MovePage move when (move.Target < Pages ? pages[move.Target] : Seen(0, move.Target - Pages)) is { } target:
+                        await api.SendAsync(HttpMethod.Post, $"entries/{pages[move.Page]}/move",
+                            new JsonObject { ["changeset"] = changesets[move.Layer - 1], ["parent"] = target }, HttpStatusCode.OK);
+                        moved.Add((move.Layer, move.Page));
+                        break;
+                    case PointMount mount when (mount.Target < Pages ? pages[mount.Target] : Seen(mount.Layer, mount.Target - Pages)) is { } target:
+                    {
+                        var body = new JsonObject { ["set"] = new JsonObject { ["newsPage"] = target } };
+                        if (mount.Layer > 0)
+                        {
+                            body["changeset"] = changesets[mount.Layer - 1];
+                        }
+                        repoints |= mount.Layer == 0;
+                        await api.SendAsync(HttpMethod.Patch, $"entries/{settings}", body, HttpStatusCode.OK);
+                        break;
+                    }
+                    case NewStory story:
+                    {
+                        var body = Story($"story-{fresh++}");
+                        if (story.Layer > 0)
+                        {
+                            body["changeset"] = changesets[story.Layer - 1];
+                        }
+                        var id = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                        if (story.Layer == 0)
+                        {
+                            stories.Add(id);
                         }
                         break;
                     }
@@ -443,6 +551,20 @@ public sealed class QueryProperties
                         await api.SendAsync(HttpMethod.Patch, $"entries/{article}", body, HttpStatusCode.OK);
                         break;
                     }
+                    case SetAuthor set:
+                    {
+                        var fields = new JsonObject { [set.Part == "invariant" ? "handle" : "bio"] = $"{set.Part}-{set.Value}" };
+                        var adds = set.Part == "nb" && !newAuthorInNb;
+                        var body = new JsonObject { ["locale"] = set.Part == "invariant" ? "en" : set.Part, [adds ? "fields" : "set"] = fields };
+                        if (set.Layer > 0)
+                        {
+                            body["changeset"] = changesets[set.Layer - 1];
+                        }
+                        newAuthorInNb |= adds;
+                        await (adds ? api.SendAsync(HttpMethod.Post, $"entries/{newAuthor}/locales", body, HttpStatusCode.Created)
+                            : api.SendAsync(HttpMethod.Patch, $"entries/{newAuthor}", body, HttpStatusCode.OK));
+                        break;
+                    }
                     case UnpublishArticle down:
                     {
                         var body = new JsonObject { ["changeset"] = changesets[down.Layer - 1] };
@@ -463,7 +585,9 @@ public sealed class QueryProperties
                 new JsonObject { ["site"] = localized, ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
             await ReadLocalizedAsync(api, localized, docsToken, preview);
 
-            foreach (var id in sharedDrafts.Order(StringComparer.Ordinal))
+            // Parents before what is below them, and siblings in the order a stack places them.
+            foreach (var id in sharedDrafts.OrderBy(d => depths.GetValueOrDefault(d)).ThenBy(d => d, StringComparer.Ordinal)
+                .Concat(repoints ? [settings] : []).Concat(stories))
             {
                 await api.SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
             }
@@ -477,10 +601,10 @@ public sealed class QueryProperties
 
             // A version overlay (M24-B, ADR 0037) of the changeset published last: its after side reads as published, and its
             // before side as the site did before it published, while nothing has published since. Pages answer at today's
-            // paths on both sides, so the before side is exact only when the changeset renamed no page.
+            // paths on both sides, so the before side is exact only when the changeset renamed and moved no page, nor the stories' mount.
             foreach (var side in new[] { "after", "before" })
             {
-                if (side == "before" && program.Changes.Any(c => c is SetField { Layer: 2, Field: "slug" }))
+                if (side == "before" && program.Changes.Any(c => c is SetField { Layer: 2, Field: "slug" } or MovePage { Layer: 2 } or PointMount { Layer: 2 }))
                 {
                     continue;
                 }
@@ -525,6 +649,12 @@ public sealed class QueryProperties
         }, seed: Seed, iter: Iterations, threads: 1, print: p => string.Join(",", p.Minutes) + " | " + string.Join("; ", p.Changes.Select(c => c.ToString())));
     }
 
+    private static JsonObject Story(string slug) => new()
+    {
+        ["type"] = "story", ["site"] = "main",
+        ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = slug, ["publishedOn"] = "2027-03-01" },
+    };
+
     /// <summary>
     /// What a front end reads of the site, minus what only a publish sets (version, status, publish times): a sorted and
     /// a filtered listing (paged), the routes, each route resolved, and the tree.
@@ -549,8 +679,10 @@ public sealed class QueryProperties
         }
         foreach (var route in routes)
         {
-            var resolved = await api.QueryAsync($"sites/main/resolve?path={Uri.EscapeDataString((string)route!["path"]!)}&select=heading,slug,readingMinutes,summary", token);
-            reads["resolve " + route["path"]] = Strip(resolved);
+            var path = (string)route!["path"]!;
+            // A story has only the first two of a page's fields.
+            var resolved = await api.QueryAsync($"sites/main/resolve?path={Uri.EscapeDataString(path)}&select=heading,slug" + (path.Contains("/2027/", StringComparison.Ordinal) ? "" : ",readingMinutes,summary"), token);
+            reads["resolve " + path] = Strip(resolved);
         }
         // The tree, two levels in one page and the whole of it three to a page (pages, depths, parents and hasChildren).
         reads["tree"] = Strip(await api.QueryAsync("sites/main/tree?depth=2&select=heading,slug", token));
@@ -561,7 +693,7 @@ public sealed class QueryProperties
     /// <summary>
     /// The localized article as its site serves it in each locale (its status when it isn't served): in docs by its
     /// prefixed paths, in hosts by its one path with each locale, with its reference and link to the en-only page, and
-    /// that page's child with its breadcrumbs.
+    /// that page's child with its breadcrumbs. And the shared authors in each locale.
     /// </summary>
     private static async Task ReadLocalizedAsync(Api api, string site, string? token, Dictionary<string, JsonNode?> reads)
     {
@@ -573,6 +705,10 @@ public sealed class QueryProperties
         {
             var (status, json) = await api.QueryStatusAsync($"sites/{site}/resolve?{query}", token);
             reads[site + " " + query] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
+        }
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            reads[$"{site} authors {locale}"] = await PagedAsync(api, $"entries?site={site}&type=author&locale={locale}&sort=title&select=name,handle,bio", token);
         }
     }
 

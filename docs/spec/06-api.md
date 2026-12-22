@@ -74,7 +74,10 @@ any other value is `usage`/`badInput`, so a mistyped dry run never writes; both 
 `{}`. A string or property name holding U+0000 anywhere in the input is `usage`/`badInput` (with its pointer) before
 anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (every error reported, each with a
 JSON Pointer; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
-deserializing it, for every surface. Responses carry the result's `ETag` and, for a create (not its dry run), a
+deserializing it, for every surface. An unknown property is refused at every depth (an op of `entries.update`, a grant,
+a plan and its steps), naming it and the ones the object takes, except in the page `sync.push` receives, which a host
+of a newer version may send ([11](11-dx-testing.md#environment-sync)); field values, a job's input and a webhook's
+`where` are checked against the content model and the job's schema instead. Responses carry the result's `ETag` and, for a create (not its dry run), a
 `Location`, through two small result interfaces (`IVersionedResult`, `ICreatedResult`).
 
 **As built (M3), the metadata of each operation** is declared next to it and published by `GET /operations`, the
@@ -490,6 +493,14 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   admin's problems panel links each to its field in the right locale. Since M15-A a `requiredRefNotLive` error also
   names its `target`, the referenced entry that must be live first, so a publish dialog can list what must publish
   with it.
+- A `treeCycle` names the pages involved in `pages` (#222): each `{ entry, type, title }`, the page that would move first, each
+  under the next and the last under the first (at most 100). When a changeset can't publish because its moves and the tree it
+  publishes into make the loop together, `acrossLayers` is true and the hint says to move one of them out of it in the
+  changeset; a single move's hint is about its own parent. A title is the entry's in the layer, null where
+  the actor doesn't read its site, and `withheld: true` with null for an actor that withholds personal data when it comes
+  from such a field. A problem kept for later (a failed changeset's `failure`, a run's `problem`) has the pages without their
+  titles, since whoever reads it has rights of their own. The MCP servers' and the assistant's
+  refusals carry `pages` too.
 
 | `code` | HTTP | CLI exit | Typical reasons |
 |---|---|---|---|
@@ -565,6 +576,33 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   moved on but none of the top-level fields it touches changed since that revision; otherwise it is
   `conflict`/`fieldConflict`, naming the fields and both values. (Patches address components by key, but in v1
   conflicts are detected per top-level field, so a component list counts as one field.) A full replace needs the exact revision (`revisionMismatch`). Responses carry `ETag`.
+- **A revision belongs to the view it was read in.** The shared draft and each changeset have their own for an entry, so
+  `baseRevision` is the `sys.revision` of a read where the write goes: `entries.get` with the same `changeset`, or without
+  one for the shared draft. A revision newer than that view's is refused (`revisionMismatch`), even when the changeset has
+  no draft of the entry: it shows what is published, not the shared draft the caller read, and a write forks that. A part
+  that was never published shows its default values there, at revision 0 (an unpublished one what it was last published
+  as), but a patch of it forks the shared draft: it takes the shared draft's values for the fields it doesn't set, and the
+  refusal says so. A refused
+  `baseRevision` (`revisionMismatch` or `fieldConflict`, on `entries.update`, `entries.replacePart`,
+  `entries.restoreVersion` and `drafts.resolveConflicts`) names that view, and its `fix` is the `entries.get` that reads it.
+  When an agent's untargeted write would have opened its per-client changeset, the refusal rolled that back, so it names
+  no id and the `fix` is `changesets.create`: create one changeset for the work, or use one already created for it, read
+  the entry there, and name that changeset in every later write (a named changeset doesn't become the per-client one).
+- **Which layer a revision was written in** is read from the event log, the one place that keeps it: `entry.draftSaved`
+  and `changeset.entryAdded` carry the entry, the changeset (none for the shared draft) and the `revision`. A patch that
+  changes something is refused (`revisionMismatch`) when its `baseRevision` was written in another layer than the one it
+  goes to, even though that number is no newer than the view's own and no field changed since: it says nothing of what
+  this view showed. That holds when both views show the same values too, as right after a direct publish, when the shared
+  draft still shows its last save's number and a changeset without a draft of the entry shows the publish's. These are
+  never refused for that:
+  - a revision the view has shown, however old, whatever has changed in it since;
+  - a revision a publish took. A publish changes what every view without a draft of the part shows, and rebases the
+    drafts of the others, so its number may have been read in any of them. A base read after a publish in one view is
+    therefore not told from the same number read in another;
+  - a revision with no such event: 0, a schema plan's, and one whose event `Aronia:Retention:DraftEvents` (90 days) has
+    removed. Such a base is checked by the rules above alone.
+
+  The view's current revision needs no lookup; an older one is found by reading the entry's events back to it.
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
   see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,
@@ -843,7 +881,9 @@ System.Text.Json's default depth with any envelope around it. `PUT …/parts/{lo
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,
-`fields` holds the part's fields (missing ones go back to their defaults; a field of the other part is
+`fields` holds the part's fields (missing ones go back to their defaults, which is a write of them: refused for a field
+the actor may not change that has another value, so send it back; a field missing inside an object that is sent follows
+[09](09-security.md#permissions); a field of the other part is
 `unknownField`), and `baseRevision` (or `If-Match`) must be the current revision of the read in that locale
 (`revisionMismatch` otherwise). It is a patch of every field of the part, so forking, references and conflict
 markers follow the same rules. Computed values in input are ignored, in `PATCH` too: everything returned is accepted
@@ -968,7 +1008,7 @@ what the layer sees: references from published versions, and unless `published` 
 deleted entry's. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is found there, and
 is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a published version)
 and carries the other entry's `summary` as the layer has it (the row `entries.find` would give: title, type, status,
-address, last edit), read in bulk for the page.
+address, last edit), read in bulk for the page. `required` is as the model has it now, not when the reference was written.
 
 Pages follow `(other entry, locale, draft, changeset, path, row)`: the row's identity ends the key,
 since two references can agree on everything else (a rich-text field linking the same entry twice), and a page that
@@ -1074,7 +1114,20 @@ beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stay
 Resolve as built (M2-D) matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
-with `Cache-Tag` naming the target entry and `r:{site}:{locale}`); a path whose page isn't live any more is a 404 with
+with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
+has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
+byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
+backslash) is percent-encoded. `resolve?url=` and the Razor front end match the path decoded
+and take the rest from the URL. `resolve?path=` (a batch's `resolve`, GraphQL's and the typed
+reads' too) matches the path as it is given, a query string or fragment cut off, and then, when nothing is there, the path a web
+server would decode it to: `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. It is
+decoded once, `%2F` stays (so `/a%2Fb` is never the page at `/a/b`), and `%3F` and `%23` are characters of the path. When only a
+prefix redirect covers the path as given, what is at the decoded path, or a longer prefix of it, comes first, as for `resolve?url=`.
+An answer that took both lookups is tagged with the `r:{site}:{locale}` of both; a path with nothing to decode is looked up once.
+It takes the rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
+encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
+told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
+written. A path whose page isn't live any more is a 404 with
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
@@ -1226,7 +1279,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   on the scheme's default port) matches the host on any port, one with a port only that port (the scheme's default
   when the URL has none); matching ignores case and the scheme (http or https). When no site has an origin and the host
   serves one site, every host is that site's. A host no site has is `not_found`/`host`, a URL that isn't absolute
-  http(s) `usage`/`badInput`. On the origin's host, the URL's path then resolves exactly as `sites/{site}/resolve?path=`
+  http(s) `usage`/`badInput`. On the origin's host, the URL's path, decoded, then resolves as `sites/{site}/resolve?path=`
   does (locale prefix, fallback routing, redirects, misses), with the same body, cache tags and ETag; its query string
   and fragment are ignored. On an **alias**, the answer is `{ kind: "redirect", location, status: 308 }` with
   `location` the origin plus the URL's path and query (published or not: the front end redirects before it resolves),
@@ -1438,7 +1491,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   whose page the stack takes down is `gone`, as route history would after publishing the stack. Trees, routes,
   breadcrumbs, reference stubs and field fallback read the stack too. **Stack semantics:** a stack reads as publishing
   its layers in order would: an entry drafted in one layer as that layer has it, and the overlap (an entry drafted in
-  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves) merged per
+  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves, settings that say where a mount is) merged per
   request, field by field (ADR 0013, amended in M5-A and M5-A2); a batch builds the overlay once per site. The overlay
   runs on the Query API's pool and `statement_timeout` (`unavailable`/`queryTimeout`), and merges at most
   `Aronia:Query:OverlayLimit` entries (default 200): above it the rest read as their highest layer has them, and the

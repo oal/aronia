@@ -16,7 +16,7 @@ namespace Aronia.Plans;
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
 [OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions
+public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {
     public required PlanDocument Plan { get; init; }
 
@@ -29,6 +29,32 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
         [.. Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : Array.Empty<string>(),
             .. Plan.Steps.Any(s => s.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>(),
             .. Plan.Steps.Any(s => s.PublishedAt is not null) ? [Operations.Access.Permissions.ContentBackdate] : Array.Empty<string>()];
+
+    private static readonly string[] TargetKeys = ["$key", "id"], ParentKeys = ["$key", "id", "path", "locale"];
+
+    /// <summary>
+    /// A step's targets are free JSON in the input's schema, so what they hold is checked here: a property a target doesn't
+    /// take (a <c>locale</c> in <c>unpublish</c>, which goes beside it) would otherwise be left out.
+    /// </summary>
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var (step, index) in Plan.Steps.Select((s, i) => (s, i)))
+        {
+            foreach (var (name, target) in new[]
+            {
+                ("set", step.Set), ("move", step.Move), ("delete", step.Delete), ("unpublish", step.Unpublish), ("parent", step.Parent), ("after", step.After), ("before", step.Before),
+            })
+            {
+                var keys = name == "parent" ? ParentKeys : TargetKeys;
+                foreach (var unknown in (target as JsonObject)?.Select(p => p.Key).Where(k => !keys.Contains(k, StringComparer.Ordinal)) ?? [])
+                {
+                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Escape(unknown)}", "badInput",
+                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
+                        (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
+                }
+            }
+        }
+    }
 }
 
 [Operation("migrations.run", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
@@ -103,6 +129,42 @@ internal sealed class RunContentMigrationHandler(IEnumerable<ContentMigration> m
 /// </summary>
 internal static class PlanExecutor
 {
+    /// <summary>
+    /// Refuses a plan whose create steps give one entry different <c>publishedAt</c> times: the time belongs to the entry,
+    /// not the variant, so the last one would win silently. Up front, before any write.
+    /// </summary>
+    internal static void ValidatePublishedTimes(PlanDocument plan, PlanNames names)
+    {
+        var first = new Dictionary<Guid, (int Index, PlanStep Step, DateTimeOffset At)>();
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action != "create" || step.PublishedAt is not { } at)
+            {
+                continue;
+            }
+            Guid? id = step.Id ?? (step.Key is { } key ? names.IdOf(key) : null);
+            if (id is null)
+            {
+                continue;
+            }
+            if (first.TryGetValue(id.Value, out var earlier))
+            {
+                if (earlier.At != at)
+                {
+                    throw Fail.Usage(UsageReason.BadInput,
+                        $"{names.Describe(earlier.Step, earlier.Index)} and {names.Describe(step, i)} give the entry '{id}' different publishedAt times ({earlier.At:O} and {at:O}): publishedAt belongs to the entry, not the variant.",
+                        "Give the entry one publishedAt time, or leave it off the other create steps.",
+                        [new ProblemError($"/steps/{i}/publishedAt", "badInput", $"Differs from step {earlier.Index}'s publishedAt")]);
+                }
+            }
+            else
+            {
+                first[id.Value] = (i, step, at);
+            }
+        }
+    }
+
     public static async ValueTask<PlanApplyResult> ApplyAsync(OperationContext ctx, PlanDocument plan, string kind, CancellationToken ct)
     {
         if (plan.Version != 1)
@@ -122,6 +184,7 @@ internal static class PlanExecutor
                 "Leave out publishedAt, or have someone whose role names content.backdate apply it.");
         }
         var names = new PlanNames(plan);
+        ValidatePublishedTimes(plan, names);
         Guid IdOf(string key) => names.IdOf(key);
 
         // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move;
@@ -194,8 +257,15 @@ internal static class PlanExecutor
         }
 
         var published = false;
-        var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false)).Count > 0 ||
-            (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
+        var hasContent = drafts.Count > 0 || (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        if (hasContent && createdHere && !plan.Publish && plan.Changeset?.Id is null && await RepeatsSharedDraftsAsync(ctx, changesetId, drafts, ct).ConfigureAwait(false))
+        {
+            // Each apply would leave another changeset for review that holds only what the shared drafts already have.
+            hasContent = false;
+            results = [.. results.Select(r => r.Outcome == "updated" ? r with { Outcome = "unchanged" } : r)];
+            warnings.Clear();
+        }
         if (!hasContent && createdHere)
         {
             // Nothing drifted: applying the plan again leaves no empty changeset behind.
@@ -222,6 +292,22 @@ internal static class PlanExecutor
             published = true;
         }
         return new PlanApplyResult(changesetId, results, published, ctx.DryRun) { Warnings = CapWarnings(warnings) };
+    }
+
+    /// <summary>
+    /// Whether all a changeset holds is drafts of parts that aren't published, each showing what the part's shared draft does
+    /// (a write into a changeset is compared with what the changeset shows, not with the shared draft).
+    /// </summary>
+    private static async ValueTask<bool> RepeatsSharedDraftsAsync(OperationContext ctx, Guid changesetId, IReadOnlyList<DraftRow> drafts, CancellationToken ct)
+    {
+        if ((await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0)
+        {
+            return false;
+        }
+        var inputs = await ctx.Content.GetEntryInputsAsync([.. drafts.Select(d => d.EntryId).Distinct()], ct).ConfigureAwait(false);
+        return inputs.Values.All(input => EntryLoader.Load(ctx, input, changesetId).AllParts.Where(p => p.Draft is not null).All(part =>
+            part is { Published: null, SharedDraft: { } shared } &&
+            JsonNode.DeepEquals(part.CurrentFields, (part with { Layer = null, Draft = shared, SharedInChangeset = null }).CurrentFields)));
     }
 
     /// <summary>At most 100 warnings fit in a result; a closing warning counts the rest.</summary>
@@ -962,7 +1048,7 @@ internal static class PlanExecutor
             }
             var ids = _last.Keys.Select(k => k.Entry).Distinct().ToList();
             var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-            var result = new List<WriteWarning>();
+            var states = new List<(ContentTypeSchema Type, JsonObject Fields, int Index, PlanStep Step)>();
             foreach (var ((entry, locale), (index, step)) in _last.OrderBy(p => p.Value.Index))
             {
                 if (!inputs.TryGetValue(entry, out var input))
@@ -974,8 +1060,13 @@ internal static class PlanExecutor
                 {
                     continue;
                 }
-                var fields = loaded.CurrentFields(locale);
-                foreach (var warning in EntryLoader.Warnings(ctx, loaded.Type, fields))
+                states.Add((loaded.Type, loaded.CurrentFields(locale), index, step));
+            }
+            var types = await EntryLoader.TargetTypesAsync(ctx, states.SelectMany(s => FieldValues.DoubtfulTargets(ctx.Schema, s.Type, s.Fields)), ct).ConfigureAwait(false);
+            var result = new List<WriteWarning>();
+            foreach (var (type, fields, index, step) in states)
+            {
+                foreach (var warning in EntryLoader.Warnings(ctx, type, fields, types))
                 {
                     result.Add(warning with
                     {
@@ -1147,7 +1238,7 @@ internal sealed class PlanNames
         {
             parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
         }
-        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (MarkdownTooLargeException)
         {
             // The write refuses it, with the field named.
             return [];

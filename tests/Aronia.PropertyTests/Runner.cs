@@ -73,6 +73,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     /// <summary>The never-published notes SharedOnly made in the shared draft (each run's own).</summary>
     private readonly List<Guid> _sharedOnly = [];
 
+    /// <summary>The revisions each view has shown in this run (null in concurrent rounds, which send none).</summary>
+    private RevisionModel? _revisions;
+
     /// <summary>The run's word in its shared-draft-only notes' titles, so a listing filtered by it holds only those.</summary>
     private string _tag = NewTag();
 
@@ -81,6 +84,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     public async Task RunAsync(IReadOnlyList<Command> program)
     {
         _sharedOnly.Clear();
+        _revisions = null;
         _tag = NewTag();
         var writer = await WriterAsync();
         var entries = new Guid[Programs.Entries];
@@ -105,6 +109,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
         var invariants = new Invariants(host.ConnectionString, entries);
         await invariants.CheckAsync();
+        _revisions = new RevisionModel();
+        await CompareAsync(model, entries, changesets);
+        await SettleRevisionsAsync(entries, worker: false);
         try
         {
             for (var step = 0; step < program.Count; step++)
@@ -114,6 +121,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 {
                     await ExecuteAsync(command, model, entries, changesets);
                     await CompareAsync(model, entries, changesets);
+                    await SettleRevisionsAsync(entries, worker: command is Tick);
                     await invariants.CheckAsync();
                     await IndexAsync(entries);
                     await CheckSharedSummariesAsync(changesets);
@@ -139,6 +147,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     /// </summary>
     public async Task RunConcurrentAsync(IReadOnlyList<Command[]> rounds)
     {
+        _revisions = null;
         var entries = new Guid[Programs.Entries];
         for (var e = 0; e < entries.Length; e++)
         {
@@ -192,6 +201,39 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             host.Clock.Advance(TimeSpan.FromHours(2));
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+        }
+    }
+
+    private static JsonObject SetManyBody(SetMany s) => new()
+    {
+        ["locale"] = NoteModel.PartLocales[s.Part],
+        ["set"] = new JsonObject(s.Values.Select(v => KeyValuePair.Create(v.Field, (JsonNode?)v.Value))),
+    };
+
+    private static JsonObject SectionOpBody(SectionOp o)
+    {
+        var op = new JsonObject { ["op"] = o.Op, ["path"] = "sections" };
+        if (o.Op == "insert")
+        {
+            op["value"] = SectionsJson(o.Key)[0]!.DeepClone();
+        }
+        else
+        {
+            op["key"] = o.Key;
+        }
+        if (o.At is not null)
+        {
+            op[o.Before ? "before" : "after"] = o.At;
+        }
+        return new JsonObject { ["ops"] = new JsonArray(op) };
+    }
+
+    /// <summary>A write that succeeded says <c>unchanged</c> exactly when the model saves nothing.</summary>
+    private static void CheckUnchanged(Command command, NoteModel model, JsonObject? answer)
+    {
+        if (answer is not null && (bool)answer["unchanged"]! == model.Saved)
+        {
+            throw new PropertyFailure($"{command} answered unchanged: {answer["unchanged"]}; the model says it {(model.Saved ? "saves" : "doesn't save")} a draft.");
         }
     }
 
@@ -336,6 +378,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     private static int? SlotOf(Command command) => command switch
     {
         Set s => s.Slot,
+        SetMany s => s.Slot,
+        SectionOp o => o.Slot,
         PublishChangeset p => p.Slot,
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
@@ -385,6 +429,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
         return command switch
         {
+            SectionOp o => (HttpMethod.Patch, $"entries/{entries[o.Entry]}", Target(o.Slot, SectionOpBody(o))),
+            SetMany s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, SetManyBody(s))),
             Set s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, s.Part > 0
                 ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
                 : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
@@ -416,6 +462,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             case Set s:
                 return model.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value);
+            case SectionOp o:
+                return model.Edit(o);
+            case SetMany s:
+                return model.Patch(s.Slot, s.Entry, s.Values);
             case PublishEntry p:
                 return model.PublishEntry(p.Entry);
             case PublishChangeset p:
@@ -477,7 +527,26 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 }
                 Target(s.Slot, body);
                 var reason = model.Write(m => m.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value), out var leased);
-                await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased);
+                CheckUnchanged(s, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased));
+                break;
+            }
+            case BasedSet b:
+                await ExecuteBasedAsync(b, model, entries, changesets);
+                break;
+            case SectionOp o:
+            {
+                var body = SectionOpBody(o);
+                Target(o.Slot, body);
+                var reason = model.Write(m => m.Edit(o), out var leased);
+                CheckUnchanged(o, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[o.Entry]}", body, reason, leased));
+                break;
+            }
+            case SetMany s:
+            {
+                var body = SetManyBody(s);
+                Target(s.Slot, body);
+                var reason = model.Write(m => m.Patch(s.Slot, s.Entry, s.Values), out var leased);
+                CheckUnchanged(s, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased));
                 break;
             }
             case PublishEntry p:
@@ -626,7 +695,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var body = new JsonObject();
                 Target(v.Slot, body);
                 var reason = model.Write(m => m.RestoreVersion(v.Slot, v.Entry, v.Part, values), out var leased);
-                await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased);
+                CheckUnchanged(v, model, await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased));
                 break;
             }
             case Schedule s:
@@ -656,6 +725,91 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// A write with a base revision. What it is refused with is what a write without one is (a dry run says), else what the
+    /// base says of the fields changed since (the rule as it was before revisions had a layer, from the stored field revisions),
+    /// else <c>revisionMismatch</c> when the base was written in another layer. A base this view has shown is never refused for that.
+    /// </summary>
+    private async Task ExecuteBasedAsync(BasedSet b, NoteModel model, Guid[] entries, Guid[] changesets)
+    {
+        var s = b.Write;
+        var view = s.Slot is { } slot ? changesets[slot] : (Guid?)null;
+        var locale = s.Part > 0 ? NoteModel.PartLocales[s.Part] : "en";
+        var (readIn, revision) = _revisions!.Pick(s.Entry, b.Read);
+        var path = $"entries/{entries[s.Entry]}";
+        JsonObject Body()
+        {
+            var body = new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = locale };
+            body[view is null ? "target" : "changeset"] = view?.ToString() ?? "shared";
+            return body;
+        }
+        var based = Body();
+        based["baseRevision"] = revision;
+
+        using var dry = await SendRawAsync(HttpMethod.Patch, path + "?dryRun=true", Body());
+        var answer = JsonNode.Parse(await dry.Content.ReadAsStringAsync())!.AsObject();
+        if (!dry.IsSuccessStatusCode)
+        {
+            var refused = model.Write(m => m.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value), out _);
+            using var response = await SendRawAsync(HttpMethod.Patch, path, based);
+            var reason = (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reason"];
+            if (refused != (string?)answer["reason"] || (reason != refused && reason is not ("revisionMismatch" or "fieldConflict")))
+            {
+                throw new PropertyFailure($"{b} was refused with {reason}, and without a base revision with {answer["reason"]}; the model says {refused}.");
+            }
+            return;
+        }
+
+        var changes = !(bool)answer["unchanged"]!;
+        var current = (long)(await SendAsync(HttpMethod.Get, $"{path}?locale={locale}{(view is null ? "" : $"&changeset={view}")}", null, HttpStatusCode.OK))["sys"]!["revision"]!;
+        var changed = await QueryAsync(
+            """
+            SELECT CASE WHEN $3::uuid IS NULL THEN p.field_revisions ->> $4 ELSE coalesce(d.field_revisions, p.published_field_revisions) ->> $4 END
+            FROM aronia.parts p LEFT JOIN aronia.drafts d ON d.entry_id = p.entry_id AND d.locale = p.locale AND d.changeset_id = $3
+            WHERE p.entry_id = $1 AND p.locale = $2
+            """, entries[s.Entry], NoteModel.PartLocales[s.Part], view, s.Field) is { } at ? long.Parse(at, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        var expected = revision > current ? "revisionMismatch" : changes && changed > revision ? "fieldConflict" : null;
+        if (expected is null && changes && _revisions.Elsewhere(s.Entry, view, revision))
+        {
+            if (_revisions.ShownIn(s.Entry, view, revision))
+            {
+                throw new PropertyFailure($"{b}: revision {revision} was shown in the view written, yet belongs to another layer.");
+            }
+            expected = "revisionMismatch";
+        }
+        try
+        {
+            if (expected is not null)
+            {
+                await ExpectAsync(HttpMethod.Patch, path, based, expected);
+                return;
+            }
+            var reason = model.Write(m => m.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value), out var leased);
+            CheckUnchanged(b, model, await ExpectAsync(HttpMethod.Patch, path, based, reason, leased));
+        }
+        catch (PropertyFailure ex)
+        {
+            throw new PropertyFailure($"With revision {revision}, read in {readIn?.ToString() ?? "the shared draft"} (written to {view?.ToString() ?? "the shared draft"}, at {current}): {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Tells the revision model which of the numbers read are publishes'.</summary>
+    private async Task SettleRevisionsAsync(Guid[] entries, bool worker)
+    {
+        var published = new HashSet<(int, long)>();
+        for (var e = 0; e < entries.Length; e++)
+        {
+            foreach (var locale in NoteModel.PartLocales)
+            {
+                if (await QueryAsync("SELECT published_revision FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], locale) is { } revision)
+                {
+                    published.Add((e, long.Parse(revision, System.Globalization.CultureInfo.InvariantCulture)));
+                }
+            }
+        }
+        _revisions!.Settle(published, worker);
     }
 
     /// <summary>
@@ -920,6 +1074,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                         view[k] = v;
                     }
                     var read = await SendAsync(HttpMethod.Get, path, null, HttpStatusCode.OK);
+                    _revisions?.Read(e, layer is { } shown ? changesets[shown] : null, (long)read["sys"]!["revision"]!);
                     AssertFields($"view of entry {e} in {locale} ({(layer is null ? "shared" : $"changeset {layer}")})", view, read["fields"]!.AsObject());
                 }
             }
@@ -966,8 +1121,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
     private static HttpStatusCode StatusOf(string reason) => reason switch
     {
-        "entry" or "draft" => HttpStatusCode.NotFound,
-        "changesetNotOpen" or "fieldConflict" => HttpStatusCode.Conflict,
+        "entry" or "draft" or "component" => HttpStatusCode.NotFound,
+        "changesetNotOpen" or "fieldConflict" or "revisionMismatch" => HttpStatusCode.Conflict,
         "badInput" => HttpStatusCode.BadRequest,
         "draftLeased" or "missingPermission" => HttpStatusCode.Forbidden,
         _ => HttpStatusCode.UnprocessableEntity,

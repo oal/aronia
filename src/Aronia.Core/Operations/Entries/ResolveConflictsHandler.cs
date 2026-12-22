@@ -21,8 +21,8 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
         if (op.BaseRevision is { } baseRevision && baseRevision != loaded.Revision(locale))
         {
-            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The draft is at revision {loaded.Revision(locale)}, not {baseRevision}.",
-                "Read the entry again, review its conflicts, and resolve them with the current revision.");
+            var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "review its conflicts, and resolve them with that sys.revision as baseRevision");
+            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The entry is at revision {loaded.Revision(locale)} in {BaseRevisions.View(ctx, target)}, not {baseRevision}.", hint, fix: fix);
         }
 
         var set = new JsonObject();
@@ -66,7 +66,8 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         }
 
         var current = working.CurrentFields(locale);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, ct, stored: published).ConfigureAwait(false);
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, rights, ct, stored: published).ConfigureAwait(false);
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var after = working;
         foreach (var partLocale in resolved.Keys)
@@ -95,7 +96,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             Target = target.ToResult(),
             Draft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision),
             Changes = outcome.Changes,
-            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,

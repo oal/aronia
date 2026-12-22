@@ -528,7 +528,7 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
-    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when, then by id: ids are time-ordered).</summary>
+    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when the path stopped being the entry's, then by id).</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -568,6 +568,28 @@ public interface IContentStore
     /// <summary>Inserts a redirect or prefix redirect; one from history replaces any other from history at its path.</summary>
     ValueTask InsertRedirectAsync(RouteRow redirect, CancellationToken cancellationToken);
 
+    /// <summary>The prefix redirects that follow these anchors: each anchor's earlier paths, and when it left them.</summary>
+    ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The URLs that only the prefix redirects from route history at <paramref name="paths"/> know: for each page still below an anchor (other than
+    /// <paramref name="exceptAnchors"/>) that left one of the paths while the page was there, a redirect to the page from its URL then
+    /// (<see cref="RouteRow.AnchorPath"/> is the path left), dated and ending as the prefix redirect is.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>Removes the prefix redirects that follow an anchor from these of its earlier paths.</summary>
+    ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Inserts redirects of route history (one per path, below the earlier path of an anchor that <see cref="RouteRow.AnchorPath"/>
+    /// names) for paths other pages may have left since. Unlike with <see cref="InsertRedirectAsync"/>, one already there is newer and
+    /// stays. None is inserted either where a page left the path later together with its own anchor (that one's prefix redirect
+    /// answers), or below an editor's prefix redirect at the anchor's earlier path or longer.
+    /// </summary>
+    ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken cancellationToken);
+
     /// <summary>
     /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
@@ -584,6 +606,12 @@ public interface IContentStore
     /// </summary>
     ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The same for every canonical route below an anchor that moved to <paramref name="anchor"/>'s path: run after every route
+    /// of the publish is written.
+    /// </summary>
+    ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken cancellationToken);
+
     /// <summary>The full-path canonical routes of a tree page's published descendants in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken cancellationToken);
 
@@ -595,17 +623,20 @@ public interface IContentStore
 
     /// <summary>
     /// Writes an anchor (a mount or a reference prefix) in place: when its path changes, one prefix redirect from the old
-    /// path follows it. Returns the path it had (null when new).
+    /// path follows it. The prefix redirects from history at the path it leaves and the one it takes are removed, except those that
+    /// follow <paramref name="along"/>: the anchors that the same publish leaves at the same path. Returns the path it had (null when new).
     /// </summary>
-    ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken cancellationToken);
+    ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken cancellationToken);
 
-    /// <summary>Removes an anchor (and prefix redirects to it) when no route is stored below it; false when one is.</summary>
+    /// <summary>
+    /// Removes an anchor when no route is stored below it; false when one is. Its prefix redirects become fixed ones to its last
+    /// path, but for those from a path that another anchor left along with it, whose own prefix redirect answers there.
+    /// </summary>
     ValueTask<bool> DeleteAnchorIfUnusedAsync(string siteId, string locale, string kind, string key, Guid? anchorEntry, CancellationToken cancellationToken);
 
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetAnchoredEntriesAsync(string siteId, string locale, string key, Guid? anchorEntry, int limit, CancellationToken cancellationToken);
 
-    /// <summary>Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to <paramref name="newPath"/>.</summary>
     /// <summary>The anchor rows of a key at a path in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken cancellationToken);
 
@@ -625,8 +656,23 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to
+    /// <paramref name="newPath"/>, up to <paramref name="limit"/>. With <paramref name="below"/> (<c>2027/</c>; else empty) only the routes
+    /// whose rest begins with it count, and what comes after it is what would be at <paramref name="newPath"/>.
+    /// </summary>
     ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken cancellationToken);
+        string newPath, string below, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The anchor rows at, above or below any of these paths, each once.</summary>
+    ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The canonical routes that would have one URL if each pair's lower anchor were <see cref="AnchorPair.Below"/> its upper
+    /// one, wherever they are stored: up to <paramref name="limit"/>, by pair and then path. The path is the rest below the lower
+    /// anchor. A pair costs what the anchor with fewer routes there has, not the other.
+    /// </summary>
+    ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken cancellationToken);
 
     /// <summary>Replaces the redirect routes a manual redirect entry declares.</summary>
     ValueTask ReplaceSourceRoutesAsync(Guid sourceEntryId, IReadOnlyList<RouteRow> rows, CancellationToken cancellationToken);
@@ -656,8 +702,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
 
-    /// <summary>Whether a live entry of a type, other than those in <paramref name="except"/>, has a field value in a site and locale (for <c>[Unique]</c>).</summary>
-    ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+    /// <summary>
+    /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a
+    /// site and locale (for <c>[Unique]</c>), or null. One statement, whose cost is the type's published documents there, however many values it asks for.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson, IReadOnlyCollection<Guid> except,
+        CancellationToken cancellationToken);
 
 
     /// <summary>Replaces the reference rows of a draft (the shared draft when <paramref name="changesetId"/> is null).</summary>
@@ -883,7 +933,7 @@ public interface IContentStore
     /// </summary>
     ValueTask DeleteChangesetContentAsync(Guid changesetId, CancellationToken cancellationToken);
 
-    /// <summary>Removes a changeset that holds nothing (created and found empty in the same operation).</summary>
+    /// <summary>Removes a changeset, and any drafts in it: one created in this operation and found to be of no use.</summary>
     ValueTask DeleteChangesetAsync(Guid changesetId, CancellationToken cancellationToken);
 
     // Draft documents (one layer per changeset, plus the shared drafts' layer)
@@ -937,8 +987,8 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
-    /// <summary>A layer's own mount path for a mount key, when the layer moves it (empty when the layer has no mount where the published one is).</summary>
-    ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
+    /// <summary>A layer's own mount for a mount key, with the page it is at, when the layer moves it (an empty path: the layer has no mount where the published one is).</summary>
+    ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
     /// <summary>Every layer's own mounts of some mount keys, in every site and locale (an empty path: the layer has none).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
@@ -966,6 +1016,9 @@ public interface IContentStore
 
     /// <summary>The pages any layer drafts under one of these parents.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
+
+    /// <summary>The entries of some types with a draft document in any of some layers.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
     /// <summary>The entries of some types with a draft document in a layer (in any layer when null).</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken cancellationToken);
@@ -1008,10 +1061,19 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The published values under a key (null when absent) of the published invariant parts, or variants with
-    /// <paramref name="variants"/>, of a page of active entries of a type after <paramref name="after"/>.
+    /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with
+    /// <paramref name="variants"/>) of a page of active entries of a type after <paramref name="after"/>: an object of the keys the
+    /// version has (null when it has none), with the hash of the manifest it was written under. In entry and locale order. An entry
+    /// or a part that isn't published has a row without a hash, so no row means there are no more entries.
     /// </summary>
-    ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
+        string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The published parts of those of these entries (each named once) that are active and exist outside changesets: each with the entry's type and site as
+    /// stored, and the part's locale (empty for the invariant part).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);
@@ -1107,6 +1169,14 @@ public interface IEventStore
 {
     /// <summary>Appends events in the session's transaction, so they commit (or roll back) with the change.</summary>
     ValueTask AppendAsync(IReadOnlyList<EventRecord> events, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the log says that an entry's <paramref name="revision"/> was written in another layer than
+    /// <paramref name="changeset"/> (null: the shared draft): a draft saved, or a part added to a changeset, there. False for a
+    /// revision the log doesn't place: one a publish or a schema plan took (each layer may show it), or whose event retention
+    /// removed. Reads the entry's events back from the newest to the revision's, so the caller holds the entry's lock.
+    /// </summary>
+    ValueTask<bool> IsRevisionOfAnotherLayerAsync(Guid entryId, long revision, Guid? changeset, CancellationToken cancellationToken);
 
     // Event handlers (docs/spec/10-platform.md#event-handlers, ADR 0030): a handler's consumer is claimed, read and moved in
     // the transaction that holds the handler's writes, so they commit together.
@@ -1212,13 +1282,22 @@ public interface IQueryStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one
-    /// layer whose tree parent has a canonical draft route in another (ADR 0013). One indexed query over the layers' rows.
+    /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document
+    /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, pages drafted in one
+    /// layer that another derives a route for from a page it moves, mounted pages in one layer under a mount another moves, and
+    /// drafted entries of <paramref name="mountSettings"/> (the types that say where a mount is), which come first: the page they
+    /// point to may have another address in the stack than in their layer (ADR 0013). One indexed query over the layers' rows.
     /// </summary>
-    ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<string> mountSettings, CancellationToken cancellationToken);
 
-    /// <summary>The canonical routes the source has below a path (not the path itself) in a site and locale.</summary>
-    ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(Query.ReadSource source, string siteId, string locale, string path, CancellationToken cancellationToken);
+    /// <summary>
+    /// Entries of a site with their tree parents as the stack has them (the one their highest document in its layers names, else
+    /// their published placement's), and everything above them, each once, in one statement.
+    /// </summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The pages right below some pages of a site in the stack: those its layers put there, and the published ones no layer has a document of.</summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
 
     /// <summary>The entries with a canonical draft route at a full path in one of the stack's layers, highest layer first.</summary>
     ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(Query.StackSource stack, string siteId, string locale, string path, CancellationToken cancellationToken);
@@ -1362,6 +1441,9 @@ public sealed record TreePage(IReadOnlyList<TreeItemRow> Items, Query.TreePositi
 
 /// <summary>A canonical route as a sitemap lists it.</summary>
 public sealed record SitemapRow(string Locale, string Path, Guid EntryId, string Type, DateTimeOffset LastModified);
+
+/// <summary>An anchor's prefix redirect: a path the anchor had, when it left it, and when the redirect ends.</summary>
+public sealed record AnchorPrefixRedirect(Guid AnchorId, string Path, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt);
 
 /// <summary>A stored descendant of a moving tree page: its materialised tree path, its new full path, and who holds that path now.</summary>
 public sealed record MovedDescendant(Guid EntryId, string TreePath, string NewPath, Guid? Holder);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -321,9 +322,9 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
 /// <summary>
 /// Sends webhook deliveries (docs/spec/10-platform.md#webhooks): claims due ones with <c>FOR UPDATE SKIP LOCKED</c> under a
 /// lease, posts each signed body through <see cref="SafeHttp"/> (no private targets outside development, no redirects,
-/// a timeout and a capped response read), and records the outcome: succeeded on a 2xx, otherwise pending again with
-/// exponential backoff, dead after the last attempt. A webhook whose consecutive failures reach the threshold is
-/// disabled.
+/// a timeout and a capped response read), once more at once when a kept-alive connection ends without any answer, and records the
+/// outcome: succeeded on a 2xx, otherwise pending again with exponential backoff, dead after the last attempt. A webhook
+/// whose consecutive failures reach the threshold is disabled.
 /// </summary>
 public sealed partial class WebhookSender : IDisposable
 {
@@ -333,9 +334,15 @@ public sealed partial class WebhookSender : IDisposable
     private readonly ILogger<WebhookSender> _logger;
     private readonly HttpClient _http;
 
+    /// <summary>Sends each request on a connection of its own, for one whose kept-alive connection the receiver had closed.</summary>
+    private readonly HttpClient _newConnection;
+
     private readonly Hosting.EnvironmentState? _environment;
     private readonly Schema.SchemaRegistry? _registry;
     private readonly WebhookDocumentReader? _documents;
+
+    /// <summary>The stored headers a warning was logged for, by webhook and name: one in the process's life, not one per attempt.</summary>
+    private readonly ConcurrentDictionary<(Guid Webhook, string Header), bool> _warned = new();
 
     public WebhookSender(IStorage storage, WebhookOptions options, TimeProvider clock, ILogger<WebhookSender> logger, Operations.HostInfo? host = null,
         HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null,
@@ -348,11 +355,19 @@ public sealed partial class WebhookSender : IDisposable
         _options = options;
         _clock = clock;
         _logger = logger;
-        _http = new HttpClient(handler ?? SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout), disposeHandler: true)
-        {
-            Timeout = options.Timeout,
-        };
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Aronia-Webhooks", "1.0"));
+        SocketsHttpHandler Handler() => WebhookExchange.Watch(SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout));
+        _http = Client(handler ?? Handler());
+        var newConnection = Handler();
+        newConnection.PooledConnectionLifetime = TimeSpan.Zero;
+        _newConnection = Client(newConnection);
+    }
+
+    /// <summary>A client without a timeout of its own: an attempt has one for all it sends (<see cref="SendAsync"/>).</summary>
+    private static HttpClient Client(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Aronia-Webhooks", "1.0"));
+        return client;
     }
 
     /// <summary>Sends every due delivery (none on a restored database until it is adopted). Returns how many attempts it made.</summary>
@@ -419,8 +434,13 @@ public sealed partial class WebhookSender : IDisposable
     /// <summary>What one attempt got: the HTTP status (null when there was no response), the start of the response body, and the error.</summary>
     public sealed record Attempt(bool Success, int? Status, string? Response, string? Error);
 
-    /// <summary>Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to deliver is recorded on the delivery.")]
+    /// <summary>
+    /// Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome. A kept-alive
+    /// connection that ends without a byte of an answer (closed by the receiver just as the request went out) isn't one yet: the
+    /// message goes out once more, on a new connection and within the same timeout, and what that gets is the attempt's outcome.
+    /// Nothing goes out while the webhook has a stored header whose value can't be sent, so no request lacks its authentication;
+    /// a header whose name can't be sent never was, and is left out.
+    /// </summary>
     public async Task<Attempt> SendAsync(WebhookRow webhook, DeliveryRow delivery, CancellationToken cancellationToken)
     {
         using var activity = WorkerTelemetry.ActivitySource.StartActivity("aronia webhook delivery");
@@ -433,30 +453,13 @@ public sealed partial class WebhookSender : IDisposable
             WebhookPayloads.DropProblemText(payload);
         }
         var body = payload.ToJsonString();
-        var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
-        Attempt attempt;
-        try
+        var (headers, leftOut, unsendable) = HeadersOf(webhook);
+        var attempt = unsendable.Count > 0
+            ? new Attempt(false, null, null, WebhookRules.Unsendable(unsendable))
+            : await AttemptAsync(webhook, headers, delivery.MessageId, body, cancellationToken).ConfigureAwait(false);
+        if (!attempt.Success && unsendable.Count == 0 && leftOut.Count > 0)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            foreach (var (name, value) in webhook.Headers)
-            {
-                if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
-                {
-                    request.Headers.TryAddWithoutValidation(name, v.GetValue<string>());
-                }
-            }
-            request.Headers.Remove("webhook-id");
-            request.Headers.Add("webhook-id", delivery.MessageId);
-            request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
-            request.Headers.Add("webhook-signature", WebhookSignature.Sign(webhook.Secret, delivery.MessageId, timestamp, body));
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var text = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
-            var status = (int)response.StatusCode;
-            attempt = new Attempt(response.IsSuccessStatusCode, status, text, response.IsSuccessStatusCode ? null : $"HTTP {status}");
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            attempt = new Attempt(false, null, null, ex is TaskCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : ex.Message);
+            attempt = attempt with { Error = attempt.Error + WebhookRules.LeftOut(leftOut) };
         }
         WorkerTelemetry.WebhookDeliveries.Add(1, new KeyValuePair<string, object?>("outcome", attempt.Success ? "succeeded" : "failed"));
         if (!attempt.Success)
@@ -467,19 +470,113 @@ public sealed partial class WebhookSender : IDisposable
         return attempt;
     }
 
-    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    /// <summary>
+    /// The webhook's own headers for a request, and the names of the stored ones a request can't carry: by their name, and by their
+    /// value. Such a header was stored before either was checked; the first attempt that meets it logs a warning.
+    /// </summary>
+    private (List<KeyValuePair<string, string>> Headers, List<string> LeftOut, List<string> Unsendable) HeadersOf(WebhookRow webhook)
     {
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var headers = new List<KeyValuePair<string, string>>();
+        var leftOut = new List<string>();
+        var unsendable = new List<string>();
+        foreach (var (name, value) in webhook.Headers)
+        {
+            if (value is not JsonValue v || v.GetValueKind() != JsonValueKind.String)
+            {
+                continue;
+            }
+            if (!WebhookRules.IsHeaderName(name))
+            {
+                leftOut.Add(name);
+                if (_warned.TryAdd((webhook.Id, name), true))
+                {
+                    LogHeaderLeftOut(_logger, webhook.Name, WebhookRules.Shown(name));
+                }
+            }
+            else if (!WebhookRules.IsHeaderValue(v.GetValue<string>()))
+            {
+                unsendable.Add(name);
+                if (_warned.TryAdd((webhook.Id, name), true))
+                {
+                    LogHeaderUnsendable(_logger, webhook.Name, WebhookRules.Shown(name));
+                }
+            }
+            else
+            {
+                headers.Add(new(name, v.GetValue<string>()));
+            }
+        }
+        return (headers, leftOut, unsendable);
+    }
+
+    /// <summary>One attempt's exchange with the receiver, whose failures are its outcome.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to deliver is recorded on the delivery.")]
+    private async Task<Attempt> AttemptAsync(WebhookRow webhook, List<KeyValuePair<string, string>> headers, string messageId, string body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(_options.Timeout);
+            using var response = await PostAsync(_http, webhook, headers, messageId, body, limit.Token).ConfigureAwait(false)
+                ?? (await PostAsync(_newConnection, webhook, headers, messageId, body, limit.Token, last: true).ConfigureAwait(false))!;
+            var text = await ReadCappedAsync(response, limit.Token, cancellationToken).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            return new Attempt(response.IsSuccessStatusCode, status, StoredText.Of(text), response.IsSuccessStatusCode ? null : $"HTTP {status}");
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new Attempt(false, null, null, ex is OperationCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : StoredText.Of(ex.Message));
+        }
+    }
+
+    /// <summary>Posts a message, signed now. Null when a kept-alive connection ended without any answer, unless this is the <paramref name="last"/> try, which throws.</summary>
+    private async Task<HttpResponseMessage?> PostAsync(HttpClient client, WebhookRow webhook, List<KeyValuePair<string, string>> headers, string messageId, string body, CancellationToken cancellationToken, bool last = false)
+    {
+        var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
+        using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+        request.Headers.Remove("webhook-id");
+        request.Headers.Add("webhook-id", messageId);
+        request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
+        request.Headers.Add("webhook-signature", WebhookSignature.Sign(webhook.Secret, messageId, timestamp, body));
+        var exchange = WebhookExchange.Begin();
+        try
+        {
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException) when (!last && exchange.KeptAliveClosed && !cancellationToken.IsCancellationRequested)
+        {
+            Activity.Current?.AddEvent(new ActivityEvent("aronia.webhook.connection_closed"));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The start of a response's body, as far as it came before <paramref name="limit"/> (the attempt's timeout) or before the connection
+    /// ended. The status is the receiver's answer and the body is only kept to show, so a body that never finishes fails nothing.
+    /// </summary>
+    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken limit, CancellationToken cancellationToken)
+    {
         var buffer = new byte[2048];
         var read = 0;
-        while (read < buffer.Length)
+        try
         {
-            var n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false);
-            if (n == 0)
+            await using var stream = await response.Content.ReadAsStreamAsync(limit).ConfigureAwait(false);
+            while (read < buffer.Length)
             {
-                break;
+                var n = await stream.ReadAsync(buffer.AsMemory(read), limit).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    break;
+                }
+                read += n;
             }
-            read += n;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
         }
         return Encoding.UTF8.GetString(buffer, 0, read);
     }
@@ -495,7 +592,7 @@ public sealed partial class WebhookSender : IDisposable
             attempt.Success ? DeliveryStates.Succeeded : dead ? DeliveryStates.Dead : DeliveryStates.Pending,
             attempt.Status, attempt.Response, attempt.Error, attempt.Success || dead ? now : now + backoff, attempt.Success ? now : null, cancellationToken).ConfigureAwait(false);
         var disabled = await session.Platform.RecordWebhookOutcomeAsync(webhook.Id, attempt.Success, _options.FailureThreshold, _options.FailurePeriod,
-            $"Disabled after {_options.FailureThreshold} or more failed attempts in a row over at least {_options.FailurePeriod} (the last: {attempt.Error}).", now, cancellationToken).ConfigureAwait(false);
+            WebhookRules.Disabled(_options.FailureThreshold, _options.FailurePeriod, attempt.Error), now, cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (disabled)
         {
@@ -503,10 +600,20 @@ public sealed partial class WebhookSender : IDisposable
         }
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _http.Dispose();
+        _newConnection.Dispose();
+    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was disabled after {Threshold} or more failed attempts in a row over the failure period")]
     private static partial void LogDisabled(ILogger logger, string webhook, int threshold);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} is sent without its header {Header}: a request can't carry a header with that name. Set the webhook's headers again")]
+    private static partial void LogHeaderLeftOut(ILogger logger, string webhook, string header);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} isn't sent: the stored value for its header {Header} has a control character or a character outside ASCII. Set the webhook's headers again")]
+    private static partial void LogHeaderUnsendable(ILogger logger, string webhook, string header);
 }
 
 /// <summary>Keeps the webhooks from configuration (<c>Aronia:Webhooks:Endpoints</c>) in step with the table at startup.</summary>
@@ -590,8 +697,75 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
 }
 
 /// <summary>The rules a webhook's URL follows, wherever it comes from.</summary>
-public static class WebhookRules
+public static partial class WebhookRules
 {
+    /// <summary>
+    /// Whether a request can carry a header with this name: .NET keeps some for the content (<c>Allow</c>, <c>Expires</c>,
+    /// <c>Content-Language</c>) and leaves them out of a request without a word.
+    /// </summary>
+    public static bool IsHeaderName(string name)
+    {
+        using var request = new HttpRequestMessage();
+        return request.Headers.TryAddWithoutValidation(name, "x");
+    }
+
+    /// <summary>
+    /// A delivery's error when nothing was sent over a stored header's value. Like the note of <see cref="LeftOut"/> it names
+    /// headers, never a value.
+    /// </summary>
+    internal static string Unsendable(IEnumerable<string> names) =>
+        $"Not sent: the webhook's stored value for {Quoted(names)} has a control character or a character outside ASCII, which a header can't carry. Set the webhook's headers again.";
+
+    /// <summary>Whether a delivery's error is <see cref="Unsendable"/>'s, whole: the core's own text, not an exception's.</summary>
+    internal static bool IsUnsendable(string error) => UnsendableText().IsMatch(error);
+
+    /// <summary>What a failed delivery's error says after the error itself when stored headers were left out.</summary>
+    internal static string LeftOut(IEnumerable<string> names) => $" (sent without {Quoted(names)}: a request can't carry a header with that name)";
+
+    /// <summary>Why a webhook is disabled after repeated failures, with the last attempt's error.</summary>
+    internal static string Disabled(int threshold, TimeSpan period, string? error) =>
+        $"Disabled after {threshold} or more failed attempts in a row over at least {period} (the last: {error}).";
+
+    /// <summary>
+    /// A webhook's stored reason with <paramref name="instead"/> for an error that isn't certainly the core's own text (a status, the
+    /// names of headers left out, or <see cref="Unsendable"/>'s). Only the reason of <see cref="Disabled"/>, in an earlier version's
+    /// words too, holds an error; the others are the core's own.
+    /// </summary>
+    internal static string WithOwnErrorOnly(string reason, string instead)
+    {
+        if (!reason.StartsWith("Disabled after ", StringComparison.Ordinal))
+        {
+            return reason;
+        }
+        if (DisabledText().Match(reason) is not { Success: true } match)
+        {
+            return instead;
+        }
+        var error = match.Groups["error"];
+        return StatusText().IsMatch(error.Value) || IsUnsendable(error.Value) ? reason : $"{reason[..error.Index]}{instead}{reason[(error.Index + error.Length)..]}";
+    }
+
+    private static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{Shown(n)}'"));
+
+    /// <summary>A stored header's name as errors and logs show it. One stored before names were checked to the end may end with a newline.</summary>
+    internal static string Shown(string name) => string.Concat(name.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '?'));
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^Not sent: the webhook's stored value for '[A-Za-z0-9?-]+'(?:, '[A-Za-z0-9?-]+')* has a control character or a character outside ASCII, which a header can't carry\. Set the webhook's headers again\.\z")]
+    private static partial System.Text.RegularExpressions.Regex UnsendableText();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^HTTP [0-9]{3}(?: \(sent without '[A-Za-z0-9?-]+'(?:, '[A-Za-z0-9?-]+')*: a request can't carry a header with that name\))?\z")]
+    private static partial System.Text.RegularExpressions.Regex StatusText();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^Disabled after [0-9]+ (?:or more )?failed attempts in a row(?: over at least [0-9.:]+)? \(the last: (?<error>.*)\)\.\z",
+        System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex DisabledText();
+
+    /// <summary>
+    /// Whether a header can carry <paramref name="value"/>: printable ASCII and tabs. The HTTP client writes a line break or
+    /// another control character as it is, and refuses the whole request over a character outside ASCII.
+    /// </summary>
+    public static bool IsHeaderValue(string value) => value.All(c => c is '\t' or (>= ' ' and <= '~'));
+
     /// <summary>
     /// An absolute http(s) URL without credentials; http and private or loopback literal addresses only where private
     /// targets are allowed (the connect-time check in <see cref="SafeHttp"/> covers names that resolve to them).

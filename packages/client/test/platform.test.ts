@@ -108,7 +108,7 @@ describe("image URLs", () => {
       url: `${hero.url}&w=750&fmt=jpeg`,
       alt: "A lake at dawn",
       width: 750,
-      height: 563,
+      height: 562,
     });
     expect(shareImageOf(hero, { name: "card", width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] })).toEqual({
       url: `${hero.url}&preset=card&fmt=jpeg`,

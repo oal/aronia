@@ -89,35 +89,10 @@ internal sealed partial class PostgresContentStore
         {
             return [];
         }
-        // HoldersSql for each path (its prefixes as a JSON array), the path's index last.
-        var rows = await ListAsync(
-            """
-            SELECT h.site_id, h.locale, h.path, h.entry_id, h.kind, h.created_at, h.anchor_key, h.anchor_entry_id, h.anchor_path, h.status, h.location, h.source_entry_id,
-                   h.expires_at, h.id, h.anchor_route_id, k.n
-            FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
-            CROSS JOIN LATERAL (
-                SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS anchor_path, r.status, r.location,
-                       r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
-                FROM routes r
-                WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.kind = 'canonical' AND r.anchor_route_id IS NULL AND r.path = k.path
-                UNION ALL
-                SELECT r.site_id, r.locale, k.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
-                       r.expires_at, r.id, r.anchor_route_id
-                FROM routes a
-                JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
-                             AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
-                WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
-                  AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes)))
-            ) h
-            ORDER BY k.n
-            """,
+        var rows = await ListAsync(RouteHoldersSql,
             r => (Index: (int)r.GetInt64(15) - 1, Route: MapRoute(r)), ct,
             Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path)),
-            new NpgsqlParameter
-            {
-                Value = paths.Select(p => new System.Text.Json.Nodes.JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p.Path).Select(x => (System.Text.Json.Nodes.JsonNode?)x)]).ToJsonString()).ToArray(),
-                NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
-            }).ConfigureAwait(false);
+            PrefixesOf(paths.Select(p => p.Path))).ConfigureAwait(false);
         var result = paths.Select(_ => new List<RouteRow>()).ToArray();
         foreach (var (index, route) in rows)
         {
@@ -126,6 +101,39 @@ internal sealed partial class PostgresContentStore
         return result;
     }
 
+    /// <summary>
+    /// <see cref="HoldersSql"/> for each path (its prefixes as a JSON array), the path's index last. A page is found by its path whatever the
+    /// statistics say, as in <see cref="AnchorCollisionsSql"/>.
+    /// </summary>
+    internal const string RouteHoldersSql =
+        """
+        SELECT h.site_id, h.locale, h.path, h.entry_id, h.kind, h.created_at, h.anchor_key, h.anchor_entry_id, h.anchor_path, h.status, h.location, h.source_entry_id,
+               h.expires_at, h.id, h.anchor_route_id, k.n
+        FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
+        CROSS JOIN LATERAL (
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS anchor_path, r.status, r.location,
+                   r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
+            FROM routes r
+            WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path AND (r.kind = 'canonical' AND r.anchor_route_id IS NULL) IS TRUE
+            UNION ALL
+            SELECT r.site_id, r.locale, k.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id
+            FROM routes a
+            JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+                         AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+            WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+              AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes)))
+        ) h
+        ORDER BY k.n
+        """;
+
+    /// <summary>Each path's prefixes (where an anchor or a prefix redirect that covers it is), as a JSON array per path.</summary>
+    private static NpgsqlParameter PrefixesOf(IEnumerable<string> paths) => new()
+    {
+        Value = paths.Select(p => new System.Text.Json.Nodes.JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p).Select(x => (System.Text.Json.Nodes.JsonNode?)x)]).ToJsonString()).ToArray(),
+        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
+    };
+
     public async ValueTask<ILookup<Guid, RouteRow>> GetAnchorsOfEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ids.Count == 0 ? Array.Empty<RouteRow>().ToLookup(r => r.AnchorEntryId!.Value) : (await ListAsync(
             $"{RouteSelect} WHERE r.kind = 'anchor' AND r.anchor_entry_id = ANY($1) ORDER BY r.anchor_entry_id, r.site_id, r.locale, r.anchor_key",
@@ -133,17 +141,18 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask DeleteHistoryRedirectsAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
     {
-        if (paths.Count == 0)
+        foreach (var group in paths.GroupBy(p => (p.SiteId, p.Locale), p => p.Path))
         {
-            return;
+            await WriteAsync(DeleteHistoryRedirectsSql, ct, Sql.Text(group.Key.SiteId), Sql.Text(group.Key.Locale), Sql.TextArray(group)).ConfigureAwait(false);
         }
-        await WriteAsync(
-            """
-            DELETE FROM routes r USING unnest($1::text[], $2::text[], $3::text[]) AS k(site_id, locale, path)
-            WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path AND r.kind = 'redirect' AND r.source_entry_id IS NULL
-            """,
-            ct, Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path))).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// No join with a list of paths: a page that moves leaves a redirect for every page below it, and with statistics from before those
+    /// a join read the whole list again for each redirect. This reads the redirects once at most.
+    /// </summary>
+    internal const string DeleteHistoryRedirectsSql =
+        "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = ANY($3) AND kind = 'redirect' AND source_entry_id IS NULL";
 
     public async ValueTask BumpRevisionAsync(Guid id, CancellationToken ct) =>
         await WriteAsync("UPDATE entries SET revision = revision + 1 WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false);

@@ -9,7 +9,8 @@
 # How to run (from anywhere; everything lands in artifacts/upgrade/<from>-<time>/):
 #
 #   scripts/stress/upgrade.sh                          # from 869df03 (main with the NuGet previews published)
-#   UPGRADE_FROM=<commit> scripts/stress/upgrade.sh    # from another commit after the squash and the rename
+#   UPGRADE_FROM=<commit> scripts/stress/upgrade.sh    # from another commit after the squash and the rename: a release's
+#                                                      # is the one before "Install preview.N in the README"
 #   UPGRADE_SKIP_EXPAND=1 scripts/stress/upgrade.sh    # without phase 4 (expand/contract)
 #
 #   1. Checks out $UPGRADE_FROM into artifacts/upgrade/src-<commit> (a detached git worktree, removed at the end unless
@@ -17,12 +18,15 @@
 #      scratch copies of the sample model for phase 4 (artifacts/upgrade/expand-v{2,3,4}).
 #   2. Starts Postgres 18 in Podman on the host's network (127.0.0.1:$UPGRADE_PG_PORT, capped at 3 GB) and the old
 #      sample host over it (Development, web and worker roles); seeds it with the old CLI (`aronia login`, `aronia
-#      seed`), then upgrade.mjs fills in what a real site has (shared drafts, an open changeset, a changeset scheduled
+#      seed`), then upgrade.mjs makes content of its own (it knows no key of the seed, which changes between versions)
+#      and fills in what a real site has (shared drafts, an open changeset, a changeset scheduled
 #      soon and one scheduled far ahead, published versions, a moved page and its redirect, tokens of each kind, a
 #      preview token, checkpoints, two image uploads nobody titled, an invitation where the version has users) and records every published read
 #      (routes, resolve, entries, tree, singletons) and the drafts and changesets (Authoring API) in before.json.
 #   3. Stops it and starts HEAD's host (Development) over the same database: migrations and the schema plan apply at
-#      startup. upgrade.mjs compares every recorded read (differences listed and classified), checks drafts, old tokens,
+#      startup. upgrade.mjs compares every recorded read: a value that changed or went fails unless upgrade.mjs names
+#      it with the commit that changed it (CHANGED), a key an answer gained is allowed and listed by name (ADDED), a
+#      field of the content only when the model gained it, empty. It checks drafts, old tokens,
 #      the open changeset's publish, the scheduled changeset publishing when due (by HEAD's worker), the far one still
 #      scheduled, the redirect and the asset. Then HEAD in Production over the same database (a granted user's token
 #      from `bootstrap-token`): the local developer's old tokens are refused, its scheduled changeset fails when due
@@ -43,8 +47,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Commits from before the Aronia rename no longer work as a starting point (the old host reads the old environment and
-# configuration names and lives under the old project folders); the default should move to a post-rename commit once one exists.
 FROM="${UPGRADE_FROM:-869df03}"
 PG_PORT="${UPGRADE_PG_PORT:-55470}"
 PORT="${UPGRADE_PORT:-5220}"
@@ -175,13 +177,18 @@ step "Starting Postgres 18 ($CONTAINER, host network, 127.0.0.1:$PG_PORT, 3 GB)"
 "$CONTAINER_CLI" run -d --name "$CONTAINER" --network host --memory 3g --shm-size 512m \
   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia docker.io/library/postgres:18 \
   -c port="$PG_PORT" -c listen_addresses=127.0.0.1 -c shared_buffers=512MB >/dev/null
+PG_READY=0
 for _ in $(seq 1 120); do
+  # An outgoing connection of something else can hold the port for a moment (it is in Linux' ephemeral range), and
+  # Postgres stops when it can't have it: started again until it can.
+  [[ "$("$CONTAINER_CLI" inspect -f '{{.State.Running}}' "$CONTAINER")" == true ]] || "$CONTAINER_CLI" start "$CONTAINER" >/dev/null
   if "$CONTAINER_CLI" exec "$CONTAINER" psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -d aronia -Atqc 'SELECT 1' >/dev/null 2>&1; then
     sleep 1
-    "$CONTAINER_CLI" exec "$CONTAINER" psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -d aronia -Atqc 'SELECT 1' >/dev/null 2>&1 && break
+    "$CONTAINER_CLI" exec "$CONTAINER" psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -d aronia -Atqc 'SELECT 1' >/dev/null 2>&1 && { PG_READY=1; break; }
   fi
   sleep 0.5
 done
+[[ "$PG_READY" == 1 ]] || { "$CONTAINER_CLI" logs --tail 20 "$CONTAINER" >&2; fail "Postgres didn't become ready"; }
 PSQL="$CONTAINER_CLI exec -i $CONTAINER psql -h 127.0.0.1 -p $PG_PORT -U postgres -d aronia -Atq -v ON_ERROR_STOP=1"
 
 MJS=(node "$ROOT/scripts/stress/upgrade.mjs")

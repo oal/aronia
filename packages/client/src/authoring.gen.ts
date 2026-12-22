@@ -2311,6 +2311,7 @@ export interface DraftsResolveConflictsInput {
     take: string;
     value?: JsonValue;
   })[];
+  /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
 }
 
@@ -3541,6 +3542,7 @@ export interface EntriesReplacePartInput {
   entry: string;
   locale: string;
   fields: { [key: string]: JsonValue };
+  /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision: number;
   changeset?: string | null;
   target?: string | null;
@@ -3828,6 +3830,7 @@ export interface EntriesRestoreVersionInput {
   entry: string;
   version: string;
   fields?: string[] | null;
+  /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
   changeset?: string | null;
   target?: string | null;
@@ -4411,6 +4414,7 @@ export interface EntriesUpdateInput {
     before?: string | null;
     value?: JsonValue;
   })[] | null;
+  /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
   changeset?: string | null;
   target?: string | null;

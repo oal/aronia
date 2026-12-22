@@ -253,6 +253,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
         }
 
+        // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here: an entry's own,
+        // as stored. What expanding brings in (a shared component's fields) isn't in the set, and is walked.
+        var plain = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
+
         // Stubs, links and shared components: one lookup per round for the whole level, per locale chain.
         var loaded = new Dictionary<(string Locale, Guid Id), ReferencedRow>();
         // With a host per locale a path means nothing without its locale: URLs are the reading locale's (its canonical
@@ -269,9 +273,6 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     expanded.UnionWith(selection.Expanded);
                 }
             }
-            // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here: an entry's own,
-            // as stored. What expanding brings in (a shared component's fields) isn't in the set, and is walked.
-            var plain = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
             foreach (var node in group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)))
             {
                 foreach (var site in ValueWalker.Fields(Schema, node.Type!, node.Fields))
@@ -360,7 +361,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 // After selection, before aliases copy values: expanded references are marked as entries of their own.
                 StegaMarker.Mark(Schema, node.Type!, node.Fields, node.Hit.EntryId, node.Locale);
             }
-            PublishedReads.AddAliases(node.Type!, node.Fields);
+            PublishedReads.AddAliases(node.Type!, node.Fields, plain.Contains);
             // A hidden field's earlier keys stay out too.
             HideFields(node.Type, node.Fields, node.Selection);
         }
