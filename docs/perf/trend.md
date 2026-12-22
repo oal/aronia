@@ -29,6 +29,8 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-22 `1ca7400f` Search text, main | 4.7 s | 647 ms | 188 MB | 76.0 | – | – | – | – | 1 176 ms | 75.4 MB | 186 MB | 174 MB |
 | 2026-12-22 `5ef5159d` Search text, after | 3.7 s | 499 ms | 189 MB | 71.4 | – | – | – | – | 910 ms | 71.7 MB | 176 MB | 172 MB |
 | 2026-12-22 `abb47f80` Search text, before | 4.6 s | 474 ms | 189 MB | 69.0 | – | – | – | – | 956 ms | 73.2 MB | 181 MB | 175 MB |
+| 2026-12-22 `d580403c` Snippet words, before | 5.9 s | 710 ms | 187 MB | 75.0 | – | – | – | – | 1 159 ms | 75.1 MB | 183 MB | 174 MB |
+| 2026-12-22 `89572772` Snippet words, after | 4.2 s | 517 ms | 187 MB | 73.2 | – | – | – | – | 921 ms | 75.3 MB | 178 MB | 173 MB |
 
 ## small, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 

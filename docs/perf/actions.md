@@ -179,6 +179,18 @@ run, so it was run again in turns, two runs of two rounds each side:
 | `admin: search` | 38 / 33 → 21 / 22 ms | 12.7 → 5.14 MB |
 | `api: search`, which this doesn't touch | 41 / 40 → 35 / 30 ms | 10.7 MB |
 
+The words to mark for an unfinished word come from the kept text's own words since `89572772` (they came from the whole document's, which lost some
+matches). Measured again after that, on `vps`, with a search for whole words too (`d580403c` → `89572772`):
+
+| `vps` | p50 | Postgres | Allocated |
+|---|---|---|---|
+| `api: search with snippets` | 83.5 → 32.1 ms | 57.2 → 16.3 ms | 13.4 → 8.31 MB |
+| `api: search with snippets, titles only` | 79.1 → 20.0 ms | 68.6 → 13.8 ms | 8.26 → 1.36 MB |
+| `api: search with snippets, whole words` | 63.9 → 28.1 ms | 41.5 → 15.6 ms | 13.6 → 8.55 MB |
+| `api: search`, which this doesn't touch | 34.3 → 25.5 ms | 8.81 → 6.92 ms | 8.91 MB |
+
+The machine was busier in the first run, as the last row shows: about a quarter of the times' difference is that.
+
 Main (`1ca7400f`) allocates what `abb47f80` does; it was measured earlier, on a busier machine (87.6 and 111 ms with snippets on `vps`, where the
 other API searches also took 43 and 64 % longer), so its times don't compare.
 The texts are 1.4 MB for the 142 documents of the small site (5.8 MB of JSON), about 6 % of its SQLite file; Postgres keeps them compressed, in 0.6 MB
