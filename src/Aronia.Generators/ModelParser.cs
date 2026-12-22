@@ -1450,7 +1450,7 @@ internal static class ModelParser
             {
                 try
                 {
-                    if (!new Regex(Content.PatternEnd.For(pattern, sample), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+                    if (!Content.PatternEnd.IsMatch(new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)), sample))
                     {
                         return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
                     }

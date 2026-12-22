@@ -545,12 +545,17 @@ public static partial class FieldValues
     /// </summary>
     private static string? PatternProblem(PatternCheck patterns, string pattern, string text)
     {
-        var strict = PatternEnd.For(pattern, text);
-        return patterns.Matches(strict, text) switch
+        var matches = patterns.Matches(pattern, text);
+        var onlyBefore = false;
+        if (matches == true && PatternEnd.Again(pattern, text) is { } again)
+        {
+            matches = patterns.Matches(pattern, again);
+            onlyBefore = matches == false;
+        }
+        return matches switch
         {
             true => null,
-            // By .NET's own $, before a final newline. A pattern that is the same either way has answered already.
-            false => $"doesn't match the pattern {pattern}{(strict != pattern && patterns.Explains(pattern, text) ? " (it ends with a line break)" : "")}",
+            false => $"doesn't match the pattern {pattern}{(onlyBefore ? " (it ends with a line break)" : "")}",
             null => $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening",
         };
     }

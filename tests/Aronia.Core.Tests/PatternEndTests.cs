@@ -32,16 +32,21 @@ public sealed class PatternEndTests
     [InlineData("(?m)^[a-z]+$", "main\n", true)]
     [InlineData("(?im-s:^[a-z]+$)", "Main\n", true)]
     [InlineData("(?s-m)^[a-z]+$", "main\n", false)]
+    [InlineData("^(?m:[a-z]+$)", "main\n", true)]
+    [InlineData("^(?m:a$)\n[a-z]+$", "a\nmain\n", false)]
     [InlineData("^(?<m>[a-z]+)$", "main\n", false)]
+    // As in .NET otherwise: \Z allows a final newline, and \z is the end whatever comes before it.
+    [InlineData(@"^[a-z]+\Z", "main\n", true)]
+    [InlineData(@"^a\n\z", "a\n", true)]
+    [InlineData(@"\A(?:- .+\n)+\z", "- a\n- b\n", true)]
+    [InlineData(@"^[\s\S]{1,4}\z", "abc\n", true)]
     public void A_dollar_is_the_end_of_the_text(string pattern, string text, bool matches) =>
-        Assert.Equal(matches, Regex.IsMatch(text, PatternEnd.For(pattern, text), RegexOptions.CultureInvariant));
+        Assert.Equal(matches, PatternEnd.IsMatch(new Regex(pattern, RegexOptions.CultureInvariant), text));
 
-    [Fact]
-    public void A_text_without_a_final_newline_and_a_class_read_wrongly_keep_the_pattern_as_written()
-    {
-        Assert.Equal("^a$", PatternEnd.For("^a$", "a"));
-        Assert.Equal("^a$", PatternEnd.For("^a$", ""));
-        // \c] is a control character, so its ] doesn't end the class.
-        Assert.Equal(@"^[\c]$]$", PatternEnd.For(@"^[\c]$]$", "$\n"));
-    }
+    /// <summary>What the second match costs: a pattern with a <c>$</c> that counts newlines sees one more.</summary>
+    [Theory]
+    [InlineData(@"^a(\n\n)?$", "a\n", true)]
+    [InlineData(@"^(?![\s\S]{3})[\s\S]*$", "a\n", false)]
+    public void A_pattern_that_counts_the_last_newlines_can_be_judged_by_one_more(string pattern, string text, bool matches) =>
+        A_dollar_is_the_end_of_the_text(pattern, text, matches);
 }

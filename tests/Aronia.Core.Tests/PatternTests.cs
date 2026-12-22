@@ -104,7 +104,7 @@ public sealed class PatternTests
         Assert.True(Match(timeouts: 0, matches: true));
     }
 
-    /// <summary>A line break at the end is named when the pattern would match without it, and costs no more than one limit for a whole operation.</summary>
+    /// <summary>A line break at the end is named when the pattern would match but for it.</summary>
     [Theory]
     [InlineData("^[a-z]+$", "aaaa\n", "doesn't match the pattern ^[a-z]+$ (it ends with a line break)")]
     [InlineData("^[a-z]+$", "b1\n", "doesn't match the pattern ^[a-z]+$")]
@@ -117,24 +117,6 @@ public sealed class PatternTests
         Assert.Equal($"'heading' {problem}", issue.Message);
         var input = JsonDocument.Parse(new JsonObject { ["type"] = "string", ["pattern"] = pattern.Replace("(?=a)", "", StringComparison.Ordinal) }.ToJsonString()).RootElement;
         Assert.Equal("badInput", Assert.Single(InputBinding.Validate(input, text)).Code);
-    }
-
-    [Fact]
-    public void Saying_more_in_a_refusal_has_one_limit_and_takes_nothing_from_the_second_tries()
-    {
-        var patterns = new PatternCheck();
-        var limits = new List<TimeSpan>();
-        bool Slow(TimeSpan limit)
-        {
-            limits.Add(limit);
-            throw new RegexMatchTimeoutException();
-        }
-        Assert.True(patterns.Explains(_ => true));
-        Assert.False(patterns.Explains(Slow));
-        Assert.False(patterns.Explains(Slow));
-        Assert.Equal([PatternCheck.First], limits);
-        Assert.Null(patterns.Matches("a", Slow));
-        Assert.Equal([PatternCheck.First, PatternCheck.First, PatternCheck.Retry], limits);
     }
 
     [Fact]
