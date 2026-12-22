@@ -455,7 +455,7 @@ public sealed partial class WebhookSender : IDisposable
             limit.CancelAfter(_options.Timeout);
             using var response = await PostAsync(_http, webhook, delivery.MessageId, body, limit.Token).ConfigureAwait(false)
                 ?? (await PostAsync(_newConnection, webhook, delivery.MessageId, body, limit.Token, last: true).ConfigureAwait(false))!;
-            var text = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
+            var text = await ReadCappedAsync(response, limit.Token, cancellationToken).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             attempt = new Attempt(response.IsSuccessStatusCode, status, text, response.IsSuccessStatusCode ? null : $"HTTP {status}");
         }
@@ -500,19 +500,29 @@ public sealed partial class WebhookSender : IDisposable
         }
     }
 
-    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    /// <summary>
+    /// The start of a response's body, as far as it came before <paramref name="limit"/> (the attempt's timeout) or before the connection
+    /// ended. The status is the receiver's answer and the body is only kept to show, so a body that never finishes fails nothing.
+    /// </summary>
+    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken limit, CancellationToken cancellationToken)
     {
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         var buffer = new byte[2048];
         var read = 0;
-        while (read < buffer.Length)
+        try
         {
-            var n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false);
-            if (n == 0)
+            await using var stream = await response.Content.ReadAsStreamAsync(limit).ConfigureAwait(false);
+            while (read < buffer.Length)
             {
-                break;
+                var n = await stream.ReadAsync(buffer.AsMemory(read), limit).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    break;
+                }
+                read += n;
             }
-            read += n;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
         }
         return Encoding.UTF8.GetString(buffer, 0, read);
     }

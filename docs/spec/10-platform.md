@@ -150,7 +150,8 @@ As built (M6-A):
   `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
   keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
   should also refuse timestamps more than five minutes off.
-- **Outcomes.** A 2xx succeeds. Anything else (or no response within `Aronia:Webhooks:Timeout`, default 10 s) is
+- **Outcomes.** A 2xx succeeds. The status is the receiver's answer: a body that isn't finished within `Aronia:Webhooks:Timeout`
+  (default 10 s, for the whole attempt) is kept as far as it came and fails nothing. Any other status (or none within the timeout) is
   retried after 30 s, doubling (±10% jitter, at most 6 h) until `Aronia:Webhooks:MaxAttempts` (default 8), then the
   delivery is `dead`. `Aronia:Webhooks:FailureThreshold` (default 20) failed attempts in a row disable the webhook
   with its reason, once that run of failures also spans `Aronia:Webhooks:FailurePeriod` (since v1; default 24 h, kept

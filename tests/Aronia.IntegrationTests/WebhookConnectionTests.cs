@@ -148,6 +148,23 @@ public sealed class WebhookConnectionTests
         }
     }
 
+    [Theory]
+    [InlineData(200, true, false)]
+    [InlineData(200, true, true)]
+    [InlineData(500, false, false)]
+    public async Task A_body_that_never_finishes_ends_with_the_timeout_and_the_status_decides(int status, bool succeeds, bool closes)
+    {
+        await using var stalled = new RawReceiver(new Reply($"HTTP/1.1 {status} Status\r\nContent-Length: 1000\r\n\r\nstarted", closes));
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Webhooks:Timeout"] = "00:00:02" });
+        var webhook = await CreateAsync(host, stalled);
+        var result = await TestAsync(host, webhook.Id).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal((succeeds, status), ((string?)result["state"] == "succeeded", (int?)result["lastStatus"]));
+        Assert.Equal(succeeds ? null : "HTTP 500", (string?)result["lastError"]);
+        Assert.Single(stalled.Requests);
+        Assert.Equal("started", (string?)result["lastResponse"]);
+    }
+
     [Fact]
     public async Task The_second_send_checks_the_address_again()
     {
