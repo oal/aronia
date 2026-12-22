@@ -244,6 +244,31 @@ public sealed class FutureStateCostTests
         };
     }
 
+    /// <summary>A site's singleton is found once it is laid over a state that was asked before, and only there; the first by id of several.</summary>
+    [Fact]
+    public async Task A_singleton_follows_every_change_laid_over_a_state()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var settings = Guid.Parse(await Routes.SettingsAsync(host, root));
+        await InContextAsync(host, async ctx =>
+        {
+            var loaded = EntryLoader.Load(ctx, (await ctx.Content.GetEntryInputsAsync([settings], Ct))[settings], null);
+            LoadedEntry Of(Guid id) => loaded with { Entry = loaded.Entry with { Id = id, SiteId = "docs" } };
+            var (first, second) = (Guid.Parse("00000000-0000-0000-0000-000000000001"), Guid.Parse("00000000-0000-0000-0000-000000000002"));
+            var state = new FutureState(ctx);
+            Assert.Equal(settings, await state.SingletonAsync("settings", "main", Ct));
+            Assert.Null(await state.SingletonAsync("settings", "docs", Ct));
+            state.Apply(Of(second));
+            var copy = state.Clone();
+            Assert.Equal(second, await state.SingletonAsync("settings", "docs", Ct));
+            state.Apply(Of(first));
+            Assert.Equal(first, await state.SingletonAsync("settings", "docs", Ct));
+            Assert.Equal(second, await copy.SingletonAsync("settings", "docs", Ct));
+            Assert.Equal(settings, await state.SingletonAsync("settings", "main", Ct));
+        });
+    }
+
     private static JsonArray Heroes(IEnumerable<Guid> by) => new([.. by.Select((id, i) => (JsonNode)new JsonObject
     {
         ["type"] = "hero", ["key"] = $"k{i}", ["fields"] = new JsonObject { ["headline"] = "By", ["by"] = id.ToString() },

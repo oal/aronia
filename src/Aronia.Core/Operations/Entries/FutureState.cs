@@ -34,6 +34,9 @@ internal sealed class FutureState
     // The overlaid entries that will be live with each value of a [Unique] field, by id; a field's made when first asked after an entry was applied.
     private Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, List<Guid>>>? _values;
 
+    // The overlaid singletons without a key, by type and site; made when first asked after an entry was applied.
+    private Dictionary<(string Type, string SiteId), Guid>? _singletons;
+
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
     {
@@ -221,6 +224,7 @@ internal sealed class FutureState
         _planned = null;
         _requiring = null;
         _values = null;
+        _singletons = null;
         _redirects.Remove(after.Entry.Id);
     }
 
@@ -570,12 +574,21 @@ internal sealed class FutureState
     /// <summary>The singleton of a type in a site (overlaid, or stored).</summary>
     public async ValueTask<Guid?> SingletonAsync(string type, string siteId, CancellationToken ct)
     {
-        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        // Every page below a mount asks.
+        if (_singletons is null)
         {
-            if (after.Type.Key == type && after.Entry.SiteId == siteId && after.Entry.SingletonKey == "")
+            _singletons = [];
+            foreach (var (id, after) in _entries.OrderBy(e => e.Key))
             {
-                return id;
+                if (after.Entry is { SiteId: { } site, SingletonKey: "" })
+                {
+                    _singletons.TryAdd((after.Type.Key, site), id);
+                }
             }
+        }
+        if (_singletons.TryGetValue((type, siteId), out var overlaid))
+        {
+            return overlaid;
         }
         if (!_stored.Singletons.TryGetValue((type, siteId, ""), out var stored))
         {
