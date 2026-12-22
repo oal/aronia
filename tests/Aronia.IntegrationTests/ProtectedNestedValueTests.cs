@@ -307,7 +307,6 @@ public sealed class ProtectedNestedValueTests
             ["plan"] = new JsonObject
             {
                 ["version"] = 1,
-                ["title"] = "Social",
                 ["changeset"] = new JsonObject { ["id"] = target, ["title"] = "Social" },
                 ["steps"] = new JsonArray(new JsonObject { ["set"] = article, ["locale"] = "en", ["fields"] = new JsonObject { ["social"] = Social("Planned") } }),
             },
