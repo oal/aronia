@@ -63,11 +63,12 @@ internal static class DraftProjection
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var published = type.IsTreePage ? (await ctx.Content.GetEntryRoutesAsync([entry.Id], ct).ConfigureAwait(false))[entry.Id].Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
-        // A page the layer moves, or moved until now, derives the routes of the pages below it, which a publish can change at
-        // the same time: both hold the draft-routes lock from before they read to their commit, and before they write any
-        // draft document or route (ADR 0022).
+        // A page the layer moves, or moved until now, derives the routes of the pages below it. One whose path changes can move
+        // the layer's mount (also when the page is only drafted), and with it the routes of the pages below the published one. A publish can change either at the same time: both hold the draft-routes lock from before
+        // they read to their commit, and before they write any draft document or route (ADR 0022).
         if (mountSettings || (prefixes ? loaded.AllParts.Any(p => p.Published is not null)
-            : type.IsTreePage && (Moved(routes, published).Any() || (await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0)))
+            : type.IsTreePage && (Moved(routes, published).Any() || (await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0
+                || (site is not null && await MovesMountAsync(ctx, layerId, entry.Id, site, routes, ct).ConfigureAwait(false)))))
         {
             if (await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false))
             {
@@ -87,6 +88,35 @@ internal static class DraftProjection
         {
             await DeriveBelowReferenceAsync(ctx, layerId, entry.Id, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Whether a tree page's path in a layer changes with <paramref name="routes"/> and a mount can be at the page or below it,
+    /// whether the page is published or not. A page that had a path in the layer counts also where the layer has no mount yet: its
+    /// settings may be pointed at the page at the same time. One read when the path stays.
+    /// </summary>
+    private static async ValueTask<bool> MovesMountAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition site, IReadOnlyCollection<DraftRouteRow> routes, CancellationToken ct)
+    {
+        var before = (await ctx.Content.GetEntryDraftRoutesAsync(layerId, [entryId], ct).ConfigureAwait(false)).Where(IsOwn).Select(r => (r.Locale, r.Path)).ToHashSet();
+        if (before.SetEquals(routes.Select(r => (r.Locale, r.Path))))
+        {
+            return false;
+        }
+        if (before.Count > 0)
+        {
+            return true;
+        }
+        foreach (var key in ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).Distinct(StringComparer.Ordinal))
+        {
+            foreach (var locale in site.Locales)
+            {
+                if (await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, key, ct).ConfigureAwait(false) is not null)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>A page's own routes in a layer that differ from its published ones, each with the published one.</summary>
@@ -680,8 +710,8 @@ internal static class DraftProjection
 
     /// <summary>
     /// A layer's own mount paths: where each mount is in the layer (the singleton's page reference as drafted there, and
-    /// that page's path in the layer), recorded with that page when it differs from the published mount, so preview resolves pages
-    /// below a mount the layer moves. Drafted pages below a mount that changed are projected again.
+    /// that page's path in the layer), recorded with that page when it isn't the published mount's page at its path, so preview
+    /// resolves pages below a mount the layer moves. Drafted pages below a mount that changed are projected again.
     /// </summary>
     private static async ValueTask SyncLayerMountsAsync(OperationContext ctx, Guid layerId, SiteDefinition site, CancellationToken ct, bool rederive = false)
     {
@@ -713,10 +743,13 @@ internal static class DraftProjection
                     path = await ctx.Content.GetDraftRouteAsync(layerId, site.Id, locale, pageId, ct).ConfigureAwait(false)
                         ?? (await ctx.Content.GetCanonicalRouteAsync(site.Id, locale, pageId, ct).ConfigureAwait(false))?.Path;
                 }
-                var current = published.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == group.Key && a.Locale == locale)?.Path;
+                var current = published.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == group.Key && a.Locale == locale);
                 var before = await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, group.Key, ct).ConfigureAwait(false);
-                // No page there in the layer, where the published state has one: the layer has no mount (recorded at its settings).
-                var layerPath = path == current ? null : path ?? (settingsId is null ? null : NoPath);
+                // Another page at the published mount's path is the layer's own mount all the same: it stays there when the published
+                // one moves (#292). No page there in the layer, where the published state has one: the layer has no mount (recorded
+                // at its settings).
+                var layerPath = path is null ? (current is null || settingsId is null ? null : NoPath)
+                    : path == current?.Path && page == current.EntryId ? null : path;
                 if (rederive && settingsId is { } settingsOf)
                 {
                     changedMounts.Add((group.Key, settingsOf));

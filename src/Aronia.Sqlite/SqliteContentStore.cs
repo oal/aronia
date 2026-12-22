@@ -1303,12 +1303,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var keys = removed.Concat(written).Select(r => (r.LayerId, r.SiteId, r.Locale, r.EntryId)).Distinct().ToList();
         if (keys.Count > 0)
         {
+            // One list of keys, each an array: a list per column would be joined by position, which has no index.
             await WriteAsync(
                 """
-                DELETE FROM draft_routes WHERE derived_from IS NOT NULL AND entry_id IN (SELECT value FROM json_each($4)) AND (layer_id, site_id, locale, entry_id) IN (
-                    SELECT l.value, s.value, c.value, e.value FROM json_each($1) l JOIN json_each($2) s ON s.key = l.key JOIN json_each($3) c ON c.key = l.key JOIN json_each($4) e ON e.key = l.key)
+                DELETE FROM draft_routes WHERE derived_from IS NOT NULL AND entry_id IN (SELECT value ->> 3 FROM json_each($1)) AND (layer_id, site_id, locale, entry_id) IN (
+                    SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each($1))
                 """,
-                ct, Sql.UuidArray(keys.Select(k => k.LayerId)), Sql.TextArray(keys.Select(k => k.SiteId)), Sql.TextArray(keys.Select(k => k.Locale)), Sql.UuidArray(keys.Select(k => k.EntryId))).ConfigureAwait(false);
+                ct, Sql.TextRows(keys.Select(k => new[] { Sql.Id(k.LayerId), k.SiteId, k.Locale, Sql.Id(k.EntryId) }))).ConfigureAwait(false);
         }
         await InsertDraftRoutesAsync([.. written], ct).ConfigureAwait(false);
     }

@@ -38,6 +38,13 @@ public sealed class DraftMountTests
         (await host.Authoring.PostConfirmed($"entries/{entry}/drafts/discard", changeset is null ? new JsonObject { ["target"] = "shared" } : new JsonObject { ["changeset"] = changeset }))
             .Expect(HttpStatusCode.OK);
 
+    /// <summary>A page the layer creates under the root.</summary>
+    private static Task<string> PageInAsync(AroniaTestHost host, Setup at, string slug)
+    {
+        var page = Entries.LandingPage(slug, "Drafted", site: "main", parent: at.Root);
+        return Entries.CreateAsync(host, at.Changeset is { } changeset ? page.With("changeset", changeset) : page);
+    }
+
     /// <summary>How the layer's draft of an entry goes.</summary>
     private static async Task DropAsync(AroniaTestHost host, string way, string entry, string? changeset, JsonObject undo)
     {
@@ -186,6 +193,73 @@ public sealed class DraftMountTests
 
         Assert.Equal("/renamed/2027/story", await DraftedAtAsync(host, story, at.Changeset));
         Assert.Equal("/renamed/2027/next", await DraftedAtAsync(host, await StoryAsync(host, "next", at.Changeset), at.Changeset));
+    }
+
+    /// <summary>
+    /// The layer's own mount page has the path the published mount has: the layer still has a mount of its own, so its
+    /// drafts, and the published pages below the published mount, stay under it when a publish elsewhere moves the published one (#292).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_mount_at_the_published_ones_path_stays_there_when_the_published_one_moves(bool inChangeset)
+    {
+        await using var host = await Routes.StartAsync();
+        var at = await SetupAsync(host, inChangeset);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        await PointAsync(host, at, await PageInAsync(host, at, "news"));
+        var story = await StoryAsync(host, "story", at.Changeset);
+        Assert.Equal("/news/2027/story", await DraftedAtAsync(host, story, at.Changeset));
+
+        var elsewhere = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, at.News, "old", elsewhere)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{elsewhere}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("/news/2027/story", await DraftedAtAsync(host, story, at.Changeset));
+        Assert.Equal("/news/2027/next", await DraftedAtAsync(host, await StoryAsync(host, "next", at.Changeset), at.Changeset));
+        var token = await PreviewAddressTests.TokenAsync(host, at.Changeset);
+        Assert.Equal(told, await PreviewAddressTests.AtAsync(host, token, "/news/2027/told"));
+        Assert.Equal(told, await Routes.EntryAtAsync(host, "/old/2027/told"));
+    }
+
+    /// <summary>Settings that point back to the published mount's page leave the layer no mount of its own, nor routes derived from it.</summary>
+    [Fact]
+    public async Task A_mount_that_goes_back_to_the_published_page_at_the_same_path_is_gone()
+    {
+        await using var host = await Routes.StartAsync();
+        var at = await SetupAsync(host, inChangeset: true);
+        await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        await PointAsync(host, at, await PageInAsync(host, at, "news"));
+        Assert.Equal(1, await MountsAsync(host));
+
+        await PointAsync(host, at, at.News);
+
+        Assert.Equal(0, await MountsAsync(host));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_routes WHERE derived_from IS NOT NULL"));
+    }
+
+    /// <summary>
+    /// In a stack, a changeset whose mount page has the published mount's path wins over a mount the shared drafts below it
+    /// move, as publishing the two in order would: for the pages either drafts, and the published ones.
+    /// </summary>
+    [Fact]
+    public async Task A_mount_at_the_published_ones_path_wins_over_one_a_lower_layer_moves()
+    {
+        await using var host = await Routes.StartAsync();
+        var at = await SetupAsync(host, inChangeset: true);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        (await Cs.PatchAsync(host, at.Settings, null, new JsonObject { ["newsPage"] = at.Other })).Expect(HttpStatusCode.OK);
+        await PointAsync(host, at, await PageInAsync(host, at, "news"));
+        var (lower, upper) = (await StoryAsync(host, "lower", null), await StoryAsync(host, "upper", at.Changeset));
+
+        var shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Equal(told, await PreviewAddressTests.AtAsync(host, shared, "/other/2027/told"));
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, at.Changeset!);
+        foreach (var (slug, entry) in new[] { ("told", told), ("lower", lower), ("upper", upper) })
+        {
+            Assert.Equal(entry, await PreviewAddressTests.AtAsync(host, token, $"/news/2027/{slug}"));
+            Assert.NotEqual(entry, await PreviewAddressTests.AtAsync(host, token, $"/other/2027/{slug}"));
+        }
     }
 
     [Fact]
