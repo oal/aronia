@@ -108,9 +108,7 @@ public sealed record ImageTransform(int? Width, int? Height, string? Fit, string
             format ??= Formats(preset)[0];
             if (Width is { } bucket)
             {
-                // Scaled, never cropped anew: a preset with one side keeps the image's shape at every width.
-                height = preset is { Width: > 0 and { } pw, Height: > 0 and { } ph } ? (int)Math.Round(ph * (double)bucket / pw) : null;
-                width = bucket;
+                (width, height) = ImagePlan.AtBucket(preset.Width, preset.Height, bucket);
             }
         }
         width = width is > 0 ? width * Dpr : null;

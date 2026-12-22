@@ -172,7 +172,7 @@ public sealed class FixtureTests
 
     /// <summary>
     /// The size in a tag is the file's: every size a case names for a preset or a share image is what the host renders there, and
-    /// each <c>srcset</c> candidate is as wide as it says, in the same shape.
+    /// each <c>srcset</c> candidate's file is as wide as it says, wider than the one before, and in the same shape.
     /// </summary>
     [Fact]
     public void Image_sizes_are_what_the_host_renders()
@@ -182,13 +182,13 @@ public sealed class FixtureTests
         {
             var (fixture, processor, options) = (Fixture("images/cases.json"), new NetVipsImageProcessor(), new MediaOptions());
             var rendered = 0;
-            var cases = fixture["shareImages"]!.AsArray().Select(c => (Name: (string)c!["name"]!, File: c["file"]!, Preset: c["preset"], Size: c["image"], Widths: Array.Empty<int>()))
+            var cases = fixture["shareImages"]!.AsArray().Select(c => (Name: (string)c!["name"]!, File: c["file"]!, Preset: c["preset"], Size: c["image"], Candidates: Array.Empty<(int Bucket, int Width)>()))
                 .Concat(fixture["cases"]!.AsArray().Select(c => (Name: (string)c!["name"]!, File: c["file"]!, Preset: c["options"]!["preset"], Size: c["picture"]?["img"],
-                    Widths: ((string?)c["picture"]?["img"]?["srcset"])?.Split(", ").Select(s => int.Parse(s.Split(' ')[1].TrimEnd('w'), CultureInfo.InvariantCulture)).ToArray() ?? [])));
-            foreach (var (name, file, preset, size, widths) in cases)
+                    Candidates: ((string?)c["picture"]?["img"]?["srcset"])?.Split(", ").Select(s => (BucketOf(s)!.Value, int.Parse(s.Split(' ')[1].TrimEnd('w'), CultureInfo.InvariantCulture))).ToArray() ?? [])));
+            foreach (var (name, file, preset, size, candidates) in cases)
             {
-                var bucket = (string?)size?["url"] is { } url && Regex.Match(url, "[?&]w=([0-9]+)") is { Success: true } m ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : (int?)null;
-                if ((preset is null && bucket is null) || size is null || (int?)file["width"] is not (> 0 and { } width) || (int?)file["height"] is not (> 0 and { } height))
+                var bucket = (string?)size?["url"] is { } url ? BucketOf(url) : null;
+                if ((preset is null && bucket is null && candidates.Length == 0) || size is null || (int?)file["width"] is not (> 0 and { } width) || (int?)file["height"] is not (> 0 and { } height))
                 {
                     continue;
                 }
@@ -205,20 +205,27 @@ public sealed class FixtureTests
                     return (image.Width, image.Height);
                 }
                 var (shownWidth, shownHeight) = ((int)size["width"]!, (int)size["height"]!);
-                Assert.True((shownWidth, shownHeight) == Render(bucket), $"{name}: the tag says {shownWidth}x{shownHeight}, the host renders {Render(bucket)}");
-                foreach (var w in widths)
+                // Without a preset the tag has the image's own size, and only the candidates are renders.
+                Assert.True((preset is null && bucket is null) || (shownWidth, shownHeight) == Render(bucket), $"{name}: the tag says {shownWidth}x{shownHeight}, the host renders {Render(bucket)}");
+                var widest = 0;
+                foreach (var (w, says) in candidates)
                 {
                     var candidate = Render(w);
-                    Assert.True(candidate.Width == w && Math.Abs(candidate.Height - (w * (double)shownHeight / shownWidth)) <= 1, $"{name} at {w}: {candidate}, shown at {shownWidth}x{shownHeight}");
+                    var ratio = (double)shownHeight / shownWidth;
+                    Assert.True(candidate.Width == says && says > widest && (Math.Abs(candidate.Height - (says * ratio)) <= 1 || Math.Abs(says - (candidate.Height / ratio)) <= 1),
+                        $"{name} at {w}: {candidate}, the srcset says {says}, shown at {shownWidth}x{shownHeight}");
+                    widest = says;
                 }
                 rendered++;
             }
-            Assert.True(rendered >= 15, $"{rendered} cases rendered");
+            Assert.True(rendered >= 40, $"{rendered} cases rendered");
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+
+        static int? BucketOf(string url) => Regex.Match(url, "[?&]w=([0-9]+)") is { Success: true } m ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : null;
     }
 
     private static AssetFile AssetFile(JsonNode file) => new()
@@ -229,7 +236,7 @@ public sealed class FixtureTests
 
     /// <summary>A case's preset; one without formats has the model's default ones, as <see cref="ImageRules.Named"/> gives them.</summary>
     private static ImageRules.Preset? Preset(JsonNode? preset) => preset is null ? null
-        : new((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], preset["formats"] is { } formats ? Strings(formats) : ["webp", "jpeg"]);
+        : new((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], (string?)preset["fit"], preset["formats"] is { } formats ? Strings(formats) : ["webp", "jpeg"]);
 
     [Fact]
     public void The_head_and_the_sitemap()

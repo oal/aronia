@@ -502,7 +502,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 
     /// <summary>
     /// Queues the AVIF renders of every preset that lists <c>avif</c> for published images that lack them: the preset itself
-    /// and each width bucket up to the preset's (and the image's) width, as <c>&lt;Image&gt;</c> asks for them. One call looks
+    /// and each width bucket <c>&lt;Image&gt;</c> asks for (<see cref="ImagePlan.Candidates"/>). One call looks
     /// at <see cref="MediaOptions.PresetSweepImages"/> images from a cursor the job keeps (<c>jobs.state</c>), starting over after the
     /// last, so a run's cost doesn't grow with the library; renders already cached are marked pregenerated (kept by the
     /// cleanup); the sweep fills at most half the queue, the rest stays for renders requests queue. Returns how many it queued.
@@ -555,14 +555,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                 var height = (int?)image.File["height"];
                 foreach (var preset in presets)
                 {
-                    // With only a height, as wide as the image's shape makes it.
-                    var widest = preset.Width ?? (preset.Height is { } ph && width is > 0 and { } iw && height is > 0 and { } ih ? (int)Math.Round(iw * (ph / (double)ih)) : int.MaxValue);
-                    List<int?> buckets = [null, .. options.Widths.Where(w => w <= widest && w <= (width ?? int.MaxValue)).Select(w => (int?)w)];
-                    if (buckets.Count == 1 && options.Widths.Count > 0)
-                    {
-                        // Narrower than every bucket: <Image> asks for the smallest one.
-                        buckets.Add(options.Widths.Min());
-                    }
+                    // The preset itself and the buckets <Image> asks for.
+                    List<int?> buckets = [null, .. ImagePlan.Candidates(width, height, preset.Width, preset.Height, preset.Fit, options.Widths).Select(c => (int?)c.Bucket)];
                     foreach (var bucket in buckets)
                     {
                         try

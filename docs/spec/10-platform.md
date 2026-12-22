@@ -719,7 +719,9 @@ decompression-bomb checks):
   (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).
   A bucket scales the preset to that width; a preset that sets only a width or only a height keeps the image's shape at
-  every bucket.
+  every bucket. With both sides, `cover`, `contain` and `fill` render the preset's box (`contain` pads the image to it, so the file of a small image can be wider or higher than the image), and `inside`
+  renders the image scaled to fit in the box, so its file can be narrower than the box or the bucket. `ImagePlan` in the core has the
+  arithmetic; the processor, Razor's `<Picture>` and the `transforms.avif` job go by it, and `@aronia-cms/client`'s helpers by a copy.
   Images are turned upright by their EXIF orientation, converted to sRGB, shrunk on load, cropped around the focal
   point (the asset's, or `fp`), padded for `contain` (white for JPEG, transparent otherwise), and saved without
   metadata. Each render is kept in the blob store and `transform_cache`, so it runs once (a
@@ -739,9 +741,8 @@ decompression-bomb checks):
     `MaxQueuedTransforms`, 10 000) for the `transforms.avif` job, which a fallback wakes. Browsers negotiate formats
     themselves through `<picture>` sources, so URLs stay cacheable without `Vary: Accept` (there is no `fmt=auto`).
   - **Pre-generation.** `transforms.avif` (every 15 minutes and when a fallback queues work) queues, for every preset
-    that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket up to
-    the preset's (the image's at the preset's height, when it sets no width) and the image's width, or the smallest one when all are wider, as `<Image>` asks for
-    them), then renders the queue, waiting for AVIF slots, at
+    that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket
+    `<Image>` asks for: up to the one that renders the preset's whole size, or the smallest one when all are wider), then renders the queue, waiting for AVIF slots, at
     most 200 a run; a render that fails three times is dropped. Since M10-B: a run looks at
     `Aronia:Media:PresetSweepImages` (2 000) published images from a cursor it keeps in `jobs.state`, starting over after
     the last, so a run's cost doesn't grow with the library; renders made for a preset (and cached ones the sweep finds)

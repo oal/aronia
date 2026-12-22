@@ -70,34 +70,47 @@ function withTransform(url: string, params: readonly [string, string][]): string
 }
 
 /**
- * The widths a `srcset` offers for an image: the buckets up to the image's own width (the server never enlarges an
- * unsigned transform, so a larger bucket would only repeat the largest file), and up to the preset's width with one (with
- * only a height, the width the image's shape gives it).
+ * The width buckets a `srcset` offers for an image: up to the image's own width (the server never enlarges an unsigned
+ * transform, so a larger bucket would only repeat the largest file), and with a preset up to the one that renders the
+ * preset's whole size. With an `inside` preset whose height decides, a bucket's file is narrower than the bucket;
+ * `imageSrcSet` names the file's width.
  */
 export function srcSetWidths(asset: ImageSource, options: { widths?: readonly number[]; preset?: PresetInfo } = {}): number[] {
-  const buckets = [...(options.widths ?? DEFAULT_WIDTHS)].sort((a, b) => a - b);
-  let limit = asset.width ?? Number.POSITIVE_INFINITY;
-  const widest = options.preset?.width ?? imageSize(asset, options.preset).width;
-  if (widest !== null) limit = Math.min(limit, widest);
-  const widths = buckets.filter((w) => w <= limit);
-  return widths.length > 0 ? widths : buckets.slice(0, 1);
+  return candidates(asset, options).map((c) => c.bucket);
 }
 
-/** A `srcset` of width buckets for one format (`url 640w, …`), or `null` when the asset isn't a transformable image. */
+/** The buckets of a `srcset`, each with the width its file has: `ImagePlan.Candidates` on the host. */
+function candidates(asset: ImageSource, options: { widths?: readonly number[]; preset?: PresetInfo }): { bucket: number; width: number }[] {
+  const { width, height } = asset;
+  const { preset } = options;
+  const buckets = [...(options.widths ?? DEFAULT_WIDTHS)].sort((a, b) => a - b);
+  const limit = width && height ? planOf(width, height, preset).widest : Math.min(width ?? Number.POSITIVE_INFINITY, preset?.width ?? Number.POSITIVE_INFINITY);
+  const within = buckets.filter((b) => b <= limit);
+  const found: { bucket: number; width: number }[] = [];
+  for (const bucket of within.length > 0 ? within : buckets.slice(0, 1)) {
+    // The preset scaled to the bucket; one with a single side keeps the image's shape.
+    const box = { width: bucket, height: preset?.width && preset.height ? pixels((preset.height * bucket) / preset.width) : null, ...(preset?.fit ? { fit: preset.fit } : {}) };
+    const rendered = width && height ? planOf(width, height, box).width : bucket;
+    if (found.length === 0 || rendered > found[found.length - 1]!.width) found.push({ bucket, width: rendered });
+  }
+  return found;
+}
+
+/** A `srcset` of width buckets for one format (`url 640w, …`, each with its file's width), or `null` when the asset isn't a transformable image. */
 export function imageSrcSet(
   asset: ImageSource | null | undefined,
   options: { widths?: readonly number[]; format?: ImageFormat; preset?: string; presetInfo?: PresetInfo } = {},
 ): string | null {
   if (!asset?.url || !isTransformable(asset.mediaType)) return null;
   const widthOptions = options.presetInfo ? { ...(options.widths ? { widths: options.widths } : {}), preset: options.presetInfo } : options.widths ? { widths: options.widths } : {};
-  return srcSetWidths(asset, widthOptions)
-    .map((w) => {
+  return candidates(asset, widthOptions)
+    .map(({ bucket, width }) => {
       const url = imageUrl(asset, {
-        width: w,
+        width: bucket,
         ...(options.format ? { format: options.format } : {}),
         ...(options.preset !== undefined ? { preset: options.preset } : {}),
       });
-      return `${url} ${w}w`;
+      return `${url} ${width}w`;
     })
     .join(", ");
 }
@@ -109,20 +122,53 @@ function pixels(value: number): number {
 }
 
 /**
- * The rendered size of an image: a preset's box scaled to the image (never larger; a side the preset doesn't set follows
- * from the image's shape), or the image's own size. The arithmetic and rounding are the host's, so it is the file's
- * size (within a pixel or so when a preset with both sides is larger than the image).
+ * What the host renders for a box (`ImagePlan` in Aronia.Core, step by step, so the rounding is the same): the file's
+ * size, and the `widest` bucket worth asking for, the box's width shrunk as the render is.
+ */
+function planOf(width: number, height: number, box: PresetInfo | undefined): { width: number; height: number; widest: number } {
+  const w = box?.width || null;
+  const h = box?.height || null;
+  if (w === null && h === null) return { width, height, widest: width };
+  // At the box's size: what the image is resized to, and the frame it is cropped or padded into.
+  let resize: readonly [number, number];
+  let frame: readonly [number, number];
+  const scaled = (scale: number) => [pixels(width * scale), pixels(height * scale)] as const;
+  if (w === null || h === null) {
+    resize = frame = scaled(w !== null ? w / width : h! / height);
+  } else if (box?.fit === "fill") {
+    resize = frame = [w, h];
+  } else if (box?.fit === "inside") {
+    resize = frame = scaled(Math.min(w / width, h / height));
+  } else if (box?.fit === "contain") {
+    resize = scaled(Math.min(w / width, h / height));
+    frame = [w, h];
+  } else {
+    const [rw, rh] = scaled(Math.max(w / width, h / height));
+    resize = [Math.max(w, rw), Math.max(h, rh)];
+    frame = [w, h];
+  }
+  // Unsigned transforms never enlarge: the whole plan shrinks by one factor until the resized image fits the source.
+  const factor = Math.min(1, width / resize[0], height / resize[1]);
+  const shrunk = [pixels(frame[0] * factor), pixels(frame[1] * factor)] as const;
+  // A crop's frame stays inside the resized image.
+  const crop = frame[0] <= resize[0] && frame[1] <= resize[1];
+  const rendered = crop
+    ? { width: Math.min(shrunk[0], width, pixels(resize[0] * factor)), height: Math.min(shrunk[1], height, pixels(resize[1] * factor)) }
+    : { width: shrunk[0], height: shrunk[1] };
+  return { ...rendered, widest: box?.fit === "inside" && w !== null && h !== null ? pixels(w * factor) : rendered.width };
+}
+
+/**
+ * The rendered size of an image: in a preset, the size of the file the host makes by the preset's `fit` (never larger than
+ * the image; a side the preset doesn't set follows from the image's shape), or the image's own size.
  */
 export function imageSize(asset: ImageSource, preset?: PresetInfo): { width: number | null; height: number | null } {
   const width = asset.width ?? null;
   const height = asset.height ?? null;
   if (!preset || (preset.width == null && preset.height == null)) return { width, height };
   if (!width || !height) return { width: preset.width ?? null, height: preset.height ?? null };
-  const boxWidth = preset.width ?? pixels(width * (preset.height! / height));
-  const boxHeight = preset.height ?? pixels(height * (boxWidth / width));
-  // Unsigned presets never enlarge: the box shrinks by one factor until it fits inside the source.
-  const factor = Math.min(1, width / boxWidth, height / boxHeight);
-  return { width: pixels(boxWidth * factor), height: pixels(boxHeight * factor) };
+  const plan = planOf(width, height, preset);
+  return { width: plan.width, height: plan.height };
 }
 
 /** `object-position` for a focal point (fractions from the top left), so a CSS crop keeps the subject in view. */

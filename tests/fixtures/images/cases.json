@@ -641,12 +641,12 @@
         "sources": [
           {
             "type": "image/avif",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=avif 64w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=avif 40w",
             "sizes": "100vw"
           },
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=webp 64w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=webp 40w",
             "sizes": "100vw"
           }
         ],
@@ -657,7 +657,7 @@
           "loading": "lazy",
           "decoding": "async",
           "src": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=jpeg 64w",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=jpeg 40w",
           "sizes": "100vw"
         }
       }
@@ -1042,6 +1042,470 @@
           "decoding": "async",
           "src": "/api/query/v1/assets/hero.jpg?v=ab12&w=320&fmt=jpeg",
           "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&w=320&fmt=jpeg 320w, /api/query/v1/assets/hero.jpg?v=ab12&w=1200&fmt=jpeg 1200w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "an inside preset, whose width decides",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "frame",
+          "width": 640,
+          "height": 640,
+          "fit": "inside",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=webp 640w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 640,
+          "height": 427,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg 640w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "an inside preset, whose height decides (a bucket's file is narrower than the bucket, and the srcset says so)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 1200,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "frame",
+          "width": 640,
+          "height": 640,
+          "fit": "inside",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=webp 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=webp 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=webp 427w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 427,
+          "height": 640,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=jpeg 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=jpeg 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg 427w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "an inside preset larger than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 600,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "frame",
+          "width": 640,
+          "height": 640,
+          "fit": "inside",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=webp 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=webp 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=webp 256w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 400,
+          "height": 600,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=jpeg 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=jpeg 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg 256w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "an inside preset for a file far higher than wide (one candidate for a width)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 10,
+        "height": 4000,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "frame",
+          "width": 640,
+          "height": 640,
+          "fit": "inside",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 1w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=webp 2w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 2,
+          "height": 640,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 1w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg 2w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a contain preset larger than the file (the padding makes it wider than the file)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "logo",
+          "width": 640,
+          "height": 360,
+          "fit": "contain",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=webp 384w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 533,
+          "height": 300,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=jpeg 384w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a contain preset far wider than the file (buckets up to the box, not the file)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 300,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "banner",
+          "width": 1200,
+          "height": 300,
+          "fit": "contain",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=640&fmt=webp 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=750&fmt=webp 750w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=828&fmt=webp 828w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=1080&fmt=webp 1080w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=1200&fmt=webp 1200w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 1200,
+          "height": 300,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=1080&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=640&fmt=jpeg 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=750&fmt=jpeg 750w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=828&fmt=jpeg 828w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=1080&fmt=jpeg 1080w, /api/query/v1/assets/hero.jpg?v=ab12&preset=banner&w=1200&fmt=jpeg 1200w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a cover preset taller than the file (no bucket wider than the crop)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "tall",
+          "width": 360,
+          "height": 640,
+          "fit": "cover",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=webp 128w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 169,
+          "height": 300,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=jpeg 128w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a fill preset larger than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "stretch",
+          "width": 640,
+          "height": 360,
+          "fit": "fill",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=webp 384w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 400,
+          "height": 225,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=jpeg 384w",
           "sizes": "100vw"
         }
       }
@@ -1581,6 +2045,214 @@
       "name": "no file",
       "file": {},
       "image": null
+    },
+    {
+      "name": "an inside preset, whose width decides",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 1200,
+        "height": 800,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "frame",
+        "width": 640,
+        "height": 640,
+        "fit": "inside",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 427
+      }
+    },
+    {
+      "name": "an inside preset, whose height decides",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 1200,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "frame",
+        "width": 640,
+        "height": 640,
+        "fit": "inside",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 427,
+        "height": 640
+      }
+    },
+    {
+      "name": "an inside preset larger than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "frame",
+        "width": 640,
+        "height": 640,
+        "fit": "inside",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 400,
+        "height": 300
+      }
+    },
+    {
+      "name": "a contain preset",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 1200,
+        "height": 800,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "logo",
+        "width": 640,
+        "height": 360,
+        "fit": "contain",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "a contain preset larger than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "logo",
+        "width": 640,
+        "height": 360,
+        "fit": "contain",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 533,
+        "height": 300
+      }
+    },
+    {
+      "name": "a fill preset larger than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "stretch",
+        "width": 640,
+        "height": 360,
+        "fit": "fill",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 400,
+        "height": 225
+      }
+    },
+    {
+      "name": "a cover preset larger than the file, whose factor comes from the rounded resize",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 429,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "width": 640,
+        "height": 2400,
+        "fit": "cover",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 426,
+        "height": 1599
+      }
+    },
+    {
+      "name": "a cover preset larger than a file far wider than high",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 4000,
+        "height": 10,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "card",
+        "width": 640,
+        "height": 360,
+        "fit": "cover",
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 18,
+        "height": 10
+      }
     }
   ]
 }
