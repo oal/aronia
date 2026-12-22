@@ -158,6 +158,25 @@ The machine wasn't quiet, so the large differences count and the small ones don'
 is more than noise isn't measured. On `small` (SQLite) nothing moved beyond the noise of six runs: the sample's documents are short. The saved `small` "before" ran on another
 disk than its "after", so don't compare their times for what writes (autosave, publishing).
 
+**Independent reads together (#354).** A page's document goes with its canonical routes and mount, and its breadcrumbs and URLs with what it
+references, each as one batch on one connection; a listing without a count takes no transaction. `vps`, two pairs of runs in turn (`b3efe5af` →
+`91106c63`):
+
+| | First pair | Second pair |
+|---|---|---|
+| `api: resolve a page`, statements | 46.5 → 22.6 | 46.7 → 22.4 |
+| `site: the front page`, statements | 115 → 76.5 | 115 → 75.2 |
+| `api: search`, statements | 26.2 → 14.0 | 26.0 → 14.0 |
+| 1 000 pages, 16 at once, statements | 79 305 → 59 913 | 78 872 → 60 299 |
+| 1 000 pages, 16 at once | 13.2 → 12.1 s | 15.6 → 10.3 s |
+
+The reads are the same (Postgres spends 1.7 ms on a resolve before and after): fewer times a connection is taken means fewer statements that reset
+one, begin and commit. The machine was busy, and actions that didn't change moved as much as the
+times here. So the two versions were also asked in turn, in 60 short bursts of 32 readers, with a second copy of the old one as a control: with 1 ms
+to the database the new one was faster in 58 of them (a median of 2.2 → 1.9 and 1.9 → 1.7 ms a request), with the database beside it in 41 (1.65 → 1.50
+and 1.43 → 1.33 ms). One reader at a time, 1 ms away: the front page 20.2 → 13.8 ms, an article 17.6 → 13.7 ms, a resolve 13.3 → 9.2 ms. SQLite has no
+round trips to save, and stayed the same.
+
 **The text of a search's snippets is kept with the index.** It was built from the whole stored document for every hit; it is now a column of the
 search document ([10](../spec/10-platform.md#search)), and a typed search can `Select`. On 8 of the longest texts, Postgres alone spent 17 ms on
 building the text, 15 ms on finding the words an unfinished word begins, 15 ms on what the parser reads as tags and 9 ms on the excerpt itself: the
@@ -225,3 +244,21 @@ version that also kept documents by id and lookups for a selection of fields:
 | Preview, resolve a page | 6.39 → 5.64 ms | 344 → 314 |
 
 Listings, searches and previews are still planned each time: with one plan for all values that search read 101 202 blocks.
+
+**Both together (#354).** With kept plans as the starting point, reads that go together still save statements. `vps`, three rounds each, run in the
+order before, after, after, before (`81351f0c` → `641371e8`; the later one also has a few fixes from `main` that these actions don't use):
+
+| | First pair | Second pair |
+|---|---|---|
+| A page of the site, statements | 92.1 → 69.4 | 92.1 → 69.4 |
+| The front page, statements | 128 → 101 | 127 → 101 |
+| Resolve a page, statements | 52.2 → 29.8 | 52.2 → 29.8 |
+| Search, statements | 29.1 → 18.2 | 29.1 → 19.1 |
+| 1 000 pages, 16 at once, statements | 92 350 → 69 596 | 92 342 → 69 589 |
+| A page of the site, p50 | 6.2 → 6.7 ms | 10.0 → 5.4 ms |
+| The front page, p50 | 7.7 → 6.6 ms | 10.3 → 7.0 ms |
+| Resolve a page, p50 | 2.3 → 1.5 ms | 2.6 → 2.2 ms |
+| 1 000 pages, 16 at once | 6.5 → 4.2 s | 4.7 → 4.9 s |
+
+The statements are steady. The times aren't: the machine was busy, and actions that didn't change (autosave, the admin's search) moved as much, so
+these runs alone don't show that a page got faster beside the database.

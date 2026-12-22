@@ -350,7 +350,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn);
+            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn,
+                source == _queryDataSource ? ((PostgresQueryStore)Query).On(connection) : null);
         }
         catch
         {
@@ -367,7 +368,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 }
 
-internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null) : IStorageSession
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null,
+    IStackReads? stackReads = null) : IStorageSession
 {
     private bool _completed;
 
@@ -410,6 +412,8 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     }
 
     private readonly PendingWrites _writes = new(connection, transaction);
+
+    public IStackReads StackReads => stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 
     public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes, turn);
 

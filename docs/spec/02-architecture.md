@@ -77,7 +77,9 @@ app.Run();
   of 100 for the wake-up listener, maintenance and backups. Each busy connection keeps 10 to 20 MB of the database server's
   memory until it closes, and more connections than the processors serve make nothing faster: with the earlier default of
   65, a small Postgres ran out of memory under a burst of reads that 10 connections served as fast (#184). A burst then
-  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. An idle
+  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. No read holds
+  a connection while it waits for another ([06](06-api.md#query-api)), a preview that merges its layers included, so waiting is all it does. An
+  operation that reads through the Query API (the statistics of missing pages) waits for a read's connection while it holds its own, and nothing waits the other way. An idle
   pooled connection closes after a minute, in every pool Aronia opens (`Connection Idle Lifetime` in the connection string overrides it, and a longer `Connection Pruning Interval` lengthens it), so a burst's
   memory goes back soon after. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
@@ -110,6 +112,8 @@ breadcrumbs, routes, singletons and referenced entries. `KeptPlans` (`Aronia.Pos
   name its layers and can carry its documents.
 - **Only statements whose text is always the same.** A prepared statement stays on its connection until that closes, so a referenced entry or a
   singleton read for a request that selects fields, whose text is written after them, is planned each time, and so are documents by id.
+- **Lookups sent with other reads** (a page's document with its routes) are kept as they are alone. They come last in their batch, as the
+  settings they are planned with hold until its end, and only they are prepared.
 - **What a connection holds:** a statement is prepared on a connection when it was also read within the last minute, so a page asked for now and then costs no
   extra round trip. There are about ten in all, some 2 MB of the server's memory per connection. Operations, the worker and event consumers prepare nothing.
 - **When a site grows**, a plan stays as it was made until Postgres next analyzes the tables, which autovacuum does about a minute after many rows

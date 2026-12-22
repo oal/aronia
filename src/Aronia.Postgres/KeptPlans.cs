@@ -21,7 +21,10 @@ internal sealed class KeptPlans(bool enabled, bool choosesMode)
     /// log a warning outside a transaction block.) No sequential scans: while a site is small one looks cheapest, and the plan
     /// is kept as its tables grow, until Postgres next analyzes them.
     /// </summary>
-    private const string Generic = "SELECT set_config('plan_cache_mode', 'force_generic_plan', true), set_config('enable_seqscan', 'off', true)";
+    internal const string Generic = "SELECT set_config('plan_cache_mode', 'force_generic_plan', true), set_config('enable_seqscan', 'off', true)";
+
+    /// <summary>Prepares nothing.</summary>
+    public static readonly KeptPlans None = new(enabled: false, choosesMode: false);
 
     private readonly ConcurrentDictionary<string, long> _lastRead = new(StringComparer.Ordinal);
     private volatile bool _pooler;
@@ -74,7 +77,7 @@ internal sealed class KeptPlans(bool enabled, bool choosesMode)
         return recently;
     }
 
-    /// <summary>Reads a lookup's rows, on a connection outside a transaction.</summary>
+    /// <summary>Reads a lookup's rows, on a connection outside a transaction. (<see cref="ReadsTogether"/> does the same for several at once.)</summary>
     public async ValueTask<List<T>> ReadAsync<T>(NpgsqlConnection connection, string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
         if (Keeps(sql, Environment.TickCount64))

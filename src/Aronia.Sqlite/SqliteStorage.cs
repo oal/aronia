@@ -232,7 +232,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     private ValueTask<IStorageSession> Begin(bool readOnly, TimeSpan? timeLimit, CancellationToken cancellationToken, bool committedOnly = false)
     {
-        var session = new SqliteSession(_connections, _ambient, readOnly, timeLimit, committedOnly);
+        var session = new SqliteSession(_connections, _ambient, readOnly, timeLimit, committedOnly, committedOnly ? Query : null);
         return OpenAsync(session, cancellationToken);
     }
 

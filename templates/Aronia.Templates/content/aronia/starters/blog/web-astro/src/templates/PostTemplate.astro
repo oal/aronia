@@ -20,14 +20,14 @@ const editable = editableFor(preview);
 const words = stegaClean(toPlainText(body)).split(/\s+/).filter(Boolean).length;
 const minutes = 1 + Math.floor(words / 220);
 
-// The newest others in the category.
-const { items } = category
-  ? await client.entries("post", { where: { category: category.id }, sort: ["-publishedOn"], limit: 4, select: cardSelect })
-  : { items: [] };
-const next = items.filter((post) => post.id !== entry.id).slice(0, 3);
-
-// A post's photo has what an image needs. Its other fields are read from the photo itself.
-const photos = hero && (await client.entries("photo", { where: { id: hero.id }, select: { credit: true } }));
+// Neither read needs the other's answer, so they don't wait for each other.
+const [others, photos] = await Promise.all([
+  // The newest others in the category.
+  category && client.entries("post", { where: { category: category.id }, sort: ["-publishedOn"], limit: 4, select: cardSelect }),
+  // A post's photo has what an image needs. Its other fields are read from the photo itself.
+  hero && client.entries("photo", { where: { id: hero.id }, select: { credit: true } }),
+]);
+const next = (others?.items ?? []).filter((post) => post.id !== entry.id).slice(0, 3);
 const credit = photos?.items[0]?.fields.credit;
 ---
 <article>

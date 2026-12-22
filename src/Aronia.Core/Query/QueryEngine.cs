@@ -157,9 +157,30 @@ public sealed class QueryCache
     /// <summary>How many overlapping entries the request's overlays left out (more than <see cref="QueryOptions.OverlayLimit"/>), 0 when none.</summary>
     public int OverlayLeftOut => _overlays.Values.Sum(o => o.IsValueCreated && o.Value.IsCompletedSuccessfully ? o.Value.Result.LeftOut : 0);
 
-    /// <summary>A stack's overlay for a site, built by the first caller and shared by the request's other reads.</summary>
-    internal Task<StackOverlay> OverlayAsync(string site, StackSource stack, Func<ValueTask<StackOverlay>> build) =>
-        _overlays.GetOrAdd((site, stack), _ => new Lazy<Task<StackOverlay>>(() => build().AsTask())).Value;
+    /// <summary>
+    /// A stack's overlay for a site, built by the first caller and shared by the request's other reads. When the first one is
+    /// cancelled and this one isn't, this one builds it again.
+    /// </summary>
+    internal async ValueTask<StackOverlay> OverlayAsync(string site, StackSource stack, Func<ValueTask<StackOverlay>> build, CancellationToken ct)
+    {
+        while (true)
+        {
+            var own = false;
+            var overlay = _overlays.GetOrAdd((site, stack), _ => new Lazy<Task<StackOverlay>>(() =>
+            {
+                own = true;
+                return build().AsTask();
+            }));
+            try
+            {
+                return await overlay.Value.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!own && !ct.IsCancellationRequested)
+            {
+                _overlays.TryRemove(new((site, stack), overlay));
+            }
+        }
+    }
 }
 
 public sealed record EntriesRequest
@@ -310,7 +331,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             return scope;
         }
-        var overlay = await scope.Cache.OverlayAsync(scope.Site.Id, stack, () => overlays.BuildAsync(stack, scope.Site, scope.View!, ct)).ConfigureAwait(false);
+        var overlay = await scope.Cache.OverlayAsync(scope.Site.Id, stack, () => overlays.BuildAsync(stack, scope.Site, scope.View!, ct), ct).ConfigureAwait(false);
         return scope with { Source = stack with { Overlay = overlay } };
     }
 
@@ -869,7 +890,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// The catch-all route: <c>{ kind: "entry", entry, route, breadcrumbs }</c> for a page (its canonical route, or a
     /// fallback route in the site's <c>canonical</c> mode, with <c>route.canonical</c>), <c>{ kind: "redirect", location,
     /// status }</c> for a redirect, or a 404 problem (<c>gone</c> when the path redirects to a page that isn't live any
-    /// more). Resolve is one route lookup plus one document lookup (references add one per depth). In a preview stack,
+    /// more). Resolve is one route lookup plus one for the document (references add one per depth). In a preview stack,
     /// draft routes come first, and a published path whose page has another path (or none) in the stack redirects (or is
     /// gone), as it would once the stack is published.
     /// </summary>
@@ -1194,8 +1215,23 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     {
         var site = scope.Site;
         var fields = StoredFields(selection, AllEntryTypes(scope.Schema), scope.Schema, scope.Reader);
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, null, ct, fields).ConfigureAwait(false);
-        var row = rows.FirstOrDefault();
+        // What the route alone says is needed goes with the document, in one round trip: the page's routes (its URL and
+        // alternates) and the page it is mounted on (a stack finds that one in several steps, below).
+        var mountPath = route.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal) ? route.AnchorPath : null;
+        var published = scope.Source is not StackSource;
+        ReferencedRow? row = null;
+        IReadOnlyList<RouteRow> routes = [];
+        RouteMatch? mount = null;
+        List<Func<IQueryStore, Task>> reads =
+        [
+            async store => row = (await store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, null, ct, fields).ConfigureAwait(false)).FirstOrDefault(),
+            async store => routes = await store.GetCanonicalRoutesAsync(scope.Source, site.Id, [route.EntryId], ct).ConfigureAwait(false),
+        ];
+        if (mountPath is not null && published)
+        {
+            reads.Add(async store => mount = await store.FindRouteAsync(site.Id, route.Locale, mountPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false));
+        }
+        await Store.TogetherAsync(reads, ct).ConfigureAwait(false);
         if (row is { DocumentJson: not null } && scope.View!.IsOlder && scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is null)
         {
             // A cache would keep a 404 past the deploy that brings the type.
@@ -1213,26 +1249,26 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         selection = CheckSelection(selection, scope.Schema, [type], EntryTypesOf(scope.Schema));
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
-        var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
+        shaper.KnowRoutes(route.EntryId, routes);
 
         // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are read in the route's
         // locale, except with a host per locale, where a path means nothing without its locale: a page served from its
         // fallback's content has its ancestors read in the requested locale (they have routes there, or it wouldn't),
-        // each at the URL that locale's host serves.
+        // each at the URL that locale's host serves. They go with the first read of what the page references.
         IReadOnlyList<string> crumbLocales = site.PathsNameLocale ? [route.Locale] : site.FallbackChain(requestedLocale);
         IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
-        if (type.IsTreePage)
+        if (!type.IsTreePage && mountPath is not null && !published)
         {
-            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
+            mount = await FindAsync(scope, route.Locale, mountPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false);
         }
-        else if (route.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal) && route.AnchorPath is { } anchorPath)
+        var below = type.IsTreePage ? route.EntryId : mount?.Route is { Kind: RouteRow.Canonical } page ? page.EntryId : (Guid?)null;
+        if (below is { } trail)
         {
-            var mount = await FindAsync(scope, route.Locale, anchorPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false);
-            if (mount?.Route is { Kind: RouteRow.Canonical } page)
-            {
-                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
-            }
+            shaper.Alongside(async store =>
+                breadcrumbs = await store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, trail, includeSelf: !type.IsTreePage, ct).ConfigureAwait(false));
         }
+        var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
+        await shaper.ReadWaitingAsync().ConfigureAwait(false);
         // Ancestors the reader can't see are left out, like references it can't see.
         var crumbs = breadcrumbs.Where(c => scope.Reader.Sees(c.Visibility)).ToList();
         var restricted = shaper.Restricted || crumbs.Any(c => c.Visibility != Reader.PublicVisibility);

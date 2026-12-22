@@ -79,6 +79,56 @@ public sealed class KeptPlansTests
         Assert.Equal("auto on", await PlainAsync());
     }
 
+    /// <summary>Reads made together: what is kept is planned as it is alone, and what isn't as if nothing beside it were.</summary>
+    [Fact]
+    public async Task In_a_batch_only_the_lookups_are_kept_and_a_changed_column_changes_no_answer()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var host = await Hosts.StartAsync();
+        await LatencyBenchmark.ExecuteAsync(host, "CREATE TABLE public.kept (id int, name text); INSERT INTO public.kept VALUES (1, 'one'), (2, 'two')", Ct);
+        await using var source = NpgsqlDataSource.Create(host.ConnectionString);
+        // One open connection throughout: closing it would reset its settings.
+        await using var connection = await source.OpenConnectionAsync(Ct);
+        var plans = new KeptPlans(enabled: true, choosesMode: true);
+        const string Settings = "SELECT current_setting('plan_cache_mode') || ' ' || current_setting('enable_seqscan')";
+        const string Lookup = "SELECT name FROM public.kept WHERE id = $1";
+        async Task<string> TogetherAsync(string failing = "1")
+        {
+            var together = new ReadsTogether();
+            Task<IReadOnlyList<string>> Add(string sql, int value, bool lookup) =>
+                together.AddAsync(sql, r => r.GetString(0), [new NpgsqlParameter { Value = value }], lookup);
+            Task<IReadOnlyList<string>>[] answers =
+            [
+                Add(Lookup, 2, true), Add(Settings + " WHERE $1 = 1", 1, false), Add(Settings + " WHERE $1 = $1", 1, true), Add(Lookup + " OR id = 2 ORDER BY id", 1, false),
+                Add(Lookup, 1, true), Add($"SELECT (1 / {failing})::text WHERE $1 = 1", 1, false),
+            ];
+            await together.SendAsync(source, connection, plans, Ct);
+            return string.Join("; ", (await Task.WhenAll(answers)).Select(rows => string.Join(",", rows)));
+        }
+        async Task<string> PlainAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return (string)(await command.ExecuteScalarAsync(Ct))!;
+        }
+        const string Prepared = "SELECT coalesce(string_agg(statement || ' ' || (generic_plans > 0) || ' ' || custom_plans, '; ' ORDER BY statement), '') FROM pg_prepared_statements WHERE statement NOT LIKE '%set_config%'";
+        const string Kept = "two; auto on; force_generic_plan off; one,two; one; 1";
+
+        // The lookup is there twice, so it is kept from the first batch on; the other from the second.
+        Assert.Equal(Kept.Replace("force_generic_plan off", "auto on", StringComparison.Ordinal), await TogetherAsync());
+        Assert.Equal(Kept, await TogetherAsync());
+        Assert.Equal(Kept, await TogetherAsync());
+        Assert.Equal("auto on", await PlainAsync(Settings));
+        Assert.Equal($"{Settings} WHERE $1 = $1 true 0; {Lookup} true 0", await PlainAsync(Prepared));
+        await Assert.ThrowsAsync<PostgresException>(() => TogetherAsync(failing: "($1 - 1)"));
+        Assert.Equal("auto on", await PlainAsync(Settings));
+
+        // The column changes under the kept statement, which then fails after the others in the batch have answered.
+        await LatencyBenchmark.ExecuteAsync(host, "ALTER TABLE public.kept ALTER COLUMN name TYPE varchar(10)", Ct);
+        Assert.Equal(Kept.Replace("force_generic_plan off", "auto on", StringComparison.Ordinal), await TogetherAsync());
+        Assert.Equal(Kept, await TogetherAsync());
+        Assert.Equal("auto on", await PlainAsync(Settings));
+    }
+
     [Theory]
     [InlineData(false, null, true)]
     [InlineData(true, null, false)]
@@ -105,8 +155,8 @@ public sealed class KeptPlansTests
                 await store.GetTreePageAsync(new TreeQuery(ReadSource.Published, "docs", "en", null, 1, 10, 100, null, []), Ct);
             }
             await using var command = source.CreateCommand("SELECT count(*) FROM pg_prepared_statements");
-            // The route's holders, its redirect, the settings they are planned with, and the tree's walk.
-            Assert.Equal(prepares ? 4L : 0L, await command.ExecuteScalarAsync(Ct));
+            // The route's holders, its redirect and the settings they are planned with; the tree's walk and its own setting.
+            Assert.Equal(prepares ? 5L : 0L, await command.ExecuteScalarAsync(Ct));
         }
         await stop.CancelAsync();
         await relay.ContinueWith(_ => { }, TaskScheduler.Default);
