@@ -384,24 +384,49 @@ public sealed class RetiredFieldRulesTests
     /// <summary>
     /// A field being retired, made writable again, made required or renamed counts for the references published before it, without their entries being
     /// published again: what a retired field holds may stop being live, and what a live required one holds may not. An entry's own field, one
-    /// in a plain object, and one in a component, where another component's field of the same key is optional.
+    /// in a plain object or a list of them, and one in a component, in a list or rich text, where another component's field of the same key is optional. A new field may take the renamed
+    /// one's earlier key (<c>reused</c>), after the rename or in the same deploy: what was published under that key is the renamed field's, and
+    /// in the same deploy the new one's too, as no revision tells them apart.
     /// </summary>
     [Theory]
     [InlineData("own", "retired")]
     [InlineData("own", "writable")]
     [InlineData("own", "required")]
     [InlineData("own", "renamed")]
+    [InlineData("own", "reused")]
+    [InlineData("own", "reusedAtOnce")]
+    [InlineData("own", "reusedRequired")]
+    [InlineData("own", "reusedRequiredAtOnce")]
     [InlineData("object", "retired")]
     [InlineData("object", "writable")]
     [InlineData("object", "required")]
     [InlineData("object", "renamed")]
+    [InlineData("object", "reused")]
+    [InlineData("object", "reusedAtOnce")]
+    [InlineData("object", "reusedRequired")]
+    [InlineData("object", "reusedRequiredAtOnce")]
     [InlineData("component", "retired")]
     [InlineData("component", "writable")]
     [InlineData("component", "required")]
     [InlineData("component", "renamed")]
+    [InlineData("component", "reused")]
+    [InlineData("component", "reusedAtOnce")]
+    [InlineData("component", "reusedRequired")]
+    [InlineData("component", "reusedRequiredAtOnce")]
+    [InlineData("list", "retired")]
+    [InlineData("list", "required")]
+    [InlineData("list", "reused")]
+    [InlineData("list", "reusedAtOnce")]
+    [InlineData("list", "reusedRequired")]
+    [InlineData("richText", "retired")]
+    [InlineData("richText", "required")]
+    [InlineData("richText", "reused")]
+    [InlineData("richText", "reusedAtOnce")]
+    [InlineData("richText", "reusedRequired")]
     public async Task What_a_reference_requires_follows_the_model_without_publishing_again(string where, string change)
     {
-        static JsonArray SeoMeta(JsonObject m) => m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray();
+        static JsonArray Of(JsonObject m, string name) => m["objects"]!.AsArray().Single(o => (string?)o!["name"] == name)!["fields"]!.AsArray();
+        var embedded = where is "component" or "richText";
         static JsonObject Reference(JsonObject m, bool required = false)
         {
             var by = EditedModel.Field(m, "article", "related").DeepClone().AsObject();
@@ -414,9 +439,11 @@ public sealed class RetiredFieldRulesTests
             }
             return by;
         }
-        void Model(JsonObject m, bool required, bool retired, bool renamed = false)
+        // reused: whether the field that takes the renamed one's earlier key is required; null without one.
+        void Model(JsonObject m, bool required, bool retired, bool renamed = false, bool? reused = null)
         {
             var by = Reference(m, required);
+            var fresh = reused is { } demands ? new[] { Reference(m, demands) } : [];
             if (renamed)
             {
                 by["key"] = "writer";
@@ -426,18 +453,26 @@ public sealed class RetiredFieldRulesTests
             if (where == "own")
             {
                 SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(holder = by);
+                fresh.ToList().ForEach(SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add);
             }
-            else if (where == "object")
+            else if (!embedded)
             {
-                holder = EditedModel.Field(m, "article", "seo").DeepClone().AsObject();
+                holder = (where == "object" ? EditedModel.Field(m, "article", "seo") : EditedModel.Field(m, "landingPage", "links")).DeepClone().AsObject();
                 holder["localized"] = false;
                 SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(holder);
-                SeoMeta(m).Add(by);
+                var fields = Of(m, where == "object" ? "SeoMeta" : "LinkItem");
+                fields.Add(by);
+                fresh.ToList().ForEach(fields.Add);
             }
             else
             {
                 holder = EditedModel.Field(m, "note", "sections");
+                if (where == "richText")
+                {
+                    SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(holder = EditedModel.Field(m, "landingPage", "content").DeepClone().AsObject());
+                }
                 SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(by);
+                fresh.ToList().ForEach(SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add);
                 SchemaPlanTests.Type(m, "faq")["fields"]!.AsArray().Add(Reference(m));
             }
             if (retired)
@@ -445,19 +480,47 @@ public sealed class RetiredFieldRulesTests
                 holder["retired"] = true;
             }
         }
-        JsonObject Holding(string author)
+        JsonObject Holding(string author, string? writer = null)
         {
+            var values = new JsonObject { ["by"] = author };
+            if (writer is not null)
+            {
+                values["writer"] = writer;
+            }
             if (where == "own")
             {
-                return new() { ["by"] = author };
+                return values;
             }
             if (where == "object")
             {
-                return new() { ["seo"] = new JsonObject { ["by"] = author } };
+                return new() { ["seo"] = values };
+            }
+            if (where == "list")
+            {
+                (values["label"], values["target"]) = ("One", Link());
+                return new() { ["links"] = new JsonArray(new JsonObject { ["key"] = "a", ["fields"] = values }) };
             }
             var hero = Hero("a", "One");
-            hero["fields"]!["by"] = author;
-            return new() { ["sections"] = new JsonArray(hero) };
+            foreach (var (key, value) in values)
+            {
+                hero["fields"]![key] = value?.DeepClone();
+            }
+            return Embedded(hero);
+        }
+        JsonObject Embedded(JsonObject component)
+        {
+            if (where == "component")
+            {
+                return new() { ["sections"] = new JsonArray(component) };
+            }
+            var attrs = new JsonObject { ["key"] = (string?)component["key"], ["componentType"] = (string?)component["type"], ["fields"] = component["fields"]!.DeepClone() };
+            return new()
+            {
+                ["content"] = new JsonObject
+                {
+                    ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray(new JsonObject { ["type"] = "component", ["attrs"] = attrs }),
+                },
+            };
         }
         // What entries.whereUsed says of the one published reference to an entry.
         static async Task<bool> RequiredAsync(AroniaTestHost host, string author) =>
@@ -468,23 +531,25 @@ public sealed class RetiredFieldRulesTests
             "retired" => ((true, false), (true, true)),
             "writable" => ((true, true), (true, false)),
             "required" => ((false, false), (true, false)),
+            "reusedRequired" or "reusedRequiredAtOnce" => ((false, false), (false, false)),
             _ => ((true, false), (true, false)),
         };
+        var (reuses, atOnce) = (change.StartsWith("reused", StringComparison.Ordinal), change.EndsWith("AtOnce", StringComparison.Ordinal));
         // Published while the field is still written: a retired one takes no value.
         EditedModel.Use(m => Model(m, before.Required, retired: false));
         await using var first = await EditedModel.StartAsync();
         var authors = new List<string>();
-        for (var i = 0; i < 2; i++)
+        for (var i = 0; i < 4; i++)
         {
             authors.Add(await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Author " + i } }));
         }
         var note = await NoteAsync(first, "Note", Holding(authors[0]));
-        if (where == "component")
+        if (embedded)
         {
             // Another component's field of the same key, optional whatever the model.
             var faq = EmptyFaq("b");
             faq["fields"]!["by"] = authors[1];
-            await NoteAsync(first, "Faq", new() { ["sections"] = new JsonArray(faq) });
+            await NoteAsync(first, "Faq", Embedded(faq));
         }
         EditedModel.Use(m => Model(m, before.Required, before.Retired));
         await using var second = await first.RestartAsync();
@@ -493,26 +558,111 @@ public sealed class RetiredFieldRulesTests
 
         EditedModel.Use(m =>
         {
-            Model(m, after.Required, after.Retired, renamed: change == "renamed");
+            Model(m, after.Required, after.Retired, renamed: change == "renamed" || reuses, reused: atOnce ? !after.Required : null);
             // Never a model the database had before, which would be an older one.
             EditedModel.Field(m, "note", "tagline")["constraints"] = new JsonObject { ["maxLength"] = 500 };
         });
-        await using var host = await second.RestartAsync();
-        if (where == "component")
+        await using var third = await second.RestartAsync();
+        if (change == "required")
+        {
+            // Its targets are held at once, so the plan says so.
+            var step = (await AppliedStepsAsync(third)).Single(s => (string?)s!["kind"] == "require")!;
+            Assert.Contains("can't be unpublished or deleted from then on", (string?)step["description"], StringComparison.Ordinal);
+        }
+        if (reuses && !atOnce)
+        {
+            EditedModel.Use(m => Model(m, after.Required, retired: false, renamed: true, reused: !after.Required));
+        }
+        await using var host = await third.RestartAsync();
+        if (reuses)
+        {
+            // Published since, each field holds its own.
+            await NoteAsync(host, "Since", Holding(authors[2], writer: authors[3]));
+            var (optional, demanded) = after.Required ? (authors[2], authors[3]) : (authors[3], authors[2]);
+            Assert.False(await RequiredAsync(host, optional));
+            Assert.True(await RequiredAsync(host, demanded));
+            (await host.Authoring.PostConfirmed($"entries/{optional}/unpublish")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostConfirmed($"entries/{demanded}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        }
+        // Reused after the rename, the key's new field never had the value published before; at once, it is the same field as before.
+        var free = change == "reusedRequired" || after.Retired;
+        if (embedded)
         {
             (await host.Authoring.PostConfirmed($"entries/{authors[1]}/unpublish")).Expect(HttpStatusCode.OK);
             Assert.False(await RequiredAsync(host, authors[1]));
         }
-        if (after.Retired)
+        if (free)
         {
             (await host.Authoring.PostConfirmed($"entries/{authors[0]}/unpublish")).Expect(HttpStatusCode.OK);
         }
-        foreach (var verb in after.Retired ? [] : new[] { "unpublish", "delete" })
+        foreach (var verb in free ? [] : new[] { "unpublish", "delete" })
         {
             var refused = (await host.Authoring.PostConfirmed($"entries/{authors[0]}/{verb}")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
             Assert.Contains(note, (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
         }
-        Assert.Equal(!after.Retired, await RequiredAsync(host, authors[0]));
+        Assert.Equal(!free, await RequiredAsync(host, authors[0]));
+    }
+
+    /// <summary>
+    /// A changeset that takes entries down, or gives them fewer readers, reads what lists them once however many it holds, where only the values say
+    /// whether a component's reference is required (another component's field of the same key is).
+    /// </summary>
+    [Theory]
+    [InlineData("unpublish")]
+    [InlineData("visibility")]
+    public async Task Taking_down_or_narrowing_many_entries_does_not_read_what_lists_them_for_each(string verb)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        EditedModel.Use(m =>
+        {
+            Demanding(m);
+            var by = EditedModel.Field(m, "hero", "by").DeepClone().AsObject();
+            by["required"] = false;
+            by["nullable"] = true;
+            SchemaPlanTests.Type(m, "faq")["fields"]!.AsArray().Add(by);
+        });
+        await using var host = await EditedModel.StartAsync();
+        var extra = new Dictionary<int, long>();
+        foreach (var size in new[] { 5, 40 })
+        {
+            var trips = new List<long>();
+            foreach (var listed in new[] { false, true })
+            {
+                var changeset = await Cs.CreateAsync(host);
+                var authors = new List<string>();
+                for (var i = 0; i < size; i++)
+                {
+                    authors.Add(await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = $"Author {changeset} {i}" } }));
+                }
+                for (var i = 0; i < 3; i++)
+                {
+                    await NoteAsync(host, "Listing", new()
+                    {
+                        ["sections"] = new JsonArray([.. authors.Select((author, n) =>
+                        {
+                            var faq = EmptyFaq($"k{n}");
+                            faq["fields"]!["by"] = listed ? author : null;
+                            return (JsonNode)faq;
+                        })]),
+                    });
+                }
+                foreach (var author in authors)
+                {
+                    var body = new JsonObject { ["changeset"] = changeset };
+                    if (verb == "visibility")
+                    {
+                        body["visibility"] = new JsonArray("members");
+                    }
+                    (await host.Authoring.PostConfirmed($"entries/{author}/{verb}", body)).Expect(HttpStatusCode.OK);
+                }
+                trips.Add(await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                    (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK)));
+            }
+            extra[size] = trips[1] - trips[0];
+        }
+        Assert.Equal(extra[5], extra[40]);
+        // The three versions that list them, in one statement each time the publish runs: for its confirm token, and with it.
+        Assert.Equal(2, extra[5]);
     }
 
     /// <summary>

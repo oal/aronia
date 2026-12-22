@@ -730,8 +730,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
   a field retired, made writable again or made required counts so for what was published before, without publishing it again (the
-  index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). While hosts on two models run beside each
-  other, what either requires stays live. A required reference from a document in locale L
+  index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
+  field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
+  on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
   is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
   the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its

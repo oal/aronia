@@ -179,6 +179,8 @@ internal static class Publisher
         await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
             .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
 
+        await Publishing.PrefetchReferrersAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
+
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
         foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))

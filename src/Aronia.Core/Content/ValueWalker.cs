@@ -210,8 +210,9 @@ public static class ValueWalker
 
     /// <summary>
     /// Whether the field at a <see cref="FieldSite.Path"/> is required (<see cref="FieldSite.Required"/>), told from the path alone; false when
-    /// the schema has no such field. A path doesn't name the types of the components it goes through, so null when some component type
-    /// requires a field at it: then the value says.
+    /// the schema has no such field. Null when a field that can be at it is required but the path doesn't settle which one is: it doesn't
+    /// name the types of the components it goes through, nor whether a key that is one field's own and an earlier one of another in the same
+    /// set was written as the one or the other. Then the value says (<see cref="IsRequiredIn"/>).
     /// </summary>
     public static bool? IsRequiredAt(ContentSchema schema, IFieldSet set, string path)
     {
@@ -221,9 +222,14 @@ public static class ValueWalker
         var segments = path.Split('.');
         for (var i = 0; i < segments.Length; i++)
         {
-            var bracket = segments[i].IndexOf('[', StringComparison.Ordinal);
-            var key = bracket < 0 ? segments[i] : segments[i][..bracket];
-            var fields = sets.Select(s => s.FindField(key) ?? s.Fields.FirstOrDefault(f => f.IsReadFrom(key, s))).OfType<FieldSchema>().Where(f => !f.Retired).ToList();
+            var (key, _) = Segment(segments[i]);
+            var fields = new List<FieldSchema>();
+            foreach (var each in sets)
+            {
+                var readers = each.Fields.Where(f => f.ReadKeys.Contains(key)).ToList();
+                certain &= readers.Count < 2;
+                fields.AddRange(readers.Where(f => !f.Retired));
+            }
             if (i == segments.Length - 1)
             {
                 return !fields.Any(f => f.Required) ? false : certain ? true : null;
@@ -245,6 +251,108 @@ public static class ValueWalker
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether a field that reads the value at a path of the reference index is required, told from the stored values that hold it, as they
+    /// were written. A value more than one field reads is required when any of them is: under a key that is one field's own and an earlier one of
+    /// another, unless the other has a value of its own beside it, or the values are older (<paramref name="schemaHash"/>; null for a draft's,
+    /// which are current) than the field that took the key. True when no value is found there: a doubt keeps a target live.
+    /// </summary>
+    /// <param name="items">The lists' items by key, kept between the paths of the same values, so a long list is gone through once.</param>
+    public static bool IsRequiredIn(ContentSchema schema, ContentTypeSchema type, JsonObject stored, string? schemaHash, string path,
+        Dictionary<JsonNode, Dictionary<string, JsonObject>> items)
+    {
+        List<(IFieldSet Set, JsonObject Values)> holders = [(type, stored)];
+        var segments = path.Split('.');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var (key, item) = Segment(segments[i]);
+            var (found, lost) = (false, false);
+            var next = new List<(IFieldSet, JsonObject)>();
+            foreach (var (set, values) in holders)
+            {
+                foreach (var field in set.Fields.Where(f => f.ReadKeys.Contains(key)))
+                {
+                    // The row may name the field's current key where the values have an earlier one, but a value that is there is the one meant.
+                    if (field.StoredKey(values) is not { } from || (from != key && values.ContainsKey(key)))
+                    {
+                        continue;
+                    }
+                    found = true;
+                    if (field.Retired || (schemaHash is not null && schema.History.IsStale(set, field, schemaHash)))
+                    {
+                        continue;
+                    }
+                    if (i == segments.Length - 1)
+                    {
+                        if (field.Required)
+                        {
+                            return true;
+                        }
+                    }
+                    else if (Item(field, values[from], item) is not { } holder)
+                    {
+                        lost = true;
+                    }
+                    else if (Fields(field, holder) is { } inner)
+                    {
+                        next.Add(inner);
+                    }
+                }
+            }
+            if (!found || (lost && next.Count == 0))
+            {
+                return true;
+            }
+            holders = next;
+            if (holders.Count == 0)
+            {
+                return false;
+            }
+        }
+        return false;
+
+        JsonObject? Item(FieldSchema field, JsonNode? value, string? item) =>
+            item is null ? value as JsonObject : value is null ? null : Items(field, value).GetValueOrDefault(item);
+
+        (IFieldSet, JsonObject)? Fields(FieldSchema field, JsonObject holder) => field.Kind switch
+        {
+            FieldKind.Object when field.Object is { } plain => (plain, holder),
+            FieldKind.Objects when field.Object is { } plain && holder["fields"] is JsonObject fields => (plain, fields),
+            FieldKind.Component or FieldKind.Components or FieldKind.RichText when holder["fields"] is JsonObject fields &&
+                (string?)(holder["componentType"] ?? holder["type"]) is { } typeKey && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } component => (component, fields),
+            _ => null,
+        };
+
+        Dictionary<string, JsonObject> Items(FieldSchema field, JsonNode value)
+        {
+            if (!items.TryGetValue(value, out var byKey))
+            {
+                items[value] = byKey = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+                var each = value switch
+                {
+                    JsonArray list => list.Select((node, index) => (Item: node as JsonObject, index)),
+                    JsonObject doc when field.Kind == FieldKind.RichText => RichTextComponents(doc, "").Select(c => (Item: (JsonObject?)c.Attrs, c.Index)),
+                    _ => [],
+                };
+                foreach (var (node, index) in each)
+                {
+                    if (node is not null)
+                    {
+                        byKey[Segment(ItemPath("", node, index)).Item!] = node;
+                    }
+                }
+            }
+            return byKey;
+        }
+    }
+
+    /// <summary>A path segment's field key, and what is in its brackets: the list item it goes on in.</summary>
+    private static (string Key, string? Item) Segment(string segment)
+    {
+        var bracket = segment.IndexOf('[', StringComparison.Ordinal);
+        return bracket < 0 ? (segment, null) : (segment[..bracket], segment[(bracket + 1)..^1]);
     }
 
     /// <summary>Every internal link's <c>ref</c> object in a rich-text document, with its pointer.</summary>

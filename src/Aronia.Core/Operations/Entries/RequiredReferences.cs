@@ -14,42 +14,32 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 internal static class RequiredReferences
 {
-    /// <summary>How many versions are read at once: an entry can be used by any number of others.</summary>
-    private const int BatchSize = 200;
+    /// <summary>How many versions are held in memory at once: an entry can be used by any number of others, each of them megabytes.</summary>
+    private const int BatchSize = 25;
 
     /// <summary>
     /// The rows with <see cref="ReferenceRow.Required"/> as the model has it now, in the same order. Nothing is read, but for the values that
-    /// hold the rows whose path doesn't settle it: a field inside a component, whose type the path doesn't say, when some component type
-    /// requires a field at that path. The rows say their <see cref="ReferenceRow.FromType"/>.
+    /// hold the rows whose path doesn't settle it (<see cref="ValueWalker.IsRequiredAt"/>): each version or draft once, however many of the
+    /// rows it holds, so ask for all the rows a check needs together. The rows say their <see cref="ReferenceRow.FromType"/>.
     /// </summary>
     public static async ValueTask<IReadOnlyList<ReferenceRow>> AsNowAsync(OperationContext ctx, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
-        var now = await ByAsync(ctx, ctx.Schema, rows, ct).ConfigureAwait(false);
-        if (!ctx.View.IsOlder)
-        {
-            return now;
-        }
-        // Hosts on this model and on the applied one read the content now: what either requires stays live.
-        var applied = await ByAsync(ctx, ctx.View.StoredSchema, rows, ct).ConfigureAwait(false);
-        return [.. now.Zip(applied, (own, other) => own with { Required = own.Required || other.Required })];
-    }
-
-    private static async ValueTask<IReadOnlyList<ReferenceRow>> ByAsync(OperationContext ctx, ContentSchema schema, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
-    {
-        ContentTypeSchema? TypeOf(ReferenceRow row) => row.FromType is { } type ? schema.FindTypeOrAlias(type) : null;
-
+        // A host on an older model than the applied one: hosts on both read the content now, so what either requires stays live.
+        ContentSchema[] schemas = ctx.View.IsOlder ? [ctx.Schema, ctx.View.StoredSchema] : [ctx.Schema];
         var result = new ReferenceRow[rows.Count];
         var open = new List<int>();
+        var byPath = new Dictionary<(ContentSchema Schema, string Type, string Path), bool?>();
         for (var i = 0; i < rows.Count; i++)
         {
             result[i] = rows[i];
-            if (!DependsOnField(rows[i]) || TypeOf(rows[i]) is not { } type)
+            if (!DependsOnField(rows[i]))
             {
                 continue;
             }
-            if (ValueWalker.IsRequiredAt(schema, type, rows[i].FieldPath) is { } required)
+            var said = schemas.Select(s => ByPath(s, rows[i])).ToList();
+            if (said.Contains(true) || !said.Contains(null))
             {
-                result[i] = rows[i] with { Required = required };
+                result[i] = rows[i] with { Required = said.Contains(true) };
             }
             else
             {
@@ -60,14 +50,10 @@ internal static class RequiredReferences
         // The rows left, by the version or draft that holds them.
         foreach (var batch in open.Where(i => !rows[i].Draft).GroupBy(i => rows[i].FromVersionId!.Value).Chunk(BatchSize))
         {
-            var versions = (await ctx.Content.GetVersionsAsync([.. batch.Select(b => b.Key)], ct).ConfigureAwait(false)).ToDictionary(v => v.Id);
-            foreach (var held in batch)
+            var held = batch.ToDictionary(b => b.Key);
+            foreach (var version in await ctx.Content.GetVersionsAsync(held.Keys, ct).ConfigureAwait(false))
             {
-                if (versions.TryGetValue(held.Key, out var version))
-                {
-                    var type = TypeOf(rows[held.First()])!;
-                    Settle(type, held, schema.History.DropStale(type, version.Data, version.SchemaHash));
-                }
+                Settle(held[version.Id], version.Data, version.SchemaHash);
             }
         }
         foreach (var batch in open.Where(i => rows[i].Draft).GroupBy(i => rows[i].FromEntryId).Chunk(BatchSize))
@@ -77,25 +63,46 @@ internal static class RequiredReferences
             {
                 if (inputs.GetValueOrDefault(held.Key.FromEntryId)?.Drafts.FirstOrDefault(d => d.Locale == held.Key.FromLocale && d.ChangesetId == held.Key.FromChangesetId) is { } draft)
                 {
-                    Settle(TypeOf(rows[held.First()])!, held, draft.Data);
+                    Settle(held, draft.Data, null);
                 }
             }
         }
         return result;
 
-        void Settle(ContentTypeSchema type, IEnumerable<int> held, JsonObject data)
+        bool? ByPath(ContentSchema schema, ReferenceRow row)
         {
-            var now = ValueWalker.References(schema, type, type.Upgrade(data)).Where(r => r.Kind is not (ReferenceKind.Component or ReferenceKind.RichTextLink))
-                .ToLookup(r => r.Target);
+            if (row.FromType is not { } key || schema.FindTypeOrAlias(key) is not { } type)
+            {
+                // A model without the type doesn't say: the row does.
+                return row.Required;
+            }
+            // Which item of a list a path goes through doesn't matter here, so a list's paths are looked up once.
+            var path = WithoutItems(row.FieldPath);
+            if (!byPath.TryGetValue((schema, key, path), out var required))
+            {
+                byPath[(schema, key, path)] = required = ValueWalker.IsRequiredAt(schema, type, path);
+            }
+            return required;
+        }
+
+        void Settle(IEnumerable<int> held, JsonObject stored, string? schemaHash)
+        {
+            var items = new Dictionary<JsonNode, Dictionary<string, JsonObject>>();
             foreach (var i in held)
             {
-                // A row keeps its path under a renamed field's earlier key until the rename's contract step: then any of the target's counts.
-                var found = now[rows[i].ToEntryId].Where(r => r.Path == rows[i].FieldPath).ToList();
-                result[i] = rows[i] with { Required = (found.Count > 0 ? found : now[rows[i].ToEntryId]).Any(r => r.Required) };
+                result[i] = rows[i] with
+                {
+                    Required = schemas.Any(s => ByPath(s, rows[i]) ??
+                        ValueWalker.IsRequiredIn(s, s.FindTypeOrAlias(rows[i].FromType!)!, stored, schemaHash, rows[i].FieldPath, items)),
+                };
             }
         }
     }
 
     /// <summary>A shared component is always required, and a link in rich text never is, whatever the model says of the field.</summary>
     private static bool DependsOnField(ReferenceRow row) => row.Kind is not ("component" or "richTextLink");
+
+    /// <summary><c>sections[k:7Hq2].headline</c> as <c>sections.headline</c>.</summary>
+    private static string WithoutItems(string path) =>
+        path.Contains('[', StringComparison.Ordinal) ? string.Join('.', path.Split('.').Select(s => s.Split('[')[0])) : path;
 }

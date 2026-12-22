@@ -160,6 +160,21 @@ public sealed class SchemaHistory
     }
 
     /// <summary>
+    /// Whether a field (of a type or a plain object) was added after the values were written, under a key another field had then: what they hold
+    /// under it was never the field's.
+    /// </summary>
+    internal bool IsStale(IFieldSet set, FieldSchema field, string schemaHash)
+    {
+        var from = set switch
+        {
+            ContentTypeSchema type => Data.ValidFrom?.GetValueOrDefault(type.Key),
+            ObjectSchema obj => Data.ObjectValidFrom?.GetValueOrDefault(obj.Name),
+            _ => null,
+        };
+        return from is not null && from.TryGetValue(field.Key, out var revision) && RevisionOf(schemaHash) < revision;
+    }
+
+    /// <summary>
     /// What a value stored under a key of a plain object type is read as (the type with this history attached): its field, or null
     /// when it is dropped, and the revision from which that holds (<see cref="DropStale(ContentTypeSchema, JsonObject, string)"/> drops older ones).
     /// </summary>

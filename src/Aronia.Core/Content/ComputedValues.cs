@@ -30,8 +30,9 @@ public static class ComputedValues
             {
                 if (strict)
                 {
-                    // Publishing has refused a value missing from a field that is written, so what is missing is in a retired one (or,
-                    // where a plan projects published values again, in a field it made required, which holds back only the next publish).
+                    // Publishing has refused a value missing from a field that is written in the parts it publishes, so what is missing is in a
+                    // retired one, or in a part that isn't being published (or, where a plan projects published values again, in any), whose
+                    // field was made required since: that holds back only the part's next publish.
                     using (FieldJson.Lenient())
                     {
                         values = info.Compute(fields);
