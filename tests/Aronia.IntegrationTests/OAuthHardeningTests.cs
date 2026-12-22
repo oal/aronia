@@ -146,6 +146,28 @@ public sealed partial class RemoteMcpTests
         Assert.True(status == HttpStatusCode.OK, body.ToJsonString());
     }
 
+    [Theory]
+    [InlineData(false, "timed out")]
+    [InlineData(true, "couldn't be fetched")]
+    public async Task A_client_metadata_document_that_never_finishes_is_refused_as_one_that_never_came(bool closes, string message)
+    {
+        await using var setup = await StartAsync();
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var clients = ActivatorUtilities.CreateInstance<Aronia.Identity.ClientMetadataResolver>(setup.Host.Services);
+        clients.Timeout = TimeSpan.FromSeconds(1);
+        var resolving = clients.ResolveAsync($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/client.json", allowLoopback: true, Ct);
+        using var connection = await listener.AcceptTcpClientAsync(Ct);
+        await connection.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"u8.ToArray(), Ct);
+        if (closes)
+        {
+            connection.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+        }
+        var refused = await Assert.ThrowsAsync<Aronia.Identity.OAuthClientException>(() => resolving.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal("invalid_client", refused.Error);
+        Assert.Contains(message, refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_client_metadata_document_must_be_json_and_its_cache_is_pruned()
     {
