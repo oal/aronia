@@ -364,7 +364,7 @@ internal static partial class EntryLoader
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
-    [GeneratedRegex("^'[^']+' (?:must be |must have |can't be null|can't hold |can't contain |is required |doesn't match the pattern |holds a value that )|^(?:Set when created|Couldn't be computed)$",
+    [GeneratedRegex(@"^'[^']+' (?:must be |must have |can't be null|can't hold |can't contain |is required |doesn't match the pattern |holds a value that )|^(?:Set when created|Couldn't be computed)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex AcceptedOnly();
 }
