@@ -907,6 +907,8 @@ export class EditBuffer {
         pending = pending.map((c) => (c === again ? { ...again, base: (h.change as Extract<Change, { kind: "set" | "unset" }>).base } : c));
         return [];
       }
+      // A move holds no values: what was typed in its item since goes on being sent.
+      if (isMove(h.change)) return [h];
       const within = pending.filter((c) => isInside(pathOf(c), at) || (c.kind === "op" && isWithin(c.op.path, at)));
       if (within.length === 0) return [h];
       const folded = normalise([h.change, ...within], this.server, this.shape);

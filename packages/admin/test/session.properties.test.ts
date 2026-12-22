@@ -1497,6 +1497,18 @@ describe("saving under concurrent edits (property)", () => {
     const ok: Command = { c: "answer", how: "ok" };
     // s1 moved last and refused; then an item put in beside s3 and s3 taken out, refused as well (seed 204).
     await run([{ c: "move", list: 0, pick: 0, to: 1 }, { c: "close", closed: true }, { c: "send" }, ok, ok, { c: "insert", list: 0, anchor: 1, value: "A" }, { c: "remove", list: 0, pick: 1 }, { c: "send" }, ok, ok]);
+    // s1 moved beside an item put in, with a text typed in s1 while both were sent and refused.
+    await run([
+      { c: "insert", list: 0, anchor: 1, value: "A" },
+      { c: "move", list: 0, pick: 0, to: 4 },
+      { c: "close", closed: true },
+      { c: "send" },
+      { c: "type", pick: 4, value: "B" },
+      ok,
+      ok,
+      { c: "close", closed: false },
+      { c: "saved" },
+    ]);
     // Undo's own moves refused, with one of the items moved again meanwhile (seed 207).
     await run([
       { c: "close", closed: true },
