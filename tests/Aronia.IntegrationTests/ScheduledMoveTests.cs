@@ -248,10 +248,14 @@ public sealed class ScheduledMoveTests
     }
 
     /// <summary>A site of two locales with fallback routing, whose products are localized.</summary>
-    private static async Task<AroniaTestHost> StartLocalizedAsync(string site)
+    private static async Task<AroniaTestHost> StartLocalizedAsync(string site, params string[] productsAt)
     {
         EditedModel.Use(m =>
         {
+            if (productsAt.Length > 0)
+            {
+                Tokens(m, "product", productsAt);
+            }
             var product = SchemaPlanTests.Type(m, "product");
             product["localized"] = true;
             foreach (var field in product["fields"]!.AsArray())
@@ -354,6 +358,164 @@ public sealed class ScheduledMoveTests
         Breaks(await PublishAsync(site, NewBelow("new", s => s.Bikes)), "/cars");
         await AllPublishAsync(site);
         Assert.Equal(site.Product, await Routes.EntryAtAsync(site.Host, "/cars/q"));
+    }
+
+    // A category that loses the value its prefix is made from keeps the prefix while a page is below it (#409)
+
+    private static Change Title(Func<Site, string> entry, string? title) => async (site, changeset) =>
+        (await Cs.PatchAsync(site.Host, entry(site), changeset, new JsonObject { ["title"] = title }, "en")).Expect(HttpStatusCode.OK);
+
+    private static async Task<string> TitledAsync(AroniaTestHost host, string english, string norwegian)
+    {
+        var category = await CategoryAsync(host, english);
+        (await Cs.PatchAsync(host, category, null, new JsonObject { ["title"] = english }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, category, null, new JsonObject { ["slug"] = norwegian, ["name"] = norwegian, ["title"] = norwegian }, "nb")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, category);
+        return category;
+    }
+
+    private static async Task TitleAsync(AroniaTestHost host, string category, string locale, string? title, string changeset) =>
+        (await Cs.PatchAsync(host, category, changeset, new JsonObject { ["title"] = title }, locale)).Expect(HttpStatusCode.OK);
+
+    private static Task<Reply> ScheduleAsync(AroniaTestHost host, string changeset, int hours) =>
+        host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(hours).ToString("O") });
+
+    /// <summary>Products at <c>/{category.title}/{slug}</c>, which a category can lose, as its slug can't be empty.</summary>
+    private static async Task<Site> StartTitledAsync()
+    {
+        EditedModel.Use(m => Tokens(m, "product", "ref:category:title", "slug"));
+        var host = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "s", root);
+        var child = await Routes.PageAsync(host, "q", section);
+        var (bikes, shelf) = (await TitledAsync("bikes"), await TitledAsync("x"));
+        var product = await Entries.CreateAndPublishAsync(host, NewProduct("q", bikes));
+        await Entries.CreateAndPublishAsync(host, NewProduct("z", shelf));
+        return new Site(host, root, section, child, "", "", bikes, product, shelf, "", "", "");
+
+        Task<string> TitledAsync(string title) => Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "category", ["fields"] = new JsonObject { ["name"] = title, ["slug"] = title, ["title"] = title },
+        });
+    }
+
+    [Theory]
+    [InlineData("canonical")]
+    [InlineData("redirecting")]
+    public async Task A_fallback_prefix_whose_category_loses_its_value(string siteId)
+    {
+        await using var host = await StartLocalizedAsync(siteId, "literal:products", "ref:category:title", "slug");
+        var (bikes, x) = (await TitledAsync(host, "bikes", "sykler"), await TitledAsync(host, "x", "annet"));
+        await Entries.CreateAndPublishAsync(host, NewProduct("q", bikes, siteId).With("locale", "en"));
+        await Entries.CreateAndPublishAsync(host, NewProduct("z", x, siteId).With("locale", "en"));
+
+        var both = await Cs.CreateAsync(host);
+        await TitleAsync(host, bikes, "nb", null, both);
+        await TitleAsync(host, x, "nb", "sykler", both);
+        Taken(await host.Authoring.PostJson($"changesets/{both}/publish"));
+
+        var (clears, takes) = (await Cs.CreateAsync(host), await Cs.CreateAsync(host));
+        await TitleAsync(host, bikes, "nb", null, clears);
+        await TitleAsync(host, x, "nb", "sykler", takes);
+        (await ScheduleAsync(host, clears, 1)).Expect(HttpStatusCode.OK);
+        Taken(await ScheduleAsync(host, takes, 2));
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(bikes, await Database.ScalarTextAsync(host, "SELECT anchor_entry_id::text FROM aronia.routes WHERE kind = 'anchor' AND path = '/nb/products/sykler'"));
+        Taken(await ScheduleAsync(host, takes, 2));
+
+        void Taken(Reply reply)
+        {
+            var problem = reply.Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+            Assert.Equal("/nb/products/sykler", (string?)problem["path"]);
+            Assert.Equal(bikes, (string?)problem["conflictingEntry"]);
+        }
+    }
+
+    /// <summary>
+    /// A changeset scheduled before moves the prefix: its category is taken down in Norwegian, which gives the prefix its English title. The one after
+    /// that takes that away too, and the prefix stays there, not where it is stored.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_prefix_that_moves_before_its_category_loses_its_value(bool productIsScheduled)
+    {
+        await using var host = await StartLocalizedAsync("canonical", "literal:products", "ref:category:title", "slug");
+        var (bikes, x) = (await TitledAsync(host, "bikes", "sykler"), await TitledAsync(host, "x", "annet"));
+        await Entries.CreateAndPublishAsync(host, NewProduct("z", x, "canonical").With("locale", "en"));
+        if (productIsScheduled)
+        {
+            var brings = await Cs.CreateAsync(host);
+            await Entries.CreateAsync(host, NewProduct("q", bikes, "canonical").With("locale", "en").With("changeset", brings));
+            (await ScheduleAsync(host, brings, 1)).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            await Entries.CreateAndPublishAsync(host, NewProduct("q", bikes, "canonical").With("locale", "en"));
+        }
+        var (down, clears, bikesToo, sykler) = (await Cs.CreateAsync(host), await Cs.CreateAsync(host), await Cs.CreateAsync(host), await Cs.CreateAsync(host));
+        (await host.Authoring.PostJson($"entries/{bikes}/unpublish", new JsonObject { ["changeset"] = down, ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(host, down, 2)).Expect(HttpStatusCode.OK);
+        await TitleAsync(host, bikes, "en", null, clears);
+        (await ScheduleAsync(host, clears, 3)).Expect(HttpStatusCode.OK);
+
+        await TitleAsync(host, x, "nb", "bikes", bikesToo);
+        var problem = (await ScheduleAsync(host, bikesToo, 4)).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal("/nb/products/bikes", (string?)problem["path"]);
+        await TitleAsync(host, x, "nb", "sykler", sykler);
+        (await ScheduleAsync(host, sykler, 4)).Expect(HttpStatusCode.OK);
+
+        for (var hour = 0; hour < 5; hour++)
+        {
+            host.Clock.Advance(TimeSpan.FromHours(1));
+            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets WHERE state IN ('failed', 'scheduled')"));
+        Assert.Equal(bikes, await PrefixHolderAsync("/nb/products/bikes"));
+        Assert.Equal(x, await PrefixHolderAsync("/nb/products/sykler"));
+
+        Task<string?> PrefixHolderAsync(string path) =>
+            Database.ScalarTextAsync(host, $"SELECT anchor_entry_id::text FROM aronia.routes WHERE kind = 'anchor' AND path = '{path}'");
+    }
+
+    /// <summary>The pages below the prefix keep their URLs, against another category and a page of the tree alike.</summary>
+    [Fact]
+    public async Task A_prefix_whose_category_loses_its_value()
+    {
+        await using var site = await StartTitledAsync();
+        (await ScheduleAsync(site, 2, Title(s => s.Bikes, null))).Expect(HttpStatusCode.OK);
+        await RefusedAsync();
+        await AllPublishAsync(site, 2);
+        Assert.Equal(site.Product, await Routes.EntryAtAsync(site.Host, "/bikes/q"));
+        await RefusedAsync();
+
+        async Task RefusedAsync()
+        {
+            (await ScheduleAsync(site, 3, Title(s => s.Shelf, "bikes"))).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+            var problem = (await ScheduleAsync(site, 3, Slug(s => s.Section, "bikes"))).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+            Assert.Equal("/bikes/q", (string?)problem["path"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_category_without_its_prefixs_value_and_what_is_published_later()
+    {
+        await using var site = await StartTitledAsync();
+        (await PublishAsync(site, Title(s => s.Bikes, null))).Expect(HttpStatusCode.OK);
+        Assert.Equal(site.Product, await Routes.EntryAtAsync(site.Host, "/bikes/q"));
+
+        // A page below it needs the value to be published again; the category doesn't.
+        Change name = async (s, changeset) => (await Cs.PatchAsync(s.Host, s.Product, changeset, new JsonObject { ["name"] = "New" })).Expect(HttpStatusCode.OK);
+        (await PublishAsync(site, name)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+        (await PublishAsync(site, async (s, changeset) => (await Cs.PatchAsync(s.Host, s.Bikes, changeset, new JsonObject { ["name"] = "New" }, "en")).Expect(HttpStatusCode.OK)))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal(site.Product, await Routes.EntryAtAsync(site.Host, "/bikes/q"));
+
+        // The path is free once the last page has left it, in the same publish too.
+        (await PublishAsync(site, Down(s => s.Product), Title(s => s.Shelf, "bikes"))).Expect(HttpStatusCode.OK);
+        Assert.NotNull(await Routes.EntryAtAsync(site.Host, "/bikes/z"));
+        await AllPublishAsync(site, 1);
     }
 
     /// <summary>A mount can be at a category's prefix, as long as their pages have URLs of their own.</summary>

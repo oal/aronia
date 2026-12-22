@@ -150,7 +150,7 @@ internal static class Routing
             {
                 continue;
             }
-            // Without a parent or an anchor in the locale any more the page has no URL, which is refused where that is taken away.
+            // Without a parent or a mount in the locale any more the page has no URL, which is refused where that is taken away.
             var now = route;
             if (route.AnchorKey is { } key)
             {
@@ -771,6 +771,10 @@ internal static class Routing
                 claims.Add((id.SiteId, id.Locale, id.Key, path, id.Anchor, id.Anchor, "/fields/" + ReferenceTargetField(ctx, id.Key)));
             }
         }
+        foreach (var (id, path) in prefixes)
+        {
+            state.SetPrefix(id.Site, id.Locale, id.Key, id.Anchor, path);
+        }
         await CheckAnchorClaimsAsync(state, claims, prefixes, ct).ConfigureAwait(false);
         await anchors.CheckAsync(state, subtrees, ct).ConfigureAwait(false);
     }
@@ -799,7 +803,8 @@ internal static class Routing
     /// on the same URLs. A claim is a prefix the publish moves an anchor to, or one a planned route hangs off; it collides
     /// with another prefix the state has there, whether this publish or an earlier change brings it, or with a stored anchor of an
     /// entry the state doesn't change. A prefix goes with its last page (<see cref="SyncAnchorsAsync"/>), so one the state leaves
-    /// nothing below, though it is still stored, collides with none.
+    /// nothing below, though it is still stored, collides with none; one with pages below whose entry makes no path any more is
+    /// where it was (<see cref="FutureState.AnchorPathAsync"/>).
     /// </summary>
     /// <param name="prefixes">Where the state has the prefixes of the entries it changes and of its planned pages, those of the claims among them.</param>
     private static async ValueTask CheckAnchorClaimsAsync(FutureState state, List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)> claims,
