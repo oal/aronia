@@ -570,8 +570,7 @@ public sealed class NotifySlack : IEventHandler
   - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave.
   - **Upgrading.** Migration 0020 (SQLite's 0009) adds the columns empty, and the indexer's first pass after it builds every search document
     again. Until that pass is done a search finds the same entries with the same snippets, made from the documents, at the speed it had
-    before. During a rolling deploy an older host's indexer may write search documents without a text, which has the next pass build them all
-    again; one it updates keeps the text of the earlier document, which isn't used, until the entry is indexed again.
+    before.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec

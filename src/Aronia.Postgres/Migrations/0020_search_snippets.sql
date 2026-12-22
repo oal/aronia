@@ -17,8 +17,6 @@ BEGIN
     END IF;
 END $$;
 
--- Forgetting the text-search configurations the index was built with makes the indexer's next run build every search document
--- again, which fills the columns; so does one without a text, written by a host from before this migration during a rolling
--- deploy. The index keeps the check at the start of each pass cheap.
-CREATE INDEX search_documents_textless ON search_documents (entry_id) WHERE snippet_text IS NULL;
+-- Forgetting the text-search configurations the index was built with makes the indexer's next pass build every search document
+-- again, which fills the columns.
 DELETE FROM system_keys WHERE name = 'search.fts';

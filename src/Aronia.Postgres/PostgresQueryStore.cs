@@ -1038,9 +1038,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         const string fingerprint = "SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), ''), 'UTF8') FROM locales";
         await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
         await using (var command = new NpgsqlCommand(
-            // Or a search document has no words or no snippet text: written by a host from before they were kept (a rolling
-            // deploy), which may also have rebuilt and recorded the configurations without them.
-            $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts') AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL) AND NOT EXISTS (SELECT 1 FROM search_documents WHERE snippet_text IS NULL)", connection))
+            // Or a search document has no words: written by a host from before they were kept (a rolling deploy), which
+            // may also have rebuilt and recorded the configurations without them.
+            $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts') AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)", connection))
         {
             if ((bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
             {
