@@ -212,6 +212,42 @@ public sealed class PreviewStreamTests
         Assert.False((await ReadyAsync(host, token, null, timeout.Token, lastEventId: stream.Id)).Changed);
     }
 
+    /// <summary>A dump restored on another server keeps its events' transaction ids, far ahead of that server's own: they aren't changes there.</summary>
+    [Fact]
+    public async Task Events_restored_from_another_server_are_no_changes()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Events there have no transaction ids, and a cursor is a position.");
+        await using var host = await Hosts.StartAsync();
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await CommitEventAsync(host, "test.restored", timeout.Token);
+        await Database.ExecuteAsync(host, "UPDATE aronia.events SET tx_id = '900000000' WHERE type = 'test.restored'");
+
+        var page = await CursorAsync(host, token);
+        using var response = await OpenAsync(host, token, timeout.Token, page);
+        using var stream = new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token)), timeout.Token);
+        var (name, data) = await stream.NextAsync();
+        Assert.Equal(("ready", false), (name, (bool)JsonNode.Parse(data)!["changed"]!));
+        var next = stream.NextAsync();
+        // Two of the fallback's queries.
+        for (var i = 0; i < 25; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(next, Task.Delay(50, timeout.Token));
+        }
+        Assert.False(next.IsCompleted);
+        await CommitEventAsync(host, "test.new", timeout.Token);
+        while (!next.IsCompleted)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(next, Task.Delay(50, timeout.Token));
+        }
+        Assert.Equal("change", (await next).Name);
+        Assert.True((await ReadyAsync(host, token, page, timeout.Token)).Changed);
+        Assert.False((await ReadyAsync(host, token, await CursorAsync(host, token), timeout.Token)).Changed);
+    }
+
     /// <summary>The cursor a page rendered now gets, from the preview check.</summary>
     private static async Task<string> CursorAsync(AroniaTestHost host, string token) =>
         (string)(await host.Query.GetJson("preview", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["cursor"]!;

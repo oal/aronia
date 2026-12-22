@@ -1248,6 +1248,9 @@ which events it was rendered with, and the stream says whether there have been o
   couldn't see, whatever its position. So `change` is sent as soon as each write commits, and unlike the event log's consumers
   ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)) the preview never waits for another transaction. On
   SQLite, with one writer, it is the newest position.
+- **After a dump is restored on another server**, its events keep the transaction ids of the server they were written on, usually far
+  ahead of the new one's. They aren't changes. Once the new server's ids come to where the old ones are, such an event can
+  refresh a page once more than needed.
 - **A cursor is at most 1000 characters**, as it goes in a URL and lists the transactions running at the read (room for some
   hundreds). Where that is too few, it lists the oldest, and everything from the first that doesn't fit counts as unseen: a change may
   refresh the page once more than needed, and none is missed. The running stream compares with the whole snapshot. The stream
