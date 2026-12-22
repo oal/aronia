@@ -767,7 +767,9 @@ export class EditBuffer {
     this.revision = Math.max(this.revision, revision);
     const first = rebase(sent, now, this.shape);
     // Written over whole (or removed) since: the collision is with that, which is what the form shows.
-    const collisions = first.conflicts.filter((c) => !this.pending.some((p) => (p.kind !== "op" || p.op.op === "remove") && isInside(c.path, pathOf(p))));
+    // Typed over since with what the draft holds: that is what the person wants there, and there is nothing to ask.
+    const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path && same(p.value, c.theirs);
+    const collisions = first.conflicts.filter((c) => !this.pending.some((p) => ((p.kind !== "op" || p.op.op === "remove") && isInside(c.path, pathOf(p))) || settled(c, p)));
     // Theirs is what the draft holds, without what of the batch is sent again.
     const rest = this.rebaseRest(applyChanges(now, first.resend, this.shape), () => false).map((c) => (c.gone ? c : { ...c, theirs: getAt(now, c.path, this.shape) }));
     this.pending = normalise([...first.resend, ...this.pending], now, this.shape);

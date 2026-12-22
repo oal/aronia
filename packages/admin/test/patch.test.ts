@@ -421,6 +421,32 @@ describe("the edit buffer's bases", () => {
   });
 });
 
+describe("a sent value typed over since", () => {
+  const met = (typed: () => EditBuffer, theirs: string) => typed().conflicted({ ...fields(), heading: theirs }, 2);
+  const over = (value: string) => () => {
+    const buffer = new EditBuffer(fields(), 1, keys);
+    buffer.set("heading", "C");
+    buffer.take();
+    buffer.set("heading", value);
+    return buffer;
+  };
+  it("is no question when the latest one is what the draft holds (#296)", () => {
+    expect(met(over("A"), "A")).toEqual([]);
+  });
+  it("is one, with the latest one as yours, when the draft holds another", () => {
+    expect(met(over("A"), "B")).toEqual([{ path: "heading", mine: "A", theirs: "B" }]);
+    // Typed back to what it held before is typed too.
+    expect(met(over("Hello"), "B")).toEqual([{ path: "heading", mine: "Hello", theirs: "B" }]);
+  });
+  it("is one when nothing was typed over it", () => {
+    const buffer = new EditBuffer(fields(), 1, keys);
+    buffer.set("heading", "C");
+    buffer.take();
+    buffer.set("summary", "A");
+    expect(buffer.conflicted({ ...fields(), heading: "A" }, 2)).toEqual([{ path: "heading", mine: "C", theirs: "A" }]);
+  });
+});
+
 describe("refused items beside each other", () => {
   it("stay so when the item before them is moved, sent and answered", () => {
     const item = (key: string) => ({ key, type: "hero", fields: { headline: key } });

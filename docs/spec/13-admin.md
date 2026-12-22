@@ -549,9 +549,10 @@ M12-B (as built below). Decisions the sections here leave open:
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
   path still holds its base, dropped when it already holds the value, and otherwise shown as a conflict, so a change
   typed while a batch was out never goes over someone else's save of the same field (the core checks only the
-  batch's own fields). A batch's own values are adopted from its answer. Batches stay internally consistent as changes
-  are added and rebased: a value set inside an item the batch removes, or inside a value it sets whole, folds into or
-  gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
+  batch's own fields). A sent value the person has typed over since conflicts with the latest one as yours, and not at
+  all when that is what the draft holds. A batch's own values are adopted from its answer. Batches stay internally
+  consistent as changes are added and rebased: a value set inside an item the batch removes, or inside a value it sets
+  whole, folds into or gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
   same idempotency key. A refresh no newer than the state the form shows (by revision) is ignored. *M13-A*: one
   that comes while a batch is out is kept, and used when the batch's answer (or a conflict's re-read) is older than it
   (a retry can be answered from the idempotency record); the batch's own places are then adopted only where nothing

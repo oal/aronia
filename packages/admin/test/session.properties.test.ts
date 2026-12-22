@@ -20,7 +20,8 @@
 //   patch also sets, set and unset apart), and names no item that the draft it is based on, with the operations before
 //   it, doesn't have;
 // - a list operation shows the list with only that done to it, and what is written alone is saved in the order shown;
-// - every conflict the form shows is at a place another writer changed (a referenced entry published is no change);
+// - every conflict the form shows is at a place another writer changed (a referenced entry published is no change), and
+//   none is over a value the person typed over since with what the draft holds;
 // - a refusal's message is held on the change it names (its index-based pointers read against the patched draft), and
 //   the change it names is held.
 //
@@ -877,6 +878,11 @@ async function run(commands: readonly Command[]): Promise<void> {
       if (![...host.othersChanged].some((p) => isWithin(p, c.path) || isWithin(c.path, p))) {
         host.violations.push({ kind: "falseConflict", detail: `a conflict at ${c.path} (theirs ${canonical(c.theirs ?? null)}, yours ${canonical(c.mine)}) nobody else made` });
       }
+      // Nor is anything asked about a value the person typed over since with what the draft holds (#296).
+      const latest = typed.get(c.path);
+      if (!c.gone && !c.op && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
+        host.violations.push({ kind: "typedOver", detail: `a conflict at ${c.path} over ${canonical(c.mine)}, typed over since with theirs, ${canonical(latest.value)}` });
+      }
     }
     if (field?.undone && !host.closed) {
       const at = (path: string) => isWithin(path, field!.path) || isWithin(field!.path, path);
@@ -1442,6 +1448,11 @@ describe("saving under concurrent edits (property)", () => {
     ]);
     // And without Undo: one put in before s3, which is moved to the front after.
     await run([{ c: "insert", list: 0, anchor: 2, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 0 }, { c: "saved" }]);
+  });
+
+  it("asks nothing about a sent value typed over since with what someone else saved there", async () => {
+    const heading = (value: string): Command => ({ c: "type", pick: 0, value });
+    await run([heading("C"), { c: "send" }, { c: "kari", what: 0, pick: 0, value: "A" }, heading("A"), { c: "answer", how: "ok" }, { c: "answer", how: "ok" }]);
   });
 
   it("leaves a text that a restore wrote as well as the person", async () => {
