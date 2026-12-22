@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:42dd47449c0af122717ec1ff5773a6ba88172b30fcc255c6cbddae2d263fa34f"
+    "x-aronia-catalog-hash": "sha256:f3a9758935a47f3d208ed73f9f8fe3c34863e12b6eb0107b435fe1a05112940f"
   },
   "servers": [
     {
@@ -23349,7 +23349,8 @@
               "required": [
                 "field",
                 "take"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "baseRevision": {
@@ -24092,7 +24093,8 @@
               "required": [
                 "field",
                 "take"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "baseRevision": {
@@ -34555,7 +34557,8 @@
               "required": [
                 "op",
                 "path"
-              ]
+              ],
+              "additionalProperties": false
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
           },
@@ -35355,7 +35358,8 @@
               "required": [
                 "op",
                 "path"
-              ]
+              ],
+              "additionalProperties": false
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
           },
@@ -38145,7 +38149,8 @@
                 },
                 "required": [
                   "title"
-                ]
+                ],
+                "additionalProperties": false
               },
               "steps": {
                 "type": "array",
@@ -38218,13 +38223,15 @@
                       ],
                       "format": "date-time"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 }
               },
               "publish": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -42854,7 +42861,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "language": {
@@ -43846,7 +43854,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -44091,7 +44100,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },

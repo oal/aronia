@@ -518,6 +518,17 @@ public sealed class CliCommandTests
         Assert.True((bool)grant["limits"]!["ownOnly"]!);
         Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "site=main")).Problem["code"]);
         Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "editor,colour=blue")).Problem["code"]);
+        // The same operations with their input as JSON: a limit the input doesn't take is refused, not left out of the grant.
+        foreach (var (operation, input) in new[]
+        {
+            ("users.invite", """{ "email": "kai@example.com", "grants": [ { "role": "editor", "limits": { "site": "main" } } ] }"""),
+            ("users.setRoles", """{ "user": "ola@example.com", "roles": [], "grants": [ { "role": "editor", "limits": { "site": "main" } } ] }"""),
+        })
+        {
+            var unlimited = (await cli.RunAsync("op", operation, "--input", input)).Problem;
+            Assert.Equal(("usage", "badInput"), ((string?)unlimited["code"], (string?)unlimited["reason"]));
+            Assert.Contains("'limits' isn't a property here (properties: role, site, subtree, types, locales, ownOnly)", unlimited.ToJsonString(Aronia.Json.AroniaJson.Options), StringComparison.Ordinal);
+        }
         Assert.Equal("disabled", (string?)(await cli.RunAsync("users", "disable", "ola@example.com")).Ok().Data!["user"]!["state"]);
         Assert.Equal("invited", (string?)(await cli.RunAsync("users", "enable", "ola@example.com")).Ok().Data!["state"]);
         // Deleting is confirmed first: without a terminal, the CLI stops with the dry run's token, then runs with it.
