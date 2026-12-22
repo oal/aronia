@@ -200,12 +200,11 @@ internal static partial class EntryLoader
             ? conflict with { Detail = "It can't be published here as it is. The details are withheld: the entry holds personal data." }
             : conflict;
 
-        // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer,
-        // unless it says that a header kept the delivery from being sent.
+        // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer.
         static DeliveryView Delivery(DeliveryView delivery) => delivery with
         {
             LastResponse = delivery.LastResponse is null ? null : WithheldText,
-            LastError = delivery.LastError is not { } error || delivery.LastStatus is not null || WebhookRules.IsUnsendable(error) ? delivery.LastError : WithheldText,
+            LastError = delivery.LastError is null || delivery.LastStatus is not null ? delivery.LastError : WithheldText,
         };
 
         // Disabled after repeated failures, it keeps the last one's error.

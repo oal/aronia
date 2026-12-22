@@ -1172,8 +1172,7 @@ names no field to go by is withheld whole (`Withheld: the text may name personal
 failure, a job run's error, a webhook delivery's `lastError` when it has no status, since the text may quote what the receiver
 sent, the detail of an `internal` problem kept on a changeset or a run or of one about a computed field's code, a content
 migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
-of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`, and the names of headers left out), which
-is the core's own, as does one that wasn't sent over a stored header's value (`Not sent: …`, which names the header only).
+of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
 A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
 same rule, and the rest of the reason stays.
 
