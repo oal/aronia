@@ -40,6 +40,9 @@ public sealed record TakeRedirect(int Redirect) : MoveChange;
 /// <summary>Puts a product below another category.</summary>
 public sealed record MoveProduct(int Product, int Category) : MoveChange;
 
+/// <summary>A new product, below a category that can have had none.</summary>
+public sealed record AddProduct(int Category, int Slug) : MoveChange;
+
 /// <summary>Mounts the story at another page.</summary>
 public sealed record MoveMount(int Page) : MoveChange;
 
@@ -72,7 +75,7 @@ public sealed record HourPasses : ScheduleStep;
 /// </summary>
 /// <remarks>
 /// A field is changed by one scheduled changeset at a time, as a second one would be a conflict of its own; a page can be moved by several.
-/// Every category keeps a product of its own, whose prefix therefore stays. A redirect is refused only by the changeset that publishes it (#344): a page
+/// Two categories keep a product of their own, whose prefix therefore stays, and a third has no prefix until it gets a product, which it then keeps. A redirect is refused only by the changeset that publishes it (#344): a page
 /// can come to a path that is redirected already, and be below one that a redirect takes everything below.
 /// </remarks>
 public sealed class ScheduledMoveProperties
@@ -82,13 +85,14 @@ public sealed class ScheduledMoveProperties
     private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 60;
 
     private static readonly Gen<MoveChange> AnyChange = Gen.Frequency(
-        (8, Gen.Select(Gen.Int[0, 11], Gen.Int[0, 3], (e, s) => (MoveChange)new ReSlug(e, s))),
+        (8, Gen.Select(Gen.Int[0, 12], Gen.Int[0, 3], (e, s) => (MoveChange)new ReSlug(e, s))),
         (4, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 6], (s, p) => (MoveChange)new MoveBelow(s, p))),
-        (2, Gen.Int[0, 11].Select(e => (MoveChange)new Edit(e))),
+        (2, Gen.Int[0, 12].Select(e => (MoveChange)new Edit(e))),
         (1, Gen.Int[0, 3].Select(e => (MoveChange)new TakeForGood(e))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 3].Array[1, 3], Gen.Int[0, 7], (e, path, how) => (MoveChange)new RedirectFrom(e, how % 2 == 0 ? path : null, how > 5))),
         (1, Gen.Int[0, 3].Select(r => (MoveChange)new TakeRedirect(r))),
         (1, Gen.Select(Gen.Int[0, 1], Gen.Int[0, 1], (p, c) => (MoveChange)new MoveProduct(p, c))),
+        (1, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 3], (c, s) => (MoveChange)new AddProduct(c, s))),
         (2, Gen.Int[0, 5].Select(p => (MoveChange)new MoveMount(p))),
         (1, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 3], (p, s) => (MoveChange)new AddBelow(p, s))));
 
@@ -126,10 +130,24 @@ public sealed class ScheduledMoveProperties
         new ScheduleAt([new ReSlug(4, 3), new ReSlug(1, 2), new MoveBelow(2, below == 0 ? 0 : 4)], minutes + 120),
     });
 
+    /// <summary>
+    /// Two categories come to one slug, in either order, or one takes the slug the other leaves, before or after that; the third gets its first product
+    /// on the way.
+    /// </summary>
+    private static readonly Gen<ScheduleStep[]> OnePrefix = Gen.Select(Gen.OneOfConst((6, 7), (7, 6), (6, 12), (12, 6)), Gen.Int[0, 3], Gen.Int[1, 240], Gen.Int[1, 240], Gen.Int[1, 240], Gen.Bool,
+        (which, slug, first, second, product, leaves) => new ScheduleStep[]
+        {
+            new ScheduleAt([new AddProduct(2, 3)], product),
+            leaves ? new PublishNow([new ReSlug(which.Item1, slug)]) : new ScheduleAt([new ReSlug(which.Item1, slug)], first),
+            new ScheduleAt([leaves ? new ReSlug(which.Item1, (slug + 1) % 4) : new Edit(which.Item1)], first),
+            new ScheduleAt([new ReSlug(which.Item2, slug)], second),
+        });
+
     private static readonly Gen<ScheduleStep[]> Steps = Gen.Frequency(
         (4, AnySteps),
         (2, Gen.Select(AnySteps, MoveAndRedirect, Gen.Int[0, 6], (any, both, before) => (ScheduleStep[])[.. any.Take(before), .. both, .. any.Skip(before).Take(6)])),
-        (1, Gen.Select(AnySteps, Detour, Gen.Int[0, 2], (any, detour, before) => (ScheduleStep[])[.. any.Take(before), .. detour, .. any.Skip(before).Take(6)])));
+        (1, Gen.Select(AnySteps, Detour, Gen.Int[0, 2], (any, detour, before) => (ScheduleStep[])[.. any.Take(before), .. detour, .. any.Skip(before).Take(6)])),
+        (1, Gen.Select(AnySteps, OnePrefix, Gen.Int[0, 2], (any, prefix, before) => (ScheduleStep[])[.. any.Take(before), .. prefix, .. any.Skip(before).Take(6)])));
 
     /// <summary>The steps, and whether the products are below the path a section starts at instead of right below the site's root.</summary>
     private static readonly Gen<(ScheduleStep[] Steps, bool Deeper)> Program = Gen.Select(Steps, Gen.Bool);
@@ -250,15 +268,16 @@ public sealed class ScheduledMoveProperties
                 children.Add(await PageAsync("b", children[^1]));
             }
             _pages = [.. _tops, .. _sections, .. children];
-            _categories = [await CategoryAsync("x"), await CategoryAsync("y")];
+            _categories = [await CategoryAsync("x"), await CategoryAsync("y"), await CategoryAsync("z")];
             await ProductAsync("keep", _categories[0]);
-            await ProductAsync("keep", _categories[1]);
+            // Another slug, so that only their prefixes meet when the categories do.
+            await ProductAsync("kept", _categories[1]);
             var products = new[] { await ProductAsync("a", _categories[0]), await ProductAsync("b", _categories[1]) };
             _settings = await PublishedAsync(new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = _tops[0] } });
             _story = await PublishedAsync(new JsonObject { ["type"] = "story", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "d", ["heading"] = "d", ["publishedOn"] = "2027-03-01" } });
             _now = _now.With([new(MountKey, What.Place, _tops[0]), new(_story, What.Slug, "d"), new(_story, What.Place, MountKey)]);
             // The sections, their pages and the categories more often than the others.
-            _named = [.. _sections, .. children, .. _categories, .. _categories, .. products];
+            _named = [.. _sections, .. children, .. _categories[..2], .. _categories[..2], .. products, _categories[2]];
             _moving = [.. _sections, children[0], children[2], children[1], children[3]];
             _leaves = [children[3], .. products, _story];
             await CheckAsync("At the start");
@@ -357,7 +376,7 @@ public sealed class ScheduledMoveProperties
                         taken ??= redirect.Value + " (redirect from a page's)";
                     }
                 }
-                taken ??= Urls(world).Select(u => u.Url).Concat(_categories.Select(c => Url(world, c) + " (category)"))
+                taken ??= Urls(world).Select(u => u.Url).Concat(_categories.Where(c => world.Below.Values.Contains(c)).Select(c => Url(world, c) + " (category)"))
                     .GroupBy(u => u, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1)?.Key;
             }
             return taken;
@@ -382,6 +401,10 @@ public sealed class ScheduledMoveProperties
                     case AddBelow(var parent, var added):
                         var page = await CreateAsync(Page(Slugs[added], _pages[parent]), id);
                         changes.AddRange([new(page, What.Slug, Slugs[added]), new(page, What.Place, _pages[parent])]);
+                        continue;
+                    case AddProduct(var below, var its):
+                        var product = await CreateAsync(Product(Slugs[its], _categories[below]), id);
+                        changes.AddRange([new(product, What.Slug, Slugs[its]), new(product, What.Place, _categories[below])]);
                         continue;
                     case RedirectFrom(var which, var path, var all):
                         var last = _scheduled.Aggregate(_now, (world, s) => world.With(s.Changes));
@@ -409,7 +432,7 @@ public sealed class ScheduledMoveProperties
                 {
                     ReSlug(var e, var slug) => new Did(Named(e), What.Slug, Slugs[slug]),
                     MoveBelow(var moving, var to) => new Did(_moving[moving], What.Place, Parents(moving) is var parents ? parents[to % parents.Length] : ""),
-                    MoveProduct(var product, var category) => new Did(products[product], What.Place, _categories[category]),
+                    MoveProduct(var moved, var category) => new Did(products[moved], What.Place, _categories[category]),
                     MoveMount(var at) => new Did(MountKey, What.Place, _pages[at]),
                     Edit(var e) => new Did(Named(e), What.Text, $"Edited {++_edits}"),
                     TakeForGood(var e) => new Did(_leaves[e], What.Down, ""),
@@ -519,9 +542,12 @@ public sealed class ScheduledMoveProperties
             return id;
         }
 
+        private static JsonObject Product(string slug, string category) =>
+            new() { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = category } };
+
         private async Task<string> ProductAsync(string slug, string category)
         {
-            var id = await PublishedAsync(new JsonObject { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = category } });
+            var id = await PublishedAsync(Product(slug, category));
             _now = _now.With([new(id, What.Slug, slug), new(id, What.Place, category)]);
             return id;
         }

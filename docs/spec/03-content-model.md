@@ -1064,7 +1064,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   path (where each route that was below it left a redirect of its own), so old URLs keep working for the retention
   period. Two prefixes of one key can't share a path (two categories with one slug would share their products' URLs):
   a publish that would move an anchor onto another's path, or publish a route below a prefix another category holds,
-  is `routeTaken` naming the other entry, and the database refuses it at commit too. Responses for pages below an
+  is `routeTaken` naming the other entry, and the database refuses it at commit too. A prefix that a changeset scheduled before brings
+  to a path, or takes away from it, counts where that leaves it, and so does one that only a scheduled page has (#395). Responses for pages below an
   anchor, and pages showing their URLs, carry the anchor's cache tag `a:{anchorRouteId}`, which a publish that moves
   the anchor emits ([06](06-api.md#caching)); drafted pages below a moved anchor are locked before the publish writes.
 - **Prefix redirects** don't apply to a path already below their target: after a mount moves from `/news` to
