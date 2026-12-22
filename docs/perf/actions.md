@@ -50,6 +50,8 @@ with those only roughly.
 | `api: resolve a page`, `api: search` | The Query API, as a headless front end asks it |
 | `api: search as you type` | The Query API's search as a site's search box asks it (`prefix=true`, `limit=8`): a word or two, the last one half typed, each with more hits than it shows |
 | `api: search with snippets` | The same with `snippet=true` (`Search<T>(q).AsYouType().WithSnippets().Take(8)` in Razor): each hit's excerpt, its matches and the heading it is under, from the long texts |
+| `api: search with snippets, titles only` | The same with `select=sys` (`Select` on a typed search): what a result list shows, without the hits' documents |
+| `api: search with snippets, whole words` | With `snippet=true` and without `prefix=true`: a search sent when the words are typed |
 | `site: 1 000 pages, 16 at once` | The time for all of them, so 10 000 ms is 100 pages a second |
 | `image: upload`, `first rendering` | A PNG of 12 megapixels, then a preset nobody asked for before |
 | `start` | From the process' start to `/health/ready`, on a database that has the content |
@@ -174,3 +176,41 @@ times here. So the two versions were also asked in turn, in 60 short bursts of 3
 to the database the new one was faster in 58 of them (a median of 2.2 → 1.9 and 1.9 → 1.7 ms a request), with the database beside it in 41 (1.65 → 1.50
 and 1.43 → 1.33 ms). One reader at a time, 1 ms away: the front page 20.2 → 13.8 ms, an article 17.6 → 13.7 ms, a resolve 13.3 → 9.2 ms. SQLite has no
 round trips to save, and stayed the same.
+
+**The text of a search's snippets is kept with the index.** It was built from the whole stored document for every hit; it is now a column of the
+search document ([10](../spec/10-platform.md#search)), and a typed search can `Select`. On 8 of the longest texts, Postgres alone spent 17 ms on
+building the text, 15 ms on finding the words an unfinished word begins, 15 ms on what the parser reads as tags and 9 ms on the excerpt itself: the
+first three now come from the index. `--only search`, three rounds each, one after the other (`abb47f80` → `5ef5159d`):
+
+| `vps` | p50 | Postgres | Allocated |
+|---|---|---|---|
+| `api: search with snippets` | 54.3 → 29.0 ms | 40.1 → 16.6 ms | 13.4 → 8.31 MB |
+| `api: search with snippets, titles only` | 57.6 → 19.0 ms | 50.0 → 14.6 ms | 8.25 → 1.36 MB |
+| `admin: search` | 31.3 → 30.5 ms | 24.0 → 22.3 ms | 2.54 MB |
+
+On Postgres a search with snippets now costs about what one without them does. On `small` the machine's noise was larger than the change in that
+run, so it was run again in turns, two runs of two rounds each side:
+
+| `small` | p50 | Allocated |
+|---|---|---|
+| `api: search with snippets` | 101 / 91 → 88 / 54 ms | 43.2 → 24.7 MB |
+| `api: search with snippets, titles only` | 69 / 83 → 51 / 43 ms | 38.0 → 17.6 MB |
+| `admin: search` | 38 / 33 → 21 / 22 ms | 12.7 → 5.14 MB |
+| `api: search`, which this doesn't touch | 41 / 40 → 35 / 30 ms | 10.7 MB |
+
+The words to mark for an unfinished word come from the kept text's own words since `89572772` (they came from the whole document's, which lost some
+matches). Measured again after that, on `vps`, with a search for whole words too (`d580403c` → `89572772`):
+
+| `vps` | p50 | Postgres | Allocated |
+|---|---|---|---|
+| `api: search with snippets` | 83.5 → 32.1 ms | 57.2 → 16.3 ms | 13.4 → 8.31 MB |
+| `api: search with snippets, titles only` | 79.1 → 20.0 ms | 68.6 → 13.8 ms | 8.26 → 1.36 MB |
+| `api: search with snippets, whole words` | 63.9 → 28.1 ms | 41.5 → 15.6 ms | 13.6 → 8.55 MB |
+| `api: search`, which this doesn't touch | 34.3 → 25.5 ms | 8.81 → 6.92 ms | 8.91 MB |
+
+The machine was busier in the first run, as the last row shows: about a quarter of the times' difference is that.
+
+Main (`1ca7400f`) allocates what `abb47f80` does; it was measured earlier, on a busier machine (87.6 and 111 ms with snippets on `vps`, where the
+other API searches also took 43 and 64 % longer), so its times don't compare.
+The texts are 1.4 MB for the 142 documents of the small site (5.8 MB of JSON), about 6 % of its SQLite file; Postgres keeps them compressed, in 0.6 MB
+against the documents' 2.0 MB.

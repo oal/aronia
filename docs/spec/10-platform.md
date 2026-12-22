@@ -560,12 +560,28 @@ public sealed class NotifySlack : IEventHandler
   weight (rich text by its text nodes), in `locales.fts_config` of the document's locale. The same expression gives a
   preview stack's drafted documents their vectors when searched. Since v1 a search can return snippets (`snippet=true`,
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
-  only (search documents keep no text), each with the heading above its first match when it has one (`section`), and
+  only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; migration
   0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it; a pass also
   rebuilds them all when one has no words, as one written by an older host during a rolling deploy would). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
+  rich text for every hit was most of what a search with snippets cost.
+  - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
+    `snippet_outline` which heading each part of it is under. The indexer makes both with the rest of the search document
+    (`SearchSections`), 100 entries a transaction. On Postgres `snippet_tags` has what the parser reads as tags in the text, for the
+    section, and `snippet_words` its words as written, where `prefix=true` finds the words to mark (at most 32): reading the text for either
+    took as long as excerpting from it. `words` can't stand in for them: it has the whole document's words, and one split by formatting in pieces.
+  - It is used only while it is the text of the document as published now: `snippet_etag` is the etag of the document it was made
+    from, and `snippet_fields` stands for the searchable fields it was made by. After a publish the indexer hasn't reached, or a model
+    that searches other fields (one given a visibility, say), the snippet is made from the document instead. So it never shows what the
+    entry no longer says, or a field that isn't searched. A move changes only the URLs of the pages below, which keep their texts
+    (one the indexer is writing as the page moves is indexed again after it, from the event's `moved`).
+  - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave.
+  - **Upgrading.** Migration 0020 (SQLite's 0009) adds the columns empty, and the indexer's first pass after it builds every search document
+    again. Until that pass is done a search finds the same entries with the same snippets, made from the documents, at the speed it had
+    before.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec
@@ -613,7 +629,8 @@ public sealed class NotifySlack : IEventHandler
     nomic-embed-text`, and start the sample with `Aronia__Search__Vector__Provider=ollama`,
     `Aronia__Search__Vector__Model=nomic-embed-text` and `Aronia__Search__Vector__Dimensions=768` (the sample adds
     vector search only when a model is configured).
-- **Not in core:** analytics, best bets, synonym management. They are candidates for modules.
+- **Not in core:** what people search for, which the [statistics module](#statistics) counts; best bets and synonym management, candidates for
+  modules.
 
 ## Media
 
@@ -868,7 +885,7 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do);
 - its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
-  `Aronia.Search.Vector` and `Aronia.Assistant` make theirs) rather than migrations Aronia runs;
+  `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
@@ -952,6 +969,30 @@ var rows = await (
   proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over
   its own endpoints while content is edited, published in a changeset, unpublished and renamed, and on a compiled
   model.
+
+## Statistics
+
+`Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
+things to do in the [admin](13-admin.md#statistics). The exact contract is the [plan](../plans/statistics.md).
+
+- **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
+  bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together
+  ([ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md), [07](07-frontend.md#statistics)).
+- **What is stored.** Totals per UTC day in the module's own tables, made at startup on both storages. No events, cookies, IP addresses or visitor ids. Terms and
+  missing addresses that look like personal data are dropped before they are stored, and a term shows only when it was searched for three times.
+  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them. Counts aren't in the
+  event log and aren't synced between environments.
+- **What bots are.** What they identify as, from their user agent. The name is stored; whether it fetches for a person, for AI search, for training or for a
+  search engine is looked up when reading. `Aronia:Statistics:KnownBots` adds to the list.
+- **When it counts.** Not in development unless `Aronia:Statistics:Enabled` says so, and never in [restored mode](11-dx-testing.md#environment-sync). `People`,
+  `Search` and `Bots` switch the kinds off one by one.
+- **How.** The site's server posts batches to `POST /api/authoring/v1/statistics/collect` with a token that can do nothing else
+  ([09](09-security.md#statistics)). The CMS checks them, counts in memory and writes every ten seconds, each replica adding to the same rows. What is lost
+  when a process dies is lost: the numbers show direction, not accounts. A site rendered by the host itself needs no token;
+  [a site-only host](02-architecture.md#site-only-hosts-m19) posts like any other front end.
+- **Reading.** `statistics.findings` (the things to do, the same list in the admin, the CLI, MCP and the assistant), `.dismiss`, `.site`, `.entry`, `.pages`,
+  `.searches`, `.missing`, `.referrers` and `.bots`. All need `statistics.read`.
+- **What it can't see.** Fetches a CDN answers from its own cache, and fully static sites.
 
 ## Observability
 

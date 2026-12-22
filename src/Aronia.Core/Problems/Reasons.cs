@@ -215,6 +215,9 @@ public enum NotFoundReason
     /// <summary>No sync source of the name is configured (<c>Aronia:Sync:Sources</c>; M10-B).</summary>
     SyncSource,
 
+    /// <summary>The site's statistics hold no finding with the id now (<c>statistics.dismiss</c>).</summary>
+    Finding,
+
     /// <summary>No event handler of the name is declared here or has a cursor (M18-A).</summary>
     Handler,
 

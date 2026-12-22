@@ -1,4 +1,5 @@
 ---
+import AroniaStatistics from "@aronia-cms/astro/AroniaStatistics.astro";
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout head={{ title: "Page not found", description: null, noIndex: true, canonical: null, alternates: [] }} preview={null}>
@@ -7,4 +8,5 @@ import Layout from "../layouts/Layout.astro";
     <p>Nothing is published at this address.</p>
     <p><a href="/">Go to the front page</a></p>
   </article>
+  <AroniaStatistics missing />
 </Layout>

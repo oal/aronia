@@ -1,3 +1,4 @@
+import { AroniaStatistics } from "@aronia-cms/tanstack-start";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 
 /** A path nothing is published at (404). */
@@ -11,6 +12,7 @@ export function NotFoundPage() {
       <p>
         Nothing is published at this address. Try the <a href="/">newest posts</a> or a <a href="/search">search</a>.
       </p>
+      <AroniaStatistics missing />
     </article>
   );
 }

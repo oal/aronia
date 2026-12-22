@@ -32,12 +32,26 @@ import {
 } from "../testing/fixtures.js";
 import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createDemoStatistics, statisticsOperations, withRedirects } from "./statistics.js";
 import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
 import { scriptTurn } from "../testing/assistantScript.js";
+import chiselPhoto from "./public/photos/chisel.jpg?inline";
+import garlicPhoto from "./public/photos/garlic.jpg?inline";
+import lakePhoto from "./public/photos/lake.jpg?inline";
+import loafPhoto from "./public/photos/loaf.jpg?inline";
 
 export const assistantWorldConfig = assistantConfig;
+
+/** The library's seeded photos, as data URLs from the starter blog's CC0 set (public/photos/CREDITS.md). uploads.file
+ * serves them in place of the drawn test thumbnails. */
+const demoPhotos: { [sha: string]: string } = {
+  ["a1".repeat(32)]: lakePhoto,
+  ["a2".repeat(32)]: loafPhoto,
+  ["a3".repeat(32)]: garlicPhoto,
+  ["a4".repeat(32)]: chiselPhoto,
+};
 
 const BASE = "/api/authoring/v1";
 
@@ -66,6 +80,8 @@ export const scenes = {
   "media-list": library("/assets?view=list"),
   asset: library(`/entries/${assetIds.blossom}`),
   people: library("/people"),
+  statistics: library("/statistics"),
+  "statistics-pages": library("/statistics/pages"),
   handlers: library("/system/handlers"),
   webhooks: library("/system/webhooks"),
   jobs: library("/system/jobs"),
@@ -333,8 +349,10 @@ type ListedRow = {
   fields?: { [key: string]: Json };
 };
 
+const redirects = (withRedirects({ types: [] }) as { types: Json[] }).types;
+
 const manifestTypes = (): Map<string, { localized: boolean; kind: string; assetKind: string | null; hasRoute: boolean }> => {
-  const types = ((manifest as { types?: Json[] }).types ?? []) as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
+  const types = [...((manifest as { types?: Json[] }).types ?? []), ...redirects] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
   return new Map(
     types.map((t) => [t.key, { localized: t.localized === true, kind: t.kind, assetKind: typeof t.assetKind === "string" ? t.assetKind : null, hasRoute: typeof t.route === "object" && t.route !== null }]),
   );
@@ -355,7 +373,7 @@ function fieldsForEntry(row: ListedRow): { [key: string]: Json } {
   const slug = slugOf(title);
   const base: { [key: string]: Json } = (() => {
     if (type?.assetKind !== null && type?.assetKind !== undefined) {
-      const blob = row.asset ?? { sha256: "a1".repeat(32), name: `${slug}.jpg`, mediaType: "image/jpeg", size: 245_760, width: 1600, height: 1067, focalPoint: null };
+      const blob = row.asset ?? { sha256: "a1".repeat(32), name: `${slug}.jpg`, mediaType: "image/jpeg", size: 81_711, width: 1400, height: 934, focalPoint: null };
       if (type.assetKind === "image") return { alt: title, blob };
       return { title, blob };
     }
@@ -384,6 +402,8 @@ function fieldsForEntry(row: ListedRow): { [key: string]: Json } {
         return { key: title };
       case "siteSettings":
         return { name: "The library" };
+      case "redirect":
+        return { from: title };
       default:
         return { title };
     }
@@ -562,6 +582,7 @@ export function libraryWorld(): Handler {
     actor: { kind: "user", id: people.ola.id, client: null },
     fields: ["title", "summary", "slug", "place", "starts", "seats", "body", "image", "speaker", "signUp", "alt"],
   });
+  const statistics = createDemoStatistics("library");
   const review = changesetHost(changesets.newsletter);
   const blossom = editable(assets, assetIds.blossom);
   const gardenTalk = editable(editor, ids.gardenTalk);
@@ -600,8 +621,6 @@ export function libraryWorld(): Handler {
     }
     return out;
   };
-  const uploadPicture = (sha: string): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1067" viewBox="0 0 640 427"><rect width="640" height="427" fill="#e6e3f0"/><rect x="150" y="120" width="340" height="200" rx="16" fill="#7260c4"/><circle cx="320" cy="210" r="46" fill="#f6d98b"/><text x="320" y="360" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#4e4456">${sha.slice(0, 8)}</text></svg>`;
   const newId = (): string => `0195f3b0-0000-7000-8000-${(0xe100 + ++newEntries).toString(16).padStart(12, "0")}`;
   const createEntry = (call: Call): Answer => {
     const url = new URL(call.path, "https://library.example.com");
@@ -643,7 +662,7 @@ export function libraryWorld(): Handler {
     }
     if (def !== undefined) {
       const id = newId();
-      const title = typeof fields["title"] === "string" && fields["title"].length > 0 ? fields["title"] : typeof fields["name"] === "string" && fields["name"].length > 0 ? fields["name"] : "Untitled";
+      const title = typeof fields["title"] === "string" && fields["title"].length > 0 ? fields["title"] : typeof fields["name"] === "string" && fields["name"].length > 0 ? fields["name"] : typeof fields["from"] === "string" ? fields["from"] : "Untitled";
       const localized = def.localized;
       const locale = localized ? (typeof body["locale"] === "string" && body["locale"].length > 0 ? body["locale"] : "en") : null;
       const parent = typeof body["parent"] === "string" && body["parent"].length > 0 ? body["parent"] : null;
@@ -841,7 +860,7 @@ export function libraryWorld(): Handler {
     answer?.body?.operations?.forEach((o) => ops.add(o));
     answer?.body?.permissions?.forEach((p) => permissions.add(p));
   }
-  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences"]) ops.add(op);
+  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", ...statisticsOperations]) ops.add(op);
   permissions.add("roles.manage");
 
   return async (call: Call): Promise<Answer> => {
@@ -858,23 +877,29 @@ export function libraryWorld(): Handler {
           approve: true,
         }) as Json,
       };
-    if (path === "/schema") return assets(call);
+    if (path === "/schema") {
+      const answer = await assets(call);
+      const body = bodyOf(answer);
+      return body === null ? answer : ok({ ...body, manifest: withRedirects(body["manifest"] ?? null) });
+    }
     if (path === "/uploads" && call.method === "POST") {
       const name = call.file ?? "upload.jpg";
       const lower = name.toLowerCase();
       const mediaType = lower.endsWith(".pdf") ? "application/pdf" : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".svg") ? "image/svg+xml" : "image/jpeg";
       const sha = hashOf(`${name}|${++uploadsSeq}|${Date.now()}`);
-      const blob: Row = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1600 : null, height: mediaType.startsWith("image/") ? 1067 : null, duration: null, createdAt: new Date().toISOString() };
+      const blob: Row = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1400 : null, height: mediaType.startsWith("image/") ? 934 : null, duration: null, createdAt: new Date().toISOString() };
       uploads.set(sha, blob);
       return { status: 201, body: { blob, created: true } };
     }
     const uploadFile = /^\/uploads\/([^/]+)\/file$/.exec(path);
     if (uploadFile && call.method === "GET") {
       const sha = decodeURIComponent(uploadFile[1] ?? "");
+      const photo = demoPhotos[sha];
+      if (photo !== undefined) return { status: 200, body: photo as Json, headers: { "content-type": "image/jpeg" } };
       const info = uploads.get(sha);
       if (info === undefined) return assets(call);
       if (info["mediaType"] === "application/pdf") return { status: 200, body: "<html><body>Demonstration file</body></html>" as Json, headers: { "content-type": "text/html" } };
-      return { status: 200, body: uploadPicture(sha) as Json, headers: { "content-type": "image/svg+xml" } };
+      return { status: 200, body: lakePhoto as Json, headers: { "content-type": "image/jpeg" } };
     }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);
     if (uploadGet && call.method === "GET") {
@@ -885,6 +910,7 @@ export function libraryWorld(): Handler {
     if (path === "/users/me/preferences") return settingsStateHost(call);
     if (path.startsWith("/users") || path.startsWith("/roles")) return peopleState(call);
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
+    if (path.startsWith("/statistics/")) return statistics(call);
     if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
     if (path === "/entries" && call.method === "POST") return createEntry(call);
     if (path === `/sites/${"main"}/tree` && call.method === "GET") return treeAnswer(call);

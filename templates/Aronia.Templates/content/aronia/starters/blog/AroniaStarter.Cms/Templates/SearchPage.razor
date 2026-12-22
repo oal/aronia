@@ -13,10 +13,13 @@
         <p role="status">@(_more ? $"The {_posts.Count} best matches." : _posts.Count switch { 0 => "Nothing matches that. Try another word, or a tag.", 1 => "1 post found.", var n => $"{n} posts found." })</p>
     }
 </header>
-@if (_posts is { Count: > 0 })
-{
-    <PostList Posts="_posts" />
-}
+@* Counts what people search for, how much they find and what they open, for the CMS's statistics. *@
+<SearchStatistics Term="@Query" Results="_posts?.Count ?? 0">
+    @if (_posts is { Count: > 0 })
+    {
+        <PostList Posts="_posts" />
+    }
+</SearchStatistics>
 <TagCloud />
 
 @code {

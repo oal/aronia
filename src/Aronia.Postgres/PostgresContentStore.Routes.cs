@@ -672,11 +672,11 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             """
-            SELECT entry_id, position, type, changeset_id, payload::text FROM events
+            SELECT entry_id, position, type, changeset_id, payload::text, at FROM events
             WHERE entry_id = ANY($1) AND type IN ('entry.published', 'entry.unpublished', 'entry.deleted', 'entry.restored')
             ORDER BY entry_id, position
             """,
-            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4), r.GetTime(5)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
         CancellationToken ct)
@@ -913,13 +913,23 @@ internal sealed partial class PostgresContentStore
                 SELECT $1, $2, m.old_path, m.entry_id, 'redirect', 301, $6, $7 FROM moved m WHERE m.kind = 'canonical'
                 RETURNING 1
             ), rewritten AS (
-                SELECT d.site_id, d.entry_id, d.locale, jsonb_set(d.doc, '{sys,url}', to_jsonb(m.path)) AS doc
+                SELECT d.site_id, d.entry_id, d.locale, jsonb_set(d.doc, '{sys,url}', to_jsonb(m.path)) AS doc, d.etag
                 FROM published_documents d JOIN moved m ON d.entry_id = m.entry_id AND m.kind = 'canonical'
                 WHERE d.site_id = $1 AND d.locale = $2
             ), docs AS (
                 UPDATE published_documents d SET doc = w.doc, etag = {{EtagOf("w.doc")}}
                 FROM rewritten w
                 WHERE d.site_id = w.site_id AND d.entry_id = w.entry_id AND d.locale = w.locale
+                RETURNING d.site_id, d.entry_id, d.locale, d.etag, w.etag AS before
+            ), texts AS (
+                -- The texts snippets are excerpted from are still these documents': only a URL changed. One the indexer is
+                -- writing now is left (its snippets are built from the document until it is indexed again), so this waits for nothing.
+                SELECT s.site_id, s.entry_id, s.locale, docs.etag FROM search_documents s
+                JOIN docs ON docs.site_id = s.site_id AND docs.entry_id = s.entry_id AND docs.locale = s.locale AND docs.before = s.snippet_etag
+                FOR UPDATE OF s SKIP LOCKED
+            ), kept AS (
+                UPDATE search_documents s SET snippet_etag = t.etag FROM texts t
+                WHERE s.site_id = t.site_id AND s.entry_id = t.entry_id AND s.locale = t.locale
                 RETURNING 1
             )
             SELECT entry_id FROM moved WHERE kind = 'canonical'

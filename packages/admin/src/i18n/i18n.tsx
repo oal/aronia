@@ -34,7 +34,14 @@ export interface I18n {
   dateTimeLong(value: string | Date | null | undefined): string;
   /** How long ago or until ("3 minutes ago", "in 2 days"). */
   relative(value: string | Date, now?: number): string;
+  /**
+   * A day alone, in UTC as counts are kept: short in tables and on charts ("9 Dec"), long in a sentence ("9 December"),
+   * with its year when that isn't this one.
+   */
+  day(value: string | Date, style?: "short" | "long"): string;
   number(value: number): string;
+  /** A fraction as whole percent ("12%"). */
+  percent(fraction: number): string;
   /** A list joined the language's way ("a, b and c"). */
   list(items: readonly string[]): string;
   /** A list of alternatives joined the language's way ("a, b or c"). */
@@ -58,6 +65,11 @@ const RELATIVE_STEPS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["month", 12],
   ["year", Number.POSITIVE_INFINITY],
 ];
+
+function dayFormats(lang: UiLanguage, month: "short" | "long") {
+  const format = { day: "numeric", month, timeZone: "UTC" } as const;
+  return { thisYear: new Intl.DateTimeFormat(lang, format), withYear: new Intl.DateTimeFormat(lang, { ...format, year: "numeric" }) };
+}
 
 /** Picks a plural form the language's rules name, else `other`. */
 function pluralForm(message: Plural, rules: Intl.PluralRules, count: number): string {
@@ -84,6 +96,8 @@ export function createI18n(lang: UiLanguage): I18n {
   const numbers = new Intl.NumberFormat(lang);
   const medium = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
   const long = new Intl.DateTimeFormat(lang, { dateStyle: "full", timeStyle: "short" });
+  const days = { short: dayFormats(lang, "short"), long: dayFormats(lang, "long") };
+  const percents = new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 });
   const relative = new Intl.RelativeTimeFormat(lang, { numeric: "auto", style: "long" });
   const lists = new Intl.ListFormat(lang, { style: "long", type: "conjunction" });
   const alternatives = new Intl.ListFormat(lang, { style: "long", type: "disjunction" });
@@ -125,7 +139,13 @@ export function createI18n(lang: UiLanguage): I18n {
       }
       return relative.format(Math.round(amount), "year");
     },
+    day: (value, style = "short") => {
+      const date = toDate(value);
+      if (date === null) return String(value);
+      return (date.getUTCFullYear() === new Date().getUTCFullYear() ? days[style].thisYear : days[style].withYear).format(date);
+    },
     number,
+    percent: (fraction) => percents.format(fraction),
     list: (items) => lists.format(items),
     listOr: (items) => alternatives.format(items),
     languageName: (code, inSentence = false) => {

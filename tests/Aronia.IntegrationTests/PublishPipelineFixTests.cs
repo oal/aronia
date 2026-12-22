@@ -292,6 +292,8 @@ internal sealed class FaultyStorage(IStorage inner, FaultyStorage.Faults faults)
 
         public IIdentityStore Identity => inner.Identity;
 
+        public IStatisticsStore Statistics => inner.Statistics;
+
         public ValueTask CommitAsync(CancellationToken cancellationToken)
         {
             if (faults.NextCommit is { } fault)

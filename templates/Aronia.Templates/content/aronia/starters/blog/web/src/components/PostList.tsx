@@ -4,18 +4,26 @@ import type { PostCard } from "../server/posts";
 import { EntryLink } from "./EntryLink";
 import { PostDate } from "./PostDate";
 
-/** Posts as cards: in the newest-first lists, under "Read next" and on the search page. `lead` shows the first one larger. */
-export function PostList({ posts, lead = false }: { posts: readonly PostCard[]; lead?: boolean }) {
+interface Props {
+  posts: readonly PostCard[];
+  /** Whether the first post is shown larger. */
+  lead?: boolean;
+  /** Gets the id of a post whose link is opened. */
+  onOpen?: (id: string) => void;
+}
+
+/** Posts as cards: in the newest-first lists, under "Read next" and on the search page. */
+export function PostList({ posts, lead = false, onOpen }: Props) {
   return (
     <div className="wrap posts">
       {posts.map((post, index) => (
-        <Card key={post.id} post={post} lead={lead && index === 0} />
+        <Card key={post.id} post={post} lead={lead && index === 0} onOpen={onOpen} />
       ))}
     </div>
   );
 }
 
-function Card({ post, lead }: { post: PostCard; lead: boolean }) {
+function Card({ post, lead, onOpen }: { post: PostCard; lead: boolean; onOpen: Props["onOpen"] }) {
   const { heading, summary, hero, publishedOn, category } = post.fields;
   const editable = useEditable();
   return (
@@ -39,7 +47,9 @@ function Card({ post, lead }: { post: PostCard; lead: boolean }) {
           <EntryLink to={category} /> · <PostDate value={publishedOn} locale={post.locale} />
         </p>
         <h2 {...editable(post, "heading")}>
-          <EntryLink to={post}>{heading}</EntryLink>
+          <EntryLink to={post} onClick={() => onOpen?.(post.id)}>
+            {heading}
+          </EntryLink>
         </h2>
         {hero !== null && (
           <p className="muted" {...editable(post, "summary")}>

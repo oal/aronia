@@ -3,7 +3,7 @@ import { assetHost } from "../../testing/fixtures.js";
 import { AssetThumb, type ThumbFile } from "./assets.js";
 
 const files: { [name: string]: ThumbFile | null } = {
-  image: { sha256: "a1".repeat(32), mediaType: "image/jpeg", name: "apple-trees.jpg", focalPoint: { x: 0.35, y: 0.45 } },
+  image: { sha256: "c1".repeat(32), mediaType: "image/jpeg", name: "apple-trees.jpg", focalPoint: { x: 0.35, y: 0.45 } },
   pdf: { sha256: "a5".repeat(32), mediaType: "application/pdf", name: "spring-programme.pdf" },
   video: { sha256: "a6".repeat(32), mediaType: "video/mp4", name: "reading-room-tour.mp4" },
   missing: null,

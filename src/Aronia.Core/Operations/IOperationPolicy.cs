@@ -31,12 +31,21 @@ public interface IOperationPolicy
 /// <summary>
 /// The default policy (docs/spec/09-security.md#authorization): the token's scopes must cover the operation's scope,
 /// and the actor's effective permissions (grants ∩ scopes) must include every permission the operation needs, the
-/// ones it declares and the ones its input implies (<see cref="IRequiresPermissions"/>).
+/// ones it declares and the ones its input implies (<see cref="IRequiresPermissions"/>). A token that only sends statistics
+/// runs no operation at all.
 /// </summary>
 public sealed class DefaultOperationPolicy : IOperationPolicy
 {
     public ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken)
     {
+        if (actor.Scopes.Count > 0 && actor.Scopes.All(s => s == Scopes.StatisticsCollect))
+        {
+            // The credential of a site's web server: it sends counts, and reads and does nothing, operations without a scope included.
+            return ValueTask.FromResult<Problem?>(Fail.Refused(
+                RefusedReason.MissingScope,
+                $"This token's scope '{Scopes.StatisticsCollect}' only sends statistics: it can't run '{operation.Name}'.",
+                "Use a token made for that. Don't try to reach the same result through another operation.").Problem);
+        }
         var scope = operation.Metadata.Scope;
         if (scope.Length > 0 && !actor.HasScope(scope))
         {

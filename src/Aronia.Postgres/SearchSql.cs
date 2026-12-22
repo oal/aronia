@@ -80,15 +80,15 @@ internal static class SearchSql
         var candidates = Param(Sql.Int(MaxCandidates));
         var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, candidates);
         var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, Param);
-        // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, rank).
+        // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, priority, rank).
         var from = query.Mode switch
         {
             SearchMode.Fts => $"{fts} h",
-            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, (1 - v.distance)::real AS rank FROM {vector} v) h",
+            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, v.priority, (1 - v.distance)::real AS rank FROM {vector} v) h",
             // Reciprocal rank fusion: each list's rank r (1 first) contributes 1 / (60 + r); a hit in one list only gets one term.
             _ => $"""
                 (SELECT coalesce(f.entry_id, v.entry_id) AS entry_id, CASE WHEN f.entry_id IS NULL THEN v.site_id ELSE f.site_id END AS site_id,
-                        coalesce(f.locale, v.locale) AS locale, coalesce(f.type, v.type) AS type, coalesce(f.visibility, v.visibility) AS visibility, coalesce(f.doc, v.doc) AS doc, coalesce(f.head, v.head) AS head,
+                        coalesce(f.locale, v.locale) AS locale, coalesce(f.type, v.type) AS type, coalesce(f.visibility, v.visibility) AS visibility, coalesce(f.doc, v.doc) AS doc, coalesce(f.head, v.head) AS head, coalesce(f.priority, v.priority) AS priority,
                         (coalesce(1.0 / (60 + f.r), 0) + coalesce(1.0 / (60 + v.r), 0))::real AS rank
                  FROM (SELECT x.*, row_number() OVER (ORDER BY x.rank DESC, x.entry_id) AS r FROM {fts} x) f
                  FULL JOIN (SELECT y.*, row_number() OVER (ORDER BY y.distance, y.entry_id) AS r FROM {vector} y) v
@@ -108,32 +108,28 @@ internal static class SearchSql
             var cutDocument = DocumentCutSql.Text("h", "h.type", query.Cut, p => Param(p));
             return ($"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
         }
-        // Snippets are excerpted from the page's hits only, after the limit.
+        // Snippets are excerpted for the page's hits only, after the limit, and not for the one that says there is another page.
+        var shown = Param(Sql.Int(query.Limit));
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
-        var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         var config = Config(locale);
-        // The tags the configuration's parser reads in the text (ts_headline gives each back as a space), for the section
-        // of the snippet (SearchSections); only looked for where the text has a '<'. The tag's token type is looked up
-        // once per text, in the FROM list: as a subquery in the WHERE it ran once per token.
-        var tags = $"""
-            CASE WHEN strpos(s.src, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n)
-                FROM pg_ts_config c
-                CROSS JOIN LATERAL (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag') tag
-                CROSS JOIN LATERAL ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
-                WHERE c.oid = {config} AND t.tokid = tag.tokid) END
-            """;
-        // The returned document is cut to the selection (the snippet itself is computed from the whole stored document);
-        // when that cut leaves out searchable fields of a type whose searchable fields include rich text, a second
-        // document cut to them locates the snippet's section in the shaper. Other types get null for that column.
+        // For the section of the snippet (SearchSections). Reading a text's words takes longer than excerpting from it, so the tags
+        // are kept with it, and its words, for an unfinished word (Ts.Headline).
+        var tags = $"CASE WHEN k.text IS NOT NULL THEN k.tags ELSE {Tags("s.src", config)} END";
+        // The text a snippet is excerpted from is kept with the search document (Kept). A document without one there (a stack's
+        // draft, or before the indexer has built it) has its text built from the whole stored document, and is sent cut to
+        // its searchable fields to place the snippet's section, unless the returned document has them.
         var document = DocumentCutSql.Text("d", "d.type", query.Cut, p => Param(p));
         var snippetCut = query.Cut is null ? null : SnippetCut(query.Fields, query.Cut);
-        var snippetDocument = snippetCut is null ? "" : ", " + DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true);
+        var snippetDocument = snippetCut is null ? "NULL" : $"CASE WHEN k.text IS NULL AND d.n <= {shown} THEN {DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true)} END";
         // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
-        // each of its uses (the headline, the prefix's words, the tags), and walking the document is most of the work.
+        // each of its uses (the headline, the prefix's words, the tags), and unpacking or building it is much of the work.
         var sql = $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}{snippetDocument}
-            FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.rank FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
-            CROSS JOIN LATERAL (SELECT translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '') AS src OFFSET 0) s
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}, {snippetDocument},
+                   k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END
+            FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
+                  FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
+            LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
+            CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN coalesce(k.text, {SnippetText(query.Fields)}) END AS src OFFSET 0) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
@@ -159,16 +155,44 @@ internal static class SearchSql
         return map is null ? null : new DocumentFieldCut(map);
     }
 
+    /// <summary>
+    /// The text kept with the search document of a published document (<paramref name="row"/>: its <c>entry_id</c>, <c>locale</c> and
+    /// <c>site_id</c>), <c>text</c>, <c>outline</c>, <c>tags</c> and <c>words</c> (as written), when it was made from the document as it is now (<c>snippet_etag</c>) by
+    /// the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The search
+    /// document trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
+    /// </summary>
+    public static string Kept(string row, string stamp) => $"""
+        (SELECT sd.snippet_text AS text, sd.snippet_outline AS outline, sd.snippet_tags AS tags, sd.snippet_words AS words FROM search_documents sd
+         JOIN published_documents pd ON pd.entry_id = sd.entry_id AND pd.locale = sd.locale AND pd.site_id IS NOT DISTINCT FROM sd.site_id AND pd.etag = sd.snippet_etag
+         WHERE sd.entry_id = {row}.entry_id AND sd.locale = {row}.locale AND sd.site_id IS NOT DISTINCT FROM {row}.site_id AND sd.snippet_fields = {stamp})
+        """;
+
+    /// <summary>
+    /// The tags a text-search configuration's parser reads in a text, in order (<c>ts_headline</c> gives each back as a space); only
+    /// looked for where the text has a '&lt;'. The tag's token type is looked up once per text, in the FROM list: as a subquery in the
+    /// WHERE it ran once per token.
+    /// </summary>
+    public static string Tags(string text, string config) => $"""
+        CASE WHEN strpos({text}, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n)
+            FROM pg_ts_config c
+            CROSS JOIN LATERAL (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag') tag
+            CROSS JOIN LATERAL ts_parse(c.cfgparser, {text}) WITH ORDINALITY AS t(tokid, token, n)
+            WHERE c.oid = {config} AND t.tokid = tag.tokid) END
+        """;
+
     /// <summary>How much of a document's searchable text a snippet is excerpted from: the first characters, so a long document costs what a short one does.</summary>
     public const int SnippetSourceLength = SearchSections.SourceLength;
 
     /// <summary>
     /// The text a snippet of the document <c>d</c> is excerpted from: its type's searchable fields in order (rich text as
-    /// its text blocks, a block's text nodes joined as written, blocks by a space), or its title when they are empty.
+    /// its text blocks, a block's text nodes joined as written, blocks by a space), or its title when they are empty, without the
+    /// characters a snippet marks matches with, and its first <see cref="SnippetSourceLength"/> characters. The same
+    /// text as <see cref="SearchSections.SourceOf(string, IReadOnlyList{SearchField})"/>, which the indexer keeps, for documents without one.
     /// </summary>
     public static string SnippetText(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
     {
-        const string title = "coalesce(d.head -> 'sys' ->> 'title', '')";
+        static string Clean(string text) => $"translate({text}, '{SearchSnippets.Start}{SearchSnippets.Stop}', '')";
+        var title = Clean("coalesce(d.head -> 'sys' ->> 'title', '')");
         var cases = new StringBuilder();
         foreach (var (type, list) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
         {
@@ -187,15 +211,15 @@ internal static class SearchSql
                       """
                     : $"(d.doc -> 'fields' ->> '{key}')";
             });
-            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN coalesce(nullif(concat_ws(' ', ")
-                .Append(string.Join(", ", parts)).Append("), ''), ").Append(title).Append(')');
+            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN coalesce(nullif(")
+                .Append(Clean($"concat_ws(' ', {string.Join(", ", parts)})")).Append(", ''), ").Append(title).Append(')');
         }
-        return cases.Length == 0 ? title : $"(CASE d.type{cases} ELSE {title} END)";
+        return $"left({(cases.Length == 0 ? title : $"CASE d.type{cases} ELSE {title} END")}, {SnippetSourceLength})";
     }
 
     /// <summary>
     /// The query as SQL: what a document's vectors (<c>{v}</c>, its stems, and <c>{w}</c>, its words as written) must match,
-    /// its rank, and the tsquery its snippet highlights (over the text <c>s.src</c>).
+    /// its rank, and the tsquery its snippet highlights (over the text <c>s.src</c>, kept as <c>k</c> or not).
     /// </summary>
     private sealed record Ts(string Where, string Rank, string Headline);
 
@@ -215,12 +239,12 @@ internal static class SearchSql
             return new Ts($"{{v}} @@ {tsquery}", $"ts_rank_cd({{v}}, {tsquery})", tsquery);
         }
         var starts = $"to_tsquery({Simple}, {param(Sql.Text(prefix.Prefix))})";
-        // The text's words that begin with the last word (at most 32), each quoted as a to_tsquery word. Stop words have no
+        // The text's words that begin with the last word (at most 32), kept with it where the text is kept, each quoted as a to_tsquery word. Stop words have no
         // stem to highlight in the locale's configuration: a prefix that begins only those ("th") marks nothing.
         var word = param(Sql.Text(prefix.Word));
         var begun = $"""
             coalesce((SELECT to_tsquery({config}, string_agg('''' || replace(replace(u.lexeme, '\', '\\'), '''', '''''') || '''', ' | '))
-                      FROM (SELECT x.lexeme FROM unnest(to_tsvector({Simple}, s.src)) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
+                      FROM (SELECT x.lexeme FROM unnest(CASE WHEN k.text IS NOT NULL THEN k.words ELSE to_tsvector({Simple}, s.src) END) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
             """;
         if (prefix.Head.Length == 0)
         {
@@ -234,7 +258,7 @@ internal static class SearchSql
     }
 
     /// <summary>The text-search configuration of the query's locale (<c>simple</c> for a locale without one).</summary>
-    private static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
+    public static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
 
     /// <summary>
     /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
@@ -255,8 +279,8 @@ internal static class SearchSql
         // Ranking reads every match's vector, so a word most documents contain would rank the whole site: the newest
         // MaxCandidates matches (ids are UUIDv7, so the order is creation time) are ranked, the rest aren't returned.
         return $"""
-            (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, {Over(ts.Rank, "c.v", "c.w")} AS rank FROM (
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, {vector} AS v, {words} AS w
+            (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "c.v", "c.w")} AS rank FROM (
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
                 FROM {QuerySql.Relation(query.Source)} d
                 {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
                 WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility} AND {Over(ts.Where, vector, words)}
@@ -284,7 +308,7 @@ internal static class SearchSql
         var documents = param(Sql.Int(target.Candidates));
         var chunks = param(Sql.Int(target.Candidates * 4));
         return $"""
-            (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, n.distance
+            (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance
              FROM (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
                    FROM (SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
                          FROM vector_chunks k

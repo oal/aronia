@@ -280,7 +280,7 @@ internal static class ClientRules
             }
         }
         // A service client's roles hold everywhere: only what the actor holds without grant limits is its to give.
-        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !ctx.Actor.HasPermissionEverywhere(p)) is { } beyond)
+        if (AccessRules.Beyond(ctx.Actor, roles, access) is { } beyond)
         {
             throw Fail.Refused(RefusedReason.MissingPermission,
                 $"{what} grants '{beyond}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have{(ctx.Actor.TokenId is null ? "" : " with this token")}.",

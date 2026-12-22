@@ -497,6 +497,25 @@ Bringing content from one environment into another: `sync pull` follows a source
 changeset on the target, `sync push` sends a lower environment's changes to a target as a changeset there.
 _Avoid_: Replication, migration (for content copies)
 
+## Statistics
+
+**View**:
+A person's browser showing a published page of the site, counted for the page's entry and locale. A total per day; who it was is never known.
+_Avoid_: Page view, hit, visit, visitor, impression
+
+**Entrance**:
+A view that began a visit to the site: the first of a page load, from an address outside the site or from none.
+_Avoid_: Session, landing, visit
+
+**Fetch**:
+A request for a page by a client that identifies as a known bot, such as an AI search engine's. It says nothing about whether the page was used or cited.
+_Avoid_: AI view, AI visibility, crawl, hit
+
+**Finding**:
+Something the statistics show that a person can act on, such as a search that finds nothing or an address that doesn't exist, with its count. It can be
+dismissed for a site.
+_Avoid_: Insight, alert, recommendation, issue
+
 ## The system
 
 **Storage provider**:

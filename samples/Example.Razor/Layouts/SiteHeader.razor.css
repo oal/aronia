@@ -1,9 +1,9 @@
 .site-header { border-bottom: 1px solid var(--line); background: var(--surface); }
 .header-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; padding-top: 0.85rem; padding-bottom: 0.85rem; }
 .main-nav ul, .language ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; padding: 0; margin: 0; }
-.main-nav a { display: inline-block; padding: 0.35rem 0; color: var(--ink); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; }
-.main-nav a:hover { color: var(--accent); }
-.main-nav a[aria-current="page"] { border-bottom-color: var(--accent); }
+.main-nav a, .search-link { display: inline-block; padding: 0.35rem 0; color: var(--ink); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; }
+.main-nav a:hover, .search-link:hover { color: var(--accent); }
+.main-nav a[aria-current="page"], .search-link[aria-current="page"] { border-bottom-color: var(--accent); }
 /* A group without a link of its own: a disclosure whose links drop below it (in the flow on narrow screens). */
 .main-nav-group { position: relative; }
 .main-nav-group summary { padding: 0.35rem 0; color: var(--ink); font-weight: 500; cursor: pointer; }

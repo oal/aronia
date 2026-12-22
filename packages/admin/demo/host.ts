@@ -13,6 +13,7 @@ import { claude, claudeNb, ids, ingrid, manifest, publishedEn, SITE, springIssue
 import { createExtraEntries } from "./extra-entries.js";
 import { createPeopleHost, demoRoles } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createDemoStatistics, statisticsOperations } from "./statistics.js";
 import { createSystemHost } from "./system.js";
 
 /** The layer a published-only preview token names (M24): what is published now, no drafts. */
@@ -87,13 +88,13 @@ const assetIds = {
   guide: "0195f3b0-0000-7000-8000-00000000a1a4",
 } as const;
 
-const blob = (sha: string, name: string, mediaType: string): Json => ({
+const blob = (sha: string, name: string, mediaType: string, size = mediaType === "application/pdf" ? 1_024_000 : 81_711): Json => ({
   sha256: sha,
   name,
   mediaType,
-  size: mediaType === "application/pdf" ? 1_024_000 : 284_160,
-  width: mediaType === "application/pdf" ? null : 1600,
-  height: mediaType === "application/pdf" ? null : 1067,
+  size,
+  width: mediaType === "application/pdf" ? null : 1400,
+  height: mediaType === "application/pdf" ? null : 934,
   focalPoint: null,
 });
 
@@ -533,6 +534,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "handlers.replay",
     "handlers.skip",
     "handlers.forget",
+    ...statisticsOperations,
   ];
 
   const settingsState: SettingsState = { language: null };
@@ -547,6 +549,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     actor: { kind: "user", id: ingrid.id, client: null },
     fields: ["slug", "heading", "summary", "body", "name", "alt", "title"],
   });
+  const statistics = createDemoStatistics("journal");
   const extra = createExtraEntries({
     site: SITE,
     actor: ingrid,
@@ -557,7 +560,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         id: assetIds.bergen,
         type: "image",
         localized: false,
-        fields: { alt: "Bergen's harbour under the mountains", blob: blob("b1".repeat(32), "bergen-harbour.jpg", "image/jpeg") },
+        fields: { alt: "Snow on a mountain ridge under moving clouds", blob: blob("b1".repeat(32), "lake.jpg", "image/jpeg", 81_711) },
         createdAt: ago(60 * 24 * 30),
         updatedAt: ago(60 * 12),
         publishedAt: ago(60 * 24 * 2),
@@ -566,7 +569,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         id: assetIds.bryggen,
         type: "image",
         localized: false,
-        fields: { alt: "Bryggen's wooden houses at dawn", blob: blob("b2".repeat(32), "bryggen-at-dawn.jpg", "image/jpeg") },
+        fields: { alt: "Forested hills fading into haze", blob: blob("b2".repeat(32), "clouds.jpg", "image/jpeg", 36_494) },
         createdAt: ago(60 * 24 * 26),
         updatedAt: ago(60 * 24),
         publishedAt: ago(60 * 24 * 2),
@@ -575,7 +578,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         id: assetIds.floyen,
         type: "image",
         localized: false,
-        fields: { alt: "The view from Fløyen over the harbour", blob: blob("b3".repeat(32), "floyen-view.jpg", "image/jpeg") },
+        fields: { alt: "A tent lit from outside at dusk, below dark hills", blob: blob("b3".repeat(32), "tent.jpg", "image/jpeg", 97_180) },
         createdAt: ago(60 * 24 * 18),
         updatedAt: ago(60 * 30),
         publishedAt: ago(60 * 24 * 2),
@@ -663,7 +666,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     }
 
     // The other admin sections, each its own in-memory host.
-    const section = people(call) ?? settings(call) ?? system(call);
+    const section = people(call) ?? settings(call) ?? system(call) ?? statistics(call);
     if (section !== undefined) return section;
 
     // Entries

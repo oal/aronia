@@ -1198,15 +1198,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging and counts
   still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so older and
   pending models are served the same), and unselected fields receive default nodes internally only for the upgrade and
-  are dropped before the response, exactly as before; what is returned is unchanged. A search snippet is excerpted
-  from the whole stored document on Postgres; on SQLite, where the excerpt is computed in the process, it is excerpted
-  from an internal document cut to the type's searchable fields whenever the returned selection omits any of them
-  (Postgres computes the excerpt in SQL before cutting and does not need that extra document for the excerpt). When
-  the returned document is cut past searchable fields of a type with rich-text searchable fields, the hit carries an
-  internal snippet-section document cut to those searchable fields for locating the section (on Postgres a separate
-  field cut only for that purpose; on SQLite the same searchable-fields document used for the excerpt when it is
-  needed), never returned in its `fields`; when the selection already carries every searchable field, no
-  snippet-section document is read, and a type with no rich-text searchable field needs none. Reference stubs are cut
+  are dropped before the response, exactly as before; what is returned is unchanged. A search snippet comes
+  from the text kept with the search document, whatever is selected ([10](10-platform.md#search)); a document read for it where none
+  is kept is internal, never returned in `fields`. Reference stubs are cut
   to what they show; selected/expanded whole reference documents are still read whole. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
   it is a public stored field like any other, not automatically restricted by the visibility of the fields it derives
@@ -1550,17 +1544,18 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
   two fragments of about 30 words joined by ` … `), the matches as UTF-16 offsets into `text`, never markup, so a front
   end renders it as text (`snippetParts` in `@aronia-cms/client` splits it into runs). Only the page's hits are excerpted,
-  after the limit; a search without it costs nothing more. A semantic hit's snippet is the excerpt's opening words when
+  after the limit; a search without it costs nothing more. With `select=sys` a hit is what a result list shows (title, URL and
+  snippet), and its document's texts are never read: the snippet's text is kept with the search document ([10](10-platform.md#search)).
+  A snippet always says what the entry says now, also when the search index hasn't caught up with a publish. A semantic hit's snippet is the excerpt's opening words when
   no word matches; a hit with no searchable text has `null`. GraphQL selects it: `search { hits { node { … } snippet {
   text matches { start end } } } }` (`hits` reads the same page as `nodes`; selecting `snippet` turns it on).
   **Sections (since 0.1.0-preview.6):** a snippet whose first match is in a rich text field, below one of its top-level
   headings, also has `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position
-  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text and
-  level, and its `attrs.id` when it names one (omitted otherwise). A front end links the hit to that heading's anchor.
-  It is found from the snippet, not stored: the engine builds the searchable text the excerpt came from out of the hit's
-  document (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
-  as `ts_headline` gives it back), finds the fragment holding the first match in it, and walks back from the
-  text block it is in (a block inside a list or an embedded component counts as the top-level node holding it). When
+  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text (the first 1 000 characters) and
+  level, and its `attrs.id` when it names one (omitted otherwise, and when it is longer than that). A front end links the hit to that heading's anchor.
+  It is found from the snippet: the engine takes the searchable text the excerpt came from (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
+  as `ts_headline` gives it back), finds the fragment holding the first match in it, and takes the heading that
+  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it). When
   the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
   text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
   isn't rich text, or in the title has none. GraphQL's

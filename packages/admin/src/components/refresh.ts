@@ -3,7 +3,7 @@
 // banner, the content lists, the library, the tree's keyed lists, open pickers and the open editor.
 import type { QueryClient } from "@tanstack/react-query";
 
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-statuses"], ["where-used"], ["palette"], ["entry-title"]];
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-statuses"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([

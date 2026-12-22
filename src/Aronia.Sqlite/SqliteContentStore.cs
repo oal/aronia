@@ -893,11 +893,11 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             """
-            SELECT entry_id, position, type, changeset_id, payload FROM events
+            SELECT entry_id, position, type, changeset_id, payload, at FROM events
             WHERE entry_id IN (SELECT value FROM json_each($1)) AND type IN ('entry.published', 'entry.unpublished', 'entry.deleted', 'entry.restored')
             ORDER BY entry_id, position
             """,
-            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4), r.GetTime(5)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
         CancellationToken ct)
@@ -1100,6 +1100,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 continue;
             }
             moved.Add(row.Entry);
+            // The text snippets are excerpted from is still this document's: only its URL changes.
+            await WriteAsync(
+                """
+                UPDATE search_documents AS s SET snippet_etag = etag(json_set(d.doc, '$.sys.url', $4)) FROM published_documents d
+                WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3 AND s.entry_id = $1 AND s.site_id = $2 AND s.locale = $3 AND s.snippet_etag = d.etag
+                """,
+                ct, Sql.Uuid(row.Entry), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
             await WriteAsync(
                 "INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at) VALUES ($1, $2, $3, $4, 'redirect', 301, $5, $6)",
                 ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(row.Path), Sql.Uuid(row.Entry), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);

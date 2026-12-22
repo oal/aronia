@@ -800,6 +800,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   snippets the excerpt (`Snippet`), its matches as `Range`s (`hit.Snippet[match]`) and the `SnippetSection` above the
   first match (field, the heading's position among the field's top-level headings, text and level), for a link to
   that heading's anchor. Its cache tags are the Query API's (`e:` per hit, `l:` per searched type).
+  `Select(p => new { p.Summary })` projects the hits as it does a list's entries, by the same rules, before or after the other
+  options: a `SearchValue<TResult>` has the same snippet, matches and section, and `Entry`, an `EntryValue<TResult>` (title, URL and
+  the selector's `Value`). A result list that shows titles, addresses and snippets selects one short field and leaves the hits' long
+  texts unread; matching, ranking and snippets go by all of an entry's searchable text whatever is selected.
 - **The tree** (M19-B) is `TreeAsync(root, depth, limit, after)`: the Query API's [walk](06-api.md#trees) of a page and the
   pages below it, in the editors' order, as `TreeItem`s (id, type, title, URL, depth and whether there are pages below).
 - **Plain text** (M19-B): `RichText.ToPlainText()` is `toPlainText` of `@aronia-cms/richtext`, for a description or an excerpt.
@@ -2138,6 +2142,25 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   silences it; the secret is never logged. A CDN plugs in through `purge`
   (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
   them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
+
+## Statistics
+
+What a front end does for the optional [statistics module](10-platform.md#statistics) (the exact contract is the
+[plan](../plans/statistics.md)). The same in TanStack Start, Astro and Razor:
+
+- **In the browser**, for people. A component on the page (`<AroniaStatistics page={page} />`, `AroniaStatistics.astro`, `<SiteStatistics />`) says which entry
+  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing. A search box uses
+  `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
+  opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
+- **On the server**, for bots. `aroniaHandler`, `aroniaMiddleware` and the Razor site's endpoints see each page's response **outside the page cache**. A page
+  carries its entry and locale in an internal header, `Aronia-Entry`, that the cache keeps and the adapter removes on the way out, so a cached page
+  counts too. Only a request that looks automated is looked at further.
+- **To the CMS** in batches, every ten seconds or hundred events, with `ARONIA_STATISTICS_TOKEN` ([09](09-security.md#statistics)). A page never waits for
+  it: a batch that fails is dropped, and counting stops for a while when the token is refused. Without a token nothing is sent. A Razor site in the CMS's
+  host hands its counts over in process, with no token; one in a host of its own sends them with `Aronia:Statistics:Forward:Url` and `:Token`.
+- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403.
+
+A site behind a CDN that caches pages still counts people, not the bots the CDN answers. A site with no server at all can't collect.
 
 ## Structured data
 

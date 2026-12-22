@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json.Nodes;
 using Aronia.Query;
 using Aronia.Schema;
@@ -9,12 +10,17 @@ namespace Aronia.Reading;
 /// <param name="Next">What <see cref="SiteSearch{T}.After"/> takes to read the next page of the same search, or null on the last one.</param>
 public sealed record SearchPage<T>(IReadOnlyList<SearchHit<T>> Items, string? Next) where T : class;
 
-/// <summary>A search result: the entry, and with <see cref="SiteSearch{T}.WithSnippets"/> what matched in it.</summary>
-public sealed class SearchHit<T> where T : class
+/// <summary>A page of a projected search's results (<see cref="SiteSearch{T}.Select{TResult}"/>), best match first.</summary>
+/// <param name="Items">The hits.</param>
+/// <param name="Next">What <see cref="SiteSearch{T, TResult}.After"/> takes to read the next page of the same search, or null on the last one.</param>
+public sealed record SearchValuePage<TResult>(IReadOnlyList<SearchValue<TResult>> Items, string? Next);
+
+/// <summary>What matched in a search result, with <see cref="SiteSearch{T}.WithSnippets"/>.</summary>
+public abstract class SearchMatch
 {
-    internal SearchHit(EntryRead<T> entry, JsonObject? snippet)
+    private protected SearchMatch(JsonObject document)
     {
-        Entry = entry;
+        var snippet = document["meta"]?["snippet"] as JsonObject;
         if (snippet is null)
         {
             return;
@@ -27,8 +33,6 @@ public sealed class SearchHit<T> where T : class
         }
     }
 
-    public EntryRead<T> Entry { get; }
-
     /// <summary>An excerpt of the entry's searchable text around the matches; null without snippets, or when it has no searchable text.</summary>
     public string? Snippet { get; }
 
@@ -37,6 +41,23 @@ public sealed class SearchHit<T> where T : class
 
     /// <summary>The heading above the first match, when it is in a rich text field below a heading: where on the page to link to.</summary>
     public SnippetSection? Section { get; }
+}
+
+/// <summary>A search result: the entry, and with <see cref="SiteSearch{T}.WithSnippets"/> what matched in it.</summary>
+public sealed class SearchHit<T> : SearchMatch where T : class
+{
+    internal SearchHit(EntryRead<T> entry) : base(entry.Document) => Entry = entry;
+
+    public EntryRead<T> Entry { get; }
+}
+
+/// <summary>A projected search's result (<see cref="SiteSearch{T}.Select{TResult}"/>): what the selector made of the entry, and with snippets what matched in it.</summary>
+public sealed class SearchValue<TResult> : SearchMatch
+{
+    internal SearchValue(EntryValue<TResult> entry) : base(entry.Document) => Entry = entry;
+
+    /// <summary>The entry's title, URL and the like, and the selector's <see cref="EntryValue{TResult}.Value"/>.</summary>
+    public EntryValue<TResult> Entry { get; }
 }
 
 /// <summary>Where a snippet's first match is: under a heading of a rich text field.</summary>
@@ -106,6 +127,17 @@ public sealed class SiteSearch<T> where T : class
         return this;
     }
 
+    /// <summary>
+    /// Projects each hit to only the members the selector touches, as <see cref="SiteQuery{T}.Select{TResult}"/> does a list's
+    /// entries: <c>.Select(d =&gt; new { d.Summary })</c>. A result list shows a title, a URL and a snippet, which every hit has whatever
+    /// is selected, so this leaves the hits' long texts unread. Matching, ranking and snippets still go by the whole document.
+    /// </summary>
+    public SiteSearch<T, TResult> Select<TResult>(Expression<Func<T, TResult>> selector)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        return new SiteSearch<T, TResult>(this, _reader.Model.Projection<T, TResult>(selector, _types));
+    }
+
     /// <summary>Reads the hits.</summary>
     public async Task<IReadOnlyList<SearchHit<T>>> ToListAsync(CancellationToken cancellationToken = default) =>
         (await ToPageAsync(cancellationToken).ConfigureAwait(false)).Items;
@@ -114,14 +146,20 @@ public sealed class SiteSearch<T> where T : class
     /// Reads the hits, and where the next page starts. Text that isn't a query (empty, or longer than 256 characters) is
     /// refused with the engine's <c>usage</c> problem.
     /// </summary>
-    public async Task<SearchPage<T>> ToPageAsync(CancellationToken cancellationToken = default)
+    public Task<SearchPage<T>> ToPageAsync(CancellationToken cancellationToken = default) =>
+        ReadAsync(request => _reader.SearchAsync<T>(request, _types, _include, cancellationToken), new SearchPage<T>([], null));
+
+    internal Task<SearchValuePage<TResult>> ProjectedPageAsync<TResult>(TypedProjection<T, TResult> projection, CancellationToken cancellationToken) =>
+        ReadAsync(request => _reader.SearchProjectedAsync(request, _types, _include, projection, cancellationToken), new SearchValuePage<TResult>([], null));
+
+    private async Task<TPage> ReadAsync<TPage>(Func<SearchRequest, Task<TPage>> read, TPage nothing)
     {
         // A type a pending schema plan hasn't made yet has nothing to find.
         var keys = _types.Select(t => _reader.Model.ReadKey(t)).OfType<string>().ToList();
         if (keys.Count == 0)
         {
             _reader.TrackList(_types);
-            return new SearchPage<T>([], null);
+            return nothing;
         }
         var request = new SearchRequest
         {
@@ -134,11 +172,69 @@ public sealed class SiteSearch<T> where T : class
         };
         try
         {
-            return await _reader.SearchAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
+            return await read(request).ConfigureAwait(false);
         }
         finally
         {
             _reader.TrackList(_types);
         }
     }
+}
+
+/// <summary>
+/// A search projected by a selector (<see cref="SiteSearch{T}.Select{TResult}"/>): the same search, options and paging, returning
+/// <see cref="SearchValue{TResult}"/>s with the cut document and the selector's value.
+/// </summary>
+public sealed class SiteSearch<T, TResult> where T : class
+{
+    private readonly SiteSearch<T> _search;
+    private readonly TypedProjection<T, TResult> _projection;
+
+    internal SiteSearch(SiteSearch<T> search, TypedProjection<T, TResult> projection)
+    {
+        _search = search;
+        _projection = projection;
+    }
+
+    /// <summary>Search as you type, as <see cref="SiteSearch{T}.AsYouType"/>.</summary>
+    public SiteSearch<T, TResult> AsYouType()
+    {
+        _search.AsYouType();
+        return this;
+    }
+
+    /// <summary>Each hit carries an excerpt of its searchable text, as <see cref="SiteSearch{T}.WithSnippets"/>: of all of it, whatever is selected.</summary>
+    public SiteSearch<T, TResult> WithSnippets()
+    {
+        _search.WithSnippets();
+        return this;
+    }
+
+    /// <summary>Reads a reference whole too, even when the selector didn't name it, as <see cref="SiteQuery{T, TResult}.Include"/>.</summary>
+    public SiteSearch<T, TResult> Include(params string[] path)
+    {
+        _search.Include(path);
+        return this;
+    }
+
+    /// <summary>How many hits to read: 1 to 50. Without it, 20.</summary>
+    public SiteSearch<T, TResult> Take(int count)
+    {
+        _search.Take(count);
+        return this;
+    }
+
+    /// <summary>Reads from where an earlier page ended: its <see cref="SearchValuePage{TResult}.Next"/>; null or empty reads the first page.</summary>
+    public SiteSearch<T, TResult> After(string? cursor)
+    {
+        _search.After(cursor);
+        return this;
+    }
+
+    /// <summary>Reads the projected hits.</summary>
+    public async Task<IReadOnlyList<SearchValue<TResult>>> ToListAsync(CancellationToken cancellationToken = default) =>
+        (await ToPageAsync(cancellationToken).ConfigureAwait(false)).Items;
+
+    /// <summary>Reads the projected hits, and where the next page starts, as <see cref="SiteSearch{T}.ToPageAsync"/>.</summary>
+    public Task<SearchValuePage<TResult>> ToPageAsync(CancellationToken cancellationToken = default) => _search.ProjectedPageAsync(_projection, cancellationToken);
 }

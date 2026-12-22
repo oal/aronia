@@ -13,8 +13,8 @@ namespace Aronia.Sqlite;
 internal static class DocumentCutSql
 {
     /// <summary>The document of <paramref name="row"/> (an alias with <c>doc</c> and <c>head</c>) cut by <paramref name="type"/>'s keys in <paramref name="cut"/>; null returns it whole.</summary>
-    public static string Expression(string row, string type, DocumentFieldCut? cut, Func<SqliteParameter, string> param, bool nullForUnlisted = false) =>
-        cut is null ? $"{row}.doc" : Build(row, type, cut, param, nullForUnlisted ? "NULL" : Empty(row));
+    public static string Expression(string row, string type, DocumentFieldCut? cut, Func<SqliteParameter, string> param) =>
+        cut is null ? $"{row}.doc" : Build(row, type, cut, param, Empty(row));
 
     private static string Build(string row, string type, DocumentFieldCut cut, Func<SqliteParameter, string> param, string unlisted)
     {

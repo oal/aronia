@@ -5,7 +5,6 @@
   --paper: #fbfaf6;
   --leaf: #2f6f5e;
   --leaf-soft: #e3efe9;
-  --bloom: #f2c9d0;
   --line: #dcd8cc;
   font-family: Georgia, "Times New Roman", serif;
   color: var(--ink);
@@ -35,13 +34,13 @@ h1 { font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.1; margin: 0 0 16px; }
   position: relative;
   height: clamp(180px, 32vw, 380px);
   border-radius: 6px;
-  background: linear-gradient(180deg, #cfe6f2 0%, #eaf4f0 62%, #9fc8a6 62%, #7fb08a 100%);
+  background: linear-gradient(180deg, #b9ccd0 0%, #e6edec 75%, #8a7a58 75%, #6f6248 100%);
   overflow: hidden;
   margin-bottom: 32px;
 }
-.tree { position: absolute; bottom: 30%; width: 22%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fbe3e7, var(--bloom) 55%, #d99aa6); }
-.tree::after { content: ""; position: absolute; left: 46%; top: 88%; width: 8%; height: 60%; background: #6d5443; }
-.t1 { left: 8%; } .t2 { left: 40%; width: 26%; bottom: 33%; } .t3 { left: 72%; width: 18%; }
+.ridge, .snow { position: absolute; inset: 0; }
+.ridge { background: #5a5148; clip-path: polygon(0 76%, 33% 45%, 53% 22%, 67% 38%, 81% 26%, 100% 38%, 100% 76%); }
+.snow { background: #f4f6f9; clip-path: polygon(33% 45%, 53% 22%, 67% 38%, 81% 26%, 100% 38%, 100% 52%, 83% 47%, 72% 53%, 59% 44%, 50% 56%); }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 48px; }
 .body h2 { font-size: 1.5rem; margin: 0 0 8px; }
 blockquote { margin: 24px 0; padding: 16px 20px; border-left: 4px solid var(--leaf); background: var(--leaf-soft); font-style: italic; }

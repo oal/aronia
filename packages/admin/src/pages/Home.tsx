@@ -12,6 +12,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { readModel } from "../model/diff.js";
 import { authorsText, changesetTitle, wellKnownName } from "../model/review.js";
 import type { ChangesetFilters } from "./ChangesetList.js";
+import { WorthALook } from "./statistics/WorthALook.js";
 
 type Changeset = AuthoringResult<"changesets.list">["items"][number];
 type Entry = AuthoringResult<"entries.find">["items"][number];
@@ -64,6 +65,7 @@ export function Home() {
         {mayApprove ? <ReviewPanel /> : null}
         <MinePanel />
         <ScheduledPanel />
+        <WorthALook />
         <PublishedPanel />
         <RecentPanel />
         <AgentsPanel />

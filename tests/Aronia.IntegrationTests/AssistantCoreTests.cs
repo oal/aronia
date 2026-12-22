@@ -9,6 +9,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.Statistics;
 
 namespace Aronia.IntegrationTests;
 
@@ -78,6 +79,18 @@ public sealed class AssistantCoreTests
         // The core's catalog carries the same flag the generator read from the attribute.
         var catalog = host.Services.GetRequiredService<OperationCatalog>();
         Assert.Equal(AssistantTools, catalog.Operations.Where(o => o.Metadata.McpTool is { Assistant: true }).Select(o => o.Metadata.McpTool!.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_statistics_module_gives_the_assistant_three_tools_where_the_host_has_it()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics());
+        var tools = host.Services.GetRequiredService<OperationCatalog>().Operations.Where(o => o.Metadata.McpTool is not null)
+            .ToDictionary(o => o.Metadata.McpTool!.Name, o => o.Metadata.McpTool!.Assistant);
+
+        Assert.Equal(AssistantTools.Concat(["entry_statistics", "list_findings", "site_searches"]).Order(StringComparer.Ordinal), tools.Where(t => t.Value).Select(t => t.Key).Order(StringComparer.Ordinal));
+        Assert.False(tools["page_statistics"]);
+        Assert.False(tools["missing_pages"]);
     }
 
     [Fact]

@@ -125,6 +125,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>Users, OAuth clients' metadata, authorizations, codes and refresh tokens.</summary>
     IIdentityStore Identity { get; }
 
+    /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
+    IStatisticsStore Statistics { get; }
+
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
@@ -1297,6 +1300,13 @@ public interface IQueryStore
     /// </summary>
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary><see cref="FindRouteAsync"/> for many paths, each in its locale, in a constant number of statements (one read on SQLite): what each matches, in their order.</summary>
+    ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRedirectsAsync(string, IReadOnlyList{string}, string, DateTimeOffset, CancellationToken)"/> for many paths, each in locales of its own.</summary>
+    ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document
     /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, pages drafted in one
@@ -1406,12 +1416,18 @@ public interface IQueryStore
 
     /// <summary>
     /// Brings the search documents of entries (every entry with null) in line with their published documents: each
-    /// published document's search vector is computed from its title (weight A) and searchable fields, and search
-    /// documents without a published document any more are removed. The same for their draft documents in every layer
+    /// published document's search vector is computed from its title (weight A) and searchable fields, the text its snippets
+    /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
     /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
     /// </summary>
     ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries among these whose search document is missing, or has a snippet text made from another version of their published
+    /// document (its etag). A move carries the texts of the pages below along, except of one the indexer was writing just then.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// Rebuilds every search document when the locales' text-search configurations (<c>locales.fts_config</c>) differ

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { demoHost } from "../demo/host.js";
 import { DEMO_OFFLINE, offlineDemo } from "../demo/offline.js";
 import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
-import { ids as journal } from "../demo/content.js";
+import { ids as journal, SITE as journalSite } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
@@ -75,6 +75,32 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(libraryWorld(), "GET", `/entries/${ids.news}`))["sys"] as Body)["title"]).toBe("News");
   });
 
+  it("answers the Statistics section, and works its findings, in both worlds", async () => {
+    expect(sceneOf("?scene=statistics")?.path).toBe("/statistics");
+    expect(sceneOf("?scene=statistics-pages")?.path).toBe("/statistics/pages");
+    const findings = async (host: Handler, site: string) => ((await ask(host, "GET", `/statistics/findings?site=${site}`))["items"] as Body[]).map((f) => f["id"]);
+    expect((await findings(demoHost().handler, journalSite)).length).toBeGreaterThan(0);
+
+    const host = libraryWorld();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["statistics.findings", "statistics.dismiss"]));
+    const before = await findings(host, "main");
+    const [first] = before;
+    await ask(host, "POST", "/statistics/findings/dismiss", { site: "main", finding: first! });
+    expect(await findings(host, "main")).toEqual(before.slice(1));
+    await ask(host, "POST", "/statistics/findings/dismiss", { site: "main", finding: first!, undo: true });
+    expect(await findings(host, "main")).toEqual(before);
+    for (const path of ["site", "pages", "searches", "missing", "referrers", "bots"]) await ask(host, "GET", `/statistics/${path}?site=main&days=28`);
+    expect((await ask(host, "GET", `/statistics/entries/${ids.hours}?site=main&days=28`))["views"]).toBeGreaterThan(0);
+
+    // An address that leads nowhere is answered with a redirect, which the model has.
+    const types = (((await ask(host, "GET", "/schema"))["manifest"] as Body)["types"] as Body[]).map((type) => type["key"]);
+    expect(types).toContain("redirect");
+    const made = await send(host, "POST", "/entries", { type: "redirect", site: "main", target: "shared", fields: { from: "/hours", to: { kind: "internal", ref: { id: ids.hours, type: "landingPage" }, anchor: null, query: null }, fromLocale: "en" } });
+    expect(made.status).toBeLessThan(300);
+    const entry = await ask(host, "GET", `/entries/${(made.body["entry"] as Body)["id"] as string}`);
+    expect((entry["fields"] as Body)["from"]).toBe("/hours");
+  });
+
   it("answers every section, in the journal world too", async () => {
     const host = demoHost().handler;
     const access = await ask(host, "GET", "/access");
@@ -141,6 +167,33 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+
+  it("shows the seeded media as the starter blog's real photos", async () => {
+    const items = (await ask(libraryWorld(), "GET", "/entries?type=image"))["items"] as Body[];
+    expect(items.find((i) => i["id"] === assetIds.blossom)).toMatchObject({ title: "Snow on a mountain ridge under moving clouds", asset: { name: "lake.jpg" } });
+    expect(items.find((i) => i["id"] === assetIds.readingRoom)).toMatchObject({ title: "Flour-dusted loaves in a basket", asset: { name: "loaf.jpg" } });
+    // uploads.file answers with the photo's bytes, not the drawn test thumbnail.
+    const host = fakeHost(libraryWorld());
+    const response = await host.fetch(`${BASE}/uploads/${"a1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+  });
+
+  it("serves the journal's images as the same photos", async () => {
+    const host = demoHost().handler;
+    const images = (await ask(host, "GET", "/entries?type=image"))["items"] as Body[];
+    expect(images.find((i) => i["id"] === "0195f3b0-0000-7000-8000-00000000a1a1")).toMatchObject({
+      title: "Snow on a mountain ridge under moving clouds",
+      asset: { name: "lake.jpg", width: 1400, height: 934 },
+    });
+    const response = await fakeHost(host).fetch(`${BASE}/uploads/${"b1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
   });
 });
 

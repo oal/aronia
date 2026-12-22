@@ -66,7 +66,7 @@ public readonly record struct EntryRef(Guid Id, Guid? Version = null, string? Lo
     public static implicit operator EntryRef(Guid id) => new(id);
 }
 
-internal sealed class EntryRefJsonConverter : JsonConverter<EntryRef>
+public sealed class EntryRefJsonConverter : JsonConverter<EntryRef>
 {
     public override EntryRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {

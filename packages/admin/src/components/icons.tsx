@@ -23,6 +23,7 @@ const PATHS = {
       <circle cx="9" cy="17" r="2" />
     </>
   ),
+  chart: <path d="M4.5 19.5h15M7.5 16v-4.5M12 16V6M16.5 16V9" />,
   content: (
     <>
       <path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" />

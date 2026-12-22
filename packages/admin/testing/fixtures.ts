@@ -259,9 +259,9 @@ export function typeList(type: string): Json[] {
       ["Per Hansen", "changed", null],
     ],
     image: [
-      ["Apple trees in bloom", "published", null],
-      ["The reading room at dusk", "published", null],
-      ["Children's corner", "changed", null],
+      ["Snow on a mountain ridge under moving clouds", "published", null],
+      ["Flour-dusted loaves in a basket", "published", null],
+      ["Garlic bulbs and rosemary in a metal bowl", "changed", null],
     ],
   };
   const rows = titles[type] ?? [["Garden talk in April", "published", "published"]];
@@ -547,7 +547,7 @@ export function gardenTalkFields(locale: "en" | "nb", changeset: string | null):
         ? "Bring your questions about spring planting: our gardener answers them over coffee in the courtyard."
         : "Bring your questions about spring planting: our gardener answers them over coffee."
       : "Ta med spørsmålene dine om våronna: gartneren vår svarer over en kopp kaffe.",
-    image: { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image", sys: { title: en ? "Apple trees in bloom" : "Epletrær i blomst" } },
+    image: { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image", sys: { title: en ? "Snow on a mountain ridge under moving clouds" : "Snø på en fjellrygg under drivende skyer" } },
     body: en
       ? doc(
           { type: "heading", attrs: { level: 2 }, content: [txt("What to bring")] },
@@ -731,7 +731,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
     if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
       const id = path.split("/")[5]!;
-      const titles: { [id: string]: [string, string] } = { "0195f3b0-0000-7000-8000-0000000000a2": ["author", "Ingrid Berg"], "0195f3b0-0000-7000-8000-0000000003a1": ["image", "Apple trees in bloom"], [ids.hours]: ["landingPage", "Opening hours"] };
+      const titles: { [id: string]: [string, string] } = { "0195f3b0-0000-7000-8000-0000000000a2": ["author", "Ingrid Berg"], "0195f3b0-0000-7000-8000-0000000003a1": ["image", "Snow on a mountain ridge under moving clouds"], [ids.hours]: ["landingPage", "Opening hours"] };
       const known = titles[id];
       if (known)
         return ok({
@@ -1209,10 +1209,14 @@ const svg = (sky: string, ground: string, shapes: string): string =>
 
 /** Thumbnails by file fingerprint. */
 export const pictures: { [sha: string]: string } = {
-  ["a1".repeat(32)]: svg("#cfe6f2", "#8fbf98", '<g fill="#6d5443"><rect x="128" y="220" width="14" height="80"/><rect x="318" y="210" width="16" height="90"/></g><g fill="#f2c9d0"><circle cx="135" cy="190" r="70"/><circle cx="326" cy="170" r="84"/></g>'),
-  ["a2".repeat(32)]: svg("#3b3f5c", "#5a4b3f", '<rect x="80" y="120" width="480" height="200" fill="#c99a5b"/><g fill="#f6e3b0"><rect x="120" y="150" width="90" height="120"/><rect x="275" y="150" width="90" height="120"/><rect x="430" y="150" width="90" height="120"/></g>'),
-  ["a3".repeat(32)]: svg("#fde8c8", "#e9b872", '<g fill="#e46f4f"><rect x="90" y="190" width="120" height="90" rx="10"/></g><g fill="#5a8fc9"><rect x="260" y="160" width="100" height="120" rx="10"/></g><g fill="#7fb069"><circle cx="480" cy="230" r="50"/></g>'),
-  ["a4".repeat(32)]: svg("#dfe9e3", "#a7c4a0", '<g fill="#7a5c3e"><rect x="300" y="160" width="40" height="130"/></g><g fill="#4f8a4b"><circle cx="320" cy="140" r="90"/></g>'),
+  // The library's assets (assetRows), drawn after the photos the demonstration shows for them (demo/public/photos).
+  ["a1".repeat(32)]: svg("#b9ccd0", "#6f6248", '<path d="M0 300 210 190l130-80 90 50 90-40 120 40v140z" fill="#5a5148"/><path d="M210 190l130-80 90 50 90-40 120 40v50l-110-20-70 20-80-30-60 40z" fill="#f4f6f9"/><g fill="#eef3f4"><circle cx="150" cy="70" r="34"/><circle cx="190" cy="80" r="26"/></g>'),
+  ["a2".repeat(32)]: svg("#2c3448", "#232a3b", '<g fill="#c99a6b"><rect x="190" y="110" width="90" height="230" rx="45"/><rect x="290" y="90" width="90" height="250" rx="45"/><rect x="390" y="130" width="90" height="210" rx="45"/></g><path d="M150 270h370l-40 120H190z" fill="#8a6234"/>'),
+  ["a3".repeat(32)]: svg("#2b2726", "#a9a29a", '<g fill="#efe6ea"><circle cx="270" cy="210" r="70"/><rect x="260" y="100" width="20" height="60"/><circle cx="400" cy="220" r="60"/><rect x="391" y="120" width="18" height="60"/></g><path d="M170 230h330l-50 120H220z" fill="#43474d"/><path d="M120 200l70 40" stroke="#5f7f4f" stroke-width="10"/>'),
+  ["a4".repeat(32)]: svg("#2a1a10", "#4a2f1a", '<g fill="#f8e7b8"><circle cx="220" cy="120" r="34"/><circle cx="460" cy="110" r="26"/></g><rect x="110" y="230" width="420" height="24" fill="#a5753f"/><g fill="#7a5229"><rect x="140" y="254" width="24" height="110"/><rect x="476" y="254" width="24" height="110"/></g>'),
+  // Two trees, for stories with images of their own.
+  ["c1".repeat(32)]: svg("#cfe6f2", "#8fbf98", '<g fill="#6d5443"><rect x="128" y="220" width="14" height="80"/><rect x="318" y="210" width="16" height="90"/></g><g fill="#f2c9d0"><circle cx="135" cy="190" r="70"/><circle cx="326" cy="170" r="84"/></g>'),
+  ["c2".repeat(32)]: svg("#dfe9e3", "#a7c4a0", '<g fill="#7a5c3e"><rect x="300" y="160" width="40" height="130"/></g><g fill="#4f8a4b"><circle cx="320" cy="140" r="90"/></g>'),
 };
 
 const assetFile = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => ({ sha256: sha, name, mediaType, size: 245_760, width: 1600, height: 1067, focalPoint: null, ...extra });
@@ -1245,10 +1249,10 @@ export const assetIds = {
 /** The library's assets as entries.find lists them. */
 export function assetRows(): Json[] {
   return [
-    assetRow(assetIds.blossom, "Apple trees in bloom", "image", assetFile("a1".repeat(32), "apple-trees.jpg", "image/jpeg", { focalPoint: { x: 0.35, y: 0.45 } }), 12),
-    assetRow(assetIds.readingRoom, "The reading room at dusk", "image", assetFile("a2".repeat(32), "reading-room.jpg", "image/jpeg", { width: 2400, height: 1600, size: 612_352 }), 90),
-    assetRow(assetIds.childrensCorner, "Children's corner with the new shelves", "image", assetFile("a3".repeat(32), "childrens-corner.png", "image/png"), 60 * 5, { status: "changed" }),
-    assetRow(assetIds.courtyard, null, "image", assetFile("a4".repeat(32), "courtyard-oak.jpg", "image/jpeg"), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
+    assetRow(assetIds.blossom, "Snow on a mountain ridge under moving clouds", "image", assetFile("a1".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.5, y: 0.55 }, width: 1400, height: 934, size: 81_711 }), 12),
+    assetRow(assetIds.readingRoom, "Flour-dusted loaves in a basket", "image", assetFile("a2".repeat(32), "loaf.jpg", "image/jpeg", { width: 1400, height: 934, size: 78_084 }), 90),
+    assetRow(assetIds.childrensCorner, "Garlic bulbs and rosemary in a metal bowl", "image", assetFile("a3".repeat(32), "garlic.jpg", "image/jpeg", { width: 1400, height: 934, size: 153_218 }), 60 * 5, { status: "changed" }),
+    assetRow(assetIds.courtyard, "A cluttered workshop lit by two lamps", "image", assetFile("a4".repeat(32), "chisel.jpg", "image/jpeg", { width: 1400, height: 934, size: 119_947 }), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
     assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
   ];
 }
@@ -1273,7 +1277,7 @@ export interface AssetOptions {
 
 const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
 
-/** The library's host with its media library, an image's form (Apple trees in bloom) and where it is used. */
+/** The library's host with its media library, an image's form (Snow on a mountain ridge under moving clouds) and where it is used. */
 export function assetHost(options: AssetOptions = {}): Handler {
   const library = libraryHost();
   return (call: Call) => {
@@ -1284,7 +1288,7 @@ export function assetHost(options: AssetOptions = {}): Handler {
     if (path === `${BASE}/entries` && call.method === "GET") {
       if (options.empty) return ok({ items: [], next: null });
       if (url.searchParams.get("deleted") === "true" || options.deleted)
-        return ok({ items: [assetRow(assetIds.oldBanner, "Winter exhibition banner", "image", assetFile("a2".repeat(32), "winter-banner.jpg", "image/jpeg"), 60 * 24 * 9, { deleted: true, status: "unpublished" })], next: null });
+        return ok({ items: [assetRow(assetIds.oldBanner, "Winter exhibition banner", "image", assetFile("a1".repeat(32), "winter-banner.jpg", "image/jpeg"), 60 * 24 * 9, { deleted: true, status: "unpublished" })], next: null });
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return ok({ items: assetRows().filter((r) => q === "" || ((r as { title: string | null }).title ?? "").toLowerCase().includes(q)), next: "cursor-2" });
     }
@@ -1297,8 +1301,8 @@ export function assetHost(options: AssetOptions = {}): Handler {
         id: assetIds.blossom,
         type: "image",
         locale: null,
-        sys: { site: null, version: null, revision: 3, status: "published", title: "Apple trees in bloom", url: null, locales: [], createdAt: ago(60 * 24 * 40), updatedAt: ago(12), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 40), parent: null, leases: [] },
-        fields: { alt: "Apple trees in bloom", blob: assetFile("a1".repeat(32), "apple-trees.jpg", "image/jpeg", { focalPoint: { x: 0.35, y: 0.45 } }) },
+        sys: { site: null, version: null, revision: 3, status: "published", title: "Snow on a mountain ridge under moving clouds", url: null, locales: [], createdAt: ago(60 * 24 * 40), updatedAt: ago(12), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 40), parent: null, leases: [] },
+        fields: { alt: "Snow on a mountain ridge under moving clouds", blob: assetFile("a1".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.5, y: 0.55 }, width: 1400, height: 934, size: 81_711 }) },
       });
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path === `${BASE}/entries/${assetIds.blossom}/leases`) return ok({ entry: assetIds.blossom, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });
@@ -1307,7 +1311,7 @@ export function assetHost(options: AssetOptions = {}): Handler {
     if (path === `${BASE}/entries/${assetIds.blossom}/references`) {
       const use = (from: string, type: string, title: string, fieldPath: string, status: Status): Json => ({
         from: { id: from, type, sys: { title, url: null } },
-        to: { id: assetIds.blossom, type: "image", sys: { title: "Apple trees in bloom", url: null } },
+        to: { id: assetIds.blossom, type: "image", sys: { title: "Snow on a mountain ridge under moving clouds", url: null } },
         locale: "en",
         path: fieldPath,
         kind: "asset",

@@ -85,6 +85,16 @@ const shots = {
     alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
     pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[aria-label="Actions for Nora Berg"]' },
   },
+  statistics: {
+    scene: "statistics",
+    alt: "Statistics › To do: what is worth a look on the site in the last 28 days, in groups, each finding with what to do about it, and the site's numbers beside them.",
+    pins: { tabs: 'nav[aria-label="Statistics sections"]', findings: '[data-testid="finding"] >> nth=0', act: '[aria-label="Create a page: interlibrary loan"]', dismiss: '[aria-label="Dismiss: interlibrary loan"]', numbers: "main aside.stats-side" },
+  },
+  "statistics-pages": {
+    scene: "statistics-pages",
+    alt: "Statistics › Pages: the site's pages by how much they are read, with their change and how often AI fetched them, and the first one's own numbers beside the list.",
+    pins: { period: "main button:has-text('28 days')", filters: '[role="group"][aria-label="Show"]', list: "main table >> nth=0", page: '[data-testid="stats-page-panel"]' },
+  },
   handlers: {
     scene: "handlers",
     alt: "System › Event handlers: each handler's place in the event log, with its parked events to replay or skip.",

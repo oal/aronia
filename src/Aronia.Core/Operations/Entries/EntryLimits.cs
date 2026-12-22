@@ -328,6 +328,84 @@ internal static class EntryLimits
     }
 
     /// <summary>
+    /// Where many entries are in the shared drafts, deleted ones included, by the same rules as <see cref="PlaceAsync"/> but
+    /// read in bulk: everything one step up is read at once, and a placed page's ancestors come from its placement, so the
+    /// reads follow how deep addresses hang under other entries. An entry that doesn't exist, or exists only in a changeset, is left out.
+    /// </summary>
+    public static async ValueTask<IReadOnlyDictionary<Guid, (EntryPlace Place, bool HasVariants)>> PlacesAsync(OperationContext ctx, IReadOnlyCollection<Guid> entries,
+        CancellationToken ct)
+    {
+        var loaded = new Dictionary<Guid, LoadedEntry?>();
+        var ups = new Dictionary<Guid, Guid?>();
+        var mounts = new Dictionary<(string Site, string Type), Guid?>();
+        var next = entries.ToHashSet();
+        for (var depth = 0; next.Count > 0 && depth < MaxDepth; depth++)
+        {
+            var inputs = await ctx.Content.GetEntryInputsAsync(next, ct).ConfigureAwait(false);
+            var read = new List<LoadedEntry>();
+            foreach (var id in next)
+            {
+                loaded[id] = null;
+                if (!inputs.TryGetValue(id, out var input) || input.Entry.CreatedIn is not null)
+                {
+                    continue;
+                }
+                try
+                {
+                    var entry = EntryLoader.Load(ctx, input, null);
+                    loaded[id] = entry;
+                    read.Add(entry);
+                }
+                catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Unavailable)
+                {
+                }
+            }
+            next = [];
+            foreach (var entry in read)
+            {
+                if (entry.Type.Route is { Mount: { } mount, IsTree: false } && entry.Entry.SiteId is { } site && !mounts.ContainsKey((site, entry.Type.Key)))
+                {
+                    mounts[(site, entry.Type.Key)] = await AnchorAsync(ctx, entry.Type, site, [], null, ct).ConfigureAwait(false);
+                }
+                var up = entry.Type.Route is { Mount: not null, IsTree: false }
+                    ? entry.Entry.SiteId is { } at ? mounts[(at, entry.Type.Key)] : null
+                    : await UpAsync(ctx, entry, ct).ConfigureAwait(false);
+                ups[entry.Entry.Id] = up;
+                if (entry.Type.Route?.IsTree == true && entry.Placement is { } placement)
+                {
+                    // Every page above it, root first, as its placement has them: nothing more to read for a chain of pages.
+                    var above = placement.Ancestors;
+                    for (var i = 0; i < above.Count; i++)
+                    {
+                        ups.TryAdd(above[i], i == 0 ? null : above[i - 1]);
+                    }
+                }
+                if (up is { } id && !ups.ContainsKey(id) && !loaded.ContainsKey(id))
+                {
+                    next.Add(id);
+                }
+            }
+            next.RemoveWhere(ups.ContainsKey);
+        }
+        var result = new Dictionary<Guid, (EntryPlace, bool)>();
+        foreach (var id in entries)
+        {
+            if (loaded.GetValueOrDefault(id) is not { } entry)
+            {
+                continue;
+            }
+            var chain = new List<Guid>();
+            var seen = new HashSet<Guid>();
+            for (Guid? at = id; at is { } step && seen.Add(step) && chain.Count < MaxDepth; at = ups.GetValueOrDefault(step))
+            {
+                chain.Add(step);
+            }
+            result[id] = (new EntryPlace(id, entry.Entry.SiteId, entry.Type.Key, [null], entry.Entry.CreatedBy.Id, chain), entry.Type.HasVariants);
+        }
+        return result;
+    }
+
+    /// <summary>
     /// An entry's chain in a layer: the entry, then what its route hangs under, up to a root: a tree page's parent (its
     /// placement, as a changeset moves it, else its drafted place), a mounted page's mount page, a reference prefix's
     /// referenced entry. An entry that can't be read in the layer ends the chain.

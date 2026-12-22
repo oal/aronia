@@ -326,6 +326,17 @@ describe("a static Astro build over the loader", () => {
     expect(html("")).toContain('<link rel="canonical" href="/">');
     // The component lists (views.astro), in preview and not.
     const main = (page: string) => /<main>(.*)<\/main>/s.exec(html(page))![1]!.replace(/\s*\n\s*/g, "");
+    // The statistics components: a view of the page's entry, the missing page, a page of results; nothing in a preview.
+    const result = '<a href="/" data-aronia-entry="0195-home">Home</a>';
+    const elements = (page: string) => main(page).replace(/<script.*?<\/script>/g, "").replace(/> </g, "><").trim();
+    const search = `<aronia-search term="a <b>" locale="en" results="2">${result}</aronia-search>`;
+    expect(elements("statistics/page")).toBe(`<aronia-statistics entry="0195-home" locale="en"></aronia-statistics><aronia-statistics missing="true"></aronia-statistics>${search}`);
+    expect(elements("statistics/none")).toBe(`<aronia-statistics missing="true"></aronia-statistics>${search}`);
+    expect(elements("statistics/preview")).toBe(result);
+    const statistics = scriptsOf(html("statistics/page"));
+    expect(statistics).toContain("/__aronia/collect");
+    expect(statistics).toContain("aronia-search");
+    expect(statistics).not.toContain("Bearer");
     expect(main("views/preview")).toBe(
       '<section><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
         '<q id="q" data-aronia="shared:nb:text">So<span class="page">a1</span></q>' +
