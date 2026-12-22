@@ -46,6 +46,50 @@ public sealed class RedirectTests
         (await Routes.ResolveAsync(host, "/old")).Problem(HttpStatusCode.NotFound, "not_found", "route");
     }
 
+    /// <summary>Every front end's form of the same visitor's path (tests/fixtures/redirects), so a location that is right for one is for all.</summary>
+    [Fact]
+    public async Task A_prefix_redirect_keeps_the_rest_of_the_path_as_the_visitor_wrote_it()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com",
+        });
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/*", To(news)));
+        await Entries.CreateAndPublishAsync(host, Redirect("/ext/*", Href("https://example.org/x/")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/top/*", Href("/")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/campaign", Href("https://example.org/å b?q=a%20b&r=%3F#c%23d")));
+
+        foreach (var rest in JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "redirects", "paths.json"), TestContext.Current.CancellationToken))!["rests"]!.AsArray())
+        {
+            var (sent, start, kept) = ((string)rest!["sent"]!, (string)rest["start"]!, (string)rest["kept"]!);
+            foreach (var (from, to) in new[] { ("/old/", "/news/"), ("/ext/", "https://example.org/x/"), ("/top/", "/") })
+            {
+                foreach (var query in new[]
+                {
+                    "sites/main/resolve?path=" + Uri.EscapeDataString(from + sent), "sites/main/resolve?path=" + Uri.EscapeDataString(from + start),
+                    "resolve?url=" + Uri.EscapeDataString("https://www.example.com" + from + sent + "?page=2"),
+                })
+                {
+                    Assert.Equal((query, to + kept), (query, (string?)(await host.Query.GetJson(query)).Expect(HttpStatusCode.OK).Json["location"]));
+                }
+            }
+            var alias = (await host.Query.GetJson("resolve?url=" + Uri.EscapeDataString($"https://example.com/old/{sent}?q={sent}"))).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal($"https://www.example.com/old/{sent}?q={sent}", (string?)alias["location"]);
+        }
+
+        // A backslash can't stand in a URL's path, so it is encoded.
+        Assert.Equal(("/%5Cexample.org", 301), await Routes.RedirectAsync(host, "/top/\\example.org"));
+        (await Routes.ResolveAsync(host, "/top//example.org")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // A query string ends a path that is given with one, and an encoded question mark in a URL doesn't.
+        Assert.Equal(("/news/a", 301), await Routes.RedirectAsync(host, "/old/a?b=1"));
+        Assert.Equal(news, await Routes.EntryAtAsync(host, "/news?b=1"));
+        (await host.Query.GetJson("resolve?url=" + Uri.EscapeDataString("https://www.example.com/news%3Fb"))).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // An address someone wrote is theirs, byte for byte.
+        Assert.Equal(("https://example.org/å b?q=a%20b&r=%3F#c%23d", 301), await Routes.RedirectAsync(host, "/campaign"));
+    }
+
     [Fact]
     public async Task A_manual_redirect_points_at_a_page_or_a_url_and_a_prefix_redirect_keeps_the_rest()
     {

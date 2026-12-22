@@ -1114,8 +1114,15 @@ beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stay
 Resolve as built (M2-D) matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
-with `Cache-Tag` naming the target entry and `r:{site}:{locale}`), whose location never holds a control character (one in the
-requested path is percent-encoded, one in a stored address left out); a path whose page isn't live any more is a 404 with
+with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
+has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
+byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
+backslash) is percent-encoded. `resolve?url=` and the Razor front end match the path decoded
+and take the rest from the URL. `resolve?path=` matches the path as it is given, a query string or fragment cut off, and takes the
+rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
+encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
+told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
+written. A path whose page isn't live any more is a 404 with
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
@@ -1267,7 +1274,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   on the scheme's default port) matches the host on any port, one with a port only that port (the scheme's default
   when the URL has none); matching ignores case and the scheme (http or https). When no site has an origin and the host
   serves one site, every host is that site's. A host no site has is `not_found`/`host`, a URL that isn't absolute
-  http(s) `usage`/`badInput`. On the origin's host, the URL's path then resolves exactly as `sites/{site}/resolve?path=`
+  http(s) `usage`/`badInput`. On the origin's host, the URL's path, decoded, then resolves as `sites/{site}/resolve?path=`
   does (locale prefix, fallback routing, redirects, misses), with the same body, cache tags and ETag; its query string
   and fragment are ignored. On an **alias**, the answer is `{ kind: "redirect", location, status: 308 }` with
   `location` the origin plus the URL's path and query (published or not: the front end redirects before it resolves),
