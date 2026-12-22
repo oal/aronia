@@ -679,14 +679,16 @@ async function run(commands: readonly Command[]): Promise<void> {
     return refuse(named, refusalOf);
   };
   // Sending changes nothing of what the form shows, neither a value nor a list's order, beside refused values and items
-  // (a refused move or removal can be what an operation sent now was placed by).
+  // (a refused move or removal can be what an operation sent now was placed by: then only the order may differ).
+  const unordered = (v: JsonValue): JsonValue =>
+    Array.isArray(v) ? v.map(unordered).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unordered(x)])) : v;
   const take = session.buffer.take.bind(session.buffer);
   session.buffer.take = () => {
     const before = session.buffer.local();
     const batch = take();
     const after = session.buffer.local();
     const refusedOp = session.heldAt().some((h) => h.change.kind === "op" && h.change.op.op !== "insert");
-    if (!refusedOp && !same(before, after)) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
+    if (!(refusedOp ? same(unordered(before), unordered(after)) : same(before, after))) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
     return batch;
   };
   let shown = session.buffer.revision;
@@ -1448,6 +1450,7 @@ describe("saving under concurrent edits (property)", () => {
       { c: "own", pick: 13, value: "A" },
       { c: "fieldOpen", pick: 5, widen: false },
       { c: "answer", how: "ok" },
+      { c: "answer", how: "lost" },
       { c: "type", pick: 0, value: "C" },
       { c: "send" },
       { c: "type", pick: 0, value: "A" },

@@ -563,12 +563,9 @@ export class EditBuffer {
     if (this.inflight) this.inflight = { ...this.inflight, changes: rest.map((r) => r.change) };
     this.pending = this.pending.filter((c) => !at(c));
     // (A move wrote nothing in its item.)
-    const own = (w: Write) => {
-      const path = w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path;
-      return typed.some((c) => isInside(pathOf(c), path) || (isWithin(path, pathOf(c)) && (w.kind === "op" || !isMove(c))));
-    };
+    const own = (path: string) => typed.some((c) => isWithin(pathOf(c), path) || (!isMove(c) && isWithin(path, pathOf(c))));
     for (const top of Object.keys(shown)) {
-      for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w));
+      for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path));
     }
     // Typed as the draft had it: still the person's, should someone else have written there.
     // (Typed in an item Undo had put back, it is in that insert.)
@@ -728,7 +725,8 @@ export class EditBuffer {
     const { resend, conflicts } = rebase(this.pending, now, this.shape, adopt);
     const held: Held[] = [];
     for (const h of this.held) {
-      const r = rebaseOne(h.change, now, this.shape, adopt(h.change));
+      // Beside another refused one, it still is.
+      const r = rebaseOne(h.change, placing(h.change) ? applyChanges(now, held.map((k) => k.change), this.shape) : now, this.shape, adopt(h.change));
       if (r.keep) held.push({ ...h, change: r.keep });
       if (r.conflict) conflicts.push(r.conflict);
     }
