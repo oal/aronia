@@ -39,7 +39,7 @@ public static class StatisticsText
             clean.Append(Rune.ToLowerInvariant(rune));
         }
         var term = clean.ToString().TrimEnd(' ');
-        return term.Length is 0 or > MaxTerm || term.Contains('@') || !term.EnumerateRunes().Any(Rune.IsLetterOrDigit) || HasNumber(term) ? null : term;
+        return term.Length is 0 or > MaxTerm || HasAt(term) || !term.EnumerateRunes().Any(Rune.IsLetterOrDigit) || HasNumber(term, 8, dates: false) ? null : term;
     }
 
     /// <summary>A missing address's path as it is counted, or null when it isn't.</summary>
@@ -59,12 +59,12 @@ public static class StatisticsText
         {
             return "/";
         }
-        if (path.Length > MaxPath || path.Contains('@') || path.EnumerateRunes().Any(IsHidden) || Under(path, "/__aronia") || Under(path, "/.well-known"))
+        if (path.Length > MaxPath || HasAt(path) || path.EnumerateRunes().Any(IsHidden) || Under(path, "/__aronia") || Under(path, "/.well-known"))
         {
             return null;
         }
         var segments = path.Split('/');
-        return HasExtension(segments[^1]) || segments.Any(NamesSomebody) ? null : path;
+        return IsFile(segments[^1]) || segments.Any(static s => s.StartsWith('.') || NamesSomebody(s)) ? null : path;
     }
 
     /// <summary>A referrer's host as it is counted, without its port and a leading <c>www.</c>; empty when it names none.</summary>
@@ -100,26 +100,89 @@ public static class StatisticsText
     private static bool IsHidden(Rune rune) => Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
         or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
-    /// <summary>Eight digits in a row, however they are grouped: a phone, account or identity number.</summary>
-    private static bool HasNumber(string term)
+    /// <summary>An at sign, also of another width or still escaped (<c>%40</c>, <c>%2540</c>: escaped more than once): an email address.</summary>
+    private static bool HasAt(string text)
     {
-        var digits = 0;
-        foreach (var c in term)
+        if (text.AsSpan().IndexOfAny('@', '\uff20', '\ufe6b') >= 0)
         {
-            if (char.IsDigit(c))
+            return true;
+        }
+        for (var i = text.IndexOf('%', StringComparison.Ordinal); i >= 0; i = text.IndexOf('%', i + 1))
+        {
+            var rest = text.AsSpan(i + 1);
+            while (rest.StartsWith("25", StringComparison.Ordinal))
             {
-                if (++digits == 8)
-                {
-                    return true;
-                }
+                rest = rest[2..];
             }
-            else if (c is not (' ' or '.' or '-' or '+' or '(' or ')' or '/'))
+            if (rest.StartsWith("40", StringComparison.Ordinal))
             {
-                digits = 0;
+                return true;
             }
         }
         return false;
     }
+
+    /// <summary>
+    /// Enough digits in a row, however they are grouped, for a phone, account or identity number. Two years beside each other
+    /// (<c>2026/2027</c>) are none, nor is a date with <paramref name="dates"/> (an address often begins with one; a searched one
+    /// may be a birth date), with at most two digits more (<c>2026-05-17-10-ting</c>), nor there a standard and its year
+    /// (<c>iso-27001-2022</c>). A <c>+</c> says it is a phone number.
+    /// </summary>
+    private static bool HasNumber(string text, int least, bool dates)
+    {
+        var groups = new List<string>();
+        var phone = false;
+        var start = -1;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && char.IsDigit(text[i]))
+            {
+                start = start < 0 ? i : start;
+                continue;
+            }
+            if (start >= 0)
+            {
+                groups.Add(string.Concat(text[start..i].Select(c => (char)('0' + (int)char.GetNumericValue(c)))));
+                start = -1;
+            }
+            if (i < text.Length && (text[i] is ' ' or '.' or '+' or '(' or ')' or '/' or '_' || char.GetUnicodeCategory(text[i]) == UnicodeCategory.DashPunctuation))
+            {
+                phone |= text[i] == '+';
+                continue;
+            }
+            if (groups.Sum(g => g.Length) is var digits && digits >= least && (phone || digits - Said(groups, dates) > 2))
+            {
+                return true;
+            }
+            groups.Clear();
+            phone = false;
+        }
+        return false;
+    }
+
+    /// <summary>How many of the digits are two years beside each other, or a date, or a short number with its year.</summary>
+    private static int Said(List<string> groups, bool dates)
+    {
+        if (dates && groups is [{ Length: <= 5 } number, { Length: <= 5 } year] && (IsYear(number) || IsYear(year)))
+        {
+            return number.Length + year.Length;
+        }
+        for (var i = 0; i < groups.Count; i++)
+        {
+            if (i + 1 < groups.Count && IsYear(groups[i]) && IsYear(groups[i + 1])
+                || dates && (groups[i] is { Length: 8 } day && IsDate(day[..4], day[4..6], day[6..])
+                    || i + 2 < groups.Count && (IsDate(groups[i], groups[i + 1], groups[i + 2]) || IsDate(groups[i + 2], groups[i + 1], groups[i]))))
+            {
+                return 8;
+            }
+        }
+        return 0;
+    }
+
+    private static bool IsYear(string group) => group.Length == 4 && group[..2] is "19" or "20";
+
+    private static bool IsDate(string year, string month, string day) => IsYear(year)
+        && DateOnly.TryParseExact($"{year}-{month}-{day}", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
     private static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -159,22 +222,81 @@ public static class StatisticsText
     private static bool Under(string path, string root) =>
         path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && (path.Length == root.Length || path[root.Length] == '/');
 
-    /// <summary>A file's extension: up to ten letters and digits after the last dot, not digits alone (<c>/v1.2</c> is a page).</summary>
-    private static bool HasExtension(string segment)
+    /// <summary>
+    /// What a file's name ends in. Not every ending is one: <c>/asp.net</c>, <c>/node.js</c> and <c>/docs/v1.2</c> are pages, and so are
+    /// <c>.html</c> and <c>.htm</c>. Only addresses that answered with a page are here at all, so a miss lists a file, and nothing more.
+    /// </summary>
+    private static readonly HashSet<string> FileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Pictures, sound and film.
+        "apng", "avif", "bmp", "cur", "eps", "gif", "heic", "ico", "jfif", "jpeg", "jpg", "png", "psd", "svg", "svgz", "tif", "tiff", "webp",
+        "aac", "flac", "m4a", "mid", "mp3", "oga", "ogg", "opus", "wav", "weba", "3gp", "avi", "flv", "m3u8", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogv", "swf", "vtt", "webm", "wmv",
+        // Documents and data.
+        "csv", "doc", "docm", "docx", "dot", "dotx", "epub", "ics", "key", "mobi", "numbers", "odp", "ods", "odt", "pages", "pdf", "pps", "ppsx", "ppt", "pptx", "ps", "rtf", "txt", "vcf", "xls",
+        "xlsm", "xlsx", "atom", "geojson", "gpx", "json", "json5", "jsonl", "jsonld", "kml", "md", "mdx", "ndjson", "parquet", "rdf", "rss", "toml", "tsv", "wsdl", "xml", "xsd", "xsl", "yaml", "yml",
+        // What a page is made of, and what makes one.
+        "cjs", "css", "eot", "jsx", "less", "map", "mjs", "otf", "sass", "scss", "ts", "tsx", "ttf", "wasm", "webmanifest", "woff", "woff2",
+        "ashx", "asmx", "asp", "aspx", "axd", "bat", "cfm", "cgi", "class", "cmd", "do", "dll", "exe", "jsp", "jspx", "lua", "phar", "php", "php3", "php4", "php5", "php7", "phtml", "pl", "py", "rb", "sh", "shtml", "vbs",
+        // What scanners look for.
+        "7z", "apk", "bak", "backup", "bin", "bz2", "cab", "cer", "cfg", "conf", "config", "crt", "db", "deb", "dmg", "dump", "env", "gz", "img", "inc", "ini", "iso", "jar", "lock", "log", "msi", "old", "orig",
+        "p12", "pem", "pfx", "pkg", "properties", "rar", "rpm", "save", "sql", "sqlite", "sqlite3", "swo", "swp", "tar", "tgz", "tmp", "war", "xz", "zip",
+    };
+
+    /// <summary>
+    /// The names a site's own scripts go by. <c>.js</c> alone doesn't tell: <c>/node.js</c> and <c>/docs/vue.js</c> are pages about
+    /// a library. A name of letters alone that isn't one of these is a page's; any other (<c>index-4f2a9c.js</c>, <c>jquery.min.js</c>) a script's.
+    /// </summary>
+    private static readonly HashSet<string> ScriptNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ads", "analytics", "app", "bundle", "chunk", "client", "common", "config", "custom", "env", "functions", "gtag", "gtm", "index", "init", "jquery", "main", "plugins", "polyfills", "runtime", "script", "scripts",
+        "settings", "site", "sw", "swiper", "tracking", "vendor", "vendors", "worker",
+    };
+
+    private static bool IsFile(string segment)
     {
         var dot = segment.LastIndexOf('.');
         if (dot < 0)
         {
             return false;
         }
-        var extension = segment[(dot + 1)..];
-        return extension.Length is > 0 and <= 10 && extension.All(char.IsAsciiLetterOrDigit) && extension.Any(char.IsAsciiLetter)
-            && !extension.Equals("html", StringComparison.OrdinalIgnoreCase) && !extension.Equals("htm", StringComparison.OrdinalIgnoreCase);
+        var (name, extension) = (segment[..dot], segment[(dot + 1)..]);
+        return extension.Equals("js", StringComparison.OrdinalIgnoreCase) ? !name.All(char.IsLetter) || ScriptNames.Contains(name) : FileExtensions.Contains(extension);
     }
 
+    /// <summary>The fewest characters a token in a link is told from a word by.</summary>
+    private const int ShortestToken = 20;
+
     /// <summary>A long number, an id or what looks like a token in a link.</summary>
-    private static bool NamesSomebody(string segment) =>
-        (segment.Length >= 9 && segment.All(char.IsDigit))
-        || Guid.TryParse(segment, out _)
-        || (segment.Length >= 20 && !segment.Contains('-') && segment.Any(char.IsLetter) && segment.Any(char.IsDigit));
+    private static bool NamesSomebody(string segment) => HasNumber(segment, 9, dates: true) || Guid.TryParse(segment, out _) || IsToken(segment);
+
+    /// <summary>
+    /// Whether a segment looks made up by a machine: letters and digits, 20 or more characters, and either a part without a
+    /// separator that long, or, however <c>-</c> and <c>_</c> divide it (base64url has both), a new kind of character in more than a
+    /// quarter of its places. Words, years and model numbers (<c>sony-wh-1000xm5-vs-wh-1000xm4</c>) change kind seldom.
+    /// </summary>
+    private static bool IsToken(string segment)
+    {
+        if (segment.Length < ShortestToken || !segment.Any(char.IsLetter) || !segment.Any(char.IsDigit))
+        {
+            return false;
+        }
+        var (characters, changes) = (0, 0);
+        foreach (var part in segment.Split('-', '_', '.', '~', ' '))
+        {
+            if (part.Length >= ShortestToken && part.Any(char.IsLetter) && part.Any(char.IsDigit))
+            {
+                return true;
+            }
+            characters += part.Length;
+            for (var i = 1; i < part.Length; i++)
+            {
+                // A capital and small letters after it are a word's beginning ("MyVeryLongTitle").
+                var word = char.IsUpper(part[i - 1]) && char.IsLower(part[i]) && (i == 1 || i + 1 < part.Length && char.IsLower(part[i + 1]));
+                changes += !word && Kind(part[i - 1]) != Kind(part[i]) ? 1 : 0;
+            }
+        }
+        return changes * 4 > characters;
+    }
+
+    private static int Kind(char c) => char.IsDigit(c) ? 0 : char.IsUpper(c) ? 1 : char.IsLetter(c) ? 2 : 3;
 }
