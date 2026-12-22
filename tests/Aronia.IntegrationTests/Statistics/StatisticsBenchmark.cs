@@ -17,11 +17,14 @@ namespace Aronia.IntegrationTests.Statistics;
 /// The statistics operations on a large site (docs/perf/statistics.md): <c>ARONIA_PERF_ENTRIES</c> published pages (default
 /// 100 000) under 100 sections, a tenth of them (another tenth each day) with views every day of the last 180, a hundredth with fetches by
 /// each of three AI bots, 2 000 terms and 500 missing addresses a day. Reports p50/p95 of each over HTTP; the bar is 300 ms for
-/// <c>statistics.pages</c>. Runs only with <c>ARONIA_PERF=1</c>.
+/// <c>statistics.pages</c> and 750 ms for <c>statistics.findings</c>, which is measured once more with 1 500 missing addresses that all
+/// lead somewhere by now and rank before the others. Runs only with <c>ARONIA_PERF=1</c>.
 /// </summary>
 public sealed class StatisticsBenchmark(ITestOutputHelper output)
 {
     private const double Bar = 300;
+
+    private const double FindingsBar = 750;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -49,7 +52,7 @@ public sealed class StatisticsBenchmark(ITestOutputHelper output)
         Line("|---|---|");
 
         var slow = new List<string>();
-        async Task MeasureAsync(string what, Func<Task> call, bool bar = false)
+        async Task MeasureAsync(string what, Func<Task> call, double? bar = null)
         {
             await call();
             var times = new List<double>();
@@ -61,38 +64,63 @@ public sealed class StatisticsBenchmark(ITestOutputHelper output)
             }
             times.Sort();
             Line($"| {what} | {times[7].ToString("F0", CultureInfo.InvariantCulture)} / {times[14].ToString("F0", CultureInfo.InvariantCulture)} |");
-            if (bar && times[7] > Bar)
+            if (times[7] > bar)
             {
-                slow.Add($"{what}: {times[7]:F0} ms");
+                slow.Add($"{what}: {times[7]:F0} ms, over {bar}");
             }
         }
         Func<Task> Get(string path) => async () => (await host.Authoring.GetJson("statistics/" + path)).Expect(HttpStatusCode.OK);
 
-        await MeasureAsync("`statistics.pages`", Get("pages?site=main"), bar: true);
-        await MeasureAsync("`statistics.pages`, 7 days", Get("pages?site=main&days=7"), bar: true);
+        await MeasureAsync("`statistics.pages`", Get("pages?site=main"), bar: Bar);
+        await MeasureAsync("`statistics.pages`, 7 days", Get("pages?site=main&days=7"), bar: Bar);
         await MeasureAsync("`statistics.pages`, 90 days", Get("pages?site=main&days=90"));
-        await MeasureAsync("`statistics.pages`, by fetches", Get("pages?site=main&sort=fetches"), bar: true);
+        await MeasureAsync("`statistics.pages`, by fetches", Get("pages?site=main&sort=fetches"), bar: Bar);
         foreach (var filter in new[] { "rising", "falling", "changedSinceAiSearch", "neverFetchedByAiSearch", "notUpdated", "readLess" })
         {
-            await MeasureAsync($"`statistics.pages`, `{filter}`", Get($"pages?site=main&filter={filter}"), bar: true);
+            await MeasureAsync($"`statistics.pages`, `{filter}`", Get($"pages?site=main&filter={filter}"), bar: Bar);
         }
         var cursor = (string)(await ReadAsync(host, "pages", "site=main&limit=100"))["cursor"]!;
-        await MeasureAsync("`statistics.pages`, the next page", Get($"pages?site=main&limit=100&cursor={cursor}"), bar: true);
+        await MeasureAsync("`statistics.pages`, the next page", Get($"pages?site=main&limit=100&cursor={cursor}"), bar: Bar);
         var actor = Limited(host, new GrantLimits { Site = "main", Subtree = Guid.Parse(sections[7]) });
         await MeasureAsync("`statistics.pages`, a grant for one section (2 000 rows gone through)",
-            async () => await host.Executor.ExecuteAsync(new GetPageStatistics { Site = "main" }, new ExecutionOptions(actor), Ct), bar: true);
+            async () => await host.Executor.ExecuteAsync(new GetPageStatistics { Site = "main" }, new ExecutionOptions(actor), Ct), bar: Bar);
         var read = (string)(await ReadAsync(host, "pages", "site=main&limit=1"))["items"]![0]!["entry"]!["id"]!;
         await MeasureAsync("`statistics.entry`", Get($"entries/{read}"));
         await MeasureAsync("`statistics.entry`, 90 days", Get($"entries/{read}?days=90"));
         foreach (var operation in new[] { "findings", "site", "searches", "missing", "bots", "referrers" })
         {
-            await MeasureAsync($"`statistics.{operation}`", Get($"{operation}?site=main"));
+            await MeasureAsync($"`statistics.{operation}`", Get($"{operation}?site=main"), bar: operation == "findings" ? FindingsBar : null);
+        }
+        // The worst a finding goes through: more addresses than it reads that all lead somewhere by now, asked for more often than those that don't.
+        await RedirectAsync(host, 1500);
+        foreach (var operation in new[] { "findings", "missing" })
+        {
+            await MeasureAsync($"`statistics.{operation}`, 1 500 missing addresses that got redirects", Get($"{operation}?site=main"), bar: operation == "findings" ? FindingsBar : null);
         }
         if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } file)
         {
             await File.WriteAllTextAsync(file, _report.ToString(), Ct);
         }
-        Assert.True(slow.Count == 0, $"Over {Bar} ms: {string.Join("; ", slow)}");
+        Assert.True(slow.Count == 0, string.Join("; ", slow));
+    }
+
+    /// <summary>Missing addresses people and bots both asked for, each with a redirect left by a page that has moved since.</summary>
+    private static async Task RedirectAsync(AroniaTestHost host, int count)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand($$"""
+            SET search_path = aronia;
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, status, created_at, source_entry_id)
+                SELECT 'main', 'en', '/was/' || entry_id, entry_id, 'redirect', 301, now(), NULL
+                FROM (SELECT entry_id FROM routes WHERE kind = 'canonical' AND path LIKE '/p%' ORDER BY entry_id LIMIT {{count}}) AS moved;
+            INSERT INTO statistics_missing (site_id, day, locale, path, bot, requests)
+                SELECT 'main', d.day, '', r.path, bot, 100
+                FROM routes r, (SELECT DISTINCT day FROM statistics_missing) AS d, unnest(ARRAY['', 'GPTBot']) AS bot WHERE r.path LIKE '/was/%';
+            """, connection) { CommandTimeout = 1200 };
+        await command.ExecuteNonQueryAsync(Ct);
+        await using var vacuum = new NpgsqlCommand("VACUUM ANALYZE", connection) { CommandTimeout = 1200 };
+        await vacuum.ExecuteNonQueryAsync(Ct);
     }
 
     private void Line(string text)

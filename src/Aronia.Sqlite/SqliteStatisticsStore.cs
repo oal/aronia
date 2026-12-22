@@ -299,7 +299,7 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
             $"""
             WITH s AS (
                 SELECT locale, path, sum(requests) AS requests FROM statistics_missing
-                WHERE site_id = $1 AND day BETWEEN $2 AND $3 AND ($4 IS NULL OR locale = $4) AND ($5 IS NULL OR path = $5) AND path <> '*'
+                WHERE site_id = $1 AND day BETWEEN $2 AND $3 AND ($4 IS NULL OR locale = $4) AND ($5 IS NULL OR path IN (SELECT value FROM json_each($5))) AND path <> '*'
                   AND {(query.Bots is null ? "bot = '' AND $11 IS NULL" : "bot <> '' AND ($11 IS NULL OR bot IN (SELECT value FROM json_each($11)))")}
                 GROUP BY locale, path HAVING sum(requests) >= $6
             )
@@ -307,7 +307,7 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
             ORDER BY min(requests, $7) DESC, locale || ':' || path LIMIT $10
             """,
             r => new StatisticsMissingTotal(r.GetString(0), r.GetString(1), r.GetInt64(2)), ct,
-            [Sql.Text(query.Site), Date(query.Period.From), Date(query.Period.To), Sql.Text(query.Locale), Sql.Text(query.Path), Sql.Long(query.AtLeast),
+            [Sql.Text(query.Site), Date(query.Period.From), Date(query.Period.To), Sql.Text(query.Locale), query.Paths is { } paths ? Sql.TextArray(paths) : Sql.NullTextArray(), Sql.Long(query.AtLeast),
                 .. Rank(query.CountedTo, query.After), Sql.Int(query.Limit), query.Bots?.Names is { } names ? Sql.TextArray(names) : Sql.NullTextArray()]).ConfigureAwait(false);
 
     public async ValueTask<long> GetOtherMissingAsync(string site, StatisticsPeriod period, bool bots, CancellationToken ct) =>
@@ -491,7 +491,7 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
             StatisticsTable.Bots => ("statistics_bots", "site_id, day, bot", "day < $1", false),
             StatisticsTable.BotPages => ("statistics_bot_pages", "site_id, day, locale, entry_id, bot", "day < $1", true),
             StatisticsTable.BotLatest => ("statistics_bot_latest", "site_id, locale, entry_id, bot", "last_fetched < $1", true),
-            _ => ("statistics_dismissals", "site_id, finding", "dismissed_at < $1", false),
+            _ => ("statistics_dismissals", "site_id, finding", $"dismissed_at < $1 OR {Unsaid}", false),
         };
         var before = table switch
         {
@@ -512,6 +512,17 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
             """,
             ct, before, Sql.TextArray(retention.ServedSites), Sql.Int(batch)).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// A dismissal of a finding about a text (its id is <c>kind:locale:text</c>) of which no count is left: the text isn't kept longer in
+    /// what somebody put away than where it was counted.
+    /// </summary>
+    private const string Unsaid = """
+        (t.finding GLOB 'search*' AND NOT EXISTS (
+            SELECT 1 FROM statistics_searches s WHERE s.site_id = t.site_id AND s.locale || ':' || s.term = substr(t.finding, instr(t.finding, ':') + 1))
+         OR t.finding GLOB 'missing*' AND NOT EXISTS (
+            SELECT 1 FROM statistics_missing m WHERE m.site_id = t.site_id AND m.locale || ':' || m.path = substr(t.finding, instr(t.finding, ':') + 1)))
+        """;
 
     /// <summary>The rows after one in the lists' order; parameters <paramref name="first"/> to <paramref name="first"/> + 2 are what counts count to, the row's count and its key.</summary>
     private static string After(string count, string key, int first) =>

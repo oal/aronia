@@ -38,6 +38,7 @@ public static class StatisticsBuilderExtensions
         services.TryAddSingleton<StatisticsState>();
         services.TryAddSingleton(sp => new StatisticsBuffer(sp.GetRequiredService<StatisticsState>(), sp.GetRequiredService<StatisticsBots>(), sp.GetRequiredService<SiteOrigins>(),
             sp.GetRequiredService<SchemaRegistry>(), sp.GetRequiredService<IStorage>(), sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<StatisticsCursors>();
         services.TryAddSingleton<StatisticsReads>();
         services.TryAddSingleton<StatisticsFindings>();
         services.TryAddSingleton<StatisticsForwarder>();

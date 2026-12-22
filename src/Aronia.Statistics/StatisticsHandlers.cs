@@ -117,7 +117,7 @@ internal sealed class GetPageStatisticsHandler(StatisticsReads reads) : IOperati
         var period = StatisticsReads.Period(ctx, op.Days ?? 28);
         var before = StatisticsReads.Before(period);
         var list = $"statistics.pages|{site.Id}|{op.Locale}|{op.Filter ?? "all"}|{op.Sort ?? "views"}";
-        var after = StatisticsReads.Cursor.Read(op.Cursor, list, period);
+        var after = await reads.Cursors.ReadAsync(op.Cursor, list, period, ct).ConfigureAwait(false);
         var limit = op.Limit ?? 50;
         var whole = StatisticsReads.WholeSite(ctx, site);
         var store = ctx.Session.Statistics;
@@ -181,7 +181,7 @@ internal sealed class GetPageStatisticsHandler(StatisticsReads reads) : IOperati
         return new PageStatistics(site.Id, period.From, period.To, [.. kept.Where(r => entries.ContainsKey((r.Entry, r.Locale))).Select(Row)],
             found.Counts is { } c ? new PageStatisticsCounts(c[StatisticsPageFilter.All], c[StatisticsPageFilter.Rising], c[StatisticsPageFilter.Falling], c[StatisticsPageFilter.ChangedSinceAiSearch],
                 c[StatisticsPageFilter.NeverFetchedByAiSearch], c[StatisticsPageFilter.NotUpdated], op.Days == 90 ? null : c[StatisticsPageFilter.ReadLess]) : null,
-            at is not null && last + 1 < found.Rows.Count ? StatisticsReads.Cursor.Write(list, period, new StatisticsAfter(query.ByFetches ? at.Fetches : at.Views, $"{at.Locale}:{at.Entry}")) : null);
+            at is not null && last + 1 < found.Rows.Count ? await reads.Cursors.WriteAsync(list, period, new StatisticsAfter(query.ByFetches ? at.Fetches : at.Views, $"{at.Locale}:{at.Entry}"), ct).ConfigureAwait(false) : null);
     }
 }
 
@@ -196,7 +196,7 @@ internal sealed class GetSiteSearchesHandler(StatisticsReads reads) : IOperation
         StatisticsReads.RequireWholeSite(ctx, site);
         var period = StatisticsReads.Period(ctx, op.Days ?? 28);
         var list = $"statistics.searches|{site.Id}|{op.Locale}|{op.Filter ?? "all"}";
-        var after = StatisticsReads.Cursor.Read(op.Cursor, list, period);
+        var after = await reads.Cursors.ReadAsync(op.Cursor, list, period, ct).ConfigureAwait(false);
         var limit = op.Limit ?? 50;
         var filter = op.Filter switch
         {
@@ -219,7 +219,7 @@ internal sealed class GetSiteSearchesHandler(StatisticsReads reads) : IOperation
             [.. page.Select(s => new SiteSearch(s.Term, s.Locale, s.Searches, s.Results, s.WithoutResults, s.Clicks, Math.Round(Math.Min(1, s.Clicks / (double)s.Searches), 4),
                 [.. opened[(s.Locale, s.Term)].Take(EntriesShown)]))],
             new StatisticsSearchCount(hidden), new StatisticsSearchCount(other),
-            rows.Count > limit ? StatisticsReads.Cursor.Write(list, period, new StatisticsAfter(page[^1].Searches, $"{page[^1].Locale}:{page[^1].Term}")) : null);
+            rows.Count > limit ? await reads.Cursors.WriteAsync(list, period, new StatisticsAfter(page[^1].Searches, $"{page[^1].Locale}:{page[^1].Term}"), ct).ConfigureAwait(false) : null);
     }
 }
 
@@ -227,6 +227,9 @@ internal sealed class GetMissingPagesHandler(StatisticsReads reads) : IOperation
 {
     /// <summary>The most addresses a call looks up, however few of them it can show.</summary>
     private const int MostRead = 500;
+
+    /// <summary>How many it looks up at once.</summary>
+    private const int Together = 100;
 
     public async ValueTask<MissingPages> Handle(GetMissingPages op, OperationContext ctx, CancellationToken ct)
     {
@@ -236,47 +239,40 @@ internal sealed class GetMissingPagesHandler(StatisticsReads reads) : IOperation
         var period = StatisticsReads.Period(ctx, op.Days ?? 28);
         var bots = op.By == "bots";
         var list = $"statistics.missing|{site.Id}|{op.Locale}|{(bots ? "bots" : "people")}|{op.IncludeResolved == true}";
-        var after = StatisticsReads.Cursor.Read(op.Cursor, list, period);
+        var after = await reads.Cursors.ReadAsync(op.Cursor, list, period, ct).ConfigureAwait(false);
         var limit = op.Limit ?? 50;
         var store = ctx.Session.Statistics;
+        // Where the path says its locale, no row has one: the path is asked below.
+        var rows = await store.GetMissingAsync(new StatisticsMissingQuery(site.Id, period, bots ? new StatisticsBotFilter(null) : null, 1, MostRead + 1)
+        { Locale = site.PathsNameLocale ? null : op.Locale, After = after }, ct).ConfigureAwait(false);
         var kept = new List<(StatisticsMissingTotal Row, bool Resolves)>();
         var read = 0;
-        var more = true;
-        while (more && kept.Count < limit && read < MostRead)
+        foreach (var chunk in rows.Take(MostRead).Chunk(Together))
         {
-            var wanted = Math.Min(100, MostRead - read);
-            // Where the path says its locale, no row has one: the path is asked below.
-            var rows = await store.GetMissingAsync(new StatisticsMissingQuery(site.Id, period, bots ? new StatisticsBotFilter(null) : null, 1, wanted)
-            { Locale = site.PathsNameLocale ? null : op.Locale, After = after }, ct).ConfigureAwait(false);
-            more = rows.Count == wanted;
-            foreach (var row in rows)
+            bool Asked(StatisticsMissingTotal row) => op.Locale is not { } locale || !site.PathsNameLocale || site.LocaleOfPath(row.Path) == locale;
+            var asks = chunk.Where(Asked).Select(r => (r.Locale, r.Path)).ToList();
+            var resolves = asks.Zip(await reads.ResolveAsync(ctx, site, asks, ct).ConfigureAwait(false)).ToDictionary(a => a.First, a => a.Second);
+            foreach (var row in chunk.TakeWhile(_ => kept.Count < limit))
             {
-                if (kept.Count == limit)
-                {
-                    more = true;
-                    break;
-                }
                 read++;
-                after = new StatisticsAfter(row.Requests, $"{row.Locale}:{row.Path}");
-                if (op.Locale is { } locale && site.PathsNameLocale && site.LocaleOfPath(row.Path) != locale)
+                if (resolves.TryGetValue((row.Locale, row.Path), out var there) && (!there || op.IncludeResolved == true))
                 {
-                    continue;
-                }
-                var resolves = await reads.ResolvesAsync(ctx, site, row.Locale, row.Path, ct).ConfigureAwait(false);
-                if (!resolves || op.IncludeResolved == true)
-                {
-                    kept.Add((row, resolves));
+                    kept.Add((row, there));
                 }
             }
+            if (kept.Count == limit)
+            {
+                break;
+            }
         }
-        var asked = !bots || kept.Count == 0 ? [] : await store.GetMissingBotsAsync(site.Id, period, [.. kept.Select(k => (k.Row.Locale, k.Row.Path))], ct).ConfigureAwait(false);
-        var by = asked.ToLookup(b => (b.Locale, b.Path));
+        var askedBy = !bots || kept.Count == 0 ? [] : await store.GetMissingBotsAsync(site.Id, period, [.. kept.Select(k => (k.Row.Locale, k.Row.Path))], ct).ConfigureAwait(false);
+        var by = askedBy.ToLookup(b => (b.Locale, b.Path));
         return new MissingPages(site.Id, period.From, period.To,
             [.. kept.Select(k => new MissingAddress(k.Row.Path, k.Row.Locale.Length == 0 ? null : k.Row.Locale, k.Row.Requests,
                 [.. by[(k.Row.Locale, k.Row.Path)].OrderByDescending(b => b.Requests).ThenBy(b => b.Bot, StringComparer.Ordinal).Select(b => new MissingAddressBot(b.Bot, reads.Bots.KindOf(b.Bot), b.Requests))],
                 k.Resolves))],
             new StatisticsRequestCount(await store.GetOtherMissingAsync(site.Id, period, bots, ct).ConfigureAwait(false)),
-            more && after is { } last ? StatisticsReads.Cursor.Write(list, period, last) : null);
+            read < rows.Count ? await reads.Cursors.WriteAsync(list, period, new StatisticsAfter(rows[read - 1].Requests, $"{rows[read - 1].Locale}:{rows[read - 1].Path}"), ct).ConfigureAwait(false) : null);
     }
 }
 

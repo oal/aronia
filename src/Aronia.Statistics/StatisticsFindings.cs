@@ -38,6 +38,9 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
     /// <summary>The most rows a kind goes through for its findings: dismissed ones, addresses that lead somewhere now and entries out of reach are stepped over.</summary>
     private const int MostRead = 1000;
 
+    /// <summary>How many missing addresses are looked up at once.</summary>
+    private const int Together = 100;
+
     /// <summary>The pages under one parent a missing address is compared with.</summary>
     private const int Candidates = 200;
 
@@ -146,36 +149,28 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
     {
         var minimum = MinimumOf(rule);
         var forAi = rule == FindingRules.MissingForAi;
-        var query = new StatisticsMissingQuery(site.Id, period, forAi ? new StatisticsBotFilter(reads.Bots.Of(BotKinds.Ai)) : null, minimum, 50)
+        var query = new StatisticsMissingQuery(site.Id, period, forAi ? new StatisticsBotFilter(reads.Bots.Of(BotKinds.Ai)) : null, minimum, MostRead)
         {
-            Locale = one?.Locale, Path = one?.Value, CountedTo = (long)minimum * FindingRules.CountsTo,
+            Locale = one?.Locale, Paths = one is { } o ? [o.Value] : null, CountedTo = (long)minimum * FindingRules.CountsTo,
         };
-        // What people ask for most, read once: the addresses crawlers ask for are mostly among them.
-        var people = !forAi || one is not null ? [] : (await ctx.Session.Statistics.GetMissingAsync(
-            new StatisticsMissingQuery(site.Id, period, null, FindingRules.MissingPage.Minimum, MostRead), ct).ConfigureAwait(false)).Select(m => (m.Locale, m.Path)).ToHashSet();
         // The query's locale is the row's own, empty where the path says it.
-        return await WalkAsync(query.Limit, after => ctx.Session.Statistics.GetMissingAsync(query with { After = after }, ct),
-            m => new StatisticsAfter(Math.Min(m.Requests, query.CountedTo), $"{m.Locale}:{m.Path}"),
-            async rows =>
+        var rows = await ctx.Session.Statistics.GetMissingAsync(query, ct).ConfigureAwait(false);
+        var found = new List<Finding>();
+        foreach (var chunk in rows.Select(r => (Row: r, Finding: new Finding(Id(rule, r.Locale, r.Path), rule.Kind, r.Requests, rule.Unit, r.Locale.Length == 0 ? null : r.Locale) { Path = r.Path }))
+            .Where(r => shown(r.Finding)).Chunk(Together))
+        {
+            // People asking for it says the same, and says it first.
+            var people = !forAi ? [] : (await ctx.Session.Statistics.GetMissingAsync(new StatisticsMissingQuery(site.Id, period, null, FindingRules.MissingPage.Minimum, int.MaxValue)
+            { Paths = [.. chunk.Select(r => r.Row.Path)] }, ct).ConfigureAwait(false)).Select(m => (m.Locale, m.Path)).ToHashSet();
+            var asked = chunk.Where(r => !people.Contains((r.Row.Locale, r.Row.Path))).ToList();
+            var resolves = await reads.ResolveAsync(ctx, site, [.. asked.Select(r => (r.Row.Locale, r.Row.Path))], ct).ConfigureAwait(false);
+            found.AddRange(asked.Where((_, i) => !resolves[i]).Select(r => r.Finding).Take(MostOfAKind - found.Count));
+            if (found.Count == MostOfAKind)
             {
-                var found = new List<Finding>();
-                foreach (var row in rows)
-                {
-                    var finding = new Finding(Id(rule, row.Locale, row.Path), rule.Kind, row.Requests, rule.Unit, row.Locale.Length == 0 ? null : row.Locale) { Path = row.Path };
-                    if (found.Count == MostOfAKind || people.Contains((row.Locale, row.Path)) || !shown(finding) || await reads.ResolvesAsync(ctx, site, row.Locale, row.Path, ct).ConfigureAwait(false))
-                    {
-                        continue;
-                    }
-                    // People asking for it says the same, and says it first.
-                    if (forAi && await ctx.Session.Statistics.GetMissingAsync(
-                        new StatisticsMissingQuery(site.Id, period, null, FindingRules.MissingPage.Minimum, 1) { Locale = row.Locale, Path = row.Path }, ct).ConfigureAwait(false) is not [])
-                    {
-                        continue;
-                    }
-                    found.Add(finding);
-                }
-                return found;
-            }).ConfigureAwait(false);
+                break;
+            }
+        }
+        return found;
     }
 
     private async ValueTask<List<Finding>> PagesAsync(OperationContext ctx, SiteDefinition site, StatisticsPeriod period, FindingRule rule, (string Locale, string Value)? one,

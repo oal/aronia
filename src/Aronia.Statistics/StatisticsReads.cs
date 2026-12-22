@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations;
@@ -13,11 +10,13 @@ using Aronia.Storage;
 namespace Aronia.Statistics;
 
 /// <summary>What the module's operations share: the site and the days asked for, what an actor may see, entries as they are published, and cursors.</summary>
-internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots, ReadScopes scopes, QueryEngine engine)
+internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots, StatisticsCursors cursors, ReadScopes scopes, QueryEngine engine)
 {
     public StatisticsOptions Options => state.Options;
 
     public StatisticsBots Bots => bots;
+
+    public StatisticsCursors Cursors => cursors;
 
     /// <summary>The most pages a call goes through for a reader whose grant doesn't reach them all; a test makes it smaller.</summary>
     public int MostPagesRead { get; set; } = 2000;
@@ -135,16 +134,44 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
     }
 
     /// <summary>
-    /// Whether an address leads somewhere now, as somebody who isn't signed in would find it: a page, a redirect, or a page
-    /// that is there and not for them.
+    /// Which of these addresses (a locale, empty where the path says it, and a path) lead somewhere now, as somebody who isn't signed
+    /// in would find them: a page, a redirect, or a page that is there and not for them. They are looked up together; only what that
+    /// can't decide is asked one at a time.
     /// </summary>
-    public async ValueTask<bool> ResolvesAsync(OperationContext ctx, SiteDefinition site, string locale, string path, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<bool>> ResolveAsync(OperationContext ctx, SiteDefinition site, IReadOnlyList<(string Locale, string Path)> addresses, CancellationToken ct)
+    {
+        if (addresses.Count == 0)
+        {
+            return [];
+        }
+        IReadOnlyList<bool?> found;
+        try
+        {
+            var scope = await scopes.CreateAsync(new ReadRequest { Site = site.Id }, ct).ConfigureAwait(false);
+            found = await engine.LeadsSomewhereAsync(scope, [.. addresses.Select(a => (Named(site, a.Locale), a.Path))], ctx.Now, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
+        {
+            // A site no longer served.
+            return new bool[addresses.Count];
+        }
+        var result = new bool[addresses.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = found[i] ?? await ResolvesAsync(ctx, site, addresses[i].Locale, addresses[i].Path, ct).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    private static string? Named(SiteDefinition site, string locale) => site.PathsNameLocale ? null : locale.Length > 0 ? locale : site.DefaultLocale;
+
+    /// <summary>The same for one address, by the read a front end makes for it: what <see cref="ResolveAsync"/> must agree with.</summary>
+    internal async ValueTask<bool> ResolvesAsync(OperationContext ctx, SiteDefinition site, string locale, string path, CancellationToken ct)
     {
         try
         {
-            var named = site.PathsNameLocale ? null : locale.Length > 0 ? locale : site.DefaultLocale;
-            var scope = await scopes.CreateAsync(new ReadRequest { Site = site.Id, Locale = named }, ct).ConfigureAwait(false);
-            var found = await engine.ResolveAsync(scope, path, named, null as string, ctx.Now, ct).ConfigureAwait(false);
+            var scope = await scopes.CreateAsync(new ReadRequest { Site = site.Id }, ct).ConfigureAwait(false);
+            var found = await engine.ResolveAsync(scope, path, Named(site, locale), null as string, ctx.Now, ct).ConfigureAwait(false);
             return found.Problem is null or { Code: ProblemCode.Unauthenticated or ProblemCode.Refused };
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.Usage or ProblemCode.NotFound)
@@ -152,55 +179,5 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
             // An address no page can have.
             return false;
         }
-    }
-
-    /// <summary>
-    /// Where a list goes on: the last row's count and key, bound to the operation, its input and the day it was read, since
-    /// the counts of another day are in another order.
-    /// </summary>
-    internal static class Cursor
-    {
-        private const int CheckLength = 12;
-
-        public static string Write(string list, StatisticsPeriod period, StatisticsAfter last)
-        {
-            var body = Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{last.Count}\n{last.Key}"));
-            return OperationExecutor.Base64Url([.. Check(list, period, body), .. body]);
-        }
-
-        public static StatisticsAfter? Read(string? cursor, string list, StatisticsPeriod period)
-        {
-            if (cursor is null)
-            {
-                return null;
-            }
-            byte[] bytes;
-            try
-            {
-                var padded = cursor.Replace('-', '+').Replace('_', '/');
-                bytes = Convert.FromBase64String(padded + new string('=', (4 - padded.Length % 4) % 4));
-            }
-            catch (FormatException)
-            {
-                throw Bad();
-            }
-            if (bytes.Length <= CheckLength || !Check(list, period, bytes.AsSpan(CheckLength)).AsSpan().SequenceEqual(bytes.AsSpan(0, CheckLength)))
-            {
-                throw Bad();
-            }
-            var body = Encoding.UTF8.GetString(bytes, CheckLength, bytes.Length - CheckLength);
-            var end = body.IndexOf('\n', StringComparison.Ordinal);
-            return end > 0 && long.TryParse(body.AsSpan(0, end), NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? new StatisticsAfter(count, body[(end + 1)..]) : throw Bad();
-        }
-
-        private static byte[] Check(string list, StatisticsPeriod period, ReadOnlySpan<byte> body)
-        {
-            byte[] all = [.. Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{list}\n{period.From:yyyy-MM-dd}\n{period.To:yyyy-MM-dd}\n")), .. body];
-            return SHA256.HashData(all)[..CheckLength];
-        }
-
-        private static ProblemException Bad() =>
-            Fail.Usage(UsageReason.BadCursor, "The cursor isn't one this list gave out today.", "Send back the cursor of the previous page unchanged, with the same input; begin again on a new day.",
-                [new ProblemError("/cursor", "badCursor", "not a cursor of this list")]);
     }
 }

@@ -89,11 +89,11 @@ public sealed class StatisticsCollectTests
         (await With(null)).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "missingToken");
         (await With("ars_" + new string('x', 32))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
         (await With("something else")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
-        // The local developer, an administrator's personal token, a service token with everything else, and a read token.
+        // The local developer, an administrator's personal token, and a service token with everything else.
         (await With(AroniaTestHost.DevelopmentToken)).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
         (await With((await host.ExecuteAsync(new CreateToken { Name = "laptop", Scopes = ["admin", "statistics:collect"] })).Secret)).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
         (await With(await TokenAsync(host, "admin"))).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
-        (await With((await host.ExecuteAsync(new CreateToken { Name = "web", Kind = TokenKinds.Read, Site = "main" })).Secret)).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        (await With((await host.ExecuteAsync(new CreateToken { Name = "web", Kind = TokenKinds.Read, Site = "main" })).Secret)).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
         // With another scope beside it, it is still a token that may send.
         (await With(await TokenAsync(host, "statistics:collect", "content:read"))).Expect(HttpStatusCode.NoContent);
 

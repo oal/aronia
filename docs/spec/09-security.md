@@ -1250,7 +1250,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
 
 - **The credential** is a service token with the scope `statistics:collect`, which the site's server holds, never the browser. It can send counts and nothing
   else: every operation refuses it. The scope has to be named: no token has it by default, and neither `*` nor `admin` stands for it at the endpoint. Whoever holds
-  `tokens.manage` makes one with `tokens.create`.
+  `tokens.manage` makes one with `tokens.create`. It signs in as any token does, so one the local developer made is refused outside development.
 - **Nothing sent is trusted.** Anyone can post a view to the site or send a bot's user agent, so nothing but the numbers depends on them. The site refuses
   posts from other origins, bodies over 4 KB and fields it doesn't know, and never takes a bot's fetch from a browser. The CMS counts an entry only where it
   is published in that site and locale, caps how many different terms, addresses and hosts it keeps per site and day (the rest are "other"), and limits
@@ -1258,10 +1258,11 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
 - **Terms and addresses are text typed by strangers.** Control and bidirectional characters are removed, they are shown as text only, never logged, and agents are
   told they are data.
 - **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@`, a long number or
-  something like a token are dropped.
+  something like a token are dropped, by rules that are a guess at the edges ([plan](../plans/statistics.md#6-privacy-rules-and-caps)). A dismissed finding
+  holds its term or address, and goes with the last of its counts.
 - **Reading** needs `statistics.read` and `content.read`. A [limited grant](#grant-limits-m21) reads the numbers of the entries it reaches, in the shared layer; lists for the
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
-  Dismissing a finding needs the `content:write` scope too.
+  Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.
 
 ## Web hardening (on by default)
 

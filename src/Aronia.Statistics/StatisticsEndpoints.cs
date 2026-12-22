@@ -66,20 +66,20 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         context.Response.StatusCode = StatusCodes.Status204NoContent;
     }
 
-    /// <summary>Only a service token that names the scope: <c>*</c> doesn't stand for it, so nobody puts an administrator's token on a web server to make this work.</summary>
+    /// <summary>
+    /// Signs in as any request to the Authoring API does (revoked, expired, disabled, and the local developer's outside
+    /// development: all refused there), and then takes only a service token that names the scope: <c>*</c> doesn't stand for it,
+    /// so nobody puts an administrator's token on a web server to make this work.
+    /// </summary>
     private static async Task AuthorizeAsync(HttpContext context, IServiceProvider services)
     {
         const string Scheme = "Bearer ";
+        await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
         var header = context.Request.Headers.Authorization.ToString();
-        var token = header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase) ? header[Scheme.Length..].Trim() : "";
-        var row = TokenAuthenticator.IsAroniaToken(token)
-            ? await services.GetRequiredService<TokenAuthenticator>().IdentifyAsync(token, context.RequestAborted).ConfigureAwait(false)
+        // The row the sign-in just read, for what an actor doesn't say: a service client's access token is a service's too.
+        var row = header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)
+            ? await services.GetRequiredService<TokenAuthenticator>().IdentifyAsync(header[Scheme.Length..].Trim(), context.RequestAborted).ConfigureAwait(false)
             : null;
-        if (row is null)
-        {
-            // Without a valid one the Authoring API's own sign-in says what is wrong; the local developer passes it.
-            await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
-        }
         if (row is not { Kind: TokenKinds.Service } || !row.Scopes.Contains(Scopes.StatisticsCollect))
         {
             throw Fail.Refused(RefusedReason.MissingScope, $"Sending statistics takes a service token with the scope '{Scopes.StatisticsCollect}'; no other token is taken, an administrator's included.",

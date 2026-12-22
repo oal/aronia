@@ -108,7 +108,7 @@ application/json`, at most **262 144 bytes** and **100 events**.
 |---|---|---|
 | 204 | – | Taken. Also when the module counts nothing right now (development, [restored mode](#7-counting-in-the-cms), a kind switched off) |
 | 400 | `usage`/`badInput` | Not JSON (`RequestJson.Parse`), over 100 events, an event with a wrong shape. The whole batch is refused: it is our adapter's bug |
-| 401 | `unauthenticated` | No token, or one that is invalid, expired or revoked |
+| 401 | `unauthenticated` | No token, or one the Authoring API doesn't take: invalid, expired or revoked, a read or preview token, and outside development one the local developer made |
 | 403 | `refused`/`missingScope` | Any other token, an administrator's included: only a **service** token whose own list of scopes names `statistics:collect` |
 | 413, 415 | `usage` | As above |
 | 429 | `rate_limited` | The `statistics` policy |
@@ -132,6 +132,8 @@ An ordinary **service token** with one new scope, `Scopes.StatisticsCollect = "s
 - **It can only send counts.** An actor whose scopes are exactly `statistics:collect` is refused every operation (`refused`/`missingScope`) at the
   top of `DefaultOperationPolicy`, the ones that need no scope included. The Query API, `/mcp` and preview never took service tokens.
 - The endpoint wants the scope by name: `*` and `admin` don't stand for it, so nobody puts an administrator's token on a web server to make it work.
+
+The endpoint signs a token in as every request to the Authoring API is signed in (`IAuthoringAuthenticator`), and only then looks at its kind and scopes.
 
 Someone who holds `tokens.manage` makes one (service tokens don't expire unless told to; revoke it with `aronia token revoke`):
 
@@ -356,13 +358,26 @@ One implementation, in the CMS (`StatisticsText`), at the time a count arrives; 
 `tests/fixtures/statistics/text.json` for the .NET suite alone.
 
 **A term**, in order: NFC; control and format characters (Unicode Cc, Cf: line breaks, bidirectional marks, zero-width) become spaces; white space
-collapses; trim; lower case (invariant). Then it is **dropped** when: it has no letter or digit; it is over 100 characters; it has an `@`; its
-digits, ignoring spaces, `.`, `-`, `+`, `(`, `)` and `/` between them, have a run of 8 or more (phone, account and identity numbers).
+collapses; trim; lower case (invariant). Then it is **dropped** when: it has no letter or digit; it is over 100 characters; it has an `@` (of any
+width, or escaped as `%40`, `%2540` and so on); or its digits, ignoring spaces, `.`, `+`, `(`, `)`, `/`, `_` and every dash between them, have a run of 8 or more
+(phone, account and identity numbers). **Two years beside each other** (1900 to 2099: "skolerute 2026/2027", "budsjett 2025-2026") are no such number, with at most two
+digits more in the run and no `+`. A full date is one: it may be when somebody was born.
 
 **A path**: from the `/` to before `?` or `#`; percent-decoded once as UTF-8 (left as it is when that fails); NFC; a trailing `/` removed except in
-`/`; **dropped** when it is over 512 characters, has a control or format character or an `@`, is under `/__aronia` or `/.well-known`, has a last
-segment with a file extension other than `.html` or `.htm`, or has a segment that is a run of 9 or more digits, a UUID, or 20 or more characters
-mixing letters and digits without a `-` (tokens in links).
+`/`; **dropped** when it is over 512 characters, has a control or format character or an `@` (as in a term), is under `/__aronia` or `/.well-known`, has a segment
+that begins with a `.`, has a last segment that names a file, or has a segment with one of these in it:
+
+- **a long number**: 9 or more digits, read as in a term (`/order/no-123456789012`, `/people/19850412-1234`). Besides two years, a date passes here, since addresses
+  often begin with one (`/2026-05-17-programme`), and so does a number of up to 5 digits with its year (`/iso-27001-2022`); again with at most two digits more;
+- **a UUID**;
+- **what looks like a token in a link**: 20 or more characters with both letters and digits, where a part between `-`, `_`, `.`, `~` or spaces is itself that long
+  and mixes both, or where a new kind of character (small letter, capital, digit) begins in more than a quarter of the places. Slugs with years and model
+  numbers (`/sony-wh-1000xm5-vs-wh-1000xm4`) change kind seldom, and a capital that begins a word doesn't count. It is a guess: of random base64url tokens, some 4 % of
+  those with 20 characters still pass, 0.7 % with 32 and 0.1 % with 43, nearly all of them because they have no digit.
+
+**A file** is told by a list of extensions (`FileExtensions`), not by a dot: `/asp.net`, `/docs/v1.2` and `.html` are pages. `.js` can be either: a name of letters alone
+is a page's (`/node.js`, `/docs/vue.js`), unless it is one that sites' own scripts go by (`main.js`, `analytics.js`: `ScriptNames`), and any other name is a script's
+(`index-4f2a9c.js`, `jquery.min.js`). Bots' and browsers' requests for files mostly never get here, since only an address answered with a page is reported.
 
 **A referrer**: a valid host name (IDNA, ASCII, ≤ 253), port and a leading `www.` removed. An IP address or a name without a dot is dropped to
 `direct`.
@@ -404,7 +419,8 @@ site-only host), `dropped`, `filtered`, `unpublished`, `overflow`), `aronia.stat
 Logs with `LoggerMessage`, without values.
 
 **The job** `statistics.prune` (worker role, `15 4 * * *`, destructive, timeout 10 min): deletes in batches of 5 000 what is past its time below,
-counts of entries that no longer exist, counts of sites no longer served and not in `sites`, and dismissals past 90 days.
+counts of entries that no longer exist, counts of sites no longer served and not in `sites`, and dismissals past 90 days, or whose term or address has no
+rows left: a dismissal's id holds the text, which must not outlive its counts.
 
 **Configuration**, `Aronia:Statistics`, bound with `BindResumable` and validated at start:
 
@@ -458,7 +474,7 @@ NOT NULL DEFAULT 0`.
 | `statistics_bots` | `site_id, day, bot` | `fetches` | | 25 months |
 | `statistics_bot_pages` | `site_id, day, locale, entry_id uuid, bot` | `fetches` | `(entry_id, day)` | 90 days |
 | `statistics_bot_latest` | `site_id, locale, entry_id uuid, bot` | `last_fetched timestamptz` | | 25 months after it |
-| `statistics_dismissals` | `site_id, finding text` | `count`, `dismissed_at timestamptz`, `dismissed_by` (an actor, as `entries.created_by`: `jsonb`, SQLite `TEXT`) | | 90 days |
+| `statistics_dismissals` | `site_id, finding text` | `count`, `dismissed_at timestamptz`, `dismissed_by` (an actor, as `entries.created_by`: `jsonb`, SQLite `TEXT`) | | 90 days, and never longer than its term or address |
 
 - `statistics_referrers.host` is `''` for direct; `statistics_missing.bot` is `''` for people and `locale` is `''` when the path says it; `*` is
   "other".
@@ -493,8 +509,9 @@ bulk, a constant number of queries). It adds no rule of its own.
 In `Aronia.Statistics`, `[OperationCatalog] StatisticsOperations`. All are `Effect.Read`, scope `content:read`, except `statistics.dismiss`. Inputs
 have nullable properties and refuse unknown ones. Common input: `site` (null: the only served one, else `usage`/`badInput`), `days` (`7`, `28` or
 `90`; null is 28), `locale` (null: all), `limit`, `cursor`. Common output: `site`, `from`, `to` (dates, both included). Counts are integers,
-`change` is a fraction (`0.12`) or null, days `yyyy-MM-dd`. Cursors are bound to the operation, its input and `to`; one from another day or input is
-`badCursor`.
+`change` is a fraction (`0.12`) or null, days `yyyy-MM-dd`. Cursors are bound to the operation, its input and `to`, and encrypted
+(`StatisticsCursors`: AES-GCM with the system key `statistics.cursor`, which every replica shares), since a position can be a row the reader may not see. One that
+was changed or made up, or is from another day or input, is `badCursor`.
 
 `EntryRef` below is `{ id, type, locale, title, url }`: the published title by `EntryLoader.Title`, so a title of personal data is left out as
 elsewhere; `url` null without a route. Series have one value per day, zeros included.
@@ -555,8 +572,8 @@ cursor }`, most searched first. `hidden`: searches for terms under the minimum. 
 its 10 searches included.
 
 **`statistics.missing`** `{ site, days, by: people | bots (people), includeResolved, limit, cursor }` → `{ …, items: [{ path, locale, requests,
-bots: [{ bot, kind, requests }], resolves }], other: { requests }, cursor }`. An address that now leads somewhere (resolved with the query engine as
-an anonymous reader would: a page, a restricted page or a redirect) is left out unless `includeResolved`: a redirect just made takes its address off
+bots: [{ bot, kind, requests }], resolves }], other: { requests }, cursor }`. An address that now leads somewhere (for an anonymous reader: a page, a restricted page or a redirect,
+by the rules of the query engine's resolve; `QueryEngine.LeadsSomewhereAsync` looks up a hundred together) is left out unless `includeResolved`: a redirect just made takes its address off
 the list at once. A call looks up at most 500 addresses: past that a page can be short, or empty, with a `cursor`.
 
 **`statistics.referrers`** `{ site, days }` → `{ …, entrances, groups: [{ group, entrances }], hosts: [{ host, group, name, entrances }] (≤ 100),
@@ -597,7 +614,9 @@ are left out where the kind has none; `locale` is null for an address whose path
 
 - `published` is as in [item 10](#10-the-operations). An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
 - **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Home takes the first 4.
-- **Dismissed** findings are left out until the count has doubled since, or 90 days have passed.
+- **What it costs**: a p50 of at most 750 ms at 100 000 pages, also when it goes through 1,000 addresses of a kind that all got redirects
+  ([measured](../perf/statistics.md#statistics-operations)).
+- **Dismissed** findings are left out until the count has doubled since, 90 days have passed, or nothing is kept of the term or address any more.
 - `suggestion` (missing addresses): the published page of the site (and locale) whose address ends in the same last segment, when there is exactly
   one; else the one under the same parent path with the smallest edit distance, up to a third of the segment's length; else none. At most 200
   candidates per finding.

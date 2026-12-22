@@ -236,8 +236,8 @@ public sealed record StatisticsMissingQuery(string Site, StatisticsPeriod Period
 {
     public string? Locale { get; init; }
 
-    /// <summary>This path alone.</summary>
-    public string? Path { get; init; }
+    /// <summary>These paths alone.</summary>
+    public IReadOnlyCollection<string>? Paths { get; init; }
 
     /// <inheritdoc cref="StatisticsSearchQuery.CountedTo"/>
     public long CountedTo { get; init; } = long.MaxValue;
