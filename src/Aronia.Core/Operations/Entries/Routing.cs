@@ -42,18 +42,23 @@ internal static class Routing
     {
         // The publish's pages' stored routes, read at once (the moves and collisions below compare against them).
         await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
+        var follow = state.Entries.Count == outcomes.Count ? [] : Followers(state, outcomes);
         var depths = new Dictionary<Guid, int>();
-        foreach (var outcome in outcomes.Where(o => o.After.Type.IsTreePage))
+        foreach (var page in outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage))
         {
-            depths[outcome.After.Entry.Id] = await DepthAsync(state, outcome.After.Entry.Id, ct).ConfigureAwait(false);
+            depths[page.Entry.Id] = await DepthAsync(state, page.Entry.Id, ct).ConfigureAwait(false);
         }
         var ordered = outcomes
             .OrderBy(o => o.After.Type.IsTreePage ? 0 : o.After.Type.IsPage ? 1 : 2)
             .ThenBy(o => depths.GetValueOrDefault(o.After.Entry.Id))
             .ThenBy(o => o.After.Entry.Id)
             .ToList();
+        var followed = new List<(Guid Entry, IReadOnlyList<RouteRow> Moved)>();
+        var anchors = new Dictionary<(string, string, string, Guid?), string?>();
+        var following = new Queue<LoadedEntry>(follow.OrderBy(e => e.Type.IsTreePage ? 0 : 1).ThenBy(e => depths.GetValueOrDefault(e.Entry.Id)));
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
+            await FollowAsync(before: outcome.After).ConfigureAwait(false);
             var (routes, failed) = await TryNamedAsync(outcome, () => PlanEntryAsync(ctx, state, outcome.After, ct), problems).ConfigureAwait(false);
             if (failed)
             {
@@ -62,13 +67,18 @@ internal static class Routing
             }
             outcome.Routes = routes;
         }
+        await FollowAsync(before: null).ConfigureAwait(false);
         // Who holds each planned path in storage, read at once.
-        await state.PrefetchHoldersAsync(ordered.SelectMany(o => o.Routes).Where(r => r.Kind == RouteRow.Canonical).Select(r => (r.SiteId, r.Locale, r.Path)), ct)
-            .ConfigureAwait(false);
+        await state.PrefetchHoldersAsync(ordered.SelectMany(o => o.Routes).Where(r => r.Kind == RouteRow.Canonical).Concat(followed.SelectMany(f => f.Moved))
+            .SelectMany(r => state.StoredPaths(r.SiteId, r.Locale, r.Path), (r, path) => (r.SiteId, r.Locale, path)), ct).ConfigureAwait(false);
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
             await TryNamedAsync(outcome, () => CheckReservedAsync(ctx, state, outcome, ct), problems).ConfigureAwait(false);
             await TryNamedAsync(outcome, () => CheckTakenAsync(state, outcome, ct), problems).ConfigureAwait(false);
+        }
+        foreach (var (entry, moved) in followed)
+        {
+            await CheckFollowedAsync(ctx, state, entry, moved, ct).ConfigureAwait(false);
         }
         foreach (var outcome in ordered.Where(o => o.After.Type.IsRedirect))
         {
@@ -84,11 +94,105 @@ internal static class Routing
         }
         try
         {
-            await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await CheckMovesAsync(ctx, state, outcomes, followed, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (problems is not null)
         {
             problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+
+        // Tree pages go by depth and before the others, as the publish's own do, so each finds its parent or mount where it will be.
+        async ValueTask FollowAsync(LoadedEntry? before)
+        {
+            while (following.TryPeek(out var next) && (before is null || Order(next).CompareTo(Order(before)) < 0))
+            {
+                following.Dequeue();
+                if (await FollowRoutesAsync(state, next.Entry.Id, anchors, ct).ConfigureAwait(false) is { Count: > 0 } moved)
+                {
+                    followed.Add((next.Entry.Id, moved));
+                }
+            }
+        }
+
+        (int, int) Order(LoadedEntry page) => (page.Type.IsTreePage ? 0 : 1, depths.GetValueOrDefault(page.Entry.Id));
+    }
+
+    /// <summary>
+    /// The pages that earlier changes in the state planned routes for (a changeset scheduled before, or the publish it is laid
+    /// over) and that this one can move without changing them: those in its sites' trees or below their mounts, and those below a prefix of an
+    /// entry it changes.
+    /// </summary>
+    private static List<LoadedEntry> Followers(FutureState state, IReadOnlyList<EntryOutcome> outcomes)
+    {
+        var own = outcomes.Select(o => o.After.Entry.Id).ToHashSet();
+        var trees = outcomes.Where(o => o.After.Type.IsTreePage).Select(o => o.After.Entry.SiteId).ToHashSet();
+        var mounts = outcomes.Where(o => o.After.Type.IsTreePage || o.After.Type.IsSingleton).Select(o => o.After.Entry.SiteId).ToHashSet();
+        return [.. state.Entries.Values.Where(e => !own.Contains(e.Entry.Id) && state.PlannedRoutes(e.Entry.Id) is { Count: > 0 } routes &&
+            (e.Type.IsTreePage ? trees.Contains(e.Entry.SiteId)
+                : routes.Any(r => r.AnchorKey is not null && (r.AnchorEntryId is { } anchor ? own.Contains(anchor) : mounts.Contains(e.Entry.SiteId)))))];
+    }
+
+    /// <summary>Moves a page's planned canonical routes to where its parent or its anchor is now, and says which of them moved.</summary>
+    /// <param name="anchors">
+    /// Where each anchor is, worked out once however many pages are below it. The pages below one come after every page the change
+    /// plans and every tree page that follows, so it stays there.
+    /// </param>
+    private static async ValueTask<List<RouteRow>> FollowRoutesAsync(FutureState state, Guid entry, Dictionary<(string, string, string, Guid?), string?> anchors, CancellationToken ct)
+    {
+        var moved = new List<RouteRow>();
+        var routes = state.PlannedRoutes(entry)!.ToList();
+        for (var i = 0; i < routes.Count; i++)
+        {
+            if (routes[i] is not { Kind: RouteRow.Canonical } route)
+            {
+                continue;
+            }
+            // Without a parent or an anchor in the locale any more the page has no URL, which is refused where that is taken away.
+            var now = route;
+            if (route.AnchorKey is { } key)
+            {
+                var id = (route.SiteId, route.Locale, key, route.AnchorEntryId);
+                if (!anchors.TryGetValue(id, out var anchor))
+                {
+                    anchors[id] = anchor = await state.AnchorPathAsync(route.SiteId, route.Locale, key, route.AnchorEntryId, route.AnchorPath, ct).ConfigureAwait(false);
+                }
+                if (anchor is not null)
+                {
+                    now = route with { Path = RouteRow.Join(anchor, route.StoredPath), AnchorPath = anchor };
+                }
+            }
+            else if (state.Get(entry) is { Type.IsTreePage: true, CurrentParent: { } parent } &&
+                await state.CanonicalRouteAsync(route.SiteId, route.Locale, parent, ct).ConfigureAwait(false) is { } above)
+            {
+                now = route with { Path = RouteRow.Join(above.Path, route.Path[(route.Path.LastIndexOf('/') + 1)..]) };
+            }
+            if (now.Path != route.Path)
+            {
+                routes[i] = now;
+                moved.Add(now);
+            }
+        }
+        if (moved.Count > 0)
+        {
+            state.SetRoutes(entry, routes);
+        }
+        return moved;
+    }
+
+    /// <summary>Refuses to move a page an earlier change planned (<see cref="FollowRoutesAsync"/>) to a reserved address or another page's path.</summary>
+    private static async ValueTask CheckFollowedAsync(OperationContext ctx, FutureState state, Guid entry, IReadOnlyList<RouteRow> moved, CancellationToken ct)
+    {
+        foreach (var route in moved)
+        {
+            if (ReservedAddresses.Check(ctx, route, entry, "/sys/url", $"The change moves entry '{entry}' to") is { } reserved)
+            {
+                throw new ProblemException(reserved.Problem) { Entry = entry };
+            }
+            if (await state.RouteHolderAsync(route.SiteId, route.Locale, route.Path, entry, ct).ConfigureAwait(false) is { } holder)
+            {
+                throw RouteTaken(route, holder, entry, $"The change moves entry '{entry}' to '{route.Path}' in '{route.SiteId}' ({route.Locale}), which belongs to entry '{holder}'.",
+                    "Change one of the slugs, or move the pages apart.", "/sys/url");
+            }
         }
     }
 
@@ -499,20 +603,27 @@ internal static class Routing
     /// <summary>
     /// The routes a publish moves without planning them: the stored descendants of a tree page whose path changes, and the
     /// routes below an anchor whose path changes (one row, but their full paths still mustn't collide, <see cref="AnchorCollisions"/>).
-    /// A mount that disappears while routes below it stay live is refused.
+    /// The descendants that earlier changes move (<see cref="FutureState.Sections"/>) aren't read again: what this one moves is
+    /// looked up among them. A mount that disappears while routes below it stay live is refused.
     /// </summary>
-    private static async ValueTask CheckMovesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <param name="followed">The pages of earlier changes that this one moves (<see cref="FollowRoutesAsync"/>), whose descendants go along.</param>
+    private static async ValueTask CheckMovesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes,
+        IReadOnlyList<(Guid Entry, IReadOnlyList<RouteRow> Moved)> followed, CancellationToken ct)
     {
+        var earlier = state.Sections.ToList();
         // Subtrees: each stored descendant's new path, read for the whole subtree in one query.
         var claimed = new Dictionary<(string, string, string), Guid>();
         var subtrees = new List<AnchorCollisions.Subtree>();
-        foreach (var outcome in outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null))
+        var trees = outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null)
+            .Select(o => (o.After.Entry, Routes: (IEnumerable<RouteRow>)o.Routes))
+            .Concat(followed.Select(f => (state.Get(f.Entry)!.Entry, Routes: (IEnumerable<RouteRow>)f.Moved)).Where(f => state.Get(f.Entry.Id)!.Type.IsTreePage));
+        foreach (var (entry, routes) in trees)
         {
-            var entry = outcome.After.Entry;
-            foreach (var planned in outcome.Routes.Where(r => r.Kind == RouteRow.Canonical))
+            foreach (var planned in routes.Where(r => r.Kind == RouteRow.Canonical))
             {
                 var stored = await state.StoredCanonicalRouteAsync(planned.SiteId, planned.Locale, entry.Id, ct).ConfigureAwait(false);
-                if (stored is null || stored.Path == planned.Path)
+                // Where the page was already, so are the pages below it: those an earlier change moved there were checked with it, and stay in Sections.
+                if (stored is null || await state.WasAtAsync(stored, ct).ConfigureAwait(false) == planned.Path)
                 {
                     continue;
                 }
@@ -551,6 +662,10 @@ internal static class Routing
                 if (pages.Count > 0)
                 {
                     subtrees.Add(new AnchorCollisions.Subtree(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path, pages));
+                    if (stored.Path != planned.Path)
+                    {
+                        state.AddSection(new FutureState.MovedSection(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path));
+                    }
                 }
             }
         }
@@ -570,7 +685,8 @@ internal static class Routing
                     continue;
                 }
                 var future = await state.MountAsync(site, anchor.Locale, settingsType, field, ct).ConfigureAwait(false);
-                anchors.Add(anchor, future?.Path);
+                var returns = state.AnchorReturns(anchor, future?.Path);
+                anchors.Add(anchor, future?.Path, returns);
                 if (!changed.Contains(site.Id))
                 {
                     continue;
@@ -590,9 +706,9 @@ internal static class Routing
                     }
                     continue;
                 }
-                if (future.Value.Path != anchor.Path)
+                if (future.Value.Path != anchor.Path || returns)
                 {
-                    await CheckAnchorMoveAsync(ctx, state, anchor, future.Value.Path, ct).ConfigureAwait(false);
+                    await CheckAnchorMoveAsync(ctx, state, anchor, future.Value.Path, earlier, ct).ConfigureAwait(false);
                     foreach (var cause in outcomes.Where(o => o.After.Entry.SiteId == site.Id && (o.After.Type.IsTreePage || o.After.Type.IsSingleton)))
                     {
                         cause.AddMovedAnchor(anchor);
@@ -604,20 +720,20 @@ internal static class Routing
         // Reference prefixes keyed by an entry the publish changes (a category's slug).
         var claims = new List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)>();
         var prefixesOf = await state.StoredPrefixesAsync(ct).ConfigureAwait(false);
-        var moves = new Dictionary<Guid, string?>();
+        var moves = new Dictionary<Guid, (string? Path, bool Returns)>();
         foreach (var anchor in state.Entries.Keys.SelectMany(id => prefixesOf[id]))
         {
             var future = await state.AnchorPathAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, anchor.Path, ct).ConfigureAwait(false);
-            moves[anchor.Id!.Value] = future;
-            anchors.Add(anchor, future);
+            moves[anchor.Id!.Value] = (future, state.AnchorReturns(anchor, future));
+            anchors.Add(anchor, future, moves[anchor.Id!.Value].Returns);
         }
         foreach (var outcome in outcomes)
         {
             foreach (var anchor in prefixesOf[outcome.After.Entry.Id])
             {
-                if (moves[anchor.Id!.Value] is { } future && future != anchor.Path)
+                if (moves[anchor.Id!.Value] is ({ } future, var returns) && (future != anchor.Path || returns))
                 {
-                    await CheckAnchorMoveAsync(ctx, state, anchor, future, ct).ConfigureAwait(false);
+                    await CheckAnchorMoveAsync(ctx, state, anchor, future, earlier, ct).ConfigureAwait(false);
                     outcome.AddMovedAnchor(anchor);
                     claims.Add((anchor.SiteId, anchor.Locale, anchor.AnchorKey!, future, anchor.AnchorEntryId!.Value, outcome.After.Entry.Id, "/fields/" + ReferenceTargetField(ctx, anchor.AnchorKey!)));
                 }
@@ -700,9 +816,10 @@ internal static class Routing
     /// <summary>
     /// Refuses an anchor move that would put a route below it on a full path a tree page keeps, or at an address of the CMS:
     /// every one when the anchor itself moves to such an address, and when it moves to the root the ones whose own first
-    /// segment is.
+    /// segment is. A tree page can keep its path or have it from one of the sections moved <paramref name="earlier"/>.
     /// </summary>
-    private static async ValueTask CheckAnchorMoveAsync(OperationContext ctx, FutureState state, RouteRow anchor, string newPath, CancellationToken ct)
+    private static async ValueTask CheckAnchorMoveAsync(OperationContext ctx, FutureState state, RouteRow anchor, string newPath,
+        IReadOnlyList<FutureState.MovedSection> earlier, CancellationToken ct)
     {
         if (anchor.Id is { } movedAnchor && (newPath == "/" || ReservedAddresses.Check(ctx, anchor with { Path = newPath }, Guid.Empty, "") is not null))
         {
@@ -717,23 +834,53 @@ internal static class Routing
                 }
             }
         }
-        // Pages that meet only in passing, as the publish moves one of them away, are read over.
-        for (var limit = 20; ; limit *= 10)
+        await CheckAsync(newPath, "", path => path).ConfigureAwait(false);
+        foreach (var section in earlier.Where(s => s.SiteId == anchor.SiteId && s.Locale == anchor.Locale))
         {
-            var meeting = await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, newPath, limit, ct).ConfigureAwait(false);
-            foreach (var (tree, anchored, path) in meeting)
+            if (section.To == newPath || Below(section.To, newPath))
             {
-                if (!state.Entries.ContainsKey(anchored) && !state.Entries.ContainsKey(tree) &&
-                    (await state.CanonicalRouteAsync(anchor.SiteId, anchor.Locale, tree, ct).ConfigureAwait(false))?.Path == path)
+                // The anchor comes to the section's path or below it: everything below the anchor is where the section's pages are. Those
+                // that were in one place before move together and stay as they were.
+                var stored = section.StoredAt(newPath);
+                if (stored != anchor.Path)
                 {
-                    throw AnchorCollisions.Taken(anchor, newPath, path, anchored, tree);
+                    await CheckAsync(stored, "", section.MovedTo).ConfigureAwait(false);
                 }
             }
-            if (meeting.Count < limit)
+            else if (Below(newPath, section.To))
             {
-                return;
+                // Above it: only the pages below the anchor whose rest leads there.
+                var rest = RouteRow.RelativeTo(newPath, section.To);
+                if (RouteRow.Join(anchor.Path, rest) != section.From)
+                {
+                    await CheckAsync(section.From, rest + "/", section.MovedTo).ConfigureAwait(false);
+                }
             }
         }
+
+        // Pages that meet only in passing, as the publish moves one of them away, are read over.
+        async ValueTask CheckAsync(string storedAt, string below, Func<string, string> moved)
+        {
+            for (var limit = 20; ; limit *= 10)
+            {
+                var meeting = await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, storedAt, below, limit, ct).ConfigureAwait(false);
+                foreach (var (tree, anchored, stored) in meeting)
+                {
+                    var path = moved(stored);
+                    if (!state.Entries.ContainsKey(anchored) && !state.Entries.ContainsKey(tree) &&
+                        (await state.CanonicalRouteAsync(anchor.SiteId, anchor.Locale, tree, ct).ConfigureAwait(false))?.Path == path)
+                    {
+                        throw AnchorCollisions.Taken(anchor, newPath, path, anchored, tree);
+                    }
+                }
+                if (meeting.Count < limit)
+                {
+                    return;
+                }
+            }
+        }
+
+        static bool Below(string upper, string lower) => lower != upper && lower.StartsWith(upper == "/" ? upper : upper + "/", StringComparison.Ordinal);
     }
 
     // Manual redirects

@@ -1078,6 +1078,10 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   when there is none; anchors that move together aren't compared. The database enforces uniqueness at commit among tree pages and
   below one anchor only: the rest is the publish's validation, so a database from before that check can have two pages at one URL.
   Other publishes go on there; publishing one of the two is refused until its slug or place, or an anchor's path, changes.
+  Over the changes of changesets scheduled before (and, for those, of the publish made now), the pages below everything those move
+  count at their new paths too, whichever of the two moves the section, the mount or the prefix (#327): a page, a prefix or a manual
+  redirect that comes to the new URL of a page below a scheduled section is refused, and a page that one change publishes goes along with what a
+  later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
