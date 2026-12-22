@@ -587,6 +587,18 @@ public sealed class SchemaPlannerTests
         Assert.Contains("'Link.label' from text to boolean", Assert.Single(steps, s => !s.Supported).Description, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_kind_change_inside_a_class_that_no_kept_field_holds_is_not_refused()
+    {
+        // 'a' and its values go and 'b' starts empty: only the class's name is the same.
+        var plan = SchemaPlanner.Plan(Holding("a:Link", "Link label"), Edited(Holding("b:Link", "Link label"), """{ "kind": "boolean" }""", "Link.label"));
+        Assert.Equal([], plan.Steps.Where(s => !s.Supported).Select(s => s.Description));
+        Assert.Equal([SchemaStepKind.AddField, SchemaStepKind.Prune], plan.Steps.Select(s => s.Kind).Order());
+
+        // One kept field is enough.
+        Assert.Contains(ObjectSteps(Holding("a:Link c:Link", "Link label"), Edited(Holding("b:Link c:Link", "Link label"), """{ "kind": "boolean" }""", "Link.label")), s => !s.Supported);
+    }
+
     [Theory]
     [InlineData("""{ "required": true, "nullable": false }""", SchemaStepKind.Require, "make 'Link.label' required")]
     [InlineData("""{ "constraints": { "maxLength": 10 } }""", SchemaStepKind.AlterField, "change its constraints (published values that break")]

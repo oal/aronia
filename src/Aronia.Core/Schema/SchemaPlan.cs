@@ -809,6 +809,7 @@ public static class SchemaPlanner
             return;
         }
         var earlier = code.EarlierObjects(applied);
+        var carried = code.EarlierObjects(applied, byName: false);
         foreach (var obj in code.Objects)
         {
             // The first rename that needs the documents holding the object projected again does it for every rename of it.
@@ -816,7 +817,7 @@ public static class SchemaPlanner
             var planned = new List<SchemaStep>();
             foreach (var previous in earlier[obj])
             {
-                PlanObject(previous, obj, code, renames, planned, ref rebuild);
+                PlanObject(previous, obj, carried[obj].Contains(previous), code, renames, planned, ref rebuild);
             }
             // Classes that became one can each have the same change.
             steps.AddRange(planned.DistinctBy(s => s.Description));
@@ -882,7 +883,7 @@ public static class SchemaPlanner
         static string Names(IEnumerable<ObjectSchema> objects) => string.Join(" and ", objects.Select(o => $"'{o.Name}'"));
     }
 
-    private static void PlanObject(ObjectSchema previous, ObjectSchema obj, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild)
+    private static void PlanObject(ObjectSchema previous, ObjectSchema obj, bool carriesValues, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild)
     {
         var matched = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in obj.Fields)
@@ -905,6 +906,11 @@ public static class SchemaPlanner
             var path = $"{obj.Name}.{field.Key}";
             if (KindChange(path, old, field) is { } kindChange)
             {
+                if (!carriesValues)
+                {
+                    // Only the class's name is the same: the fields that held it are gone and those that hold it now start empty.
+                    continue;
+                }
                 steps.Add(new SchemaStep { Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = field.Key, Description = kindChange, ConsumerSafe = false, Supported = false });
                 continue;
             }
