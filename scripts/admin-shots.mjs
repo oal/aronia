@@ -4018,7 +4018,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   // changeset's page keeps the phone's width, and Publish… opens in sight.
   const coded = (await asDev("POST", "changesets", { title: "A long command" })).id;
   await asDev("PATCH", `entries/${article}`, { locale: "en", changeset: coded, set: { body: { $markdown: `Run this:\n\n\`\`\`sh\n${"aronia entries list --type article ".repeat(12)}\n\`\`\`\n` } } });
-  const handset = await open({ storageState, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const handset = await open({ storageState, device: "phone" });
   await handset.page.goto(`${host}/admin/changesets/${coded}`);
   await handset.page.locator(".rich-diff pre").first().waitFor({ timeout: 15_000 });
   await noSidewaysScroll(handset.page, "a changeset with a long line of code on a phone");
