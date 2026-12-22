@@ -358,6 +358,7 @@ public sealed class SchemaPlannerTests
         {
             ["name"] = o[0], ["fields"] = new JsonArray([.. o.Skip(1).Select(Field)]),
         })]);
+        manifest["types"]!.AsArray().Add(new JsonObject { ["key"] = "author", ["name"] = "Author", ["kind"] = "entry", ["fields"] = new JsonArray(Field("name")) });
         manifest["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Mood", ["values"] = new JsonArray([.. members.Split(' ').Select(m => (JsonNode)m)]) });
         return ContentSchema.Parse(manifest.ToJsonString());
     }
@@ -535,5 +536,118 @@ public sealed class SchemaPlannerTests
         Assert.Empty(step.Actions);
         Assert.Equal(checks ? SchemaCheck.Values : SchemaCheck.None, step.Check);
         Assert.False(step.ConsumerSafe || step.ExpandCompatible || step.Destructive);
+    }
+
+    /// <summary>The model with one field of a type (<c>article.own</c>) or an object type (<c>Link.label</c>) changed.</summary>
+    private static ContentSchema Edited(ContentSchema model, string edit, params string[] fields)
+    {
+        var manifest = JsonNode.Parse(model.Json)!;
+        manifest["hash"] = $"{model.Hash}/{edit}";
+        foreach (var parts in fields.Select(f => f.Split('.')))
+        {
+            var owner = manifest["types"]!.AsArray().SingleOrDefault(t => (string?)t!["key"] == parts[0]) ?? manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == parts[0]);
+            var field = owner!["fields"]!.AsArray().Single(f => (string?)f!["key"] == parts[1])!;
+            foreach (var (name, value) in JsonNode.Parse(edit)!.AsObject())
+            {
+                field[name] = value?.DeepClone();
+            }
+        }
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("a:Seo b:Link own", "Seo link:Link; Link label note", "Link", "label")]
+    // Its class, the field and a field that holds the class renamed in the same deploy.
+    [InlineData("a:Seo b:Nav own", "Seo link:Nav; Nav label note", "Nav", "label")]
+    [InlineData("a:Seo b:Link own", "Seo link:Link; Link words<label note", "Link", "words")]
+    [InlineData("a:Meta c:Nav<b own", "Meta to:Nav<link; Nav words<label note", "Nav", "words")]
+    public void A_kind_change_inside_a_plain_object_is_refused_as_a_types_is(string held, string objects, string obj, string field)
+    {
+        var plan = SchemaPlanner.Plan(Holding("a:Seo b:Link own", "Seo link:Link; Link label note"),
+            Edited(Holding(held, objects), """{ "kind": "boolean" }""", "article.own", $"{obj}.{field}"));
+
+        var own = Assert.Single(plan.Steps, s => s is { Type: "article", Field: "own" });
+        var step = Assert.Single(plan.Steps, s => s.Object == obj && s.Kind != SchemaStepKind.Rename);
+        Assert.False(plan.CanApply);
+        Assert.Equal((SchemaStepKind.Unsupported, false, false, false), (step.Kind, step.Supported, step.ConsumerSafe, step.ExpandCompatible));
+        Assert.Equal((null, field), (step.Type, step.Field));
+        Assert.Equal(own.Description.Replace("article.own", $"{obj}.{field}", StringComparison.Ordinal), step.Description);
+    }
+
+    [Fact]
+    public void A_kind_change_of_an_object_types_lists_items_or_of_one_of_two_classes_that_become_one_is_refused()
+    {
+        const string List = """{ "kind": "list", "nullable": false, "item": { "kind": "text" } }""";
+        var before = Edited(Holding("a:Link b:Card", "Link label; Card label"), List, "Link.label", "Card.label");
+        var numbers = Edited(before, """{ "item": { "kind": "number", "format": "int32" } }""", "Link.label");
+        Assert.Contains("'Link.label' from list of text to list of number", Assert.Single(ObjectSteps(before, numbers)).Description, StringComparison.Ordinal);
+
+        var merged = Edited(Holding("a:Link b:Link", "Link label"), """{ "kind": "boolean" }""", "Link.label");
+        var steps = ObjectSteps(Edited(Holding("a:Link b:Card", "Link label; Card label"), """{ "kind": "boolean" }""", "Link.label"), merged);
+        Assert.Contains("'Link.label' from text to boolean", Assert.Single(steps, s => !s.Supported).Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_kind_change_inside_a_class_that_no_kept_field_holds_is_not_refused()
+    {
+        // 'a' and its values go and 'b' starts empty: only the class's name is the same.
+        var plan = SchemaPlanner.Plan(Holding("a:Link", "Link label"), Edited(Holding("b:Link", "Link label"), """{ "kind": "boolean" }""", "Link.label"));
+        Assert.Equal([], plan.Steps.Where(s => !s.Supported).Select(s => s.Description));
+        Assert.Equal([SchemaStepKind.AddField, SchemaStepKind.Prune], plan.Steps.Select(s => s.Kind).Order());
+
+        // One kept field is enough.
+        Assert.Contains(ObjectSteps(Holding("a:Link c:Link", "Link label"), Edited(Holding("b:Link c:Link", "Link label"), """{ "kind": "boolean" }""", "Link.label")), s => !s.Supported);
+    }
+
+    [Theory]
+    [InlineData("""{ "required": true, "nullable": false }""", SchemaStepKind.Require, "make 'Link.label' required")]
+    [InlineData("""{ "constraints": { "maxLength": 10 } }""", SchemaStepKind.AlterField, "change its constraints (published values that break")]
+    [InlineData("""{ "format": "email" }""", SchemaStepKind.AlterField, "check its format (email) (published values that break")]
+    [InlineData("""{ "nullable": false, "default": "" }""", SchemaStepKind.AlterField, "disallow null, change its default")]
+    [InlineData("""{ "targets": ["author", "article"] }""", SchemaStepKind.AlterField, "accept more types")]
+    [InlineData("""{ "targets": ["article"] }""", SchemaStepKind.AlterField, "stop accepting author (published values that break")]
+    [InlineData("""{ "allow": { "nodes": ["paragraph"], "marks": [] } }""", SchemaStepKind.AlterField, "allow fewer rich-text nodes or marks (published values that break")]
+    public void A_rule_of_a_plain_objects_field_that_stored_values_or_front_ends_can_break_is_the_step_a_types_field_has(string edit, SchemaStepKind kind, string says)
+    {
+        var before = Holding("a:Seo b:Link own", "Seo link:Link; Link label");
+        var field = edit.Contains("targets", StringComparison.Ordinal) ? """{ "kind": "refs", "nullable": false, "targets": ["author"] }""" : edit.Contains("allow\"", StringComparison.Ordinal) ? """{ "kind": "richText" }""" : "{}";
+        before = Edited(before, field, "article.own", "Link.label");
+        var plan = SchemaPlanner.Plan(before, Edited(before, edit, "article.own", "Link.label"));
+
+        var own = Assert.Single(plan.Steps, s => s is { Type: "article", Field: "own" });
+        var step = Assert.Single(plan.Steps, s => s.Object is not null);
+        Assert.Equal(kind, step.Kind);
+        Assert.Contains(says, step.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(own with { Type = null, Object = "Link", Field = "label", Description = own.Description.Replace("article.own", "Link.label", StringComparison.Ordinal) }, step with { Actions = own.Actions, Affected = own.Affected, StoredObjects = own.StoredObjects });
+        Assert.Empty(step.Actions);
+    }
+
+    [Theory]
+    [InlineData("""{ "default": "Read more" }""")]
+    [InlineData("""{ "constraints": { "maxLength": 100 } }""")]
+    [InlineData("""{ "requiresPermission": "SeoPermission" }""")]
+    [InlineData("""{ "retired": true }""")]
+    [InlineData("""{ "multiLine": true }""")]
+    [InlineData("""{ "hidden": true }""")]
+    public void A_change_of_a_plain_objects_field_that_nothing_stored_can_break_has_no_step_of_its_own(string edit)
+    {
+        var before = Edited(Holding("a:Link", "Link label"), """{ "constraints": { "maxLength": 50 } }""", "Link.label");
+
+        Assert.Empty(ObjectSteps(before, Edited(before, edit, "Link.label")));
+    }
+
+    [Fact]
+    public void A_type_renamed_in_the_same_plan_is_no_other_target_of_a_plain_objects_field()
+    {
+        var before = Edited(Holding("a:Link", "Link to"), """{ "kind": "refs", "nullable": false, "targets": ["author"] }""", "Link.to");
+        var manifest = JsonNode.Parse(Edited(before, """{ "targets": ["article"] }""", "Link.to").Json)!;
+        manifest["objects"]![0]!["fields"]![0]!["targets"] = new JsonArray("writer");
+        var author = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "author")!;
+        author["key"] = "writer";
+        author["renamedFrom"] = new JsonArray("author");
+        var after = ContentSchema.Parse(manifest.ToJsonString());
+
+        Assert.Contains(SchemaPlanner.Plan(before, after).Steps, s => s is { Kind: SchemaStepKind.Rename, Type: "writer", From: "author" });
+        Assert.Empty(ObjectSteps(before, after));
     }
 }

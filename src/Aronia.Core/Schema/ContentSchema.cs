@@ -1096,9 +1096,10 @@ public sealed class ContentSchema
     /// <summary>
     /// The object types of an <paramref name="earlier"/> model that become each of this one's when it is applied over that one: what
     /// a schema plan and the key history go by. More than one when classes become one, and none for a class only new fields hold.
+    /// Without <paramref name="byName"/>, only those a field leads from: the ones with values this model's classes read.
     /// </summary>
-    internal IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> EarlierObjects(ContentSchema earlier) =>
-        MatchObjects(earlier, t => EarlierType(t, earlier), (set, field, previous) => set.EarlierField(field, previous) is { } old ? [old] : []);
+    internal IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> EarlierObjects(ContentSchema earlier, bool byName = true) =>
+        MatchObjects(earlier, t => EarlierType(t, earlier), (set, field, previous) => set.EarlierField(field, previous) is { } old ? [old] : [], byName);
 
     /// <summary>The type of an <paramref name="earlier"/> model that becomes <paramref name="type"/>: under its key, else under one it was renamed from.</summary>
     internal ContentTypeSchema? EarlierType(ContentTypeSchema type, ContentSchema earlier) =>
@@ -1111,7 +1112,7 @@ public sealed class ContentSchema
     /// another to the class of that name.
     /// </summary>
     private Dictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> MatchObjects(ContentSchema others, Func<ContentTypeSchema, ContentTypeSchema?> typeOf,
-        Func<IFieldSet, FieldSchema, IFieldSet, IEnumerable<FieldSchema>> fieldsOf)
+        Func<IFieldSet, FieldSchema, IFieldSet, IEnumerable<FieldSchema>> fieldsOf, bool byName = true)
     {
         // Lists, so the order is the models': a schema plan's steps (and its hash) follow it.
         var matches = Objects.ToDictionary(o => o, _ => new List<ObjectSchema>());
@@ -1122,7 +1123,7 @@ public sealed class ContentSchema
                 Match(type, other);
             }
         }
-        foreach (var obj in Objects)
+        foreach (var obj in byName ? Objects : [])
         {
             if (matches[obj].Count == 0 && others.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } named && !matches.Values.Any(m => m.Contains(named)))
             {

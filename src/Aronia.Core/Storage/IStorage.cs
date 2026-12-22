@@ -1037,10 +1037,13 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The published values under a key (null when absent) of the published invariant parts, or variants with
-    /// <paramref name="variants"/>, of a page of active entries of a type after <paramref name="after"/>.
+    /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with
+    /// <paramref name="variants"/>) of a page of active entries of a type after <paramref name="after"/>: an object of the keys the
+    /// version has (null when it has none), with the hash of the manifest it was written under. In entry and locale order. An entry
+    /// or a part that isn't published has a row without a hash, so no row means there are no more entries.
     /// </summary>
-    ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
+        string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);

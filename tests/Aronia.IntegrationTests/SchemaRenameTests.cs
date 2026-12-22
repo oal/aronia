@@ -882,4 +882,292 @@ public sealed class SchemaRenameTests
         await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
         Assert.All(await ServedLinksAsync(host, page, article), l => Assert.Equal("published", (string?)l["status"]));
     }
+
+    private static JsonObject TextField(string key) => JsonNode.Parse($$"""
+        { "key": "{{key}}", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+        """)!.AsObject();
+
+    private static void Rename(JsonObject field, string to)
+    {
+        field["renamedFrom"] = new JsonArray((string?)field["key"]);
+        field["key"] = to;
+    }
+
+    private static async Task<List<JsonNode>> PlannedAsync(AroniaTestHost host) =>
+        [.. (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray().Select(s => s!)];
+
+    /// <summary>The last applied plan's steps.</summary>
+    private static async Task<List<JsonNode>> AppliedAsync(AroniaTestHost host) =>
+        [.. JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray().Select(s => s!)];
+
+    private static void AssertAffected(IEnumerable<JsonNode> steps, string kind, string owner, string field, params string[] entries)
+    {
+        var step = Assert.Single(steps, s => (string?)s["kind"] == kind && (string?)(s["type"] ?? s["object"]) == owner && (string?)s["field"] == field && s["affectedCount"] is not null);
+        Assert.Equal(entries.Order(StringComparer.Ordinal), JsonAssert.Strings(step["affected"]).Order(StringComparer.Ordinal));
+        Assert.Equal(entries.Length, (int)step["affectedCount"]!);
+    }
+
+    /// <summary>
+    /// A component's field whose new rules stored values break (#289): the plan lists each published entry that embeds such a component
+    /// once, in a list, on its own, in rich text or in another component, and the shared one, whichever keys the values are stored under.
+    /// </summary>
+    [Fact]
+    public async Task A_components_field_with_new_rules_lists_the_entries_that_embed_it()
+    {
+        static void Before(JsonObject m)
+        {
+            Older(m);
+            var status = EditedModel.Field(m, "landingPage", "status").DeepClone();
+            OwnFields(m);
+            var hero = SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray();
+            hero.Add(status);
+            hero.Add(TextField("note"));
+            var lead = EditedModel.Field(m, "article", "feature").DeepClone();
+            lead["key"] = "lead";
+            lead["localized"] = false;
+            SchemaPlanTests.Type(m, "faq")["fields"]!.AsArray().Add(lead);
+        }
+        static JsonObject Hero(string? status, string? note, string? key = null)
+        {
+            var hero = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Ride", ["status"] = status, ["note"] = note } };
+            if (key is not null)
+            {
+                hero["key"] = key;
+            }
+            return hero;
+        }
+        EditedModel.Use(Before);
+        await using var first = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(first);
+        Task<string> Article(string slug, JsonObject extra) => Entries.CreateAndPublishAsync(first, Entries.Article(slug, slug, author, docs, extra: extra));
+        var twice = await Article("twice", new JsonObject { ["sections"] = new JsonArray(Hero("live", "long enough", "a"), Hero("live", null, "b")), ["feature"] = Hero("live", "ok") });
+        var single = await Article("single", new JsonObject { ["feature"] = Hero("live", "ok") });
+        var nested = await Article("nested", new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["type"] = "faq", ["key"] = "f", ["fields"] = new JsonObject { ["lead"] = Hero("live", "long enough") } }) });
+        var richText = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("rich", "Rich", "main", null, new JsonObject
+        {
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["status"] = "live", ["note"] = "ok" } },
+                }),
+            },
+        }));
+        var shared = await Entries.CreateAndPublishAsync(first, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = "Shared", ["status"] = "live" },
+        });
+        await Article("refers", new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["key"] = "s", ["ref"] = shared }) });
+        await Article("fine", new JsonObject { ["sections"] = new JsonArray(Hero("draft", "ok", "a")) });
+
+        // The fields and one that holds them are renamed, and nothing is published again; then [RenamedFrom] goes.
+        static void Renamed(JsonObject m)
+        {
+            Before(m);
+            Rename(EditedModel.Field(m, "hero", "status"), "state");
+            Rename(EditedModel.Field(m, "article", "sections"), "blocks");
+        }
+        EditedModel.Use(Renamed);
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            EditedModel.Field(m, "hero", "state").Remove("renamedFrom");
+            EditedModel.Field(m, "article", "blocks").Remove("renamedFrom");
+            // In the same plan, the type and the other field and holder are renamed too.
+            Rename(EditedModel.Field(m, "hero", "note"), "remark");
+            Rename(EditedModel.Field(m, "article", "feature"), "lead");
+            EditedModel.RenameType(m, "hero", "banner");
+            var values = m["enums"]![0]!["values"]!.AsArray();
+            values.Remove(values.Single(v => (string?)v == "live"));
+            var remark = EditedModel.Field(m, "banner", "remark");
+            remark["required"] = true;
+            remark["nullable"] = false;
+            remark["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            // Something to confirm, so the plan can be read before it is applied.
+            SchemaPlanTests.Type(m, "landingPage")["fields"]!.AsArray().Remove(EditedModel.Field(m, "landingPage", "tagline"));
+        });
+        await using var host = await second.RestartAsync();
+
+        var planned = await PlannedAsync(host);
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        foreach (var steps in new[] { planned, await AppliedAsync(host) })
+        {
+            // One step for the enum and the constraint apiece, and one for being required.
+            AssertAffected(steps, "alterField", "banner", "state", twice, single, nested, richText, shared);
+            AssertAffected(steps, "alterField", "banner", "remark", twice, nested);
+            AssertAffected(steps, "require", "banner", "remark", twice, shared);
+        }
+    }
+
+    /// <summary>
+    /// A type's own field renamed, in the same plan or an earlier one, and not published since: its published values are found under the
+    /// earlier key, so a new rule lists the entries that break it and no others.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_renamed_field_with_new_rules_lists_the_entries_whose_values_break_them(bool inOnePlan)
+    {
+        static void Before(JsonObject m)
+        {
+            foreach (var key in new[] { "phone", "city", "badge" })
+            {
+                SchemaPlanTests.Type(m, "author")["fields"]!.AsArray().Add(TextField(key));
+            }
+        }
+        static void Renamed(JsonObject m)
+        {
+            Before(m);
+            Rename(EditedModel.Field(m, "author", "phone"), "mobile");
+            Rename(EditedModel.Field(m, "author", "city"), "town");
+            Rename(EditedModel.Field(m, "author", "badge"), "number");
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        async Task<string> Author(string name, string phone, string? city, string badge)
+        {
+            var author = Entries.Author(name);
+            author["fields"]!["phone"] = phone;
+            author["fields"]!["city"] = city;
+            author["fields"]!["badge"] = badge;
+            return await Entries.CreateAndPublishAsync(older, author);
+        }
+        var fine = await Author("Kari", "123", "Bergen", "7");
+        var tooLong = await Author("Ola", "123456789", "Oslo", "8");
+        var missing = await Author("Per", "123", null, "7");
+        AroniaTestHost? between = null;
+        if (!inOnePlan)
+        {
+            EditedModel.Use(Renamed);
+            between = await older.RestartAsync();
+        }
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            EditedModel.Field(m, "author", "mobile")["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            EditedModel.Field(m, "author", "town")["required"] = true;
+            EditedModel.Field(m, "author", "town")["nullable"] = false;
+            EditedModel.Field(m, "author", "number")["constraints"] = new JsonObject { ["unique"] = true };
+        });
+        await using var host = await (between ?? older).RestartAsync();
+        await using var _ = between;
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "author", "mobile", tooLong);
+        AssertAffected(steps, "require", "author", "town", missing);
+        AssertAffected(steps, "alterField", "author", "number", fine, missing);
+    }
+
+    /// <summary>Published values are read a page of entries at a time: a page of entries that were never published doesn't end it.</summary>
+    [Fact]
+    public async Task Entries_that_were_never_published_do_not_hide_published_ones_that_break_a_new_rule()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(older, Entries.Author("Kari"));
+        for (var i = 0; i < 510; i++)
+        {
+            await Database.ExecuteAsync(older, "INSERT INTO aronia.entries (id, type, created_at, created_by) SELECT $1::uuid, type, created_at, created_by FROM aronia.entries WHERE id = $2::uuid",
+                $"00000000-0000-0000-0000-{i:D12}", author);
+        }
+        EditedModel.Use(m => EditedModel.Field(m, "author", "name")["constraints"]!["maxLength"] = 2);
+        await using var host = await older.RestartAsync();
+
+        AssertAffected(await AppliedAsync(host), "alterField", "author", "name", author);
+    }
+
+    /// <summary>
+    /// A localized field's published values: in the variants, and in the invariant part of a version from before the field was localized,
+    /// which each variant reads until it sets its own.
+    /// </summary>
+    [Fact]
+    public async Task A_field_localized_since_it_was_published_is_checked_as_its_variants_read_it()
+    {
+        static void Before(JsonObject m) => SchemaPlanTests.Type(m, "article")["fields"]!.AsArray().Add(TextField("aside"));
+        static void Localized(JsonObject m)
+        {
+            Before(m);
+            EditedModel.Field(m, "article", "aside")["localized"] = true;
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        var tooLong = await Entries.CreateAndPublishAsync(older, Entries.Article("long", "Long", author, docs, extra: new JsonObject { ["aside"] = "123456789" }));
+        var missing = await Entries.CreateAndPublishAsync(older, Entries.Article("none", "None", author, docs));
+        await Entries.CreateAndPublishAsync(older, Entries.Article("fine", "Fine", author, docs, extra: new JsonObject { ["aside"] = "123" }));
+        EditedModel.Use(Localized);
+        await using var between = await older.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Localized(m);
+            var aside = EditedModel.Field(m, "article", "aside");
+            aside["constraints"] = new JsonObject { ["maxLength"] = 5 };
+            aside["required"] = true;
+            aside["nullable"] = false;
+        });
+        await using var host = await between.RestartAsync();
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "article", "aside", tooLong);
+        AssertAffected(steps, "require", "article", "aside", missing, docs);
+    }
+
+    /// <summary>
+    /// A plain object's field with new rules lists the published entries that break them, wherever the object is, and one whose kind
+    /// changes is refused, as a type's field is (#288).
+    /// </summary>
+    [Fact]
+    public async Task A_plain_objects_field_with_new_rules_lists_the_entries_and_a_kind_change_is_refused()
+    {
+        static void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            var label = ObjectField(m, "LinkItem", "label");
+            label["required"] = false;
+            label["nullable"] = true;
+            label["constraints"] = new JsonObject();
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+        async Task<string> Linked(string slug, string? label) => await Entries.CreateAndPublishAsync(older, Entries.LandingPage(slug, slug, "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = label } }),
+        }));
+        var missing = await Linked("missing", null);
+        await Linked("fine", "Fine");
+        // Stored before a kind change was refused.
+        var number = await Linked("number", "1");
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\": \"1\"', '\"label\": 1')::jsonb WHERE entry_id = $1::uuid", number);
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\":\"1\"', '\"label\":1')::jsonb WHERE entry_id = $1::uuid", number);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            ObjectField(m, "NavLink", "caption")["kind"] = "boolean";
+        });
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => older.RestartAsync());
+        Assert.Contains("Change 'NavLink.caption' from text to boolean", refused.ToString(), StringComparison.Ordinal);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            var caption = ObjectField(m, "NavLink", "caption");
+            caption["required"] = true;
+            caption["nullable"] = false;
+            caption["constraints"] = new JsonObject { ["maxLength"] = 5 };
+        });
+        await using var host = await older.RestartAsync();
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "NavLink", "caption", page, article, number);
+        AssertAffected(steps, "require", "NavLink", "caption", missing);
+    }
 }

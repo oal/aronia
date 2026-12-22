@@ -93,15 +93,20 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
     {
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
+        // Planned without a history of its own, as applying plans it: the steps, and the hash a person approves, are the same.
+        var code = ContentSchema.Parse(ctx.Schema.Json);
+        var bare = code;
         if (applied is not null)
         {
-            // What is stored may be under keys the applied manifest no longer names: only its history does.
+            // What is stored may be under keys the applied manifest no longer names: only its history does. The code reads it as it
+            // will once the plan is applied (this plan's renames included), so the analysis finds what applying it finds.
             var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
             applied.AttachHistory(new SchemaHistory(history, revisions));
+            code = code.With(new SchemaHistory(SchemaHistory.Fold(history, applied, code, latest!.Number + 1), revisions));
         }
-        var plan = SchemaPlanner.Plan(applied, ctx.Schema);
-        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, ctx.Schema, ct).ConfigureAwait(false);
-        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, ctx.Schema, ct).ConfigureAwait(false);
+        var plan = SchemaPlanner.Plan(applied, bare);
+        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
+        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
         var hash = SchemaRules.PlanHash(plan);
         return new SchemaPlanResult(plan, plan.IsEmpty)
         {
