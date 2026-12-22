@@ -8,8 +8,20 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
 {
     private readonly long _schemaLockKey = Migrator.LockKey("aronia:schema:" + schema);
 
-    public async ValueTask AcquireSchemaLockAsync(CancellationToken ct) =>
-        await ExecuteAsync($"SELECT pg_advisory_xact_lock({_schemaLockKey})", ct).ConfigureAwait(false);
+    public async ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken ct)
+    {
+        await using (var free = await CommandAsync(ct, $"SELECT pg_try_advisory_xact_lock({_schemaLockKey})").ConfigureAwait(false))
+        {
+            if (await free.ExecuteScalarAsync(ct).ConfigureAwait(false) is true)
+            {
+                return;
+            }
+        }
+        waits?.Invoke();
+        await using var command = await CommandAsync(ct, $"SELECT pg_advisory_xact_lock({_schemaLockKey})").ConfigureAwait(false);
+        command.CommandTimeout = 0;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
 
     public ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken ct) =>
         SingleAsync(

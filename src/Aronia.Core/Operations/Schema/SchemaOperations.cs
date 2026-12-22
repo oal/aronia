@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -96,7 +97,7 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         // Planned without a history of its own, as applying plans it: the steps, and the hash a person approves, are the same.
         var code = ContentSchema.Parse(ctx.Schema.Json);
         var bare = code;
-        var repairs = false;
+        IReadOnlyDictionary<int, DateTimeOffset>? repairs = null;
         if (applied is not null)
         {
             // What is stored may be under keys the applied manifest no longer names: only its history does. The code reads it as it
@@ -109,7 +110,7 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         var plan = SchemaPlanner.Plan(applied, bare);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
-        plan = SchemaAnalysis.RepairReused(plan, code, repairs);
+        plan = SchemaRepair.Of(code, repairs)?.AddTo(plan) ?? plan;
         var hash = SchemaRules.PlanHash(plan);
         return new SchemaPlanResult(plan, plan.IsEmpty)
         {
@@ -125,7 +126,7 @@ internal sealed class ApproveSchemaPlanHandler : IOperationHandler<ApproveSchema
     public async ValueTask<SchemaPlanResult> Handle(ApproveSchemaPlan op, OperationContext ctx, CancellationToken ct)
     {
         var method = await Changesets.ChangesetReviews.RequirePersonAsync(ctx, SchemaRules.ApprovalPath(op.PlanHash), ct).ConfigureAwait(false);
-        await ctx.Session.Schema.AcquireSchemaLockAsync(ct).ConfigureAwait(false);
+        await ctx.Session.Schema.AcquireSchemaLockAsync(null, ct).ConfigureAwait(false);
         var current = await PlanSchemaHandler.CurrentAsync(ctx, ct).ConfigureAwait(false);
         if (current.PlanHash != op.PlanHash)
         {
@@ -143,7 +144,7 @@ internal sealed class ApproveSchemaPlanHandler : IOperationHandler<ApproveSchema
 /// <summary><c>schema.planApproved</c>: which plan (by hash, from and to which manifests) and how the approver stepped up.</summary>
 public sealed record SchemaPlanApprovedPayload(string PlanHash, string? FromHash, string ToHash, string Method);
 
-internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthenticator tokens) : IOperationHandler<ApplySchema, SchemaApplyResult>
+internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthenticator tokens, ILogger<ApplySchemaHandler>? logger = null) : IOperationHandler<ApplySchema, SchemaApplyResult>
 {
     public async ValueTask<SchemaApplyResult> Handle(ApplySchema op, OperationContext ctx, CancellationToken ct)
     {
@@ -157,7 +158,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
                 "Review the plan again (schema.plan), then apply it with the new hash.");
         }
 
-        await ctx.Session.Schema.AcquireSchemaLockAsync(ct).ConfigureAwait(false);
+        await ctx.Session.Schema.AcquireSchemaLockAsync(() => { if (logger is not null) { LogWaiting(logger); } }, ct).ConfigureAwait(false);
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
         // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included), and so does the plan.
@@ -176,9 +177,10 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         {
             // Indexes that went missing (or are left over) are repaired; nothing else changes.
             var repair = await SchemaAnalysis.RepairIndexesAsync(ctx, plan with { Steps = [] }, code, ct).ConfigureAwait(false);
-            repair = SchemaAnalysis.RepairReused(repair, code, completed);
-            var changed = await SchemaApplication.ApplyAsync(ctx, repair, ct, repairs: completed).ConfigureAwait(false);
-            if (completed)
+            var reused = SchemaRepair.Of(code, completed);
+            var changed = await SchemaApplication.ApplyAsync(ctx, repair, ct, repair: reused, repairing: Repairing(ctx)).ConfigureAwait(false);
+            repair = reused?.AddTo(repair) ?? repair;
+            if (completed is not null)
             {
                 // The history an earlier version of Aronia wrote, with what was misread by it put right: once.
                 await ctx.Session.Schema.SetHistoryAsync(latest.Id, appliedHistory.Serialize(), ct).ConfigureAwait(false);
@@ -219,11 +221,11 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
     }
 
     private async ValueTask<SchemaApplyResult> ApplyPlanAsync(OperationContext ctx, ApplySchema op, ContentSchema code, ContentSchema? applied,
-        SchemaPlan plan, SchemaHistory history, int number, bool repairs, CancellationToken ct)
+        SchemaPlan plan, SchemaHistory history, int number, IReadOnlyDictionary<int, DateTimeOffset>? completed, CancellationToken ct)
     {
         // The analysis reads stored content, and the actions write it: both hold the publish lock, so no publish can
         // make a check stale between them (a type being retired gaining a live entry, a duplicate appearing).
-        if (repairs || plan.Steps.Any(s => s.Check != SchemaCheck.None || s.Actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex))))
+        if (completed is not null || plan.Steps.Any(s => s.Check != SchemaCheck.None || s.Actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex))))
         {
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
@@ -231,7 +233,8 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         code.AttachHistory(history);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
-        plan = SchemaAnalysis.RepairReused(plan, code, repairs);
+        var (own, repair) = (plan, SchemaRepair.Of(code, completed));
+        plan = repair?.AddTo(plan) ?? plan;
         var blocked = plan.Steps.Where(s => !s.Supported).ToList();
         if (blocked.Count > 0)
         {
@@ -243,7 +246,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(SchemaRules.Bound(plan), AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
-        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens, repairs).ConfigureAwait(false);
+        var tags = await SchemaApplication.ApplyAsync(ctx, own, ct, applied, tokens, repair, Repairing(ctx)).ConfigureAwait(false);
 
         await ctx.Session.Schema.InsertRevisionAsync(new SchemaRevisionRow(
             ctx.NewId(), number, code.Hash, code.Json,
@@ -255,6 +258,14 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { IsApplied = true, Latest = code.Hash }));
         return new SchemaApplyResult(true, number, code.Hash, plan, ctx.DryRun);
     }
+
+    private Action<int, int>? Repairing(OperationContext ctx) => logger is null || ctx.DryRun ? null : (entries, types) => LogRepairing(logger, entries, types);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Waiting for the schema lock: another host (or a schema.apply) is applying a schema plan, or putting right values an earlier version of Aronia misread. This one goes on when it is done, however long it takes")]
+    private static partial void LogWaiting(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Writing the drafts, documents and references of {Entries} entries again, of {Types} type(s): they hold values under a key another field has taken since, which an earlier version of Aronia read as that field's. Nothing is published until it is done")]
+    private static partial void LogRepairing(ILogger logger, int entries, int types);
 
     private static async ValueTask SyncSitesAsync(OperationContext ctx, ContentSchema code, CancellationToken ct)
     {
@@ -270,24 +281,33 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
 internal static class SchemaHistories
 {
     /// <summary>
-    /// The history, each applied hash's revision, and whether the history was completed just now: one recorded by a version of Aronia that didn't say what
-    /// values under a key that changed hands read as (<see cref="SchemaHistory.IsComplete"/>), which the manifests tell.
+    /// The history, each applied hash's revision, and, where the history was completed just now, when each revision was applied: one recorded by a version of
+    /// Aronia that didn't say what values under a key that changed hands read as (<see cref="SchemaHistory.IsComplete"/>), which the manifests tell.
     /// </summary>
-    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions, bool Completed)> LoadAsync(ISchemaStore store, SchemaRevisionRow? latest, CancellationToken ct)
+    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions, IReadOnlyDictionary<int, DateTimeOffset>? Completed)> LoadAsync(ISchemaStore store, SchemaRevisionRow? latest, CancellationToken ct)
     {
         if (latest is null)
         {
-            return (new SchemaHistoryData(), new Dictionary<string, int>(StringComparer.Ordinal), false);
+            return (new SchemaHistoryData(), new Dictionary<string, int>(StringComparer.Ordinal), null);
         }
         if (latest.HistoryJson is { } json && SchemaHistory.Parse(json) is var complete && SchemaHistory.IsComplete(complete))
         {
-            return (complete, Numbers(await store.GetRevisionsAsync(withManifests: false, ct).ConfigureAwait(false)), false);
+            return (complete, Numbers(await store.GetRevisionsAsync(withManifests: false, ct).ConfigureAwait(false)), null);
         }
         // Revisions applied before the history, or all of it, was recorded: fold it from their manifests.
         var all = await store.GetRevisionsAsync(withManifests: true, ct).ConfigureAwait(false);
+        return (Complete(all), Numbers(all), all.ToDictionary(r => r.Number, r => r.AppliedAt));
+    }
+
+    /// <summary>
+    /// The history the manifests of all revisions tell, on from the last one recorded in full. What a version of Aronia recorded that didn't say it all
+    /// contradicts them on a key that has gone round (it has a key as pruned that a field was renamed to since), so nothing of it is used.
+    /// </summary>
+    internal static SchemaHistoryData Complete(IReadOnlyList<SchemaRevisionRow> revisions)
+    {
         var data = new SchemaHistoryData();
         ContentSchema? previous = null;
-        foreach (var row in all)
+        foreach (var row in revisions)
         {
             ContentSchema schema;
             try
@@ -298,14 +318,12 @@ internal static class SchemaHistories
             {
                 continue;
             }
-            var folded = SchemaHistory.Fold(data, previous, schema, row.Number);
-            data = row.HistoryJson is not { } recorded || SchemaHistory.Parse(recorded) is not { } known ? folded
-                : SchemaHistory.IsComplete(known) ? known
-                : known with { Taken = folded.Taken, ObjectTaken = folded.ObjectTaken, TypesTaken = folded.TypesTaken };
+            data = SchemaHistory.Parse(row.HistoryJson) is var recorded && SchemaHistory.IsComplete(recorded) ? recorded
+                : SchemaHistory.Fold(data, previous, schema, row.Number, before345: true);
             schema.AttachHistory(new SchemaHistory(data, new Dictionary<string, int>()));
             previous = schema;
         }
-        return (data, Numbers(all), true);
+        return data;
     }
 
     private static Dictionary<string, int> Numbers(IReadOnlyList<SchemaRevisionRow> rows)

@@ -441,10 +441,6 @@ internal static class SchemaAnalysis
         return steps.Count == plan.Steps.Count ? plan : plan with { Steps = steps };
     }
 
-    /// <summary>With a history completed just now (<paramref name="repairs"/>), the steps that put right what was misread without it.</summary>
-    public static SchemaPlan RepairReused(SchemaPlan plan, ContentSchema code, bool repairs) =>
-        repairs && SchemaPlanner.RepairReused(code) is { Count: > 0 } steps ? plan with { Steps = [.. plan.Steps, .. steps] } : plan;
-
     /// <summary>
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
@@ -609,6 +605,21 @@ internal static class SchemaAnalysis
 }
 
 /// <summary>
+/// What a history completed just now says was misread until then (<see cref="SchemaPlanner.RepairReused"/>), to be put right with a plan: only the entries that
+/// have such a value are locked and written.
+/// </summary>
+/// <param name="AppliedAt">When each revision was applied, which tells how old a draft is.</param>
+internal sealed record SchemaRepair(IReadOnlyList<SchemaStep> Steps, IReadOnlyDictionary<int, DateTimeOffset> AppliedAt)
+{
+    public static SchemaRepair? Of(ContentSchema code, IReadOnlyDictionary<int, DateTimeOffset>? completed) =>
+        completed is not null && SchemaPlanner.RepairReused(code) is { Count: > 0 } steps ? new SchemaRepair(steps, completed) : null;
+
+    public IReadOnlyList<string> Types => [.. Steps.SelectMany(s => s.Actions).Select(a => a.Type!).Distinct(StringComparer.Ordinal)];
+
+    public SchemaPlan AddTo(SchemaPlan plan) => plan with { Steps = [.. plan.Steps, .. Steps] };
+}
+
+/// <summary>
 /// Applies a plan's data actions (docs/spec/04-schema.md#applying-plans) in the schema apply's transaction, under the
 /// publish lock, with every entry they touch locked up front. Actions over entries go through them in batches
 /// (<see cref="BatchSize"/>), so a resumable run (M3, ADR 0020) can move each batch into a transaction of its own.
@@ -619,22 +630,31 @@ internal static class SchemaApplication
 
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
     /// <param name="applied">The model as applied before the plan: what a site's reroute moves is read from it.</param>
-    /// <param name="repairs">Whether the key history was completed just now, so drafts may be from before a key it says went to another field.</param>
     /// <param name="tokens">The token cache, which forgets the tokens a removed site's revoke revoked once the apply commits.</param>
+    /// <param name="repair">What an earlier version of Aronia misread, to put right with the plan.</param>
+    /// <param name="repairing">Told how many entries, of how many types, that writes, before it does.</param>
     public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null,
-        Tokens.TokenAuthenticator? tokens = null, bool repairs = false)
+        Tokens.TokenAuthenticator? tokens = null, SchemaRepair? repair = null, Action<int, int>? repairing = null)
     {
         var actions = InOrder(plan);
         var tags = new List<string>();
-        if (actions.Count == 0)
+        var misread = new Dictionary<string, Misread>(StringComparer.Ordinal);
+        if (repair is not null)
+        {
+            // Nothing published is written between finding what was misread and writing it; a draft may be, under the rules it is found by.
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+            misread = await FindMisreadAsync(ctx, repair, actions, ct).ConfigureAwait(false);
+        }
+        if (actions.Count == 0 && misread.Count == 0)
         {
             return tags;
         }
-        var touchesContent = actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex));
+        var touchesContent = misread.Count > 0 || actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex));
         if (touchesContent)
         {
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
             var locks = await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false);
+            locks.UnionWith(misread.Values.SelectMany(m => m.All));
             await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
             ctx.EntriesLocked = true;
             // Schema actions rewrite shared publishing state of the entries they lock (types, visibilities, drafts,
@@ -650,14 +670,41 @@ internal static class SchemaApplication
         try
         {
             var narrowed = new SortedSet<Guid>();
+            if (misread.Count > 0)
+            {
+                repairing?.Invoke(misread.Values.Sum(m => m.All.Count), misread.Count);
+            }
+            // Under the types' keys as the plan leaves them, and before it rewrites what they hold.
+            var repaired = misread.Count == 0;
             foreach (var action in actions.Where(a => !Reroutes(a)))
             {
+                if (!repaired && action.Kind != SchemaActionKind.RenameTypeKey)
+                {
+                    await RepairDraftsAsync().ConfigureAwait(false);
+                }
                 if (action.Kind == SchemaActionKind.RemoveSite)
                 {
                     await RemoveSiteAsync(ctx, action.Site!, applied, tokens, tags, ct).ConfigureAwait(false);
                     continue;
                 }
-                await RunAsync(ctx, action, tags, narrowed, applied, repairs, ct).ConfigureAwait(false);
+                await RunAsync(ctx, action, tags, narrowed, applied, ct).ConfigureAwait(false);
+            }
+            if (!repaired)
+            {
+                await RepairDraftsAsync().ConfigureAwait(false);
+            }
+            foreach (var (type, entries) in misread.Where(m => m.Value.Published.Count > 0 && !actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments && a.Type == m.Key)))
+            {
+                await RebuildAsync(ctx, type, entries.Published, tags, ct).ConfigureAwait(false);
+            }
+
+            async ValueTask RepairDraftsAsync()
+            {
+                repaired = true;
+                foreach (var id in misread.Values.SelectMany(m => m.All))
+                {
+                    await RewriteDraftsAsync(ctx, id, applied, repair, ct).ConfigureAwait(false);
+                }
             }
             var reroutes = actions.Where(Reroutes).ToList();
             await RerouteAsync(ctx, reroutes, applied, tags, ct).ConfigureAwait(false);
@@ -676,7 +723,8 @@ internal static class SchemaApplication
                 .Select(a => a.Type!).ToHashSet(StringComparer.Ordinal);
             // A site's URLs are in the routes of every draft there, whatever its type: the drafts of the types that aren't projected whole.
             var routed = reroutes.Any(a => a.Kind == SchemaActionKind.RerouteSite) ? RoutedTypes(ctx.Schema).Where(t => !projected.Contains(t)).ToHashSet(StringComparer.Ordinal) : [];
-            foreach (var types in projected.Concat(routed).GroupBy(t => ctx.Schema.FindType(t) switch { { IsTreePage: true } => 1, { IsPage: true } => 2, _ => 0 }).OrderBy(g => g.Key))
+            foreach (var types in projected.Concat(routed).Concat(misread.Keys).Distinct(StringComparer.Ordinal)
+                .GroupBy(t => ctx.Schema.FindType(t) switch { { IsTreePage: true } => 1, { IsPage: true } => 2, _ => 0 }).OrderBy(g => g.Key))
             {
                 if (types.Key == 2 && reroutes.Count > 0)
                 {
@@ -685,6 +733,14 @@ internal static class SchemaApplication
                 }
                 foreach (var type in types)
                 {
+                    if (!projected.Contains(type) && !routed.Contains(type))
+                    {
+                        foreach (var batch in misread[type].All.Chunk(BatchSize))
+                        {
+                            await DraftProjection.RefreshAsync(ctx, batch, ct).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
                     if (routed.Contains(type))
                     {
                         foreach (var batch in (await ctx.Content.GetDraftedEntriesAsync(null, [type], ct).ConfigureAwait(false)).Chunk(BatchSize))
@@ -735,6 +791,60 @@ internal static class SchemaApplication
     /// <summary>The types whose drafts write draft routes: pages, and the types a route pattern takes a prefix from (a category).</summary>
     private static List<string> RoutedTypes(ContentSchema schema) =>
         [.. schema.Types.Where(t => t.IsPage || DraftProjection.IsReferencePrefixSource(schema, t)).Select(t => t.Key)];
+
+    /// <summary>The entries of a type that hold values an earlier version of Aronia misread: those whose published documents do, and all of them.</summary>
+    private sealed record Misread(SortedSet<Guid> Published, SortedSet<Guid> All);
+
+    /// <summary>
+    /// The entries with something to put right, by their types' keys after the plan, read a page at a time and without what can't hold any: published values
+    /// under the keys concerned, written before the last of them changed hands, and the entries that have a draft.
+    /// </summary>
+    private static async ValueTask<Dictionary<string, Misread>> FindMisreadAsync(OperationContext ctx, SchemaRepair repair, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
+    {
+        var result = new Dictionary<string, Misread>(StringComparer.Ordinal);
+        var history = ctx.Schema.History;
+        var renamed = actions.Where(a => a.Kind == SchemaActionKind.RenameTypeKey).ToDictionary(a => a.Type!, a => a.From!, StringComparer.Ordinal);
+        foreach (var type in repair.Types.Select(ctx.Schema.FindType).OfType<ContentTypeSchema>())
+        {
+            var stored = renamed.GetValueOrDefault(type.Key, type.Key);
+            var found = new Misread([], []);
+            var own = history.Misread(type).Select(m => m.Key).ToHashSet(StringComparer.Ordinal);
+            var holders = type.Fields.Where(f => f.VersionKeys.Any(own.Contains) || f.Object is not null || f.Components.Count > 0).ToList();
+            var keys = holders.SelectMany(f => f.VersionKeys).Concat(own).ToHashSet(StringComparer.Ordinal);
+            var variants = type.Fields.Any(f => f.Localized);
+            for (Guid? after = null; await ctx.Content.GetPublishedValuesAsync(stored, keys, variants, after, BatchSize, ct).ConfigureAwait(false) is { Count: > 0 } page; after = page[^1].Entry)
+            {
+                foreach (var part in page)
+                {
+                    if (part is { SchemaHash: { } hash, ValuesJson: { } json } && history.RevisionOf(hash) < history.SettledSince && history.HasMisread(type, JsonNode.Parse(json)!.AsObject(), hash))
+                    {
+                        found.Published.Add(part.Entry);
+                    }
+                }
+            }
+            found.All.UnionWith(found.Published);
+            for (Guid? after = null; await ctx.Content.GetEntriesWithDraftsAsync(stored, after, BatchSize, ct).ConfigureAwait(false) is { Count: > 0 } page; after = page[^1])
+            {
+                var drafts = (await ctx.Content.GetEntryInputsAsync(page, ct).ConfigureAwait(false)).Values.SelectMany(i => i.Drafts).ToList();
+                var bases = await BasesAsync(ctx, drafts, ct).ConfigureAwait(false);
+                found.All.UnionWith(drafts.Where(d => history.Repair(type, d, repair.AppliedAt, bases) is var now && (!JsonNode.DeepEquals(now.Data, d.Data) || !now.ChangedFields.SequenceEqual(d.ChangedFields)))
+                    .Select(d => d.EntryId));
+            }
+            if (found.All.Count > 0)
+            {
+                result[type.Key] = found;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The versions drafts' changed fields are based on, as stored.</summary>
+    private static async ValueTask<IReadOnlyDictionary<Guid, VersionRow>> BasesAsync(OperationContext ctx, IEnumerable<DraftRow> drafts, CancellationToken ct)
+    {
+        var ids = drafts.SelectMany(d => d.Bases).Select(b => b.Value is JsonValue id && id.TryGetValue<string>(out var text) && Guid.TryParse(text, out var version) ? version : (Guid?)null)
+            .OfType<Guid>().Distinct().ToList();
+        return ids.Count == 0 ? new Dictionary<Guid, VersionRow>() : (await ctx.Content.GetVersionsAsync(ids, ct).ConfigureAwait(false)).ToDictionary(v => v.Id);
+    }
 
     private static async ValueTask<SortedSet<Guid>> EntriesToLockAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
     {
@@ -810,7 +920,7 @@ internal static class SchemaApplication
         }
     }
 
-    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, ContentSchema? applied, bool repairs, CancellationToken ct)
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, ContentSchema? applied, CancellationToken ct)
     {
         switch (action.Kind)
         {
@@ -855,7 +965,7 @@ internal static class SchemaApplication
                 await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => VariantCreation.CreateAsync(ctx, id, tags, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RewriteDrafts:
-                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, applied, repairs, ct), ct).ConfigureAwait(false);
+                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, applied, null, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RenameGroup:
                 await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
@@ -1045,19 +1155,22 @@ internal static class SchemaApplication
     /// Saves each draft of an entry in the current shape (<see cref="PartSchema.Upgrade"/>, with unknown keys carried):
     /// values under earlier keys move to the current ones, embedded components get their current type key, pruned
     /// values go. A draft that is already in shape isn't written. A plan that gives a key to another field rewrites the drafts,
-    /// so none is older than the last such plan, and what is under the key is what it meant before this one.
+    /// so none is older than the last such plan, and what is under the key is what it meant before this one. With a <paramref name="repair"/> that isn't so
+    /// yet: what is certain to be from before is moved first (<see cref="SchemaHistory.Repair"/>).
     /// </summary>
-    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, bool repairs, CancellationToken ct)
+    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, SchemaRepair? repair, CancellationToken ct)
     {
         if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry || ctx.Schema.FindType(entry.Type) is not { } type)
         {
             return;
         }
         var history = ctx.Schema.History;
-        foreach (var stored in await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false))
+        var drafts = await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false);
+        var bases = repair is null ? null : await BasesAsync(ctx, drafts, ct).ConfigureAwait(false);
+        foreach (var stored in drafts)
         {
             var part = type.Part(stored.Locale == PartRow.Invariant);
-            var draft = repairs ? history.Rekey(type, stored, null) : stored;
+            var draft = repair is null ? stored : history.Repair(type, stored, repair.AppliedAt, bases!);
             draft = applied is null || applied.Hash == ctx.Schema.Hash ? draft : history.Rekey(type, draft, history.RevisionOf(applied.Hash));
             // What it says of a renamed field goes with the value: another field may take the earlier key later.
             draft = EntryLoader.WithCurrentKeys(type, draft);
@@ -1226,15 +1339,27 @@ internal static class SchemaApplication
     {
         // What the documents hold is what listings filter and sort on and counts show, and a count's response names no entry.
         tags.AddRange(ListingTags(ctx, type));
-        await ForEachBatchAsync(ctx, type, EntryScope.Active, async id =>
+        await ForEachBatchAsync(ctx, type, EntryScope.Active, id => RebuildAsync(ctx, id, tags, ct), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The same for some of a type's entries.</summary>
+    private static async ValueTask RebuildAsync(OperationContext ctx, string type, IEnumerable<Guid> ids, List<string> tags, CancellationToken ct)
+    {
+        tags.AddRange(ListingTags(ctx, type));
+        foreach (var id in ids)
         {
-            var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
-            if (entry is { CreatedIn: null })
-            {
-                // Re-projected published documents can read differently (a pruned value gone): purge the entry's pages.
-                tags.Add($"e:{id}");
-                await Publishing.ProjectAsync(ctx, await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-            }
-        }, ct).ConfigureAwait(false);
+            await RebuildAsync(ctx, id, tags, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async ValueTask RebuildAsync(OperationContext ctx, Guid id, List<string> tags, CancellationToken ct)
+    {
+        var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        if (entry is { CreatedIn: null })
+        {
+            // Re-projected published documents can read differently (a pruned value gone): purge the entry's pages.
+            tags.Add($"e:{id}");
+            await Publishing.ProjectAsync(ctx, await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
     }
 }

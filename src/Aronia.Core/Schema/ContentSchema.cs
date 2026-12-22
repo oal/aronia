@@ -111,6 +111,9 @@ public sealed class FieldSchema
     /// <summary>Whether values of the other field could be this one's: they are of the same kind, format, items and plain object type.</summary>
     internal bool HoldsLike(FieldSchema other) => SameKind(other) && Object?.Name == other.Object?.Name;
 
+    /// <summary>Whether two values of the field that are alike are hardly so by chance: not a number, a switch, a choice, a day or a time, nor a list of them.</summary>
+    internal bool IsTelling => Kind is not (FieldKind.Number or FieldKind.Decimal or FieldKind.Boolean or FieldKind.Enum or FieldKind.Date or FieldKind.Time or FieldKind.List);
+
     /// <summary>Whether the other field is of the same kind, with the same format and items.</summary>
     internal bool SameKind(FieldSchema other) => Kind == other.Kind && Format == other.Format && Item?.Kind == other.Item?.Kind && Item?.Format == other.Item?.Format;
 

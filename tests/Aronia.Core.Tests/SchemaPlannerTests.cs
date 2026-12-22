@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Aronia.Operations.Schema;
 using Aronia.Schema;
+using Aronia.Storage;
 
 namespace Aronia.Core.Tests;
 
@@ -493,9 +494,7 @@ public sealed class SchemaPlannerTests
                 }
                 var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
                 log.Add(spec);
-                var manifest = JsonNode.Parse(Holding($"{spec} o:Link", $"Link {spec}").Json)!;
-                manifest["hash"] = $"sha256:{revision}";
-                var model = ContentSchema.Parse(manifest.ToJsonString());
+                var model = Hashed($"{spec} o:Link", revision, $"Link {spec}");
                 history = SchemaHistory.Fold(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), models.LastOrDefault(), model, revision);
                 revisions[model.Hash] = revision;
                 model.AttachHistory(new SchemaHistory(history, revisions));
@@ -528,6 +527,188 @@ public sealed class SchemaPlannerTests
         }
     }
 
+    /// <summary>
+    /// Databases that versions of Aronia before #345 have run on: they recorded the key history (<see cref="HistoryBefore345"/>), read and published through it,
+    /// in every other seed after a newer one had completed the history and was rolled back. What the history says once it is completed changes
+    /// nothing they read right, and only ever to the value the field had.
+    /// </summary>
+    [Fact]
+    public void A_completed_history_changes_no_value_that_an_earlier_version_read_right()
+    {
+        string[] keys = ["p", "q", "r", "s", "t"];
+        var healed = 0;
+        for (var seed = 0; seed < 1000; seed++)
+        {
+            var random = new Random(seed);
+            var fields = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
+            // The field a field was added with a copy of: its values are right in it too.
+            var copies = new HashSet<(int Id, int Of, string Key)>();
+            var next = 2;
+            var (rows, revisions, versions, log) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new List<(JsonObject Data, string Hash)>(), new List<string>());
+            var keysOf = new Dictionary<string, Dictionary<int, string>>();
+            ContentSchema? previous = null;
+            var recorded = new SchemaHistoryData();
+            var written = 0;
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                if (revision > 1)
+                {
+                    var before = fields.Select(f => f.Key).ToHashSet();
+                    var now = new List<(int Id, string Key, string[] From)>();
+                    string? Free() => keys.Where(k => !before.Contains(k) && now.All(f => f.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+                    foreach (var field in fields)
+                    {
+                        var from = random.Next(3) == 0 ? [] : field.From;
+                        switch (random.Next(12))
+                        {
+                            case 0 or 1 or 2 when Free() is { } key:
+                                now.Add((field.Id, key, [field.Key, .. from.Where(k => k != key)]));
+                                break;
+                            case 3 or 4 when fields.Count > 1:
+                                break;
+                            case 5 when Free() is { } copy:
+                                // Renamed and its key used again at once, or a new field that starts as a copy.
+                                now.Add(field with { From = from });
+                                copies.Add((next, field.Id, field.Key));
+                                now.Add((next++, copy, [field.Key]));
+                                break;
+                            default:
+                                now.Add(field with { From = from });
+                                break;
+                        }
+                    }
+                    if (random.Next(2) == 0 && Free() is { } added)
+                    {
+                        now.Add((next++, added, []));
+                    }
+                    if (now.Count == 0)
+                    {
+                        now.Add(fields[0]);
+                    }
+                    fields = now;
+                    // It is one only as long as the attribute that made it stays.
+                    copies.RemoveWhere(c => !fields.Any(f => f.Id == c.Id && f.From.Contains(c.Key)));
+                }
+                var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
+                log.Add(spec);
+                var model = Hashed($"{spec} o:Link", revision, $"Link {spec}");
+                recorded = HistoryBefore345.Fold(recorded, previous, model, revision);
+                revisions[model.Hash] = revision;
+                rows.Add(Row(model, revision, recorded));
+                if (seed % 2 == 1 && random.Next(5) == 0)
+                {
+                    rows[^1] = Row(model, revision, SchemaHistories.Complete(rows));
+                    recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
+                }
+                previous = model;
+                keysOf[model.Hash] = fields.ToDictionary(f => f.Id, f => f.Key);
+                var type = model.FindType("article")!;
+                var earlier = new HistoryBefore345(recorded, revisions);
+                // Some are published again: what was read of a field is its own from then on, whatever it was.
+                for (var i = 0; i < versions.Count; i++)
+                {
+                    if (random.Next(6) == 0)
+                    {
+                        var again = earlier.Read(type, versions[i].Data, versions[i].Hash);
+                        foreach (var values in new[] { again, again["o"] as JsonObject })
+                        {
+                            foreach (var field in fields.Where(f => values?[f.Key] is not null))
+                            {
+                                values![field.Key] = $"{field.Id}@{written++}";
+                            }
+                        }
+                        versions[i] = (again, model.Hash);
+                    }
+                }
+                JsonObject Values() => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)$"{f.Id}@{written++}")));
+                var data = Values();
+                data["o"] = Values();
+                versions.Add((data, model.Hash));
+
+                var code = model.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
+                var read = code.FindType("article")!;
+                foreach (var version in versions)
+                {
+                    var (old, now) = (earlier.Read(type, version.Data, version.Hash), read.Upgrade(code.History.Rekey(read, version.Data, version.Hash)));
+                    foreach (var field in fields)
+                    {
+                        // What was stored as the field's own, under the key it had then.
+                        var its = keysOf[version.Hash].GetValueOrDefault(field.Id, "");
+                        foreach (var (was, then, own, nested) in new[]
+                        {
+                            ((string?)old[field.Key], (string?)now[field.Key], (string?)version.Data[its], false),
+                            ((string?)old["o"]?[field.Key], (string?)now["o"]?[field.Key], (string?)version.Data["o"]?[its], true),
+                        })
+                        {
+                            // What the field with an id had in the version.
+                            bool Has(int id, string? value) => value is not null && (string?)(nested ? version.Data["o"] : version.Data)?[keysOf[version.Hash].GetValueOrDefault(id, "")] == value;
+                            bool Of(string? value, int id) => value?.StartsWith($"{id}@", StringComparison.Ordinal) == true;
+                            var right = Of(was, field.Id) || !keysOf[version.Hash].ContainsKey(field.Id) && copies.Any(c => c.Id == field.Id && Has(c.Of, was) && (!nested || keysOf[version.Hash][c.Of] == c.Key));
+                            healed += was is null && then is not null ? 1 : 0;
+                            // A copy: an entry's own field had it while its attribute stayed, one inside an object only once the other field had left the key.
+                            var copied = copies.Any(c => c.Id == field.Id && Has(c.Of, then) && (nested ? !fields.Any(f => f.Key == c.Key && f.Id == c.Of) : field.From.Contains(c.Key)));
+                            // What was missing or another field's may become what was stored as this one's.
+                            Assert.True(was == then || (then == own && !right) || (copied && !right),
+                                $"Seed {seed}: '{(nested ? "o." : "")}{field.Key}' of {version.Data.ToJsonString()} from {version.Hash} was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
+                                $"(it is field {field.Id}{string.Concat(copies.Where(c => c.Id == field.Id).Select(c => $", a copy of {c.Of}"))}). Models: {string.Join(" / ", log)}");
+                        }
+                    }
+                }
+            }
+        }
+        Assert.True(healed > 1000, $"Only {healed} values were read otherwise.");
+    }
+
+    /// <summary>
+    /// Keys that went round (#345): a version of Aronia before it read what is stored now right, though the history it recorded has the key as pruned. So
+    /// does one that applies a new model after a newer version, which had completed the history, was rolled back.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_field_renamed_to_a_pruned_key_keeps_what_an_earlier_version_published(bool rolledBack)
+    {
+        var (rows, revisions, recorded) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new SchemaHistoryData());
+        ContentSchema? previous = null;
+        foreach (var spec in new[] { "blurb teaser", "blurb", "teaser<blurb", "lede<teaser", "lede<teaser extra" })
+        {
+            var model = Hashed(spec, rows.Count + 1);
+            recorded = HistoryBefore345.Fold(recorded, previous, model, rows.Count + 1);
+            revisions[model.Hash] = rows.Count + 1;
+            rows.Add(Row(model, rows.Count + 1, recorded));
+            if (rolledBack && rows.Count == 4)
+            {
+                rows[^1] = Row(model, 4, SchemaHistories.Complete(rows));
+                recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
+            }
+            previous = model;
+        }
+        var code = previous!.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
+        var type = code.FindType("article")!;
+
+        // The first is read as the pruned field's by the earlier version, and heals.
+        foreach (var (revision, stored, was, now) in new[]
+        {
+            (1, """{ "blurb": "one", "teaser": "gone" }""", "gone", "one"), (3, """{ "teaser": "two" }""", "two", "two"), (4, """{ "lede": "three" }""", "three", "three"),
+        })
+        {
+            var data = JsonNode.Parse(stored)!.AsObject();
+            Assert.Equal(was, (string?)new HistoryBefore345(recorded, revisions).Read(type, data, $"sha256:{revision}")["lede"]);
+            Assert.Equal(now, (string?)type.Upgrade(code.History.Rekey(type, data, $"sha256:{revision}"))["lede"]);
+        }
+    }
+
+    private static ContentSchema Hashed(string spec, int revision, string link = "Link url")
+    {
+        var manifest = JsonNode.Parse(Holding(spec, link).Json)!;
+        manifest["hash"] = $"sha256:{revision}";
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    /// <summary>A revision with the history that was recorded with it, which goes through storage.</summary>
+    private static SchemaRevisionRow Row(ContentSchema model, int number, SchemaHistoryData history) =>
+        new(Guid.Empty, number, model.Hash, model.Json, "", default, Aronia.Operations.Actor.System.ToRef()) { HistoryJson = new SchemaHistory(history, new Dictionary<string, int>()).Serialize() };
+
     /// <summary>What a plan says of a key that goes to another field: whose the stored values are, and what to do where nothing tells (#345).</summary>
     [Theory]
     [InlineData("p -> q<p", "q<p p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q': values stored under it before this stay that field's, and drafts move to 'q'", true)]
@@ -554,6 +735,65 @@ public sealed class SchemaPlannerTests
             var step = Assert.Single(plan.Steps, s => s.Object == "Link" && s.Field == key && s.Kind == kind);
             Assert.Contains(says, step.Description, StringComparison.Ordinal);
             Assert.All(applies ? [own, step] : Array.Empty<SchemaStep>(), s => Assert.Contains(s.Actions, a => a.Kind == SchemaActionKind.RewriteDrafts));
+        }
+    }
+
+    /// <summary>
+    /// A field that starts with a copy of another's values: where the other has a rule about who gets them or changes them that the copy doesn't keep,
+    /// adding it is confirmed, as taking the rule away is.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "visibility": ["members"] }""", "{}", "who reads them goes from readers in members to every reader")]
+    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["members", "press"] }""", "who reads them goes from readers in members to readers in members or press")]
+    [InlineData("""{ "visibility": ["nobody"] }""", """{ "visibility": ["members"] }""", "who reads them goes from no reader (authoring only) to readers in members")]
+    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["members"] }""", null)]
+    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["nobody"] }""", null)]
+    [InlineData("{}", """{ "visibility": ["members"], "personalData": true, "requiresPermission": "staff" }""", null)]
+    [InlineData("""{ "personalData": true }""", "{}", "they are no longer marked as personal data")]
+    [InlineData("""{ "requiresPermission": "staff" }""", "{}", "changing them no longer takes the permission staff")]
+    [InlineData("""{ "requiresPermission": "staff" }""", """{ "requiresPermission": "editor" }""", "changing them no longer takes the permission staff")]
+    public void A_copy_of_values_more_people_would_get_is_confirmed(string source, string copy, string? widens)
+    {
+        // In both ways the plan can say it: the new field beside the other, and the other's key used again as it is renamed.
+        foreach (var renamed in new[] { false, true })
+        {
+            var before = With("p", ("p", source));
+            var after = renamed ? With("q<p p", ("q", source), ("p", copy)) : With("q<p p", ("q", copy), ("p", source));
+
+            var plan = SchemaPlanner.Plan(before, after);
+
+            // Who reads a value is a rule of an entry type's own fields only.
+            foreach (var step in plan.Steps.Where(s => s.Kind == SchemaStepKind.AddField && s.Field == "q" && (s.Type == "article" || !source.Contains("visibility", StringComparison.Ordinal))))
+            {
+                Assert.Equal(widens is not null, step.Destructive);
+                Assert.Equal(widens is null && step.Type is not null, step.ExpandCompatible);
+                if (widens is not null)
+                {
+                    Assert.Contains(widens, step.Description, StringComparison.Ordinal);
+                    Assert.Contains("confirm it with allowDestructive", step.Description, StringComparison.Ordinal);
+                }
+            }
+            Assert.Single(plan.Steps, s => s.Kind == SchemaStepKind.AddField && s.Type == "article" && s.Field == "q");
+            Assert.Single(plan.Steps, s => s.Kind == SchemaStepKind.AddField && s.Object == "Link" && s.Field == "q");
+            Assert.Equal(widens is null, plan.CanApply);
+        }
+
+        static ContentSchema With(string spec, params (string Key, string Rules)[] rules)
+        {
+            var manifest = JsonNode.Parse(Holding($"{spec} o:Link", $"Link {spec}").Json)!;
+            manifest["visibilityGroups"] = new JsonArray([.. new[] { "members", "press" }.Select(g => new JsonObject { ["key"] = g, ["name"] = g })]);
+            var sets = new[] { manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!, manifest["objects"]![0]! };
+            foreach (var (set, own) in sets.Zip([true, false]))
+            {
+                foreach (var (key, json) in rules)
+                {
+                    foreach (var (name, value) in JsonNode.Parse(json)!.AsObject().Where(r => own || r.Key != "visibility"))
+                    {
+                        set["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)![name] = value?.DeepClone();
+                    }
+                }
+            }
+            return ContentSchema.Parse(manifest.ToJsonString());
         }
     }
 

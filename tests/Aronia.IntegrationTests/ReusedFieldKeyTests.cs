@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Core.Tests;
 using Aronia.Operations.Changesets;
+using Aronia.Schema;
 using Aronia.Search;
 using Aronia.Testing;
 using Aronia.TestStorage;
@@ -483,6 +485,7 @@ public sealed class ReusedFieldKeyTests
         var note = await NoteAsync(first, place.Holding(("by", ann)));
         (await Cs.PatchAsync(first, note, null, place.Holding(("by", bo)))).Expect(HttpStatusCode.OK);
         var stored = await Database.ScalarTextAsync(first, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", note);
+        first.Clock.Advance(TimeSpan.FromHours(1));
         EditedModel.Use(place.Model(2, ("writer", ["by"], true)));
         await using var second = await first.RestartAsync();
         EditedModel.Use(place.Model(3, ("writer", ["by"], true), ("by", [], false)));
@@ -490,14 +493,7 @@ public sealed class ReusedFieldKeyTests
         // As the older version left it.
         await Database.ExecuteAsync(third, "UPDATE aronia.drafts SET data = $2::jsonb, changed_fields = $3 WHERE entry_id = $1::uuid AND locale = ''", note, stored!,
             where == Place.Own ? new[] { "by" } : [where == Place.List ? "links" : "sections"]);
-        for (var number = 1; number <= 3; number++)
-        {
-            var history = JsonNode.Parse((await Database.ScalarTextAsync(third, $"SELECT history::text FROM aronia.schema_revisions WHERE number = {number}"))!)!.AsObject();
-            Assert.True(history.Remove("taken"));
-            history.Remove("objectTaken");
-            history.Remove("typesTaken");
-            await Database.ExecuteAsync(third, $"UPDATE aronia.schema_revisions SET history = $1::jsonb WHERE number = {number}", history.ToJsonString());
-        }
+        await RecordAsEarlierAsync(third);
         await Database.ExecuteAsync(third, "DELETE FROM aronia.reference_index WHERE to_entry_id = $1::uuid", ann);
         var document = JsonNode.Parse((await Database.ScalarTextAsync(third, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note))!)!;
         place.In(document["fields"]!)["writer"] = null;
@@ -524,6 +520,120 @@ public sealed class ReusedFieldKeyTests
             Assert.Equal(["writer"], await UsedAtAsync(now, ann));
             (await now.Authoring.PostConfirmed($"entries/{ann}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
         }
+    }
+
+    /// <summary>The key history as a version of Aronia before #345 recorded it, whatever hosts have applied.</summary>
+    private static async Task RecordAsEarlierAsync(AroniaTestHost host)
+    {
+        var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+        var revisions = await Database.ScalarAsync(host, "SELECT max(number) FROM aronia.schema_revisions");
+        for (var number = 1; number <= revisions; number++)
+        {
+            var model = ContentSchema.Parse((await Database.ScalarTextAsync(host, $"SELECT manifest::text FROM aronia.schema_revisions WHERE number = {number}"))!);
+            history = HistoryBefore345.Fold(history, applied, model, number);
+            var recorded = JsonNode.Parse(new SchemaHistory(history, new Dictionary<string, int>()).Serialize())!.AsObject();
+            foreach (var later in new[] { "taken", "objectTaken", "typesTaken" })
+            {
+                Assert.True(recorded.Remove(later, out var value) && value is null);
+            }
+            await Database.ExecuteAsync(host, $"UPDATE aronia.schema_revisions SET history = $1::jsonb WHERE number = {number}", recorded.ToJsonString());
+            applied = model;
+        }
+    }
+
+    /// <summary>
+    /// A key that went round: a field is removed, another is renamed to its key and later away from it. A version of Aronia before #345 read what was
+    /// published in between right, though the history it recorded says the key was pruned. It stays so, and nothing is written.
+    /// </summary>
+    [Theory]
+    [InlineData(Place.Own)]
+    [InlineData(Place.Component)]
+    public async Task What_an_earlier_version_read_right_stays_as_it_was(string where)
+    {
+        var place = new Place(where);
+        EditedModel.Use(place.Model(1, ("blurb", [], false), ("teaser", [], false)));
+        await using var first = await EditedModel.StartAsync();
+        var bo = await AuthorAsync(first, "Bo");
+        EditedModel.Use(place.Model(2, ("blurb", [], false)));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(place.Model(3, ("teaser", ["blurb"], false)));
+        await using var third = await second.RestartAsync();
+        var note = await NoteAsync(third, place.Holding(("teaser", bo)));
+        EditedModel.Use(place.Model(4, ("lede", ["teaser"], false)));
+        await using var fourth = await third.RestartAsync();
+        await AssertServedAsync(fourth, place, note, ("lede", bo));
+        await RecordAsEarlierAsync(fourth);
+        var projected = await ProjectedAtAsync(fourth, note);
+
+        fourth.Clock.Advance(TimeSpan.FromHours(1));
+        await using var host = await fourth.RestartAsync();
+
+        await AssertServedAsync(host, place, note, ("lede", bo));
+        Assert.Equal(projected, await ProjectedAtAsync(host, note));
+        await EditAsync(host, note, "Published again");
+        await AssertServedAsync(host, place, note, ("lede", bo));
+    }
+
+    private static Task<string?> ProjectedAtAsync(AroniaTestHost host, string note) =>
+        Database.ScalarTextAsync(host, "SELECT doc -> 'sys' ->> 'updatedAt' FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note);
+
+    /// <summary>
+    /// A draft written since the key went to another field, by a version of Aronia before #345: what is under the key may have been written as the new
+    /// field's. It is the renamed field's only where the published version has the same value there, from before. Entries with nothing to put right aren't written.
+    /// </summary>
+    [Fact]
+    public async Task A_draft_written_since_keeps_what_isnt_certain_to_be_the_renamed_fields()
+    {
+        var place = new Place(Place.Component);
+        EditedModel.Use(place.Model(1, ("by", [], false)));
+        await using var first = await EditedModel.StartAsync();
+        var (ann, bo) = (await AuthorAsync(first, "Ann"), await AuthorAsync(first, "Bo"));
+        // Empty, set since; another's, changed since; and left as it was beside another change.
+        var (empty, changed, kept, just, untouched) = (await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding(("by", ann))), await NoteAsync(first, place.Holding(("by", ann))),
+            await NoteAsync(first, place.Holding()), await NoteAsync(first, place.Holding()));
+        EditedModel.Use(place.Model(2, ("writer", ["by"], false)));
+        await using var second = await first.RestartAsync();
+        second.Clock.Advance(TimeSpan.FromHours(1));
+        // Within what two hosts' clocks can differ.
+        (await Cs.PatchAsync(second, just, null, new JsonObject { ["sections[k:a].headline"] = "Changed" })).Expect(HttpStatusCode.OK);
+        second.Clock.Advance(TimeSpan.FromMinutes(2));
+        EditedModel.Use(place.Model(3, ("writer", ["by"], false), ("by", [], false)));
+        await using var third = await second.RestartAsync();
+        third.Clock.Advance(TimeSpan.FromHours(1));
+        foreach (var note in new[] { empty, changed, kept })
+        {
+            (await Cs.PatchAsync(third, note, null, new JsonObject { ["sections[k:a].headline"] = "Changed" })).Expect(HttpStatusCode.OK);
+        }
+        // As the earlier version writes a field in a component by its path: beside what was under the key, and without the field it isn't told of.
+        foreach (var (note, by) in new[] { (empty, bo), (changed, bo), (kept, ann), (just, bo) })
+        {
+            var draft = JsonNode.Parse((await Database.ScalarTextAsync(third, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", note))!)!;
+            var fields = place.In(draft);
+            if (note != kept)
+            {
+                fields.Remove("writer");
+            }
+            else
+            {
+                fields["writer"] = null;
+            }
+            fields["by"] = new JsonObject { ["id"] = by, ["type"] = "author" };
+            await Database.ExecuteAsync(third, "UPDATE aronia.drafts SET data = $2::jsonb WHERE entry_id = $1::uuid AND locale = ''", note, draft.ToJsonString());
+        }
+        await RecordAsEarlierAsync(third);
+        var projected = await ProjectedAtAsync(third, untouched);
+
+        third.Clock.Advance(TimeSpan.FromHours(1));
+        await using var host = await third.RestartAsync();
+
+        await AssertDraftedAsync(host, place, empty, null, ("writer", null), ("by", bo));
+        await AssertDraftedAsync(host, place, changed, null, ("writer", null), ("by", bo));
+        await AssertDraftedAsync(host, place, kept, null, ("writer", ann), ("by", null));
+        await AssertDraftedAsync(host, place, just, null, ("writer", null), ("by", bo));
+        await AssertServedAsync(host, place, changed, ("writer", ann), ("by", null));
+        Assert.Equal(projected, await ProjectedAtAsync(host, untouched));
+        Assert.Equal(projected, await ProjectedAtAsync(host, empty));
+        Assert.NotEqual(projected, await ProjectedAtAsync(host, kept));
     }
 
     /// <summary>

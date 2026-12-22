@@ -12,7 +12,14 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteContentStore content) : SqliteStoreBase(session), ISchemaStore
 {
-    public ValueTask AcquireSchemaLockAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
+    public async ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken ct)
+    {
+        if (!await Session.TryBecomeWriterAsync(ct).ConfigureAwait(false))
+        {
+            waits?.Invoke();
+            await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        }
+    }
 
     public ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken ct) =>
         SingleAsync(
