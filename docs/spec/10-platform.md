@@ -121,11 +121,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   (`Allow`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Location`, `Content-MD5`,
   `Content-Range`, `Expires`, `Last-Modified`): `badInput` on
   `/headers`. Its value is printable ASCII and tabs: a line break, another
-  control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value). A webhook
-  stored with another value sends nothing until its headers are set again (and it is enabled again, if its failures disabled it), so no request goes out without its authentication:
-  each attempt fails, with a `lastError` that names the header (`Not sent: …`), never the value. One stored with another name keeps
-  working without that header, as it always has, and a failed delivery's `lastError` ends with which header was left out. Either
-  is a warning in the log, once per webhook and header in a host's life.
+  control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value).
 - Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
   `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
