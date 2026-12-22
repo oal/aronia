@@ -877,6 +877,11 @@ internal sealed class FutureState
         return stored;
     }
 
+    /// <summary>Whether a page will have a route, a fallback one too, below a reference prefix in this state.</summary>
+    public async ValueTask<bool> HasPagesBelowAsync(string siteId, string locale, string key, Guid anchorEntry, CancellationToken ct) =>
+        AllPlannedRoutes.Any(r => r.AnchorEntryId == anchorEntry && r.AnchorKey == key && r.SiteId == siteId && r.Locale == locale) ||
+        await _ctx.Content.HasAnchoredRoutesAsync(siteId, locale, key, anchorEntry, _entries.Keys, ct).ConfigureAwait(false);
+
     /// <summary>A term's published parent term in this state: the overlaid after-state's, or the reference index's published row.</summary>
     public async ValueTask<Guid?> TermParentAsync(Guid termId, CancellationToken ct)
     {
