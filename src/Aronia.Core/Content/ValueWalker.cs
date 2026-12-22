@@ -13,6 +13,9 @@ namespace Aronia.Content;
 /// </summary>
 public sealed record FieldSite(FieldSchema Field, JsonObject Parent, string Pointer, string Path)
 {
+    /// <summary>The field whose value holds this one's (inside its object or component); null for the walked set's own.</summary>
+    public FieldSite? Around { get; init; }
+
     /// <summary>Whether the field, or one around it, is retired: its value can't be written.</summary>
     public bool Retired { get; init; }
 
@@ -36,14 +39,14 @@ public sealed record ReferenceOccurrence(Guid Target, string? TargetType, string
 /// </summary>
 public static class ValueWalker
 {
-    public static IEnumerable<FieldSite> Fields(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields", string path = "", bool retired = false)
+    public static IEnumerable<FieldSite> Fields(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields", string path = "", FieldSite? around = null)
     {
         foreach (var field in set.Fields)
         {
-            var held = retired || field.Retired;
             var fieldPointer = pointer + "/" + field.Key;
             var fieldPath = path.Length == 0 ? field.Key : path + "." + field.Key;
-            yield return new FieldSite(field, values, fieldPointer, fieldPath) { Retired = held };
+            var own = new FieldSite(field, values, fieldPointer, fieldPath) { Around = around, Retired = field.Retired || around is { Retired: true } };
+            yield return own;
 
             switch (field.Kind)
             {
@@ -52,7 +55,7 @@ public static class ValueWalker
                     {
                         if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
                         {
-                            foreach (var site in Fields(schema, itemSchema, itemFields, $"{fieldPointer}/{i}/fields", ItemPath(fieldPath, item, i), held))
+                            foreach (var site in Fields(schema, itemSchema, itemFields, $"{fieldPointer}/{i}/fields", ItemPath(fieldPath, item, i), own))
                             {
                                 yield return site;
                             }
@@ -60,13 +63,13 @@ public static class ValueWalker
                     }
                     break;
                 case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
-                    foreach (var site in Fields(schema, objectSchema, obj, fieldPointer, fieldPath, held))
+                    foreach (var site in Fields(schema, objectSchema, obj, fieldPointer, fieldPath, own))
                     {
                         yield return site;
                     }
                     break;
                 case FieldKind.Component when values[field.Key] is JsonObject item:
-                    foreach (var site in ComponentFields(schema, item, fieldPointer, fieldPath, held))
+                    foreach (var site in ComponentFields(schema, item, fieldPointer, fieldPath, own))
                     {
                         yield return site;
                     }
@@ -76,7 +79,7 @@ public static class ValueWalker
                     {
                         if (items[i] is JsonObject item)
                         {
-                            foreach (var site in ComponentFields(schema, item, $"{fieldPointer}/{i}", ItemPath(fieldPath, item, i), held))
+                            foreach (var site in ComponentFields(schema, item, $"{fieldPointer}/{i}", ItemPath(fieldPath, item, i), own))
                             {
                                 yield return site;
                             }
@@ -86,7 +89,7 @@ public static class ValueWalker
                 case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc:
                     foreach (var (attrs, at, index) in RichTextComponents(doc, fieldPointer))
                     {
-                        foreach (var site in ComponentFields(schema, attrs, at, ItemPath(fieldPath, attrs, index), held))
+                        foreach (var site in ComponentFields(schema, attrs, at, ItemPath(fieldPath, attrs, index), own))
                         {
                             yield return site;
                         }
@@ -283,9 +286,9 @@ public static class ValueWalker
         item["key"] is JsonValue key && key.GetValueKind() == JsonValueKind.String ? $"{listPath}[k:{key.GetValue<string>()}]" : $"{listPath}[{index}]";
 
     /// <summary>The fields of an embedded component: one in a list (its type in <c>type</c>) or a rich-text node's attrs (<c>componentType</c>).</summary>
-    private static IEnumerable<FieldSite> ComponentFields(ContentSchema schema, JsonObject item, string pointer, string path, bool retired) =>
+    private static IEnumerable<FieldSite> ComponentFields(ContentSchema schema, JsonObject item, string pointer, string path, FieldSite around) =>
         item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type
-            ? Fields(schema, type, fields, pointer + "/fields", path, retired)
+            ? Fields(schema, type, fields, pointer + "/fields", path, around)
             : [];
 
     private static (Guid Id, string? Type)? Target(JsonNode? node) =>

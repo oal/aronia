@@ -365,6 +365,140 @@ public sealed class DisallowedValuesTests
     }
 
     /// <summary>
+    /// Making a field writable again makes the rules hold for everything inside it, whatever plan narrowed them: its step lists the entries
+    /// a deeper value then refuses, once each, in a type's field, a plain object's and one inside itself.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_field_made_writable_again_lists_the_values_refused_deeper_inside_it(bool narrowedBefore)
+    {
+        // A plain object that holds components, and a component that holds rich text and itself.
+        static void Before(JsonObject m)
+        {
+            var cards = EditedModel.Field(m, "article", "sections").DeepClone().AsObject();
+            cards["key"] = "cards";
+            cards.Remove("localized");
+            SeoMeta(m).Add(cards);
+            SchemaPlanTests.Type(m, "menuItem")["fields"]!.AsArray().Add(EditedModel.Field(m, "faqItem", "answer").DeepClone());
+            EditedModel.Field(m, "menuItem", "answer").Remove("required");
+        }
+        static void Retired(JsonObject m)
+        {
+            Before(m);
+            foreach (var field in Outer(m))
+            {
+                field["retired"] = true;
+            }
+        }
+        static void Narrow(JsonObject m)
+        {
+            foreach (var type in new[] { "faqItem", "menuItem" })
+            {
+                EditedModel.Field(m, type, "answer")["allow"] = new JsonObject { ["nodes"] = new JsonArray("paragraph"), ["marks"] = new JsonArray() };
+            }
+        }
+        static JsonObject Item(string key, JsonObject answer, params JsonObject[] items) => new()
+        {
+            ["type"] = "menuItem", ["key"] = key, ["fields"] = new JsonObject { ["label"] = key, ["answer"] = answer, ["items"] = new JsonArray([.. items]) },
+        };
+
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        var second = Faq(Doc(Heading()));
+        second["key"] = "g";
+        second["fields"]!["items"]![0]!["key"] = "j";
+        var deep = await Entries.CreateAndPublishAsync(older, Note("Deep", new() { ["sections"] = new JsonArray(Faq(Doc(Heading())), second) }));
+        var elsewhere = await Entries.CreateAndPublishAsync(older, Note("Elsewhere", new() { ["sections"] = new JsonArray(Faq(Doc(Paragraph()))), ["blocks"] = new JsonArray(Faq(Doc(Heading()))) }));
+        var inObject = await Entries.CreateAndPublishAsync(older, Entries.Article("object", "Object", author, docs, extra: new() { ["seo"] = new JsonObject { ["cards"] = new JsonArray(Faq(Doc(Heading()))) } }));
+        var menu = await Entries.CreateAndPublishAsync(older, new JsonObject
+        {
+            ["type"] = "menu", ["site"] = "main", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["key"] = "main", ["items"] = new JsonArray(Item("a", Doc(Paragraph()), Item("b", Doc(Heading()), Item("c", Doc(Heading()))))) },
+        });
+
+        EditedModel.Use(Retired);
+        await using var retired = await older.RestartAsync();
+        if (narrowedBefore)
+        {
+            EditedModel.Use(m =>
+            {
+                Retired(m);
+                Narrow(m);
+            });
+        }
+        await using var narrowed = await retired.RestartAsync();
+        if (narrowedBefore)
+        {
+            Assert.Equal([elsewhere], Affected(await AppliedStepsAsync(narrowed), "type", "faqItem", "answer"));
+        }
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            Narrow(m);
+        });
+        await using var host = await narrowed.RestartAsync();
+        var steps = await AppliedStepsAsync(host);
+        Assert.Equal([deep], Affected(steps, "type", "note", "sections"));
+        Assert.Equal([inObject], Affected(steps, "object", "SeoMeta", "cards"));
+        Assert.Equal([menu], Affected(steps, "type", "menuItem", "items"));
+        if (!narrowedBefore)
+        {
+            // The narrower field's own step lists them too, each once.
+            Assert.Equal(new[] { deep, elsewhere, inObject }.Order(StringComparer.Ordinal), Affected(steps, "type", "faqItem", "answer").Order(StringComparer.Ordinal));
+        }
+
+        (await Cs.PatchAsync(host, deep, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, inObject, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        foreach (var (entry, path) in new[] { (deep, "/fields/sections/0/fields/items/0/fields/answer/content/0"), (inObject, "/fields/seo/cards/0/fields/items/0/fields/answer/content/0") })
+        {
+            var refused = (await host.Authoring.PostJson($"entries/{entry}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+            Assert.Equal(path, (string?)refused["errors"]![0]!["pointer"]);
+        }
+
+        static JsonArray SeoMeta(JsonObject m) => m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray();
+
+        static JsonObject[] Outer(JsonObject m) =>
+            [EditedModel.Field(m, "note", "sections"), EditedModel.Field(m, "menuItem", "items"), SeoMeta(m).Single(f => (string?)f!["key"] == "cards")!.AsObject()];
+    }
+
+    /// <summary>A field still retired inside one made writable again can't be changed, so its values stay unlisted and publishable.</summary>
+    [Fact]
+    public async Task A_field_still_retired_inside_one_made_writable_again_is_not_listed()
+    {
+        static void Answer(JsonObject m)
+        {
+            EditedModel.Field(m, "faqItem", "answer")["retired"] = true;
+            EditedModel.Field(m, "faqItem", "answer")["allow"] = new JsonObject { ["nodes"] = new JsonArray("paragraph"), ["marks"] = new JsonArray() };
+        }
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var note = await Entries.CreateAndPublishAsync(older, Note("Deep", new() { ["sections"] = new JsonArray(Faq(Doc(Heading()))) }));
+        EditedModel.Use(m =>
+        {
+            Answer(m);
+            EditedModel.Field(m, "note", "sections")["retired"] = true;
+        });
+        await using var second = await older.RestartAsync();
+        EditedModel.Use(Answer);
+        await using var host = await second.RestartAsync();
+        Assert.Empty(Affected(await AppliedStepsAsync(host), "type", "note", "sections"));
+        (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>The entries a field's step lists, which are as many as it counts.</summary>
+    private static string[] Affected(JsonArray steps, string holder, string name, string field)
+    {
+        var step = steps.Single(s => (string?)s!["kind"] == "alterField" && (string?)s[holder] == name && (string?)s["field"] == field)!;
+        string[] affected = [.. JsonAssert.Strings(step["affected"]).OfType<string>()];
+        Assert.Equal(affected.Length, (int)step["affectedCount"]!);
+        return affected;
+    }
+
+    /// <summary>
     /// A type's earlier key given to a new type: references stored before the rename still name it, and point where they did. The
     /// target entry's own type decides then, for a draft's warnings, publishing (many at once too), a plan and the plan that renames.
     /// </summary>

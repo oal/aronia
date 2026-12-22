@@ -443,7 +443,8 @@ internal static class SchemaAnalysis
     /// <summary>
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
-    /// that can hold it, at any depth. Each type is read once, whatever number of steps look at it, and only the fields they look at.
+    /// that can hold it, at any depth. A field made writable again has the values refused inside it too. Each type is read once, whatever
+    /// number of steps look at it, and only the fields they look at.
     /// </summary>
     private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
     {
@@ -454,6 +455,7 @@ internal static class SchemaAnalysis
         // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
         var doubtful = new List<(Guid Entry, FieldSite Site)>();
         var checks = plan.Steps.Where(s => s.Check is SchemaCheck.Values or SchemaCheck.Required && Checked(s) is not null).ToLookup(s => Checked(s)!);
+        var inside = checks.Where(c => c.Any(s => s.ChecksInside)).Select(c => c.Key).ToHashSet();
         foreach (var type in code.Types.Where(t => t.CanBeEntry && checks.Count > 0))
         {
             var holders = type.Fields.Where(f => checks.Contains(f) || SchemaPlanner.Embedded(code, new SingleField(f)).Any(set => set.Fields.Any(checks.Contains))).ToList();
@@ -512,7 +514,7 @@ internal static class SchemaAnalysis
             void CheckValue(FieldSchema holder, JsonNode? value)
             {
                 var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
-                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => checks.Contains(s.Field)))
+                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => checks.Contains(s.Field) || WritableAround(s).Any()))
                 {
                     if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                     {
@@ -545,9 +547,23 @@ internal static class SchemaAnalysis
 
         void CheckSite(Guid entry, FieldSite site)
         {
-            foreach (var step in checks[site.Field].Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+            var steps = checks[site.Field].Concat(WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside));
+            foreach (var step in steps.Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
             {
                 (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+            }
+        }
+
+        // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items). None for a
+        // field that stays retired, or is in one that does: its value still can't be written.
+        IEnumerable<FieldSchema> WritableAround(FieldSite site)
+        {
+            for (var around = inside.Count == 0 || site.Retired ? null : site.Around; around is not null; around = around.Around)
+            {
+                if (inside.Contains(around.Field))
+                {
+                    yield return around.Field;
+                }
             }
         }
 

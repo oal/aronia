@@ -251,6 +251,13 @@ public sealed record SchemaStep
     internal SchemaCheck Check { get; init; }
 
     /// <summary>
+    /// Whether a <see cref="SchemaCheck.Values"/> check covers the fields inside the step's field too: made writable again, it makes the rules
+    /// of everything in it hold again, whichever plan changed them.
+    /// </summary>
+    [JsonIgnore]
+    internal bool ChecksInside { get; init; }
+
+    /// <summary>
     /// The applied object types whose stored values a step about a plain object type's field looks at (other names than
     /// <see cref="Object"/> when the class is renamed too): the one a pruned field is in, or those a merge would misread.
     /// </summary>
@@ -943,7 +950,8 @@ public static class SchemaPlanner
             var (removes, adds) = PlanMembers(old, field, changes);
             safe &= !removes && !adds;
             check |= removes;
-            if (old.Retired && !field.Retired)
+            var writable = old.Retired && !field.Retired;
+            if (writable)
             {
                 changes.Add("make it writable again");
                 check = true;
@@ -953,7 +961,7 @@ public static class SchemaPlanner
             {
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
+                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None, ChecksInside = writable,
                     Description = Change(path, changes, check),
                 });
             }
@@ -1224,10 +1232,10 @@ public static class SchemaPlanner
         }
         else if (old.Retired && !field.Retired)
         {
-            // What the field allows counts again: rules that changed while it was retired listed nothing.
+            // What the field, and every field in it, allows counts again: rules that changed while it was retired listed nothing.
             steps.Add(new SchemaStep
             {
-                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = true, Check = SchemaCheck.Values,
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = true, Check = SchemaCheck.Values, ChecksInside = true,
                 Description = $"Make the retired '{path}' writable again",
             });
         }
