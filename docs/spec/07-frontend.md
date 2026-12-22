@@ -1253,8 +1253,8 @@ which events it was rendered with, and the stream says whether there have been o
   ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)) the preview never waits for another transaction. On
   SQLite, with one writer, it is the newest position.
 - **After a dump is restored on another server**, its events keep the transaction ids of the server they were written on, usually far
-  ahead of the new one's. They aren't changes. Once the new server's ids come to where the old ones are, such an event can
-  refresh a page once more than needed.
+  ahead of the new one's. They aren't changes, and a CMS host numbers them again when it starts ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#another-servers-ids-413)).
+  A cursor from the old server, ahead of the new one's ids, answers `changed`: a page that was open during the move refreshes once.
 - **A cursor is at most 1000 characters**, as it goes in a URL and lists the transactions running at the read (room for some
   hundreds). Where that is too few, it lists the oldest, and everything from the first that doesn't fit counts as unseen: a change may
   refresh the page once more than needed, and none is missed. The running stream compares with the whole snapshot. The stream

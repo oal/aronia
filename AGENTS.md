@@ -689,6 +689,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   own creation instant).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent
   `conmon`) hold the output pipe: run the test projects one by one, and kill only those nodes by PID.
+- An event's `tx_id` is its server's. After a restore on another one, `MovedEventLog` (in the migrator, at startup) numbers the log again
+  ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md#another-servers-ids-413)). A new column that stores a transaction id or an event cursor joins its statement, and a
+  cursor given to someone outside is checked with `IEventLog.KnowsAsync` when it comes back. `MovedServerTests` move a real dump between two servers.
 - Event log tests poll: the consumer horizon is cluster-wide, so other tests' transactions on the shared Postgres
   container can hold events back for a moment (they are delayed, never skipped).
 - `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,

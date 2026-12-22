@@ -40,6 +40,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
 - A consumer claims batches with a transaction-scoped advisory lock rather than a row lock, so an open batch takes no
   transaction id and doesn't hold the horizon back.
 - The change feed and environment sync use the same cursor shape.
+- The ids are the server's: a database restored on another one brings ids that server hasn't given out ([Another server's ids](#another-servers-ids-413)).
 
 ## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204; recorded moves' cycle check, #211)
 
@@ -269,3 +270,42 @@ Considered instead:
   publish ended, one got the entry, and the others went to the back, behind the next publish: twelve editors of one page beside those 48
   publishes, the longest save 13.9 seconds of 13.9, one editor one save; four editors 6.3 seconds (now 0.67 and 0.32 seconds, the fewest 25
   and 48).
+
+## Another server's ids (#413)
+
+`pg_dump` and logical replication copy `events.tx_id` and the consumers' cursors, and the server they arrive on counts from its own number (a
+new one from about 750). Restored events with higher ids were then above every reader's horizon, and new events sorted before the
+restored cursors, so nothing was delivered until the new server had counted past the old one. `pg_upgrade` and copies of the
+data folder take the counter along and need nothing.
+
+At startup, after the migrations and under their lock, a CMS host looks for an event or a cursor with an id at or past
+`pg_snapshot_xmax(pg_current_snapshot())`. No visible row has one on the server that wrote it. If there is one, a single statement
+(`MovedEventLog`) numbers again every event up to the last position that has such an id, the cursors, and the handlers'
+failures. **An event's new id is the number of distinct cursors before it**, and a cursor moves to the end of the events it had passed. So:
+
+- no event changes sides of any cursor: nothing is skipped and nothing is delivered twice (except that when the new server had already counted into the restored ids, the last
+  few restored events can keep theirs and come again);
+- the events between two cursors share an id and follow their positions, which is the order an entry's events were written in
+  (unrelated transactions may swap, as they may anyway);
+- the new ids are below those of any transaction that writes an event (making a server takes some hundreds), so new events follow.
+
+What was written on the new server before a host with this ran is after the restored positions (the sequence is in a dump; with logical
+replication, which leaves it out, the operator sets it) and keeps its ids. It is read after what was restored. A consumer that had read some of it already gets that again.
+
+No older host may be running meanwhile: a batch it had open would move its cursor by the ids from before.
+
+If the new server's counter is already past every restored id, the order holds as it is and nothing is changed.
+
+A cursor kept outside the database (a feed reader's, a sync target's) can't be renumbered. `IEventLog.KnowsAsync` refuses it (`badCursor`)
+instead of answering that nothing is new: its id is ahead of the server's, or isn't the one its event has now. If the event has been
+pruned, a restored event as the last one before it is enough to refuse. A reader that starts over needlessly loses only time.
+
+Considered:
+
+- **An offset per database**, added to the server's ids: it rewrites nothing and keeps outside cursors valid, but needs a system migration, and
+  every comparison with a snapshot (the preview stream's too) would have to know it.
+- **The order kept exactly**, an id per restored transaction: a new server has fewer free ids below its own than a log has transactions.
+- **The cursors moved to the end of the log**: drops what was waiting, and still leaves the restored events above the horizon.
+
+The statement writes every restored event once: 500 000 took 6 seconds and doubled the table's size on disk until autovacuum reuses the
+space. SQLite has no transaction ids: its log is in order of position, and a copied file goes on as it was.

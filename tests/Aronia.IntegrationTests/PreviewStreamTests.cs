@@ -246,6 +246,8 @@ public sealed class PreviewStreamTests
         Assert.Equal("change", (await next).Name);
         Assert.True((await ReadyAsync(host, token, page, timeout.Token)).Changed);
         Assert.False((await ReadyAsync(host, token, await CursorAsync(host, token), timeout.Token)).Changed);
+        // A page that was open during the move, with the other server's cursor, refreshes once.
+        Assert.True((await ReadyAsync(host, token, "900000000-5", timeout.Token)).Changed);
     }
 
     /// <summary>The cursor a page rendered now gets, from the preview check.</summary>

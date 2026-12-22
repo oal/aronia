@@ -239,6 +239,10 @@ internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions option
             }
             return new SyncChanges(self, ctx.Schema.Hash, op.Since, listed, SyncCursor.Format(since), false) { Scrubbed = scrub };
         }
+        if (!await storage.EventLog.KnowsAsync(since, ct).ConfigureAwait(false))
+        {
+            throw SyncCursor.MovedSince(op.Since!);
+        }
         var next = since;
         var order = new List<Guid>();
         var seen = new HashSet<Guid>();
@@ -413,6 +417,12 @@ internal static class SyncCursor
     public static ProblemException ResetSince(string cursor) =>
         Fail.Usage(UsageReason.BadCursor, $"This environment's content was reset (system.reset) after '{cursor}', so the change feed can't go on from it: it doesn't name what the reset deleted.",
             "Read the feed from the start (leave since out). A target that synced from here: reset it too (aronia reset) and pull again, or pull with reset (aronia sync pull --reset), which keeps there what was deleted here; push with --reset from here.",
+            [new ProblemError("/since", "badCursor", cursor)]);
+
+    /// <summary>A cursor read before this environment's database moved to another server (<see cref="IEventLog.KnowsAsync"/>): the reader starts over.</summary>
+    public static ProblemException MovedSince(string cursor) =>
+        Fail.Usage(UsageReason.BadCursor, $"'{cursor}' is from before this environment's database moved to another server, so the change feed can't go on from it.",
+            "Read the feed from the start (leave since out). A target that synced from here: pull with reset (aronia sync pull --reset); push with --reset from here.",
             [new ProblemError("/since", "badCursor", cursor)]);
 
     public static string Format(EventCursor cursor) =>
