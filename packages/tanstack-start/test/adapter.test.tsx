@@ -642,15 +642,15 @@ describe("stega marks in the admin's pane (M17-A)", () => {
   });
 });
 
-describe("the position a page in preview was rendered at", () => {
+describe("the cursor a page in preview was rendered at", () => {
   it("is the one before any of its loaders read, checked once per request", async () => {
-    let position = 40;
+    let cursor = 40;
     let checks = 0;
     const counting: typeof fetch = async (input, init) => {
       const answer = await cms(input, init);
       if (new URL(new Request(input, init).url).pathname !== "/api/query/v1/preview") return answer;
       checks++;
-      return Response.json({ ...((await answer.json()) as object), position: position++ });
+      return Response.json({ ...((await answer.json()) as object), cursor: String(cursor++) });
     };
     const options = { baseUrl: "https://cms.example.com", fetch: counting };
     const site = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: counting });
@@ -660,10 +660,10 @@ describe("the position a page in preview was rendered at", () => {
       // The menus' loader, then the page's: an edit between the two is newer than what the bridge is given.
       const menus = await withRequest(site, async (_, preview) => preview, options);
       const page = await loadPage(site, "/", options);
-      expect([menus?.position, page.preview?.position, checks]).toEqual([40, 40, 1]);
+      expect([menus?.cursor, page.preview?.cursor, checks]).toEqual(["40", "40", 1]);
       // The next request (a refresh's loader) reads its own.
       rendering = new Request("https://www.example.com/");
-      expect((await loadPage(site, "/", options)).preview?.position).toBe(41);
+      expect((await loadPage(site, "/", options)).preview?.cursor).toBe("41");
     } finally {
       rendering = null;
       cookie = undefined;

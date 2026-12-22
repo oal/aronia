@@ -61,6 +61,8 @@ internal static class Sql
 
     public static NpgsqlParameter Xid8(ulong value) => new() { Value = value, NpgsqlDbType = NpgsqlDbType.Xid8 };
 
+    public static NpgsqlParameter Xid8Array(ulong[] values) => new() { Value = values, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Xid8 };
+
     public static Guid? GetUuid(this NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
 
     public static string? GetText(this NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);

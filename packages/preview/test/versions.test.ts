@@ -26,13 +26,13 @@ describe("a version overlay's preview session (M24-B)", () => {
   });
 });
 
-describe("the position a preview session was checked at", () => {
-  it("is kept, 0 included, and absent from an older CMS or when it isn't one", async () => {
-    const check = async (extra: object) => (await checkPreviewToken("arp_x", { baseUrl: "https://cms.example.com", fetch: answering({ ...base, ...extra }) })).position;
-    expect(await check({ position: 42 })).toBe(42);
-    expect(await check({ position: 0 })).toBe(0);
+describe("the cursor a preview session was checked at", () => {
+  it("is kept as it is, and absent from an older CMS or when it isn't one", async () => {
+    const check = async (extra: object) => (await checkPreviewToken("arp_x", { baseUrl: "https://cms.example.com", fetch: answering({ ...base, ...extra }) })).cursor;
+    expect(await check({ cursor: "1240:1235,1238" })).toBe("1240:1235,1238");
+    expect(await check({ cursor: "0" })).toBe("0");
     expect(await check({})).toBeUndefined();
-    expect(await check({ position: "42" })).toBeUndefined();
-    expect(await check({ position: -1 })).toBeUndefined();
+    expect(await check({ cursor: 42 })).toBeUndefined();
+    expect(await check({ cursor: "" })).toBeUndefined();
   });
 });

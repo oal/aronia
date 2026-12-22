@@ -117,6 +117,22 @@ describe("the preview handshake", () => {
     expect(await handlePreviewRequest(new Request("https://www.example.com/en/news"), options)).toBeNull();
   });
 
+  it("passes on where the page is and where a dropped stream left off", async () => {
+    const calls: Request[] = [];
+    const answer: typeof fetch = async (input, init) => {
+      calls.push(new Request(input, init));
+      return new Response("event: ready\ndata: {}\n\n");
+    };
+    const headers = { cookie: `${PREVIEW_COOKIE}=${token}` };
+    const url = "https://www.example.com/__aronia/preview/stream";
+    await handlePreviewRequest(new Request(`${url}?slot=SlotA1234&since=1240%3A1235%2C1238`, { headers }), { ...options, fetch: answer });
+    await handlePreviewRequest(new Request(url, { headers: { ...headers, "Last-Event-ID": "1250:" } }), { ...options, fetch: answer });
+    expect(calls.map((c) => [c.url, c.headers.get("last-event-id")])).toEqual([
+      ["https://cms.example.com/api/query/v1/preview/stream?since=1240%3A1235%2C1238", null],
+      ["https://cms.example.com/api/query/v1/preview/stream", "1250:"],
+    ]);
+  });
+
   it("keeps the admin's origin the link named only when the CMS confirms it", async () => {
     const enter = async (admin: string) =>
       (await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview", { method: "POST", body: new URLSearchParams({ token, admin, path: "/" }) }), options))!;

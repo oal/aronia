@@ -25,9 +25,51 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     public ValueTask<BlobRow?> GetBlobAsync(string sha256, CancellationToken ct) =>
         SingleAsync($"SELECT {BlobColumns} FROM blobs WHERE sha256 = $1", MapBlob, ct, Sql.Text(sha256));
 
-    public async ValueTask<long> LatestStackEventAsync(IReadOnlyCollection<Guid> changesets, CancellationToken ct) =>
-        (await ListAsync("SELECT position FROM events WHERE changeset_id IS NULL OR changeset_id = ANY($1) ORDER BY position DESC LIMIT 1",
-            r => r.GetInt64(0), ct, Sql.UuidArray(changesets)).ConfigureAwait(false)).FirstOrDefault();
+    // The cursor is the statement's own snapshot, as "xmax:xip,xip" (ADR 0022): a transaction it couldn't see is one from xmax on
+    // or one of those still running, so what has committed since is found by the index on tx_id, whatever else is running.
+    public async ValueTask<StackEvents> GetStackEventsAsync(IReadOnlyCollection<Guid> changesets, string? since, CancellationToken ct)
+    {
+        const string stack = "(e.changeset_id IS NULL OR e.changeset_id = ANY($1))";
+        var seen = ParseSnapshot(since);
+        var parameters = new List<NpgsqlParameter> { Sql.UuidArray(changesets) };
+        var changed = "false";
+        if (seen is { } s)
+        {
+            changed = $"""
+                EXISTS (SELECT 1 FROM events e WHERE e.tx_id >= $2 AND {stack})
+                OR EXISTS (SELECT 1 FROM events e WHERE e.tx_id = ANY($3) AND {stack})
+                """;
+            parameters.Add(Sql.Xid8(s.Next));
+            parameters.Add(Sql.Xid8Array(s.Running));
+        }
+        return (await SingleAsync($"""
+            SELECT coalesce((SELECT e.position FROM events e WHERE {stack} ORDER BY e.position DESC LIMIT 1), 0),
+                   pg_snapshot_xmax(s.now)::text || ':' || array_to_string(ARRAY(SELECT pg_snapshot_xip(s.now)), ','),
+                   {changed}
+            FROM (SELECT pg_current_snapshot() AS now) s
+            """, r => new StackEvents(r.GetInt64(0), r.GetString(1), r.GetBoolean(2)), ct, [.. parameters]).ConfigureAwait(false))!;
+    }
+
+    private static (ulong Next, ulong[] Running)? ParseSnapshot(string? cursor)
+    {
+        if (cursor?.Split(':') is not [var next, var running] || !Number(next, out var xmax))
+        {
+            return null;
+        }
+        var ids = running.Length == 0 ? [] : running.Split(',');
+        var xip = new ulong[ids.Length];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (!Number(ids[i], out xip[i]))
+            {
+                return null;
+            }
+        }
+        return (xmax, xip);
+
+        static bool Number(string text, out ulong value) =>
+            ulong.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
 
     public ValueTask<BlobRow?> GetBlobBySourceAsync(string sourceSha256, CancellationToken ct) =>
         SingleAsync($"SELECT {BlobColumns} FROM blobs WHERE metadata ? 'sourceSha256' AND metadata ->> 'sourceSha256' = $1 ORDER BY created_at LIMIT 1", MapBlob, ct, Sql.Text(sourceSha256));

@@ -1203,7 +1203,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   tool) makes the token and the link: the host puts the token in the site's preview address (`url`, from
   `Aronia:Sites:{site}:PreviewUrl` or the site's origin, [03](03-content-model.md#sites)). The adapter's route validates the token it was
   posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
-  shared, position, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
+  shared, cursor, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
   then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
   send the cookie's token as the bearer token.
 - As built (M6-B), `@aronia-cms/preview` (framework-free, Request in and Response out) with `handlePreviewRequest(request,
@@ -1229,23 +1229,28 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
 ### A change the stream missed
 
 The stream sends what happens after it opened. A draft saved after the page's content was read and before that (an autosave
-while the page reloads) would send nothing, and the page would show the old content until the next change. So the page and the
-stream both say where they are in the event log:
+while the page reloads) would send nothing, and the page would show the old content until the next change. So the page says
+which events it was rendered with, and the stream says whether there have been others:
 
-- **The page's position** is `position` in the preview session: the newest event of the token's stack (shared drafts, publishing
-  and its changesets), read with the token's check, *before* the page's content. `GET /api/query/v1/preview` answers it,
+- **The page's cursor** is `cursor` in the preview session: which events of the token's stack (shared drafts, publishing and
+  its changesets) there were, read with the token's check, *before* the page's content. `GET /api/query/v1/preview` answers it,
   `checkPreviewToken` and `previewSessionOf` pass it on, and `Aronia.Razor` reads it in process. The loaders of a page that
   TanStack Start renders on the server share one check per request, so it is older than what any of them read.
-- **The stream's position** is in `ready`, by the same rule for the same stack.
-- **The rule** (`startPreviewBridge({ position, refresh })`): when `ready` reports a later position than the page's, the page
-  refreshes once, as after a `change`. From then on the bridge follows the stream's own positions, so a page updated in place
-  moves along with it. When the stream drops and opens again, its new `ready` is compared the same way with the last position
-  the bridge saw.
-- **No loops.** A frame remembers the position it last refreshed for (`sessionStorage`, per slot), and a page that is still
-  behind after reloading (a cache in between, say) isn't reloaded for the same position again; a frame that can't store it
-  doesn't refresh on the first `ready`. A change to an entry the page doesn't show is one refresh, as it is from `change`, and a
-  series of autosaves at most one for each.
-- **Older versions.** Without a position on the page (an older host) the first `ready` is where the page is taken to be, as
+- **The rule** (`startPreviewBridge({ cursor, refresh })`): the bridge opens the stream with `?since=` the page's cursor, and
+  when `ready` says `changed`, the page refreshes once, as after a `change`. Each event's `id` is the cursor the stream is at,
+  so a page updated in place moves along with it, and when the stream drops, the browser's reconnect names the last one
+  (`Last-Event-ID`, which goes before `since`) and its `ready` answers the same way. The adapters' proxies pass both on.
+- **A cursor isn't a position.** Positions are given out when an event is written, not when it commits, so on Postgres a write
+  can commit after another one with a higher position, and comparing positions would never show it. The cursor is the read's
+  snapshot: where transaction ids had come to, and those still running. A change is an event of a transaction that snapshot
+  couldn't see, whatever its position. So `change` is sent as soon as each write commits, and unlike the event log's consumers
+  ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)) the preview never waits for another transaction. On
+  SQLite, with one writer, it is the newest position.
+- **No loops.** A frame remembers which page it last refreshed and the stream's cursor then (`sessionStorage`, per slot). A page
+  that comes back from the reload as it was (from a cache, say) asks for changes since the remembered one, so it isn't reloaded
+  for the same change again; a frame that can't store it names no cursor. A change to an entry the page doesn't show is one
+  refresh, as it is from `change`, and a series of autosaves at most one for each.
+- **Older versions.** Without a cursor on the page (an older host) the page is taken to be current when the stream starts, as
   before; an older `@aronia-cms/preview` ignores the field.
 
 ### The admin preview pane
@@ -1278,7 +1283,7 @@ admin's origin and the site must let the admin frame it.
   in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
   headers; a site that adds them adds the admin's origin.
 - **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
-  session changes in more than its position), so no `change` event is lost between renders.
+  session changes in more than its cursor), so no `change` event is lost between renders.
 
 *As built (M14-A)*: the carry-overs from M13-B's verification.
 

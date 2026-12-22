@@ -620,9 +620,14 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         return ValueTask.CompletedTask;
     }
 
-    public async ValueTask<long> LatestStackEventAsync(IReadOnlyCollection<Guid> changesets, CancellationToken ct) =>
-        (await ListAsync("SELECT position FROM events WHERE changeset_id IS NULL OR changeset_id IN (SELECT value FROM json_each($1)) ORDER BY position DESC LIMIT 1",
+    // One writer at a time: events commit in the order of their positions, so the newest one says what a read could see.
+    public async ValueTask<StackEvents> GetStackEventsAsync(IReadOnlyCollection<Guid> changesets, string? since, CancellationToken ct)
+    {
+        var position = (await ListAsync("SELECT position FROM events WHERE changeset_id IS NULL OR changeset_id IN (SELECT value FROM json_each($1)) ORDER BY position DESC LIMIT 1",
             r => r.GetInt64(0), ct, Sql.UuidArray(changesets)).ConfigureAwait(false)).FirstOrDefault();
+        var seen = long.TryParse(since, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var at) ? at : (long?)null;
+        return new StackEvents(position, position.ToString(System.Globalization.CultureInfo.InvariantCulture), position > seen);
+    }
 
     private const string SyncSourceColumns =
         "name, direction, source_id, source_name, source_kind, cursor, pending_changeset, caught_up, last_synced_at, last_published_at, updated_at";

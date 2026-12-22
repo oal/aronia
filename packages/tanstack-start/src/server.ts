@@ -138,7 +138,7 @@ const checkedPreviews = new WeakMap<Request, Map<string, Promise<CheckedPreview>
 
 /**
  * The request's preview, checked once per request and CMS: the loaders of a page rendered on the server share it, so its
- * `position` is from before any of them read content, and an edit between two of them isn't lost
+ * `cursor` is from before any of them read content, and an edit between two of them isn't lost
  * (docs/spec/07-frontend.md#a-change-the-stream-missed).
  */
 function sessionOfRequest(baseUrl: string, check: () => Promise<CheckedPreview>): Promise<CheckedPreview> {

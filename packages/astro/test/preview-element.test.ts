@@ -17,18 +17,19 @@ it("reloads once when a draft was saved after the page was rendered and before i
   vi.stubGlobal("EventSource", FakeEventSource);
   const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
   definePreviewElement();
-  const open = (position: number) => {
+  const open = (cursor: string) => {
     const element = document.createElement("aronia-preview");
-    element.dataset["session"] = JSON.stringify({ kind: "preview", site: "main", changesets: [], shared: true, position, expiresAt: null, adminOrigin: null });
+    element.dataset["session"] = JSON.stringify({ kind: "preview", site: "main", changesets: [], shared: true, cursor, expiresAt: null, adminOrigin: null });
     document.body.append(element);
-    FakeEventSource.opened.at(-1)!.dispatchEvent(new MessageEvent("ready", { data: JSON.stringify({ position: 11 }) }));
+    const source = FakeEventSource.opened.at(-1)!;
+    source.dispatchEvent(new MessageEvent("ready", { data: JSON.stringify({ position: 11, changed: !source.url.endsWith("?since=11") }), lastEventId: "11" }));
     return element;
   };
-  const current = open(11);
+  const current = open("11");
   await new Promise((r) => setTimeout(r, 250));
   expect(reload).not.toHaveBeenCalled();
   current.remove();
-  open(10).id = "behind";
+  open("10").id = "behind";
   await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   document.querySelector("#behind")!.remove();
 });

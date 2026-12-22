@@ -48,32 +48,33 @@ export const PREVIEW_SLOT_STORAGE = "aronia:preview";
  */
 export const PREVIEW_SLOT_WINDOW_NAME = "aronia:preview=";
 
-/** The prefix of the sessionStorage key where a frame keeps the event position it last refreshed for, before its slot. */
+/** The prefix of the sessionStorage key where a frame keeps what it last refreshed for, before its slot. */
 const PREVIEW_REFRESHED_STORAGE = "aronia:preview-refreshed:";
 
 /**
- * The event position the frame last refreshed for: 0 before it has, null when the frame can't keep one (storage is
- * blocked). It outlives a reload, so a page that is still behind after one doesn't reload again for the same position.
+ * Where a frame's page is, for its stream: the cursor it was rendered at, or, when the frame already refreshed that page
+ * and got it back as it was (from a cache, say), the later cursor it refreshed for. So it isn't reloaded for the same change
+ * over and over. Null when the frame can't remember (storage is blocked).
  */
-export function readRefreshedPosition(win: Window): number | null {
+export function refreshedCursor(win: Window, page: string): string | null {
   try {
     const key = PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? "");
-    const kept = win.sessionStorage.getItem(key);
+    const kept = win.sessionStorage.getItem(key) ?? "";
     // Written back, so storage that reads but doesn't write counts as blocked.
-    win.sessionStorage.setItem(key, kept ?? "0");
-    const position = Number(kept ?? 0);
-    return Number.isSafeInteger(position) ? position : 0;
+    win.sessionStorage.setItem(key, kept);
+    const [from, to] = kept.split(" ");
+    return from === page && to ? to : page;
   } catch {
     return null;
   }
 }
 
-/** Keeps the event position the frame refreshes for. */
-export function keepRefreshedPosition(win: Window, position: number): void {
+/** Keeps that the frame refreshes a page rendered at one cursor for what its stream had seen at another. */
+export function keepRefreshedCursor(win: Window, page: string, seen: string): void {
   try {
-    win.sessionStorage.setItem(PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? ""), String(position));
+    win.sessionStorage.setItem(PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? ""), `${page} ${seen}`);
   } catch {
-    // Storage is blocked: `readRefreshedPosition` says so too.
+    // Storage is blocked: `refreshedCursor` says so too.
   }
 }
 

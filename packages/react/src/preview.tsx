@@ -51,17 +51,17 @@ export function useEditable(): Editable {
 export function PreviewBridge({ refresh, streamUrl, exitUrl }: { refresh: () => void | Promise<void>; streamUrl?: string; exitUrl?: string }): ReactNode {
   const session = usePreview();
   // The same session again (each refresh's loaders read it anew) keeps the stream open: closing it for every refresh
-  // would connect again each time, and the overlay would lose the admin's highlight. Its position is new with every
-  // refresh and isn't part of that: the running bridge follows the stream's, and one that starts takes the position of
-  // the page as it is then.
-  const key = session ? JSON.stringify({ ...session, position: undefined }) : null;
+  // would connect again each time, and the overlay would lose the admin's highlight. Its cursor is new with every
+  // refresh and isn't part of that: the running stream knows where it is, and one that starts takes the cursor of the
+  // page as it is then.
+  const key = session ? JSON.stringify({ ...session, cursor: undefined }) : null;
   const latest = useRef({ session, refresh });
   latest.current = { session, refresh };
   useEffect(() => {
     const current = latest.current.session;
     if (!current) return;
     const unmount = mountPreviewOverlay({ session: current, ...(exitUrl ? { exitUrl } : {}) });
-    const stop = startPreviewBridge({ position: current.position, refresh: () => latest.current.refresh(), ...(streamUrl ? { streamUrl } : {}) });
+    const stop = startPreviewBridge({ cursor: current.cursor, refresh: () => latest.current.refresh(), ...(streamUrl ? { streamUrl } : {}) });
     return () => {
       stop();
       unmount();

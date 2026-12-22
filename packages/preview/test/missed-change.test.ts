@@ -1,31 +1,41 @@
 // @vitest-environment happy-dom
 // A change saved while the page reloads (docs/spec/07-frontend.md#a-change-the-stream-missed): the stream sends only what
-// happens after it opened, so the bridge compares where it starts with where the page was rendered.
+// happens after it opened, so the bridge tells it where the page is, and its `ready` says whether there was anything since.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holdRefreshes, startPreviewBridge } from "../src/index.js";
 
 class FakeSource {
   static last: FakeSource;
   listeners = new Map<string, (event: unknown) => void>();
-  constructor() {
+  /** Where the stream is: the page's cursor (`since`), then the last id it sent, as a browser's reconnect names it. */
+  at: string | null;
+  constructor(url: string) {
     FakeSource.last = this;
+    this.at = new URL(url, "https://www.example.com").searchParams.get("since");
   }
   addEventListener(name: string, listener: (event: unknown) => void) {
     this.listeners.set(name, listener);
   }
   close() {}
-  send(name: string, position?: number) {
-    this.listeners.get(name)!({ data: JSON.stringify(position === undefined ? {} : { position }) });
+  /** The CMS sends an event at its cursor; `ready` says whether there is anything since where the stream is. Numbers stand for the opaque cursors. */
+  send(name: string, cursor: number) {
+    const changed = this.at !== null && cursor > Number(this.at);
+    this.at = String(cursor);
+    this.listeners.get(name)!({ data: JSON.stringify({ position: cursor, ...(name === "ready" ? { changed } : {}) }), lastEventId: this.at });
+  }
+  /** An older CMS's event: no id, and nothing about what changed. */
+  sendOld(name: string) {
+    this.listeners.get(name)!({ data: JSON.stringify({ position: 99 }), lastEventId: "" });
   }
 }
 
 let stops: (() => void)[] = [];
 let refreshes = 0;
 
-/** A page rendered at a position, with its bridge; the one before it in the frame is gone, as after a reload. */
-function load(position?: number): FakeSource {
+/** A page rendered at a cursor, with its bridge; the one before it in the frame is gone, as after a reload. */
+function load(cursor?: number): FakeSource {
   for (const stop of stops) stop();
-  stops = [startPreviewBridge({ position, refresh: () => void refreshes++, debounceMs: 10, EventSource: FakeSource as unknown as typeof EventSource })];
+  stops = [startPreviewBridge({ cursor: cursor?.toString(), refresh: () => void refreshes++, debounceMs: 10, EventSource: FakeSource as unknown as typeof EventSource })];
   return FakeSource.last;
 }
 
@@ -91,26 +101,26 @@ describe("a change the stream missed", () => {
 
   it("reloads at most once per write through a series of autosaves, and ends current", () => {
     let latest = 100;
-    let position = latest;
+    let cursor = latest;
     let reloads = 0;
     // Every reload is overtaken by another autosave before its stream opens.
     for (; latest < 120; ) {
-      const source = load(position);
+      const source = load(cursor);
       source.send("ready", ++latest);
       const count = settled();
       expect(count).toBe(1);
       reloads += count;
-      position = latest;
+      cursor = latest;
     }
     expect(reloads).toBe(20);
-    load(position).send("ready", latest);
+    load(cursor).send("ready", latest);
     expect(settled()).toBe(0);
   });
 
-  it("refreshes when a dropped stream comes back later than it left, also without a page position", () => {
-    for (const position of [10, undefined]) {
+  it("refreshes when a dropped stream comes back later than it left, also without a page cursor", () => {
+    for (const cursor of [10, undefined]) {
       sessionStorage.clear();
-      const source = load(position);
+      const source = load(cursor);
       source.send("ready", 10);
       source.send("change", 11);
       expect(settled()).toBe(1);
@@ -123,14 +133,39 @@ describe("a change the stream missed", () => {
     }
   });
 
-  it("does as before with an older CMS: no position on the page, or none in the stream", () => {
+  it("refreshes again for the next write on a page that comes back as it was", () => {
+    load(10).send("ready", 11);
+    expect(settled()).toBe(1);
+    // From a cache, and written once more before its stream opened.
+    load(10).send("ready", 12);
+    expect(settled()).toBe(1);
+    load(10).send("ready", 12);
+    expect(settled()).toBe(0);
+  });
+
+  it("names the page's cursor in the stream's address, encoded", () => {
+    const urls: string[] = [];
+    class Recording extends FakeSource {
+      constructor(url: string) {
+        super(url);
+        urls.push(url);
+      }
+    }
+    startPreviewBridge({ cursor: "1240:1235,1238", refresh: () => {}, EventSource: Recording as unknown as typeof EventSource })();
+    startPreviewBridge({ refresh: () => {}, EventSource: Recording as unknown as typeof EventSource })();
+    expect(urls).toEqual(["/__aronia/preview/stream?since=1240%3A1235%2C1238", "/__aronia/preview/stream"]);
+  });
+
+  it("does as before with an older CMS: no cursor on the page, or none in the stream", () => {
     load().send("ready", 11);
     expect(settled()).toBe(0);
-    const source = load(10);
-    source.send("ready");
-    expect(settled()).toBe(0);
-    source.send("change");
-    expect(settled()).toBe(1);
+    for (const cursor of [10, undefined]) {
+      const source = load(cursor);
+      source.sendOld("ready");
+      expect(settled()).toBe(0);
+      source.sendOld("change");
+      expect(settled()).toBe(1);
+    }
   });
 
   it("isn't lost when the page is left before the refresh ran", () => {

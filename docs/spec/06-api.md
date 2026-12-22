@@ -1454,12 +1454,14 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - `select` presets (`hero:card:wide`) add `presets: { card, wide }` with each preset's URL (the file's URL with
   `&preset=card`), `null` when the file isn't an image transforms render (SVG, video, no file).
 - `GET /preview` (with `Authorization: Bearer arp_…`) is the preview handshake's check for framework adapters:
-  `{ kind: "preview", site, changesets, shared, position, expiresAt }`, `private, no-store`; a missing, unknown, expired or
-  revoked token, or another kind of token, is `unauthenticated` with its reason. `position` is the event log position the
-  stream below would start at now: an adapter checks the token before it reads the page's content, and the bridge compares
-  the two ([07](07-frontend.md#a-change-the-stream-missed)).
+  `{ kind: "preview", site, changesets, shared, cursor, expiresAt }`, `private, no-store`; a missing, unknown, expired or
+  revoked token, or another kind of token, is `unauthenticated` with its reason. `cursor` (opaque)
+  says which of the stack's events there were at the check: an adapter checks the token before it reads the page's content,
+  and the bridge gives it to the stream below ([07](07-frontend.md#a-change-the-stream-missed)).
 - `GET /preview/stream` (M6-B, same token) is the preview bridge's feed as server-sent events (`text/event-stream`,
-  `private, no-store`): `ready` with the event log position, then `change` whenever an event is recorded for shared
+  `private, no-store`): `ready` with the event log position and `changed`, whether the stack has events since the cursor the
+  request names (`?since=`, the page's; or `Last-Event-ID`, which goes first: each event's `id` is a cursor, so a browser that
+  connects again says where it left off; without one, or with one the storage didn't make, `changed` is false), then `change` whenever an event is recorded for shared
   drafts or publishing (no changeset) or one of the token's changesets (the event log is queried when `LISTEN/NOTIFY`
   wakes the stream, and every 10 seconds without a wake-up), a keep-alive comment every 15 seconds, and `expired` when
   the token does, or when the token is found revoked (it is authenticated again every 30 seconds; `data` names the

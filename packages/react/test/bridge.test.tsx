@@ -12,15 +12,19 @@ class FakeSource {
   static closed = 0;
   static last: FakeSource;
   listeners = new Map<string, (event: unknown) => void>();
-  constructor() {
+  at: number;
+  constructor(url: string) {
+    this.at = Number(new URL(url, "https://www.example.com").searchParams.get("since") ?? Infinity);
     FakeSource.opened++;
     FakeSource.last = this;
   }
   addEventListener(name: string, listener: (event: unknown) => void) {
     this.listeners.set(name, listener);
   }
-  send(name: string, position: number) {
-    this.listeners.get(name)!({ data: JSON.stringify({ position }) });
+  send(name: string, cursor: number) {
+    const changed = cursor > this.at;
+    this.at = cursor;
+    this.listeners.get(name)!({ data: JSON.stringify({ position: cursor, changed }), lastEventId: String(cursor) });
   }
   close() {
     FakeSource.closed++;
@@ -60,7 +64,7 @@ describe("PreviewBridge", () => {
     expect(document.querySelectorAll("#aronia-preview-badge")).toHaveLength(0);
   });
 
-  it("gives the bridge the page's position, and keeps the stream as refreshes move it along", async () => {
+  it("gives the bridge the page's cursor, and keeps the stream as refreshes move it along", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     (globalThis as { EventSource?: unknown }).EventSource = FakeSource;
     sessionStorage.clear();
@@ -70,7 +74,7 @@ describe("PreviewBridge", () => {
     const render = (key: string) =>
       act(() =>
         root.render(
-          <PreviewProvider session={{ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: null, position: latest }}>
+          <PreviewProvider session={{ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: null, cursor: String(latest) }}>
             <PreviewBridge key={key} refresh={refresh} />
           </PreviewProvider>,
         ),
@@ -101,7 +105,7 @@ describe("PreviewBridge", () => {
     await settled();
     expect(refreshes).toBe(3);
     expect(FakeSource.opened).toBe(opened);
-    // Another route's bridge starts from what the page shows then, not from the first render's position.
+    // Another route's bridge starts from what the page shows then, not from the first render's cursor.
     await render("b");
     expect(FakeSource.opened).toBe(opened + 1);
     FakeSource.last.send("ready", 13);

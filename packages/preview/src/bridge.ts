@@ -26,7 +26,7 @@ import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type Ma
 import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
 import type { PreviewSession } from "./server.js";
-import { claimPreviewSlot, installSlotTransport, keepRefreshedPosition, readRefreshedPosition, readSlotState, reloadPreview, withoutSlotParam } from "./slot.js";
+import { claimPreviewSlot, installSlotTransport, keepRefreshedCursor, readSlotState, refreshedCursor, reloadPreview, withoutSlotParam } from "./slot.js";
 import {
   GESTURE_MS,
   REFERENCE_LINE,
@@ -48,10 +48,10 @@ export interface BridgeOptions {
   /** The adapter's proxied stream. Default `/__aronia/preview/stream`. */
   streamUrl?: string;
   /**
-   * The event the page was rendered at (the session's `position`). A stream that starts at a later one missed a change,
-   * and the page refreshes once. Without it (an older CMS) the page counts as current when the stream starts.
+   * Which events there were when the page was rendered (the session's `cursor`). When there have been others by the time the
+   * stream starts, the page refreshes once. Without it (an older CMS) the page counts as current when the stream starts.
    */
-  position?: number | undefined;
+  cursor?: string | undefined;
   /** Asks the framework to re-render with the new drafts (`router.invalidate()`, `router.refresh()`, a reload). */
   refresh: () => void | Promise<void>;
   /** Called when the token expired (the stream says so). Default: reload (naming the frame's slot), which shows published content. */
@@ -70,9 +70,9 @@ export interface BridgeOptions {
  * `installSlotTransport`), so the frame keeps reading its own layer when another tab previews another one
  * (docs/spec/07-frontend.md#the-admin-preview-pane).
  *
- * The stream sends only what happens after it opened, so its `ready` says where it starts: later than what the page
- * shows (the page's `position`, then the newest event the bridge saw) means a change was missed, before the first
- * connection or while a dropped one was away (docs/spec/07-frontend.md#a-change-the-stream-missed).
+ * The stream sends only what happens after it opened, so it is told where the page is (the page's `cursor`; a dropped
+ * stream's reconnect names the last event it got, which the browser does itself), and its `ready` says whether a change
+ * was missed (docs/spec/07-frontend.md#a-change-the-stream-missed).
  */
 export function startPreviewBridge(options: BridgeOptions): () => void {
   const Source = options.EventSource ?? globalThis.EventSource;
@@ -84,8 +84,11 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   // A static frame (a picture of the page, M24) holds no stream open: a browser allows a host six connections over HTTP/1.1.
   if (isStatic(doc)) return uninstall;
   const base = options.streamUrl ?? "/__aronia/preview/stream";
-  const source = new Source(slot !== null ? `${base}${base.includes("?") ? "&" : "?"}slot=${slot}` : base, { withCredentials: true });
   const win = doc?.defaultView;
+  const page = options.cursor;
+  const since = page && win ? refreshedCursor(win, page) : page;
+  const query = [...(slot !== null ? [`slot=${slot}`] : []), ...(since ? [`since=${encodeURIComponent(since)}`] : [])].join("&");
+  const source = new Source(query ? `${base}${base.includes("?") ? "&" : "?"}${query}` : base, { withCredentials: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const debounce = options.debounceMs ?? 150;
   const later = (ms: number) => {
@@ -95,29 +98,19 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
       if (hold && hold.count > 0) hold.pending = true;
       else {
         // Kept as the refresh starts: what it asks for now is at least this new.
-        if (win && seen !== undefined) keepRefreshedPosition(win, seen);
+        if (win && page && seen) keepRefreshedCursor(win, page, seen);
         void options.refresh();
       }
     }, ms);
   };
-  // The newest event the page shows, or has a refresh on its way for.
-  let seen = options.position;
-  let opened = false;
+  // The last cursor the stream sent (each event's id): the page shows what was there then, or has a refresh on its way.
+  let seen: string | undefined;
   source.addEventListener("ready", (event) => {
-    const position = positionOf(event);
-    if (position === undefined) return;
-    const missed = seen !== undefined && position > seen;
-    const first = !opened;
-    opened = true;
-    seen = position;
-    if (!missed) return;
-    // A reload starts a new bridge, so the frame remembers which position it reloaded for: a page that is behind again
-    // (served from a cache, say) stays as it is until something else is written, as does one in a frame that can't remember.
-    const refreshed = first && win ? readRefreshedPosition(win) : 0;
-    if (refreshed !== null && position > refreshed) later(debounce);
+    seen = idOf(event) ?? seen;
+    if (missedChange(event)) later(debounce);
   });
   source.addEventListener("change", (event) => {
-    seen = positionOf(event) ?? seen;
+    seen = idOf(event) ?? seen;
     later(debounce);
   });
   // After an edit in place the held refresh runs, a moment later, so the commit's own write (its change event resets
@@ -136,13 +129,16 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   };
 }
 
-/** The event log position a stream event carries (`{"position":42}`), or undefined. */
-function positionOf(event: Event | undefined): number | undefined {
+function idOf(event: Event | undefined): string | undefined {
+  return (event as MessageEvent | undefined)?.lastEventId || undefined;
+}
+
+/** Whether a `ready` says that the stack changed since where the page, or the dropped stream, was (`{"position":42,"changed":true}`). */
+function missedChange(event: Event | undefined): boolean {
   try {
-    const { position } = JSON.parse((event as MessageEvent<string>).data) as { position?: unknown };
-    return Number.isSafeInteger(position) ? (position as number) : undefined;
+    return (JSON.parse((event as MessageEvent<string>).data) as { changed?: unknown }).changed === true;
   } catch {
-    return undefined;
+    return false;
   }
 }
 

@@ -301,7 +301,7 @@ public static class QueryOpenApi
                     ["oneOf"] = new JsonArray(Object(("changeset", Type("string")), ("side", new JsonObject { ["enum"] = new JsonArray("before", "after") })), new JsonObject { ["type"] = "null" }),
                     ["description"] = "A published changeset's version overlay the token reads (M24-B), or null.",
                 }),
-                ("position", new JsonObject { ["type"] = "integer", ["description"] = "The newest event of the token's stack, as the stream's `ready` reports it." }),
+                ("cursor", new JsonObject { ["type"] = "string", ["description"] = "Which events of the token's stack there were at this check, for the stream's `since`." }),
                 ("expiresAt", Type("string", true)), ("adminOrigin", Type("string", true))),
             ["Manifest"] = new JsonObject { ["type"] = "object", ["description"] = "The schema manifest (aronia.schema.json): types, fields, sites, presets, hash.", ["additionalProperties"] = true },
             ["Health"] = Object(("status", new JsonObject { ["enum"] = new JsonArray("ready", "schemaPending") }), ("schema", Type("string")), ("readSchema", Type("string"))),

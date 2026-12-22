@@ -21,6 +21,10 @@ events sort after everything already read. Nothing is skipped, whatever order tr
 ## Consequences
 
 - Events are delivered in transaction order, which can differ from commit order between unrelated transactions.
+- The preview stream isn't such a consumer: it needs to know only whether anything new has committed, and at once, while the horizon
+  waits for the longest transaction in the cluster. Its cursor is the snapshot of its last read, and new is what that snapshot
+  couldn't see: a transaction id from its `xmax` on, or one among those it lists as running
+  ([07](../spec/07-frontend.md#a-change-the-stream-missed)). It gives no order, so it doesn't replace the pair above.
 - **Events of one entry keep its write order** only if a transaction gets its id after every earlier writer of the
   entry has finished. A transaction gets its id at its first write, and a row lock (`SELECT … FOR UPDATE` or
   `FOR SHARE`) counts as a write. So the entry and changeset locks are transaction-scoped advisory locks, which assign
