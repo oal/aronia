@@ -427,7 +427,7 @@ internal static class Routing
         }
     }
 
-    private static ProblemException RouteTaken(RouteRow route, Guid holder, Guid entry, string detail, string hint, string pointer) =>
+    internal static ProblemException RouteTaken(RouteRow route, Guid holder, Guid entry, string detail, string hint, string pointer) =>
         Fail.Conflict(ConflictReason.RouteTaken, detail, hint,
             [new ProblemError(pointer, "routeTaken", $"'{route.Path}' is taken")],
             new JsonObject
@@ -441,13 +441,14 @@ internal static class Routing
 
     /// <summary>
     /// The routes a publish moves without planning them: the stored descendants of a tree page whose path changes, and the
-    /// routes below an anchor whose path changes (one row, but their full paths still mustn't collide). A mount that
-    /// disappears while routes below it stay live is refused.
+    /// routes below an anchor whose path changes (one row, but their full paths still mustn't collide, <see cref="AnchorCollisions"/>).
+    /// A mount that disappears while routes below it stay live is refused.
     /// </summary>
     private static async ValueTask CheckMovesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         // Subtrees: each stored descendant's new path, read for the whole subtree in one query.
         var claimed = new Dictionary<(string, string, string), Guid>();
+        var subtrees = new List<AnchorCollisions.Subtree>();
         foreach (var outcome in outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null))
         {
             var entry = outcome.After.Entry;
@@ -458,6 +459,7 @@ internal static class Routing
                 {
                     continue;
                 }
+                var pages = new List<(Guid Entry, string Path)>();
                 foreach (var descendant in await ctx.Content.GetMovedDescendantsAsync(entry.Id, planned.SiteId, planned.Locale, stored.Path, planned.Path, ct).ConfigureAwait(false))
                 {
                     if (state.Entries.ContainsKey(descendant.EntryId) || MovesWithNearerAncestor(state, descendant, entry.Id))
@@ -487,27 +489,35 @@ internal static class Routing
                             "Change one of the slugs, or move the pages apart.", "/sys/url");
                     }
                     claimed[(moved.SiteId, moved.Locale, moved.Path)] = descendant.EntryId;
+                    pages.Add((descendant.EntryId, moved.Path));
+                }
+                if (pages.Count > 0)
+                {
+                    subtrees.Add(new AnchorCollisions.Subtree(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path, pages));
                 }
             }
         }
 
-        // Mounts: recomputed when the publish changes a tree page or a singleton of the site.
-        var sites = outcomes
-            .Where(o => o.After.Entry.SiteId is not null && (o.After.Type.IsTreePage || o.After.Type.IsSingleton))
-            .Select(o => o.After.Entry.SiteId!)
-            .Distinct(StringComparer.Ordinal)
-            .Select(id => ctx.Schema.FindSite(id))
-            .OfType<SiteDefinition>()
-            .ToList();
-        foreach (var site in sites)
+        // Mounts: recomputed when the publish changes a tree page or a singleton of the site. Those that only an earlier scheduled
+        // changeset in the state moves were checked with it, but what this one publishes can meet them.
+        var anchors = new AnchorCollisions();
+        var changed = Sites(outcomes.Select(o => o.After)).ToHashSet(StringComparer.Ordinal);
+        static IEnumerable<string> Sites(IEnumerable<LoadedEntry> entries) =>
+            entries.Where(e => e.Entry.SiteId is not null && (e.Type.IsTreePage || e.Type.IsSingleton)).Select(e => e.Entry.SiteId!).Distinct(StringComparer.Ordinal);
+        foreach (var site in Sites(state.Entries.Values).Select(ctx.Schema.FindSite).OfType<SiteDefinition>())
         {
-            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Mount))
+            foreach (var anchor in (await state.StoredAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Mount))
             {
                 if (!RouteSchema.TryParseMountKey(anchor.AnchorKey!, out var settingsType, out var field))
                 {
                     continue;
                 }
                 var future = await state.MountAsync(site, anchor.Locale, settingsType, field, ct).ConfigureAwait(false);
+                anchors.Add(anchor, future?.Path);
+                if (!changed.Contains(site.Id))
+                {
+                    continue;
+                }
                 if (future is null)
                 {
                     var below = (await ctx.Content.GetAnchoredEntriesAsync(site.Id, anchor.Locale, anchor.AnchorKey!, null, 6, ct).ConfigureAwait(false))
@@ -536,13 +546,19 @@ internal static class Routing
 
         // Reference prefixes keyed by an entry the publish changes (a category's slug).
         var claims = new List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)>();
-        var anchorsOf = await ctx.Content.GetAnchorsOfEntriesAsync([.. outcomes.Select(o => o.After.Entry.Id).Distinct()], ct).ConfigureAwait(false);
+        var prefixesOf = await state.StoredPrefixesAsync(ct).ConfigureAwait(false);
+        var moves = new Dictionary<Guid, string?>();
+        foreach (var anchor in state.Entries.Keys.SelectMany(id => prefixesOf[id]))
+        {
+            var future = await state.AnchorPathAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, anchor.Path, ct).ConfigureAwait(false);
+            moves[anchor.Id!.Value] = future;
+            anchors.Add(anchor, future);
+        }
         foreach (var outcome in outcomes)
         {
-            foreach (var anchor in anchorsOf[outcome.After.Entry.Id])
+            foreach (var anchor in prefixesOf[outcome.After.Entry.Id])
             {
-                var future = await state.AnchorPathAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, anchor.Path, ct).ConfigureAwait(false);
-                if (future is not null && future != anchor.Path)
+                if (moves[anchor.Id!.Value] is { } future && future != anchor.Path)
                 {
                     await CheckAnchorMoveAsync(ctx, state, anchor, future, ct).ConfigureAwait(false);
                     outcome.AddMovedAnchor(anchor);
@@ -561,6 +577,7 @@ internal static class Routing
             }
         }
         await CheckAnchorClaimsAsync(state, claims, ct).ConfigureAwait(false);
+        await anchors.CheckAsync(state, subtrees, ct).ConfigureAwait(false);
     }
 
     /// <summary>Whether a stored descendant's path is decided by an ancestor nearer than <paramref name="movedEntry"/> that the publish also routes.</summary>
@@ -643,38 +660,22 @@ internal static class Routing
                 }
             }
         }
-        foreach (var (tree, anchored, path) in await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, newPath, ct).ConfigureAwait(false))
+        // Pages that meet only in passing, as the publish moves one of them away, are read over.
+        for (var limit = 20; ; limit *= 10)
         {
-            if (state.Entries.ContainsKey(anchored) || state.Entries.ContainsKey(tree) ||
-                (await state.CanonicalRouteAsync(anchor.SiteId, anchor.Locale, tree, ct).ConfigureAwait(false))?.Path != path)
+            var meeting = await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, newPath, limit, ct).ConfigureAwait(false);
+            foreach (var (tree, anchored, path) in meeting)
             {
-                continue;
+                if (!state.Entries.ContainsKey(anchored) && !state.Entries.ContainsKey(tree) &&
+                    (await state.CanonicalRouteAsync(anchor.SiteId, anchor.Locale, tree, ct).ConfigureAwait(false))?.Path == path)
+                {
+                    throw AnchorCollisions.Taken(anchor, newPath, path, anchored, tree);
+                }
             }
-            var route = new RouteRow(anchor.SiteId, anchor.Locale, path, anchored, RouteRow.Canonical, ctx.Now);
-            throw RouteTaken(route, tree, anchored,
-                $"Moving the anchor '{anchor.Path}' to '{newPath}' in '{anchor.SiteId}' ({anchor.Locale}) moves entry '{anchored}' to '{path}', which belongs to entry '{tree}'.",
-                "Change the slug of one of them, or choose another place for the anchor.", "/sys/url");
-        }
-
-        // Full paths this publish plans below the anchor's new path (a tree page published there in the same change).
-        var below = newPath == "/" ? "/" : newPath + "/";
-        var planned = state.AllPlannedRoutes
-            .Where(r => r.Kind == RouteRow.Canonical && r.AnchorKey is null && r.SiteId == anchor.SiteId && r.Locale == anchor.Locale && r.Path.StartsWith(below, StringComparison.Ordinal))
-            .ToList();
-        if (planned.Count == 0 || anchor.Id is not { } anchorId)
-        {
-            return;
-        }
-        foreach (var (anchored, rest) in await ctx.Content.FindAnchoredAtAsync(anchorId, [.. planned.Select(r => RouteRow.RelativeTo(newPath, r.Path)).Distinct()], ct).ConfigureAwait(false))
-        {
-            if (state.Entries.ContainsKey(anchored))
+            if (meeting.Count < limit)
             {
-                continue;
+                return;
             }
-            var holder = planned.First(r => RouteRow.RelativeTo(newPath, r.Path) == rest);
-            throw RouteTaken(holder with { EntryId = anchored }, holder.EntryId, anchored,
-                $"Moving the anchor '{anchor.Path}' to '{newPath}' in '{anchor.SiteId}' ({anchor.Locale}) moves entry '{anchored}' to '{holder.Path}', where this change publishes entry '{holder.EntryId}'.",
-                "Change the slug of one of them, or choose another place for the anchor.", "/sys/url");
         }
     }
 

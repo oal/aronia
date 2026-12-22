@@ -20,6 +20,12 @@ public sealed record RenameCategory(int Category, int Slug) : UrlCommand;
 /// <summary>Renames the stories' mount page, which is beside the category prefixes: it trades paths with them too.</summary>
 public sealed record RenameMountPage(int Slug) : UrlCommand;
 
+/// <summary>
+/// Moves a category's prefixes or the mount page (0) to a path whatever is there: a category and the mount can share one as long as no
+/// two pages below them get one URL (#311).
+/// </summary>
+public sealed record Join(int Prefix, int Slug) : UrlCommand;
+
 /// <summary>Changes an item's path below its prefix.</summary>
 public sealed record RenameItem(int Item, int Slug) : UrlCommand;
 
@@ -43,6 +49,8 @@ public sealed record AddCategory(int Slug) : UrlCommand;
 /// preview of a changeset leads there before it is published. The programs move category prefixes and a mount over a small
 /// pool of paths, among renames and moves of the pages below them: leaving, taking, swapping and returning to a path all
 /// happen (#201, #278). Two types are below each category, so a category is two prefixes at one path.
+/// The mount comes to a category's path beside it too, where no two pages may get one URL: a step that would give them one is
+/// refused, and no other for that (#311).
 /// <see cref="RouteProperties"/> checks that redirects lead somewhere, not where to.
 /// </summary>
 public sealed class UrlHistoryProperties
@@ -55,6 +63,7 @@ public sealed class UrlHistoryProperties
     private static readonly Gen<UrlCommand> Command = Gen.Frequency(
         (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 4], (c, s) => (UrlCommand)new RenameCategory(c, s))),
         (3, Gen.Int[0, 4].Select(s => (UrlCommand)new RenameMountPage(s))),
+        (3, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 4], (p, s) => (UrlCommand)new Join(p, s))),
         (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 3], (i, s) => (UrlCommand)new RenameItem(i, s))),
         (2, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 5], (i, c) => (UrlCommand)new Recategorize(i, c))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new TakeDown(i))),
@@ -80,7 +89,7 @@ public sealed class UrlHistoryProperties
             print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}")));
     }
 
-    /// <summary>The test model with legal pages below a category too, at the products' prefix.</summary>
+    /// <summary>The test model with legal pages below a category too, at the products' prefix, and stories right below their mount, where a product's slug is below its category.</summary>
     private sealed class TwoTypesBelowACategory : IContentModel
     {
         public static ContentModel Model { get; } = Edited();
@@ -92,6 +101,7 @@ public sealed class UrlHistoryProperties
             var (product, legal) = (Type("product"), Type("legalPage"));
             legal["route"] = product["route"]!.DeepClone();
             legal["fields"]!.AsArray().Add(product["fields"]!.AsArray().Single(f => (string?)f!["key"] == "category")!.DeepClone());
+            Type("story")["route"]!["tokens"] = new JsonArray("mount:settings:newsPage", "slug");
             legal.Remove("parentTypes");
             legal.Remove("leaf");
             var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
@@ -157,8 +167,12 @@ public sealed class UrlHistoryProperties
                 previewed[url] = await FollowAsync(url, (string)token.Json!["secret"]!);
             }
             var published = await SendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", new JsonObject());
+            var shared = SharedUrl();
+            Expect(shared is null || published.Status != HttpStatusCode.OK, $"{when}: two pages would have {shared}, but publishing answered {(int)published.Status}: {published.Json}");
             if (published.Status != HttpStatusCode.OK)
             {
+                // Two categories at one path may be refused for a prefix that is left of pages taken down.
+                Expect(shared is not null || _categories.Select(c => _prefixes[c]).Distinct().Count() < _categories.Count || (string?)published.Json?["reason"] != "routeTaken", $"{when}: publishing was refused though no two pages would have one URL: {published.Json}");
                 // Nothing to publish, or a story is put back without its date (its invariant part, which came down with it).
                 Expect((int)published.Status is 409 or 422 or 400, $"{when}: publishing answered {(int)published.Status}: {published.Json}");
                 await SendAsync(HttpMethod.Post, $"changesets/{changeset}/abandon", new JsonObject());
@@ -178,6 +192,9 @@ public sealed class UrlHistoryProperties
                     break;
                 case RenameMountPage(var slug):
                     await MovePrefixAsync(_mount, Prefixes[slug], changeset);
+                    break;
+                case Join(var prefix, var slug):
+                    await SlugAsync(prefix == 0 ? _mount : _categories[(prefix - 1) % _categories.Count], Prefixes[slug], changeset);
                     break;
                 case RenameItem(var item, var slug):
                     await PutAsync(item, i => i with { Slug = Slugs[slug] }, changeset);
@@ -202,7 +219,7 @@ public sealed class UrlHistoryProperties
                         _items.Add(added with { Id = await CreateAsync(Below(added.Type, added.Slug, added.Prefix), changeset) });
                     }
                     break;
-                case AddCategory(var slug) when !_prefixes.ContainsValue(Prefixes[slug]):
+                case AddCategory(var slug) when !_categories.Any(c => _prefixes[c] == Prefixes[slug]):
                     _categories.Add(await CreateAsync(Category(Prefixes[slug]), changeset));
                     _prefixes[_categories[^1]] = Prefixes[slug];
                     break;
@@ -215,15 +232,24 @@ public sealed class UrlHistoryProperties
             var was = _prefixes[entry];
             if (_prefixes.FirstOrDefault(p => p.Value == slug).Key is { } holder && holder != entry)
             {
-                await SlugAsync(holder, was);
+                await SlugAsync(holder, was, changeset);
             }
-            await SlugAsync(entry, slug);
+            await SlugAsync(entry, slug, changeset);
+        }
 
-            async Task SlugAsync(string id, string value)
-            {
-                Expect(await SetAsync(id, changeset, "slug", value, id == _mount ? null : "en"), $"'{id}' can't be renamed.");
-                _prefixes[id] = value;
-            }
+        private async Task SlugAsync(string id, string value, string changeset)
+        {
+            Expect(await SetAsync(id, changeset, "slug", value, id == _mount ? null : "en"), $"'{id}' can't be renamed.");
+            _prefixes[id] = value;
+        }
+
+        /// <summary>A URL the step would give to two pages, or a path to two categories with pages of one type, whose prefixes can't share it.</summary>
+        private string? SharedUrl()
+        {
+            var live = _items.Where(i => i.Live).ToList();
+            return live.Select(i => $"{_prefixes[i.Prefix]}/{i.Slug}")
+                .Concat(live.Where(i => i.Prefix != _mount).Select(i => (i.Prefix, i.Type)).Distinct().Select(p => $"{_prefixes[p.Prefix]} ({p.Type})"))
+                .GroupBy(url => url, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1)?.Key;
         }
 
         /// <summary>Drafts an item where the change has it, which publishes it again too; nothing when another item is there.</summary>
@@ -271,6 +297,11 @@ public sealed class UrlHistoryProperties
                     _lastAt[reader.GetString(0)] = entry;
                     live.Add(entry);
                 }
+            }
+            await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
+            {
+                await using var command = connection.Command(Invariants.SharedUrlsSql);
+                Expect(Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) == 0, $"{when}, two pages have one URL.");
             }
             foreach (var (url, entry) in _lastAt)
             {
