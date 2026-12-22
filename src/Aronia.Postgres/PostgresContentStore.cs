@@ -720,11 +720,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var result = new Guid?[valuesJson.Count];
         var rows = result.Length == 0 ? [] : await ListAsync(
             // The documents are read once, whatever the join does: each value's first holder, then which of the values asked for it is.
+            // IS TRUE keeps each IN a hashed subquery; = ANY of an array is hashed only when the plan is made for these parameters.
             """
             WITH held AS MATERIALIZED (
                 SELECT DISTINCT ON (value) value, entry_id
                 FROM (SELECT doc->'fields'->$4 AS value, entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3) d
-                WHERE value = ANY($5::jsonb[]) AND NOT (entry_id = ANY($6))
+                WHERE (value IN (SELECT unnest($5::jsonb[]))) IS TRUE AND (entry_id IN (SELECT unnest($6::uuid[]))) IS NOT TRUE
                 ORDER BY value, entry_id
             )
             SELECT k.n, h.entry_id FROM unnest($5::jsonb[]) WITH ORDINALITY AS k(value, n) JOIN held h ON h.value = k.value
