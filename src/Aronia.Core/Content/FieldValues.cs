@@ -18,7 +18,7 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 /// </summary>
 public static partial class FieldValues
 {
-    [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
 
     private const double MaxSafeInteger = 9007199254740991d;
@@ -65,7 +65,7 @@ public static partial class FieldValues
         };
     }
 
-    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
 
     /// <summary>A decimal as the wire carries it: a string in invariant culture, no exponent, no trailing zeros. A JSON number is accepted too.</summary>
     private static string Decimal(FieldSchema field, string pointer, JsonNode value)
@@ -183,13 +183,17 @@ public static partial class FieldValues
     /// exist, which isn't of a wrong type (a required reference to it is refused as one that isn't live). Without it the type stored
     /// with the reference decides.
     /// </param>
-    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields", Func<Guid, string?>? targetType = null)
+    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields", Func<Guid, string?>? targetType = null) =>
+        Check(set, fields, schema, new PatternCheck(), pointer, targetType);
+
+    /// <summary><see cref="Check(IFieldSet, JsonObject, ContentSchema?, string, Func{Guid, string?}?)"/> with what the operation matches patterns with, or null to leave patterns out.</summary>
+    internal static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema, PatternCheck? patterns, string pointer = "/fields", Func<Guid, string?>? targetType = null)
     {
         var issues = new List<FieldIssue>();
         foreach (var field in set.Fields)
         {
             var allowed = new AllowedCheck(issues, targetType);
-            Check(field, fields, schema, pointer, issues, allowed);
+            Check(field, fields, schema, pointer, issues, allowed, patterns);
             allowed.Finish(pointer + "/" + field.Key);
         }
         return issues;
@@ -226,15 +230,15 @@ public static partial class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
-    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         foreach (var field in set.Fields)
         {
-            Check(field, fields, schema, pointer, issues, allowed);
+            Check(field, fields, schema, pointer, issues, allowed, patterns);
         }
     }
 
-    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         if (field.Retired)
         {
@@ -268,9 +272,10 @@ public static partial class FieldValues
             {
                 issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
             }
-            if (constraints.Pattern is { } pattern && !Matches(pattern, text))
+            // Not a text that is too long as it is: what a pattern costs goes by the length, and the value is refused anyway.
+            if (patterns is not null && constraints.Pattern is { } pattern && !(length > constraints.MaxLength) && PatternProblem(patterns, pattern, text) is { } mismatch)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
             }
             if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
             {
@@ -320,7 +325,7 @@ public static partial class FieldValues
             for (var i = 0; i < values.Count; i++)
             {
                 var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
-                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, path + "/" + i))
+                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, patterns, path + "/" + i))
                 {
                     issues.Add(issue with { Path = path + "/" + i });
                 }
@@ -336,26 +341,26 @@ public static partial class FieldValues
         switch (field.Kind)
         {
             case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                Check(objectSchema, obj, schema, path, issues, allowed);
+                Check(objectSchema, obj, schema, path, issues, allowed, patterns);
                 break;
             case FieldKind.Objects when value is JsonArray objects && field.Object is { } objectItems:
                 for (var i = 0; i < objects.Count; i++)
                 {
                     if (objects[i]?["fields"] is JsonObject itemFields)
                     {
-                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed);
+                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed, patterns);
                     }
                 }
                 break;
             case FieldKind.Component when value is JsonObject item:
-                CheckComponent(item, schema, path, issues, allowed);
+                CheckComponent(item, schema, path, issues, allowed, patterns);
                 break;
             case FieldKind.Components when value is JsonArray items:
                 for (var i = 0; i < items.Count; i++)
                 {
                     if (items[i] is JsonObject component)
                     {
-                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed);
+                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed, patterns);
                     }
                 }
                 break;
@@ -364,7 +369,7 @@ public static partial class FieldValues
                 {
                     if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
                     {
-                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed);
+                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed, patterns);
                     }
                 }
                 break;
@@ -474,11 +479,11 @@ public static partial class FieldValues
         $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
 
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
-    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
-            Check(type, fields, schema, pointer + "/fields", issues, allowed);
+            Check(type, fields, schema, pointer + "/fields", issues, allowed, patterns);
         }
     }
 
@@ -486,17 +491,17 @@ public static partial class FieldValues
     /// Checks one field's own rules (required, length, pattern, format, range, list items, and the types, nodes and targets it allows) against <paramref name="fields"/>,
     /// without the other fields of its set (none for a retired field): a keyed singleton's key is checked this way when it is created.
     /// </summary>
-    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, null);
+    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, null, new PatternCheck());
 
     /// <summary><see cref="CheckField(FieldSchema, JsonObject, string)"/> for a field found in a value: none for one inside a retired field too.</summary>
-    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType) =>
-        site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType);
+    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType, PatternCheck patterns) =>
+        site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType, patterns);
 
-    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType)
+    internal static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType, PatternCheck patterns)
     {
         var issues = new List<FieldIssue>();
         var allowed = new AllowedCheck(issues, targetType);
-        Check(field, fields, null, pointer, issues, allowed);
+        Check(field, fields, null, pointer, issues, allowed, patterns);
         allowed.Finish(pointer + "/" + field.Key);
         return issues;
     }
@@ -534,16 +539,20 @@ public static partial class FieldValues
         }
     }
 
-    private static bool Matches(string pattern, string text)
+    /// <summary>
+    /// Why a text doesn't pass a <c>[Pattern]</c>, or null when it does. One that took too long to check says so: the text may well match.
+    /// One that breaks it only by the line break it ends with says that too, which no one sees in what the pattern says.
+    /// </summary>
+    private static string? PatternProblem(PatternCheck patterns, string pattern, string text)
     {
-        try
+        var strict = PatternEnd.For(pattern, text);
+        return patterns.Matches(strict, text) switch
         {
-            return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
+            true => null,
+            // By .NET's own $, before a final newline. A pattern that is the same either way has answered already.
+            false => $"doesn't match the pattern {pattern}{(strict != pattern && patterns.Explains(pattern, text) ? " (it ends with a line break)" : "")}",
+            null => $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening",
+        };
     }
 
     /// <summary>Whether a value counts as missing for a required field: null, an empty string, or an empty document.</summary>
@@ -625,7 +634,7 @@ public static partial class FieldValues
         {
             var text = value.GetValue<string>();
             // RFC 3339 requires an offset: a 'Z' or ±hh:mm.
-            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}$");
+            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}\z");
             if (hasOffset && text.Contains('T', StringComparison.OrdinalIgnoreCase) &&
                 DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var instant))
             {

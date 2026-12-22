@@ -226,7 +226,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             if (type.FindField(field) is { } keyField)
             {
                 // Check the value as stored (the untrimmed field value), so a key that would break its rules once published is refused now.
-                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields");
+                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields", null, ctx.Patterns);
                 if (issues.Count > 0)
                 {
                     throw Fail.Validation(ValidationReason.FieldInvalid, $"The {type.Key} can't be created",

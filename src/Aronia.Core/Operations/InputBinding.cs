@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -117,6 +118,16 @@ public static class InputBinding
 
     private const int MaxDepth = 64;
 
+    /// <summary>The schemas' patterns, built once each: they come from the operations and jobs a host registers, never from a request.</summary>
+    private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A schema's pattern, matched without backtracking: the time is linear in the text, whose length the request's body
+    /// bounds, so no limit on the clock is needed (one refuses a valid value when a busy machine pauses the thread).
+    /// </summary>
+    internal static Regex PatternOf(string pattern) =>
+        Patterns.GetOrAdd(pattern, static p => new Regex(p, RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout));
+
     private static void Validate(JsonElement root, JsonElement schema, JsonNode? value, string pointer, List<ProblemError> errors, int depth)
     {
         if (depth > MaxDepth || schema.ValueKind != JsonValueKind.Object)
@@ -178,7 +189,7 @@ public static class InputBinding
             {
                 var text = v.GetValue<string>();
                 if (schema.TryGetProperty("pattern", out var pattern) && pattern.GetString() is { } regex &&
-                    !Regex.IsMatch(text, regex, RegexOptions.None, TimeSpan.FromMilliseconds(100)))
+                    !PatternOf(Content.PatternEnd.For(regex, text)).IsMatch(text))
                 {
                     // A schema can name the reason its pattern stands for (an entry reference's is badRef).
                     var code = schema.TryGetProperty("x-aronia-reason", out var reason) ? reason.GetString() ?? "badInput" : "badInput";

@@ -342,6 +342,7 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
     rich-text nodes and marks each field allows now), apart from retired fields and everything in them
     ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
+  - computed values, of every document an entry will have ([Computed values](#computed-values));
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);
@@ -569,7 +570,9 @@ comes due.
   shared view's revisions live on the part; a changeset draft carries its own view revisions; a part a changeset
   hasn't forked reads with the published view's revisions (`parts.published_revision`, `published_field_revisions`),
   so a stale patch into a changeset is checked against publishes too. A publish that changes the view under any draft
-  bumps that view's revisions.
+  bumps that view's revisions. A write to a draft takes a number for one layer only (moving a shared draft into a
+  changeset takes two), and its event records which; a publish's number belongs to every view
+  ([06](06-api.md#concurrency-and-idempotency)).
 - **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
   parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
   published base versions (the content of fields the draft doesn't change), own and effective visibility, placement or
@@ -787,7 +790,16 @@ published documents beside the fields, and returned and typed with them. A value
 publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
 as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
 back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
-and one that fails on that fails the publish as any other failure in it does. Computed values in input are ignored. Until a schema change's
+and one that fails on that fails the publish as any other failure in it does.
+
+Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
+request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)
+reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the type's computed
+fields, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
+an entry, so a field that breaks a rule is reported as that. A publish writes all of an entry's documents again, so a value that can't
+be computed in a live locale it doesn't change refuses it too; a draft it doesn't publish never does. The publish stores the values
+validation computed, and so runs the code once for each document. Sync sets such an entry aside
+([11](11-dx-testing.md#environment-sync)). Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
 ## Assets
@@ -1066,6 +1078,12 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   when there is none; anchors that move together aren't compared. The database enforces uniqueness at commit among tree pages and
   below one anchor only: the rest is the publish's validation, so a database from before that check can have two pages at one URL.
   Other publishes go on there; publishing one of the two is refused until its slug or place, or an anchor's path, changes.
+  Over the changes of changesets scheduled before (and, for those, of the publish made now), the pages below everything those move
+  count at their new paths too, whichever of the two moves the section, the mount or the prefix (#327): a page, a prefix or a manual
+  redirect that comes to the new URL of a page below a scheduled section is refused, and a page that one change publishes goes along with what a
+  later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
+  A manual redirect is held against the pages that come along with a scheduled prefix or mount, or with anything its own changeset moves,
+  in the same way (#344), once those moves are checked.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
@@ -1088,8 +1106,11 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
-  one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
+  one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
+  back to its own path, directly or through other manual redirects, is `redirectLoop`. Control characters in an address (a line
+  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. Only the publish of the redirect is refused, an edit of a live one included: a
+  page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
+  waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
   from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live.

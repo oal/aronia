@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:f3a9758935a47f3d208ed73f9f8fe3c34863e12b6eb0107b435fe1a05112940f"
+    "x-aronia-catalog-hash": "sha256:dee56fbe3c64d203cf610d72bec794b4e92878d88c639662c6c9489cb2d2f394"
   },
   "servers": [
     {
@@ -778,6 +778,7 @@
           "refused/stepUpRequired",
           "refused/authorCannotApprove",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/breaksScheduled"
         ]
       }
@@ -1319,6 +1320,7 @@
           "conflict/routeTaken",
           "validation/addressReserved",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
           "validation/parentNotLive",
@@ -1542,6 +1544,7 @@
           "conflict/revisionMismatch",
           "conflict/fieldConflict",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/requiredRefNotLive",
           "validation/invariantNotPublished",
           "validation/breaksScheduled"
@@ -1658,6 +1661,7 @@
           "conflict/changesetNotOpen",
           "validation/breaksScheduled",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "usage/badInput"
         ]
       }
@@ -46205,7 +46209,7 @@
           {
             "code": "conflict",
             "reason": "revisionMismatch",
-            "description": "The draft or changeset moved on since the revision or version sent.",
+            "description": "The draft or changeset moved on since the revision or version sent, or the revision was read in another view.",
             "hint": "Read it again where the write goes (an entry with the same changeset, or without one for the shared draft) and retry with that revision (sys.revision, or the ETag)."
           },
           {

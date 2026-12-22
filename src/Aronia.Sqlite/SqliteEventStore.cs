@@ -38,6 +38,25 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
         Session.Signal(WakeChannels.Events);
     }
 
+    // An entry's writes take their revisions and their positions in one order (its lock), so the walk back over events_entry
+    // ends at the revision's own event, or the first one below it.
+    // Until 0.1.0-preview.15, changesets.addEntry took one revision for the changeset's draft and the shared draft it threw away, and its
+    // changeset.entryAdded (written at the same time) didn't name it: such a revision is the changeset's too.
+    public async ValueTask<bool> IsRevisionOfAnotherLayerAsync(Guid entryId, long revision, Guid? changeset, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            SELECT 1 FROM (
+                SELECT payload ->> 'revision' AS revision, changeset_id, at, position FROM events INDEXED BY events_entry
+                WHERE entry_id = $1 AND type IN ('entry.draftSaved', 'changeset.entryAdded') AND payload ->> 'revision' <= $2
+                ORDER BY position DESC LIMIT 1) w
+            WHERE w.revision = $2 AND w.changeset_id IS NOT $3
+              AND NOT EXISTS (
+                  SELECT 1 FROM events a INDEXED BY events_entry
+                  WHERE w.changeset_id IS NULL AND a.entry_id = $1 AND a.position > w.position AND a.type = 'changeset.entryAdded' AND a.changeset_id = $3 AND a.at = w.at
+                    AND a.payload ->> 'revision' IS NULL)
+            """,
+            r => r.GetInt64(0), ct, Sql.Uuid(entryId), Sql.Long(revision), Sql.Uuid(changeset)).ConfigureAwait(false)).Count > 0;
+
     // A claim in the process, not a write: a claimed batch leaves the writer to others until the cursor moves.
     public ValueTask<bool> TryClaimConsumerAsync(string consumer, CancellationToken ct) => ValueTask.FromResult(Session.TryClaim("consumer:" + consumer));
 

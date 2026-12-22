@@ -31,7 +31,7 @@ Names and columns are a starting point, not a final DDL.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys added again), null for revisions applied before it was recorded (folded from their manifests) |
+| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys that changed hands), null for revisions applied before it was recorded (folded from their manifests) |
 | `content_migrations` | `id`, `changeset_id`, `applied_at`, `applied_by` | Content migrations that have run, with the migration changeset each wrote (a published one doesn't run again) |
 | `sites` | `id text`, `config_hash` | A mirror of the code-declared sites, for foreign keys and joins |
 | `locales` | `code`, `fts_config regconfig` | Per-locale text-search configuration. As built (M4-B), applying the schema adds the sites' locales with their language's configuration (`english` for `en`, `norwegian` for `nb`, `simple` when Postgres has none); an operator may change it, and it is kept |
@@ -381,7 +381,7 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 | Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
 | Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end when those paths' prefix redirects do, or would have if another anchor hadn't come to the path) |
 | Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
-| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
+| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints. They also say which layer a `baseRevision` was written in ([06](06-api.md#concurrency-and-idempotency)): one older than this is no longer checked for that |
 | Webhook deliveries | 30 days |
 | Job runs | 30 days |
 | Idempotency keys | 24 hours |

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Reading;
 
 namespace Aronia.IntegrationTests;
 
@@ -46,6 +48,159 @@ public sealed class RedirectTests
         (await Routes.ResolveAsync(host, "/old")).Problem(HttpStatusCode.NotFound, "not_found", "route");
     }
 
+    /// <summary>Every front end's form of the same visitor's path (tests/fixtures/redirects), so a location that is right for one is for all.</summary>
+    [Fact]
+    public async Task A_prefix_redirect_keeps_the_rest_of_the_path_as_the_visitor_wrote_it()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com",
+        });
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/*", To(news)));
+        await Entries.CreateAndPublishAsync(host, Redirect("/ext/*", Href("https://example.org/x/")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/top/*", Href("/")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/campaign", Href("https://example.org/å b?q=a%20b&r=%3F#c%23d")));
+
+        foreach (var rest in JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "redirects", "paths.json"), TestContext.Current.CancellationToken))!["rests"]!.AsArray())
+        {
+            var (sent, start, kept) = ((string)rest!["sent"]!, (string)rest["start"]!, (string)rest["kept"]!);
+            foreach (var (from, to) in new[] { ("/old/", "/news/"), ("/ext/", "https://example.org/x/"), ("/top/", "/") })
+            {
+                foreach (var query in new[]
+                {
+                    "sites/main/resolve?path=" + Uri.EscapeDataString(from + sent), "sites/main/resolve?path=" + Uri.EscapeDataString(from + start),
+                    "resolve?url=" + Uri.EscapeDataString("https://www.example.com" + from + sent + "?page=2"),
+                })
+                {
+                    Assert.Equal((query, to + kept), (query, (string?)(await host.Query.GetJson(query)).Expect(HttpStatusCode.OK).Json["location"]));
+                }
+            }
+            var alias = (await host.Query.GetJson("resolve?url=" + Uri.EscapeDataString($"https://example.com/old/{sent}?q={sent}"))).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal($"https://www.example.com/old/{sent}?q={sent}", (string?)alias["location"]);
+        }
+
+        // A backslash can't stand in a URL's path, so it is encoded.
+        Assert.Equal(("/%5Cexample.org", 301), await Routes.RedirectAsync(host, "/top/\\example.org"));
+        (await Routes.ResolveAsync(host, "/top//example.org")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // A query string ends a path that is given with one, and an encoded question mark in a URL doesn't.
+        Assert.Equal(("/news/a", 301), await Routes.RedirectAsync(host, "/old/a?b=1"));
+        Assert.Equal(news, await Routes.EntryAtAsync(host, "/news?b=1"));
+        (await host.Query.GetJson("resolve?url=" + Uri.EscapeDataString("https://www.example.com/news%3Fb"))).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // An address someone wrote is theirs, byte for byte.
+        Assert.Equal(("https://example.org/å b?q=a%20b&r=%3F#c%23d", 301), await Routes.RedirectAsync(host, "/campaign"));
+    }
+
+    /// <summary>The same table, of paths a redirect is from: every surface and every front end's form of the path finds it.</summary>
+    [Fact]
+    public async Task A_redirect_is_found_at_the_path_as_the_visitor_s_url_has_it()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Sites:main:Origin"] = "https://www.example.com" });
+        await Routes.PageAsync(host, "home");
+        var table = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "redirects", "paths.json"), TestContext.Current.CancellationToken))!;
+        var rows = table["froms"]!.AsArray().Select(row => (Row: row!, Found: true)).Concat(table["misses"]!.AsArray().Select(row => (Row: row!, Found: false))).ToList();
+        foreach (var from in rows.Select(r => (string)r.Row["from"]!).Distinct())
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect("/" + from, Href("https://example.org/to?" + Uri.EscapeDataString(from))));
+            await Entries.CreateAndPublishAsync(host, Redirect("/below/" + from + "/*", Href("https://example.org/below/" + Uri.EscapeDataString(from))));
+        }
+        var site = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "main" }, null, TestContext.Current.CancellationToken);
+        foreach (var (row, found) in rows)
+        {
+            var (from, sent, start) = ((string)row["from"]!, (string)row["sent"]!, (string)row["start"]!);
+            await LeadsAsync("/" + sent, "/" + start, found ? "https://example.org/to?" + Uri.EscapeDataString(from) : null);
+            await LeadsAsync($"/below/{sent}/a%3Fb%20c", $"/below/{start}/a%3Fb c", found ? $"https://example.org/below/{Uri.EscapeDataString(from)}/a%3Fb%20c" : null);
+        }
+
+        async Task LeadsAsync(string sent, string start, string? location)
+        {
+            var byUrl = await host.Query.GetJson("resolve?url=" + Uri.EscapeDataString("https://www.example.com" + sent));
+            Is(sent, "url", byUrl);
+            foreach (var path in new[] { sent, start })
+            {
+                Is(path, "path", await Routes.ResolveAsync(host, path));
+                var batch = (await host.Query.PostJson("batch", new JsonObject { ["r"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = path } } })).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal((path, "batch", location), (path, "batch", (string?)batch["r"]?["location"]));
+                var graph = (await host.Query.PostJson("graphql", new JsonObject
+                {
+                    ["query"] = "query($path: String!) { resolve(site: \"main\", path: $path) { ... on Redirect { location } } }", ["variables"] = new JsonObject { ["path"] = path },
+                })).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal((path, "graphql", location), (path, "graphql", (string?)graph["data"]!["resolve"]?["location"]));
+                Assert.Equal((path, "typed", location), (path, "typed", (await site.ResolveAsync(path, TestContext.Current.CancellationToken) as ResolvedRedirect)?.Location));
+            }
+
+            void Is(string path, string surface, Reply reply)
+            {
+                if (location is null)
+                {
+                    reply.Problem(HttpStatusCode.NotFound, "not_found", "route");
+                    return;
+                }
+                Assert.Equal((path, surface, location), (path, surface, (string?)reply.Expect(HttpStatusCode.OK).Json["location"]));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task An_encoded_path_is_matched_as_it_is_given_first_and_then_decoded()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var archive = await Routes.PageAsync(host, "archive", news);
+
+        // Nothing at either: a miss that a route at either path ends.
+        var miss = await Routes.ResolveAsync(host, "/gr%C3%B8nn");
+        miss.Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Contains("/gr%C3%B8nn", (string?)miss.Json["detail"] ?? miss.Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("r:main:en", miss.Header("Cache-Tag")!.Split(','));
+
+        // A page, whose answer is dropped when a redirect comes to be at the path as it was given.
+        var page = (await Routes.ResolveAsync(host, "/n%65ws")).Expect(HttpStatusCode.OK);
+        Assert.Equal((news, "/news"), ((string?)page.Json["entry"]!["id"], (string?)page.Json["route"]!["path"]));
+        Assert.Contains("r:main:en", page.Header("Cache-Tag")!.Split(','));
+        Assert.DoesNotContain("r:main:en", (await Routes.ResolveAsync(host, "/news")).Header("Cache-Tag")!.Split(','));
+        // An encoded slash is none, a dot segment leads nowhere, and U+0000 is in no route (as resolve?url= refuses it).
+        foreach (var path in new[] { "/news%2Farchive", "/n%65ws%2Farchive", "/news/%2E%2E/news", "/news/%2e", "/news%00", "/news%2F", "/news%3F", "/news%23a", "/news%5Carchive", "/news%2561rchive" })
+        {
+            (await Routes.ResolveAsync(host, path)).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        }
+
+        // A redirect from the path written encoded keeps answering there, whatever comes to be at the decoded one.
+        await Entries.CreateAndPublishAsync(host, Redirect("/bl%C3%A5", Href("/written")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/bl%C3%A5/*", Href("/written")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/blå", Href("/decoded")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/blå/*", Href("/decoded")));
+        Assert.Equal(("/written", 301), await Routes.RedirectAsync(host, "/bl%C3%A5"));
+        Assert.Equal(("/written/a%3Fb", 301), await Routes.RedirectAsync(host, "/bl%C3%A5/a%3Fb"));
+        Assert.Equal(("/decoded", 301), await Routes.RedirectAsync(host, "/blå"));
+
+        // Below a prefix redirect, what is at the decoded path itself, or a longer prefix of it, comes first, as for resolve?url=.
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/*", Href("/new")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/blå", Href("/one")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/rød/*", Href("/red")));
+        Assert.Equal(("/one", 301), await Routes.RedirectAsync(host, "/old/bl%C3%A5"));
+        Assert.Equal(("/red/a%3Fb", 301), await Routes.RedirectAsync(host, "/old/r%C3%B8d/a%3Fb"));
+        Assert.Equal(("/new/gr%C3%B8nn", 301), await Routes.RedirectAsync(host, "/old/gr%C3%B8nn"));
+        Assert.Equal(("/new/bl%C3%A5%2Fa", 301), await Routes.RedirectAsync(host, "/old/bl%C3%A5%2Fa"));
+        Assert.Equal(archive, await Routes.EntryAtAsync(host, "/news/%61rchive"));
+
+        // A preview stack: the page's path there, and the one it has published.
+        (await Routes.SlugAsync(host, archive, "older")).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        var drafted = (await host.Query.GetJson("sites/main/resolve?path=" + Uri.EscapeDataString("/news/%6Flder"), PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(archive, (string?)drafted["entry"]!["id"]);
+        var moved = (await host.Query.GetJson("sites/main/resolve?path=" + Uri.EscapeDataString("/news/%61rchive"), PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/news/older", (string?)moved["location"]);
+
+        // The decoded path is looked up in its own locale, and the miss is tagged with both.
+        await Entries.CreateAndPublishAsync(host, Redirect("/nb/blå", Href("/nb/ny"), site: "docs"));
+        var norwegian = (await Routes.ResolveAsync(host, "/%6Eb/bl%C3%A5", "docs")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/nb/ny", "nb"), ((string?)norwegian.Json["location"], (string?)norwegian.Json["locale"]));
+        Assert.Contains("r:docs:nb", (await Routes.ResolveAsync(host, "/%6Eb/r%C3%B8d", "docs")).Header("Cache-Tag")!.Split(','));
+    }
+
     [Fact]
     public async Task A_manual_redirect_points_at_a_page_or_a_url_and_a_prefix_redirect_keeps_the_rest()
     {
@@ -59,6 +214,12 @@ public sealed class RedirectTests
         Assert.Equal(("https://example.com/landing", 301), await Routes.RedirectAsync(host, "/elsewhere"));
         await Entries.CreateAndPublishAsync(host, Redirect("/old-blog/*", To(news)));
         Assert.Equal(("/news/2026/a-post", 301), await Routes.RedirectAsync(host, "/old-blog/2026/a-post"));
+
+        // A location goes into a header, so it never holds a line break: one in the requested path is encoded again, and one in a
+        // stored address is left out, as a browser reads it.
+        Assert.Equal(("/news/a%0D%0Ab", 301), await Routes.RedirectAsync(host, "/old-blog/a\r\nb"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/broken", Href("https://example.com/land\r\ning\n")));
+        Assert.Equal(("https://example.com/landing", 301), await Routes.RedirectAsync(host, "/broken"));
 
         // It follows the page's current URL.
         (await Routes.SlugAsync(host, news, "updates")).Expect(HttpStatusCode.OK);
@@ -87,6 +248,18 @@ public sealed class RedirectTests
         await Entries.CreateAndPublishAsync(host, Redirect("/a", Href("/b")));
         var back = await Entries.CreateAsync(host, Redirect("/b", Href("/a")));
         (await host.Authoring.PostJson($"entries/{back}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+
+        // A line break in an address isn't part of where it leads, here or in one stored before it was left out.
+        foreach (var href in new[] { "/x\n", "/\r\nx" })
+        {
+            var broken = await Entries.CreateAsync(host, Redirect("/x", Href(href)));
+            (await host.Authoring.PostJson($"entries/{broken}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+        }
+        await Entries.CreateAndPublishAsync(host, Redirect("/d", Href("/e\n")));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE path = '/d' AND location = '/e'"));
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = '/e\n' WHERE path = '/d'");
+        var stored = await Entries.CreateAsync(host, Redirect("/e", Href("/d")));
+        (await host.Authoring.PostJson($"entries/{stored}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
         // A from-path that isn't a path, and a status that isn't a redirect.
         var bad = await Entries.CreateAsync(host, Redirect("old", To(news)));

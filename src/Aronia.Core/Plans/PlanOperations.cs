@@ -1238,7 +1238,7 @@ internal sealed class PlanNames
         {
             parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
         }
-        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (MarkdownTooLargeException)
         {
             // The write refuses it, with the field named.
             return [];

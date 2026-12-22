@@ -45,7 +45,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   `entry.restored`, `entry.draftRebased` (draft retention: a publish changed the base under a draft; the fields that
   left it, got conflict markers, or changed in its view), `entry.checkpointSaved` (draft retention: an explicit save;
   the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
-  `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
+  `changeset.entryAdded` (with the `revision` its drafts were written at), `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
   `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
   `changeset.failed` (a scheduled publish that couldn't run: the problem's code and reason, and its `places`, up to 100
   of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's
@@ -111,7 +111,16 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 ## Webhooks
 
 - Configured through the Authoring API or code. Each webhook has event types, optional filters (site, type,
-  locale), a URL, a secret and headers.
+  locale), a URL, a secret and headers. A header's name is 1 to 64 letters, digits and `-`, and not `webhook-*` or
+  `Content-Type`, which Aronia sets, nor one that describes a message's content and a request can't carry as a header of its own
+  (`Allow`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Location`, `Content-MD5`,
+  `Content-Range`, `Expires`, `Last-Modified`): `badInput` on
+  `/headers`. Its value is printable ASCII and tabs: a line break, another
+  control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value). A webhook
+  stored with another value sends nothing until its headers are set again (and it is enabled again, if its failures disabled it), so no request goes out without its authentication:
+  each attempt fails, with a `lastError` that names the header (`Not sent: …`), never the value. One stored with another name keeps
+  working without that header, as it always has, and a failed delivery's `lastError` ends with which header was left out. Either
+  is a warning in the log, once per webhook and header in a host's life.
 - Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
   `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
