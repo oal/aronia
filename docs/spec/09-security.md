@@ -514,7 +514,8 @@ needs no permission and removes the protected values with it; so does another ty
 leaves out a value its writer can't change where the write took it from the shared draft, so that value stays and doesn't keep them from
 making the undo. After such a removal the undo gives the item back with its protected value, which is a write of it: someone without
 the permission is refused. Read-only (`[Retired]`) fields are kept the same way
-([04](04-schema.md#schema-migrations)), for every actor and also when sent empty. Grant limits (site,
+([04](04-schema.md#schema-migrations)), for every actor and also when sent empty, but only in an object, item or component that is
+sent: leaving out a plain object that holds one with a value is refused (`readOnlyField`). Grant limits (site,
 subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
