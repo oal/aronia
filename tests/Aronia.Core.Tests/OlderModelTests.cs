@@ -339,13 +339,13 @@ public sealed class OlderModelTests
     }
 
     [Theory]
-    [InlineData("""{ "cover": "image", "covers": ["image", "video"], "strap": "S" }""", "cover")]
-    [InlineData("""{ "lead": "video", "cover": "image", "strap": null }""", "")]
+    [InlineData("""{ "first": "image", "covers": ["image", "video"], "strap": "S" }""", "first")]
+    [InlineData("""{ "lead": "video", "first": "image", "strap": null }""", "")]
     [InlineData("""{ "lead": "image", "other": 1 }""", "other")]
     public void Taking_the_stored_values_gives_what_copying_them_does(string stored, string left)
     {
-        // 'lead' is read from 'cover' where it has no value of its own, so there one value is read by two fields; enum members are renamed.
-        var article = Model("sha256:newer", [Field("lead", Cover, "cover"), Field("cover", Cover), Field("covers", Covers), Field("strap", Text)],
+        // 'lead' and 'cover' are both read from 'first' where they have no value of their own, so there one value is read by two fields; enum members are renamed.
+        var article = Model("sha256:newer", [Field("lead", Cover, "first"), Field("cover", Cover, "first"), Field("covers", Covers), Field("strap", Text)],
             Card(Field("strap", Text)), RenamedMembers).FindType("article")!;
 
         var copied = article.Upgrade(JsonNode.Parse(stored)!.AsObject());

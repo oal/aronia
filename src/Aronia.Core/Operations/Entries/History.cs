@@ -66,7 +66,7 @@ internal static class Checkpoints
             ? part.Base is { } rebased && rebased.Number > previous.Number ? [previous.Id, rebased.Id] : [previous.Id]
             : part.Base is { } b ? [b.Id] : [];
         var number = await ctx.Content.GetLastVersionNumberAsync(part.Part.EntryId, part.Locale, ct).ConfigureAwait(false) + 1;
-        var version = new VersionRow(ctx.NewId(), part.Part.EntryId, part.Locale, number, VersionRow.Checkpoint, data, part.IsInvariant ? parentId : null, ctx.Schema.Hash,
+        var version = new VersionRow(ctx.NewId(), part.Part.EntryId, part.Locale, number, VersionRow.Checkpoint, data, part.IsInvariant ? parentId : null, ctx.VersionHash,
             parents, part.Layer, actor, at)
         {
             Reason = reason,
@@ -113,7 +113,7 @@ internal static class Checkpoints
     public static JsonObject ReadFields(OperationContext ctx, global::Aronia.Schema.ContentTypeSchema type, VersionRow version, bool defaults)
     {
         var part = type.Part(version.Locale == PartRow.Invariant);
-        var stored = ctx.Schema.History.DropStale(type, version.Data, version.SchemaHash);
+        var stored = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash);
         var upgraded = part.Upgrade(stored);
         if (defaults)
         {

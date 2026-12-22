@@ -441,6 +441,122 @@ public sealed class SchemaPlannerTests
         Assert.False(history.ObjectValidFrom?.ContainsKey("Nav") ?? false);
     }
 
+    /// <summary>
+    /// Fields of a type and of a plain object it holds are added, renamed, removed and their keys used again, a deploy at a time, with the attributes kept
+    /// or not (#345): what each model wrote is read, by every later one, as the field's that it was written for, and never as another's. So are drafts and
+    /// documents, which say nothing of the model they are from: a plan has them written again where that would make a difference.
+    /// </summary>
+    [Fact]
+    public void Every_version_is_read_as_the_fields_it_was_written_for_whatever_their_keys_were_and_are()
+    {
+        string[] keys = ["p", "q", "r", "s", "t"];
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var fields = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
+            var next = 2;
+            var (models, revisions, versions, log) = (new List<ContentSchema>(), new Dictionary<string, int>(), new List<(JsonObject Data, int[] Ids)>(), new List<string>());
+            var (drafts, documents) = (new List<JsonObject>(), new List<JsonObject>());
+            var history = new SchemaHistoryData();
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                if (revision > 1)
+                {
+                    var before = fields.Select(f => f.Key).ToHashSet();
+                    var now = new List<(int Id, string Key, string[] From)>();
+                    string? Free() => keys.Where(k => !before.Contains(k) && now.All(f => f.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+                    foreach (var field in fields)
+                    {
+                        // Its attribute stays, or goes.
+                        var from = random.Next(3) == 0 ? [] : field.From;
+                        switch (random.Next(10))
+                        {
+                            case 0 or 1 or 2 when Free() is { } key:
+                                now.Add((field.Id, key, [field.Key, .. from.Where(k => k != key)]));
+                                break;
+                            case 3 when fields.Count > 1:
+                                break;
+                            default:
+                                now.Add(field with { From = from });
+                                break;
+                        }
+                    }
+                    if (random.Next(2) == 0 && Free() is { } added)
+                    {
+                        now.Add((next++, added, []));
+                    }
+                    if (now.Count == 0)
+                    {
+                        now.Add(fields[0]);
+                    }
+                    fields = now;
+                }
+                var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
+                log.Add(spec);
+                var manifest = JsonNode.Parse(Holding($"{spec} o:Link", $"Link {spec}").Json)!;
+                manifest["hash"] = $"sha256:{revision}";
+                var model = ContentSchema.Parse(manifest.ToJsonString());
+                history = SchemaHistory.Fold(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), models.LastOrDefault(), model, revision);
+                revisions[model.Hash] = revision;
+                model.AttachHistory(new SchemaHistory(history, revisions));
+                models.Add(model);
+                JsonObject Values(int number) => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)$"{f.Id}@{number}")));
+                var data = Values(revision);
+                data["o"] = Values(revision);
+                var type = model.FindType("article")!;
+                var actions = models.Count < 2 ? [] : SchemaPlanner.Plan(models[^2], model).Steps.SelectMany(s => s.Actions).Where(a => a.Type == "article").Select(a => a.Kind).ToHashSet();
+                for (var i = 0; i < versions.Count; i++)
+                {
+                    drafts[i] = actions.Contains(SchemaActionKind.RewriteDrafts) ? type.Upgrade(model.History.Rekey(type, drafts[i], revision - 1)) : drafts[i];
+                    documents[i] = actions.Contains(SchemaActionKind.RebuildDocuments) ? type.Upgrade(model.History.Rekey(type, versions[i].Data, $"sha256:{i + 1}")) : documents[i];
+                }
+                versions.Add((data, [.. fields.Select(f => f.Id)]));
+                drafts.Add(data);
+                documents.Add(data);
+                foreach (var (version, i) in versions.Select((v, i) => (v, i)))
+                {
+                    var reads = new[] { model.History.Rekey(type, version.Data, $"sha256:{i + 1}"), drafts[i], documents[i] }.Select(type.Upgrade).ToList();
+                    foreach (var field in fields)
+                    {
+                        var expected = version.Ids.Contains(field.Id) ? $"{field.Id}@{i + 1}" : null;
+                        string?[] found = [.. reads.SelectMany(r => new[] { (string?)r[field.Key], (string?)r["o"]![field.Key] })];
+                        Assert.True(found.All(f => f == expected),
+                            $"Seed {seed}: '{field.Key}' of version {i + 1} should be {expected ?? "empty"}, not {string.Join(", ", found.Select(f => f ?? "empty"))} (version, draft, document; its object's beside each). Models: {string.Join(" / ", log)}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>What a plan says of a key that goes to another field: whose the stored values are, and what to do where nothing tells (#345).</summary>
+    [Theory]
+    [InlineData("p -> q<p", "q<p p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q': values stored under it before this stay that field's, and drafts move to 'q'", true)]
+    [InlineData("p -> q<p", "q p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q'", true)]
+    [InlineData("p -> q<p", "p r<q", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'r'", true)]
+    [InlineData("p s -> q<p s", "q p<s", SchemaStepKind.Rename, "p", "'p' was an earlier key of 'q'", true)]
+    // At once: both keep the values, unless they can't be the renamed one's.
+    [InlineData("p", "q<p p", SchemaStepKind.AddField, "q", "starts with a copy of the values of 'p'", true)]
+    [InlineData("p", "q=enum<p p", SchemaStepKind.AddField, "q", "", true)]
+    [InlineData("p", "q<p p=enum", SchemaStepKind.Unsupported, "p", "if 'q' is that field renamed, deploy the rename first and add the new 'p' in a later deploy", false)]
+    public void A_plan_says_whose_the_values_under_a_key_used_again_are(string revisions, string now, SchemaStepKind kind, string key, string says, bool applies)
+    {
+        var models = revisions.Split(" -> ").Append(now).Select(f => Holding($"{f} o:Link", $"Link {f}")).ToArray();
+        models[^2].AttachHistory(new SchemaHistory(History(models[..^1]), new Dictionary<string, int>()));
+
+        var plan = SchemaPlanner.Plan(models[^2], models[^1]);
+
+        Assert.Equal(applies, plan.CanApply);
+        Assert.DoesNotContain(plan.Steps, s => s.Destructive);
+        var own = Assert.Single(plan.Steps, s => s.Type == "article" && s.Field == key && s.Kind == kind);
+        Assert.Contains(says.Length > 0 ? says : "it starts empty: 'p', which it names with [RenamedFrom], is still a field", own.Description, StringComparison.Ordinal);
+        if (says.Length > 0)
+        {
+            var step = Assert.Single(plan.Steps, s => s.Object == "Link" && s.Field == key && s.Kind == kind);
+            Assert.Contains(says, step.Description, StringComparison.Ordinal);
+            Assert.All(applies ? [own, step] : Array.Empty<SchemaStep>(), s => Assert.Contains(s.Actions, a => a.Kind == SchemaActionKind.RewriteDrafts));
+        }
+    }
+
     /// <summary>A plan from the last of <paramref name="revisions"/> (its objects, <c>a</c> a Link and <c>b</c> a Card), with their key history, to one object type on both fields.</summary>
     private static (SchemaPlan Plan, ContentSchema Applied, ContentSchema Code) Merge(string revisions, string merged)
     {
@@ -465,8 +581,6 @@ public sealed class SchemaPlannerTests
     [InlineData("Link note; Card label note -> Link note; Card label -> Link note; Card label note", "Nav label note", "note", "Card", "the field 'Card.note' (since revision 3)")]
     // Removed from one by the merge itself, an earlier key in the other.
     [InlineData("Link x y; Card x -> Link x y; Card y<x -> Link x y; Card y", "Nav y", "x", "Link", "would read every value stored under it as 'y'")]
-    // Only one ever had the key, and the class makes it a field of its own.
-    [InlineData("Link caption; Card label -> Link caption; Card caption<label", "Nav label caption", "label", "Card", "keep 'Card' on the fields that hold it")]
     // The class that keeps its name is the one misread: the other stays apart.
     [InlineData("Link note label; Card note label -> Link label; Card note label", "Link note label", "note", "Link", "(keep 'Card' on")]
     public void Two_plain_object_classes_that_read_a_key_differently_do_not_become_one(string revisions, string merged, string key, string misread, string says)
@@ -498,6 +612,8 @@ public sealed class SchemaPlannerTests
     // A removed key only one had, added again now or before.
     [InlineData("Link label; Card label note -> Link label; Card label", "Nav label note", "label:label note:note@4")]
     [InlineData("Link label; Card label note -> Link label; Card label -> Link label; Card label note", "Nav label note", "label:label note:note@3")]
+    // Only one ever had the key, and the class makes it a field of its own: what is stored under it stays the renamed field's.
+    [InlineData("Link caption; Card label -> Link caption; Card caption<label", "Nav label caption", "label:label@4 caption:caption")]
     public void Two_plain_object_classes_with_no_such_key_become_one(string revisions, string merged, string reads)
     {
         var (plan, applied, code) = Merge(revisions, merged);
@@ -505,7 +621,8 @@ public sealed class SchemaPlannerTests
         Assert.DoesNotContain(plan.Steps, s => !s.Supported);
         var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, 4), new Dictionary<string, int>());
         var obj = code.With(history).Objects.Single();
-        Assert.Equal(reads.Split(' '), reads.Split(' ').Select(r => r.Split(':')[0]).Select(k => (k, history.ReadAs(obj, k)) is var (key, (field, from)) ? $"{key}:{field?.Key}{(from > 0 ? $"@{from}" : "")}" : ""));
+        Assert.Equal(reads.Split(' '), reads.Split(' ').Select(r => r.Split(':')[0]).Select(k => (k, history.ReadingsOf(obj, k)) is var (key, readings)
+            ? $"{key}:{string.Join('+', readings[^1].Fields)}{(readings.Count > 1 ? $"@{readings[^2].Until}" : "")}" : ""));
     }
 
     [Fact]

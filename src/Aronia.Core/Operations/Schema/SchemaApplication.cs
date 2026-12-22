@@ -180,7 +180,7 @@ internal static class SchemaAnalysis
         if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
-            var anyNested = await HasInObjectsAsync(ctx, applied, step.StoredObjects, applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.ReadKeys, ct).ConfigureAwait(false);
+            var anyNested = await HasInObjectsAsync(ctx, applied, step.StoredObjects, applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.VersionKeys, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
         }
         if (step.Check == SchemaCheck.GroupInUse)
@@ -252,7 +252,7 @@ internal static class SchemaAnalysis
             {
                 // Versions keep a value under the key the field had when they were written.
                 var owner = applied.FindType(stored)!;
-                var keys = owner.FindField(fieldKey)!.ReadKeys.ToList();
+                var keys = owner.FindField(fieldKey)!.VersionKeys.ToList();
                 var any = owner.IsComponent && await HasNestedAsync(ctx, applied, stored, null, keys, ct).ConfigureAwait(false);
                 foreach (var key in keys)
                 {
@@ -441,6 +441,10 @@ internal static class SchemaAnalysis
         return steps.Count == plan.Steps.Count ? plan : plan with { Steps = steps };
     }
 
+    /// <summary>With a history completed just now (<paramref name="repairs"/>), the steps that put right what was misread without it.</summary>
+    public static SchemaPlan RepairReused(SchemaPlan plan, ContentSchema code, bool repairs) =>
+        repairs && SchemaPlanner.RepairReused(code) is { Count: > 0 } steps ? plan with { Steps = [.. plan.Steps, .. steps] } : plan;
+
     /// <summary>
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
@@ -466,7 +470,7 @@ internal static class SchemaAnalysis
                 continue;
             }
             // A field may be renamed in the same plan, or since a version was published: its values are under any of its keys.
-            var keys = holders.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal);
+            var keys = holders.SelectMany(f => f.VersionKeys).ToHashSet(StringComparer.Ordinal);
             var variants = holders.Any(f => f.Localized);
             Guid? after = null;
             while (await ctx.Content.GetPublishedValuesAsync(StoredKey(plan, type.Key), keys, variants, after, Page, ct).ConfigureAwait(false) is { Count: > 0 } page)
@@ -474,7 +478,7 @@ internal static class SchemaAnalysis
                 foreach (var entry in page.GroupBy(p => p.Entry))
                 {
                     Check(entry.Key, type, holders, [.. entry.Where(p => p.SchemaHash is not null)
-                        .Select(p => (p.Locale!, code.History.DropStale(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
+                        .Select(p => (p.Locale!, code.History.Rekey(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
                 }
                 await CheckDoubtfulAsync().ConfigureAwait(false);
                 after = page[^1].Entry;
@@ -615,9 +619,10 @@ internal static class SchemaApplication
 
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
     /// <param name="applied">The model as applied before the plan: what a site's reroute moves is read from it.</param>
+    /// <param name="repairs">Whether the key history was completed just now, so drafts may be from before a key it says went to another field.</param>
     /// <param name="tokens">The token cache, which forgets the tokens a removed site's revoke revoked once the apply commits.</param>
     public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null,
-        Tokens.TokenAuthenticator? tokens = null)
+        Tokens.TokenAuthenticator? tokens = null, bool repairs = false)
     {
         var actions = InOrder(plan);
         var tags = new List<string>();
@@ -652,7 +657,7 @@ internal static class SchemaApplication
                     await RemoveSiteAsync(ctx, action.Site!, applied, tokens, tags, ct).ConfigureAwait(false);
                     continue;
                 }
-                await RunAsync(ctx, action, tags, narrowed, ct).ConfigureAwait(false);
+                await RunAsync(ctx, action, tags, narrowed, applied, repairs, ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
             await RerouteAsync(ctx, reroutes, applied, tags, ct).ConfigureAwait(false);
@@ -805,7 +810,7 @@ internal static class SchemaApplication
         }
     }
 
-    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, CancellationToken ct)
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, ContentSchema? applied, bool repairs, CancellationToken ct)
     {
         switch (action.Kind)
         {
@@ -850,7 +855,7 @@ internal static class SchemaApplication
                 await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => VariantCreation.CreateAsync(ctx, id, tags, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RewriteDrafts:
-                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, ct), ct).ConfigureAwait(false);
+                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, applied, repairs, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RenameGroup:
                 await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
@@ -1039,19 +1044,25 @@ internal static class SchemaApplication
     /// <summary>
     /// Saves each draft of an entry in the current shape (<see cref="PartSchema.Upgrade"/>, with unknown keys carried):
     /// values under earlier keys move to the current ones, embedded components get their current type key, pruned
-    /// values go. A draft that is already in shape isn't written.
+    /// values go. A draft that is already in shape isn't written. A plan that gives a key to another field rewrites the drafts,
+    /// so none is older than the last such plan, and what is under the key is what it meant before this one.
     /// </summary>
-    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, CancellationToken ct)
+    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, bool repairs, CancellationToken ct)
     {
         if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry || ctx.Schema.FindType(entry.Type) is not { } type)
         {
             return;
         }
-        foreach (var draft in await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false))
+        var history = ctx.Schema.History;
+        foreach (var stored in await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false))
         {
-            var part = type.Part(draft.Locale == PartRow.Invariant);
+            var part = type.Part(stored.Locale == PartRow.Invariant);
+            var draft = repairs ? history.Rekey(type, stored, null) : stored;
+            draft = applied is null || applied.Hash == ctx.Schema.Hash ? draft : history.Rekey(type, draft, history.RevisionOf(applied.Hash));
+            // What it says of a renamed field goes with the value: another field may take the earlier key later.
+            draft = EntryLoader.WithCurrentKeys(type, draft);
             var data = part.Carry(part.Upgrade(draft.Data), draft.Data);
-            if (!JsonNode.DeepEquals(data, draft.Data))
+            if (!JsonNode.DeepEquals(data, stored.Data) || !draft.ChangedFields.SequenceEqual(stored.ChangedFields))
             {
                 await ctx.Content.SaveDraftAsync(draft with { Data = data }, ct).ConfigureAwait(false);
                 if (draft.ChangesetId is { } changesetId)
@@ -1070,7 +1081,7 @@ internal static class SchemaApplication
         foreach (var version in await ctx.Content.GetVersionsAsync(published.Keys, ct).ConfigureAwait(false))
         {
             var part = type.Part(version.Locale == PartRow.Invariant);
-            var data = ctx.Schema.History.DropStale(type, version.Data, version.SchemaHash);
+            var data = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash);
             var rows = EntryWrites.VersionReferences(ctx.Schema, part, id, version.Locale, version.Id, data).Select(r => r with { Published = true }).ToList();
             await ctx.Content.ReplaceVersionReferencesAsync(version.Id, rows, ct).ConfigureAwait(false);
         }

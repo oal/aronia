@@ -366,10 +366,10 @@ internal static partial class EntryLoader
         var type = TypeOf(ctx, entry);
         var drafts = allDrafts.Where(d => d.ChangesetId == layer).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
         var shared = allDrafts.Where(d => d.ChangesetId is null).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
-        // Versions are read through the key history: values under a key that was pruned and added again aren't the new field's.
+        // Versions are read through the key history: values under a key that has gone to another field since aren't that one's.
         var history = ctx.Schema.History;
-        var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) });
-        var lastVersions = lastVersionRows.ToDictionary(v => v.Locale, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) }, StringComparer.Ordinal);
+        var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.Rekey(type, v.Data, v.SchemaHash) });
+        var lastVersions = lastVersionRows.ToDictionary(v => v.Locale, v => v with { Data = history.Rekey(type, v.Data, v.SchemaHash) }, StringComparer.Ordinal);
         var moved = false;
         CreatedPlace? created = null;
         if (layer is { } changeset && type.IsTreePage && changes.FirstOrDefault(c => c.ChangesetId == changeset && c.Kind == Changesets.ChangeKinds.Move) is { } move)

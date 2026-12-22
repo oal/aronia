@@ -37,6 +37,9 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
             ct, Sql.Uuid(revision.Id), Sql.Int(revision.Number), Sql.Text(revision.Hash), Sql.Jsonb(revision.ManifestJson),
             Sql.Jsonb(revision.PlanJson), Sql.Time(revision.AppliedAt), Sql.Actor(revision.AppliedBy), Sql.Jsonb(revision.HistoryJson ?? "{}")).ConfigureAwait(false);
 
+    public async ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE schema_revisions SET history = $2 WHERE id = $1", ct, Sql.Uuid(revisionId), Sql.Jsonb(historyJson)).ConfigureAwait(false);
+
     public async ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken ct)
     {
         var changed = new List<string>();

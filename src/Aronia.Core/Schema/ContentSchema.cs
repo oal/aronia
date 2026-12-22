@@ -105,8 +105,14 @@ public sealed class FieldSchema
         }
     }
 
-    /// <summary>Whether another model's field holds values this one reads: either has the other's key, now or earlier.</summary>
+    /// <summary>Whether another model's field holds values this one reads, or could have: either has the other's key, now or earlier.</summary>
     internal bool SharesValues(FieldSchema other) => other.Key == Key || other.EarlierKeys.Contains(Key) || EarlierKeys.Contains(other.Key);
+
+    /// <summary>Whether values of the other field could be this one's: they are of the same kind, format, items and plain object type.</summary>
+    internal bool HoldsLike(FieldSchema other) => SameKind(other) && Object?.Name == other.Object?.Name;
+
+    /// <summary>Whether the other field is of the same kind, with the same format and items.</summary>
+    internal bool SameKind(FieldSchema other) => Kind == other.Kind && Format == other.Format && Item?.Kind == other.Item?.Kind && Item?.Format == other.Item?.Format;
 
     /// <summary>
     /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
@@ -350,8 +356,8 @@ public sealed class FieldSchema
     private IReadOnlyList<string>? _earlierKeys;
 
     /// <summary>
-    /// Every earlier key stored values may be under: <see cref="RenamedFrom"/> and the key history's renames
-    /// (<see cref="SchemaHistory"/>), which outlive the attribute.
+    /// Every earlier key the field goes by: <see cref="RenamedFrom"/> and the key history's renames (<see cref="SchemaHistory"/>), which
+    /// outlive the attribute. Never one that is another field's, nor one the history gives to another.
     /// </summary>
     public IReadOnlyList<string> EarlierKeys
     {
@@ -369,6 +375,24 @@ public sealed class FieldSchema
     /// <summary>A retired field: still read and served, but read-only.</summary>
     public bool Retired => Manifest.Retired;
 
+    /// <summary>
+    /// The earlier keys what is stored under isn't this field's: those of a field pruned since, though <see cref="RenamedFrom"/> still names them, and
+    /// on a host running an older model than the applied one those that are another field's in that model.
+    /// </summary>
+    internal IReadOnlySet<string> TakenKeys { get; set; } = new HashSet<string>();
+
+    /// <summary>
+    /// The keys, other than the <see cref="ReadKeys"/>, that older versions hold values of this field under, as they were written: another field has the
+    /// key now, and <see cref="SchemaHistory.Rekey(ContentTypeSchema, JsonObject, string)"/> gives them back.
+    /// </summary>
+    internal IReadOnlyList<string> MovedKeys { get; set; } = [];
+
+    /// <summary>Every key a version can hold a value of this field under, as it was written.</summary>
+    internal IEnumerable<string> VersionKeys => ReadKeys.Concat(MovedKeys);
+
+    /// <summary>Whether input and selections may call the field <paramref name="key"/>: its key, or an earlier or newer one.</summary>
+    internal bool GoesBy(string key) => key == Key || NewerKeys.Contains(key) || EarlierKeys.Contains(key);
+
     /// <summary>The keys a stored value of this field may be under, in order of preference.</summary>
     public IEnumerable<string> ReadKeys
     {
@@ -381,13 +405,19 @@ public sealed class FieldSchema
             }
             foreach (var key in EarlierKeys)
             {
-                yield return key;
+                if (!TakenKeys.Contains(key))
+                {
+                    yield return key;
+                }
             }
         }
     }
 
-    /// <summary>Whether values under <paramref name="key"/> are this field's: its key, or an earlier or newer one that isn't another field's own in its set.</summary>
-    internal bool IsReadFrom(string key, IFieldSet set) => key == Key || (ReadKeys.Contains(key) && set.FindField(key) is null);
+    /// <summary>
+    /// Whether this field's rules (who may read it, whether it is personal) go for values under <paramref name="key"/>: its key, or an earlier or newer one
+    /// that isn't another field's own in its set. Also one of a field pruned since (<see cref="TakenKeys"/>), which what was stored elsewhere can still name.
+    /// </summary>
+    internal bool IsReadFrom(string key, IFieldSet set) => GoesBy(key) && (key == Key || set.FindField(key) is null);
 
     /// <summary>The stored value of this field in <paramref name="stored"/>, under its key or an earlier (or newer) one.</summary>
     public bool TryRead(JsonObject? stored, out JsonNode? value)
@@ -479,7 +509,7 @@ internal static class FieldSets
 public sealed class ObjectSchema : IFieldSet
 {
     /// <summary>Every key a stored value of the type may have: its fields', their earlier ones and those pruned.</summary>
-    internal IEnumerable<string> StoredKeys => Fields.SelectMany(f => f.ReadKeys).Concat(PrunedKeys).Distinct(StringComparer.Ordinal);
+    internal IEnumerable<string> StoredKeys => Fields.SelectMany(f => f.VersionKeys).Concat(PrunedKeys).Distinct(StringComparer.Ordinal);
 
     private readonly Dictionary<string, FieldSchema> _fieldsByKey;
 
@@ -640,7 +670,7 @@ public sealed class ContentTypeSchema : IFieldSet
     private Content.VisibilityRule? _minimum;
 
     /// <summary>Whether <paramref name="key"/> is an earlier key of one of the type's fields (and not a field itself).</summary>
-    public bool IsEarlierKey(string key) => FindField(key) is null && Fields.Any(f => f.EarlierKeys.Contains(key) || f.NewerKeys.Contains(key));
+    public bool IsEarlierKey(string key) => FindField(key) is null && Fields.Any(f => f.ReadKeys.Contains(key));
 
     /// <summary>The field an earlier key (or, on an older replica, a newer key) reads as.</summary>
     public FieldSchema? FindByAlias(string key) => FindField(key) ?? Fields.FirstOrDefault(f => f.EarlierKeys.Contains(key));
@@ -940,6 +970,13 @@ public sealed class ContentSchema
         {
             type.Schema = this;
         }
+        foreach (var set in Types.Concat<IFieldSet>(Objects))
+        {
+            foreach (var field in set.Fields.Where(f => f.RenamedFrom.Count > 0))
+            {
+                field.EarlierKeys = Earlier(field, set, null);
+            }
+        }
         _typeAliases = TypeAliases(SchemaHistory.Empty);
     }
 
@@ -957,7 +994,8 @@ public sealed class ContentSchema
         }
         foreach (var type in Types)
         {
-            foreach (var earlier in type.RenamedFrom.Where(k => !_types.ContainsKey(k)))
+            // One the history has as the earlier key of another type is that one's: what is stored under it is of that type.
+            foreach (var earlier in type.RenamedFrom.Where(k => !_types.ContainsKey(k) && !aliases.ContainsKey(k)))
             {
                 aliases[earlier] = type;
             }
@@ -1010,7 +1048,9 @@ public sealed class ContentSchema
             var renames = history.Data.Fields?.GetValueOrDefault(type.Key);
             foreach (var field in type.Fields)
             {
-                field.EarlierKeys = Earlier(field, renames, k => type.FindField(k) is null);
+                field.EarlierKeys = Earlier(field, type, renames);
+                field.MovedKeys = history.MovedKeys(type, field.Key);
+                field.TakenKeys = Gone(field, history.Data.Pruned?.GetValueOrDefault(type.Key));
             }
             type.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.Pruned?.GetValueOrDefault(type.Key)?.Keys ?? []).Where(k => type.FindField(k) is null), StringComparer.Ordinal);
         }
@@ -1019,7 +1059,9 @@ public sealed class ContentSchema
             var renames = history.Data.ObjectFields?.GetValueOrDefault(obj.Name);
             foreach (var field in obj.Fields)
             {
-                field.EarlierKeys = Earlier(field, renames, k => obj.FindField(k) is null);
+                field.EarlierKeys = Earlier(field, obj, renames);
+                field.MovedKeys = history.MovedKeys(obj, field.Key);
+                field.TakenKeys = Gone(field, history.Data.ObjectPruned?.GetValueOrDefault(obj.Name));
             }
             obj.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.ObjectPruned?.GetValueOrDefault(obj.Name)?.Keys ?? []).Where(k => obj.FindField(k) is null), StringComparer.Ordinal);
         }
@@ -1058,14 +1100,19 @@ public sealed class ContentSchema
             newer[(rename.Type!, rename.From!)] = rename.Field!;
         }
         _applied = applied;
+        // A type the newer model added under an earlier key of one of this model's: components that name it are of that one, which this model doesn't know.
+        _typeAliases = _typeAliases.Where(a => applied.FindType(a.Key) is null).ToDictionary(StringComparer.Ordinal);
         // The fields' rules first, then the keys a field is read from.
         foreach (var type in Types)
         {
-            type.FollowRules(applied.FindTypeOrAlias(type.Key));
+            var theirs = applied.FindTypeOrAlias(type.Key);
+            Leave(type, theirs is null ? [] : [theirs]);
+            type.FollowRules(theirs);
         }
         MatchObjects(applied);
         foreach (var obj in Objects)
         {
+            Leave(obj, obj.Applied);
             // Also where no plan step says so: a permission on a field of an object inside another object has none.
             FieldSchema.FollowRules(obj.Fields, [.. obj.Applied.SelectMany(o => o.Fields)]);
         }
@@ -1074,6 +1121,15 @@ public sealed class ContentSchema
             foreach (var field in type.Fields)
             {
                 field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
+            }
+        }
+
+        // An earlier key of a field that the newer model has a field of its own under: what is stored there now is that field's, so it is carried.
+        static void Leave(IFieldSet set, IReadOnlyList<IFieldSet> theirs)
+        {
+            foreach (var field in set.Fields)
+            {
+                field.TakenKeys = field.EarlierKeys.Where(k => field.TakenKeys.Contains(k) || theirs.Any(t => t.FindField(k) is not null)).ToHashSet(StringComparer.Ordinal);
             }
         }
     }
@@ -1160,14 +1216,14 @@ public sealed class ContentSchema
     public Content.VisibilityRule MinimumVisibilityOf(string type) =>
         (FindType(type) ?? _applied?.FindType(type))?.MinimumVisibility ?? Content.VisibilityRule.Public;
 
-    private static IReadOnlyList<string> Earlier(FieldSchema field, Dictionary<string, string>? renames, Func<string, bool> free)
-    {
-        if (renames is null)
-        {
-            return field.RenamedFrom;
-        }
-        return [.. field.RenamedFrom.Concat(renames.Where(p => p.Value == field.Key && free(p.Key)).Select(p => p.Key)).Distinct(StringComparer.Ordinal)];
-    }
+    private static HashSet<string> Gone(FieldSchema field, Dictionary<string, int>? pruned) => field.EarlierKeys.Where(k => pruned?.ContainsKey(k) == true).ToHashSet(StringComparer.Ordinal);
+
+    private static IReadOnlyList<string> Earlier(FieldSchema field, IFieldSet set, Dictionary<string, string>? renames) =>
+        [.. field.RenamedFrom
+            // A key the history has as an earlier one of another field was that one's before.
+            .Where(k => renames?.GetValueOrDefault(k) is not { } owner || owner == field.Key || set.FindField(owner) is null)
+            .Concat((renames ?? []).Where(p => p.Value == field.Key).Select(p => p.Key))
+            .Where(k => set.FindField(k) is null).Distinct(StringComparer.Ordinal)];
 
     /// <summary>The manifest text this schema was parsed from.</summary>
     public string Json { get; }

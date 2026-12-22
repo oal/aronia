@@ -156,6 +156,9 @@ public interface ISchemaStore
 
     ValueTask InsertRevisionAsync(SchemaRevisionRow revision, CancellationToken cancellationToken);
 
+    /// <summary>Records a revision's key history again, completed from the manifests: one written by a version of Aronia that recorded less.</summary>
+    ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken cancellationToken);
+
     ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken cancellationToken);
 
     /// <summary>

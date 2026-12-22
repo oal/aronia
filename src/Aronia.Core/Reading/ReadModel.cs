@@ -60,7 +60,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     public string? ReadKey(ContentTypeSchema type) => ReadType(type)?.Key;
 
     /// <summary>The key the engine reads a type's field by, or null when the applied schema doesn't have it yet.</summary>
-    public string? ReadKey(ContentTypeSchema type, FieldSchema field) => ReadType(type) is { } read ? ReadField(read, field)?.Key : null;
+    public string? ReadKey(ContentTypeSchema type, FieldSchema field) => ReadType(type) is { } read ? ReadField(read, type, field)?.Key : null;
 
     /// <summary>The C# type of a code schema type.</summary>
     private Type ClrTypeOf(IFieldSet set) =>
@@ -69,11 +69,12 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     private ContentTypeSchema? ReadType(ContentTypeSchema type) =>
         view.IsPending ? view.ReadSchema.FindType(type.Key) ?? type.RenamedFrom.Select(view.ReadSchema.FindType).FirstOrDefault(t => t is not null) : type;
 
-    private static FieldSchema? ReadField(IFieldSet read, FieldSchema field) =>
+    private static FieldSchema? ReadField(IFieldSet read, IFieldSet code, FieldSchema field) =>
         read.FindField(field.Key)
         ?? field.EarlierKeys.Select(read.FindField).FirstOrDefault(f => f is not null)
         ?? field.NewerKeys.Select(read.FindField).FirstOrDefault(f => f is not null)
-        ?? read.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(field.Key) || f.NewerKeys.Contains(field.Key));
+        // A new field may have the earlier key of one the model has too: what is stored is that one's.
+        ?? read.Fields.FirstOrDefault(f => (f.EarlierKeys.Contains(field.Key) || f.NewerKeys.Contains(field.Key)) && code.FindField(f.Key) is null);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Includes as selections
@@ -165,7 +166,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         Selection? result = null;
         foreach (var field in code.Fields)
         {
-            if (ReadField(read, field) is not { } readField)
+            if (ReadField(read, code, field) is not { } readField)
             {
                 continue;
             }
@@ -228,7 +229,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         {
             throw Bad(owner, path, $"{NameOf(code)} has no property '{name}'");
         }
-        var readField = ReadField(read, field);
+        var readField = ReadField(read, code, field);
         switch (field.Kind)
         {
             case FieldKind.Ref or FieldKind.Refs:

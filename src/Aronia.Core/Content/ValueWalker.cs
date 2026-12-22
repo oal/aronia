@@ -211,7 +211,7 @@ public static class ValueWalker
     /// <summary>
     /// Whether the field at a <see cref="FieldSite.Path"/> is required (<see cref="FieldSite.Required"/>), told from the path alone; false when
     /// the schema has no such field. Null when a field that can be at it is required but the path doesn't settle which one is: it doesn't
-    /// name the types of the components it goes through, nor whether a key that is one field's own and an earlier one of another in the same
+    /// name the types of the components it goes through, nor whether a key that is one field's now and was another's of the same
     /// set was written as the one or the other. Then the value says (<see cref="IsRequiredIn"/>).
     /// </summary>
     public static bool? IsRequiredAt(ContentSchema schema, IFieldSet set, string path)
@@ -226,7 +226,7 @@ public static class ValueWalker
             var fields = new List<FieldSchema>();
             foreach (var each in sets)
             {
-                var readers = each.Fields.Where(f => f.ReadKeys.Contains(key)).ToList();
+                var readers = each.Fields.Where(f => f.VersionKeys.Contains(key)).ToList();
                 certain &= readers.Count < 2;
                 fields.AddRange(readers.Where(f => !f.Retired));
             }
@@ -254,10 +254,10 @@ public static class ValueWalker
     }
 
     /// <summary>
-    /// Whether a field that reads the value at a path of the reference index is required, told from the stored values that hold it, as they
-    /// were written. A value more than one field reads is required when any of them is: under a key that is one field's own and an earlier one of
-    /// another, unless the other has a value of its own beside it, or the values are older (<paramref name="schemaHash"/>; null for a draft's,
-    /// which are current) than the field that took the key. True when no value is found there: a doubt keeps a target live.
+    /// Whether a field that reads the value at a path of the reference index is required, told from the stored values that hold it: a draft's, or
+    /// a version's under the keys their fields have now (<see cref="SchemaHistory.Rekey(ContentTypeSchema, JsonObject, string)"/>), where a path that names
+    /// a key which went to another field since is the field's it was. <paramref name="schemaHash"/> is the version's manifest, null for a draft. True when no
+    /// value is found there, unless what was is of a field that is gone: a doubt keeps a target live.
     /// </summary>
     /// <param name="items">The lists' items by key, kept between the paths of the same values, so a long list is gone through once.</param>
     public static bool IsRequiredIn(ContentSchema schema, ContentTypeSchema type, JsonObject stored, string? schemaHash, string path,
@@ -272,7 +272,8 @@ public static class ValueWalker
             var next = new List<(IFieldSet, JsonObject)>();
             foreach (var (set, values) in holders)
             {
-                foreach (var field in set.Fields.Where(f => f.ReadKeys.Contains(key)))
+                found |= schemaHash is not null && schema.History.IsDropped(set, key, schemaHash);
+                foreach (var field in set.Fields.Where(f => f.VersionKeys.Contains(key)))
                 {
                     // The row may name the field's current key where the values have an earlier one, but a value that is there is the one meant.
                     if (field.StoredKey(values) is not { } from || (from != key && values.ContainsKey(key)))
@@ -280,7 +281,7 @@ public static class ValueWalker
                         continue;
                     }
                     found = true;
-                    if (field.Retired || (schemaHash is not null && schema.History.IsStale(set, field, schemaHash)))
+                    if (field.Retired)
                     {
                         continue;
                     }
