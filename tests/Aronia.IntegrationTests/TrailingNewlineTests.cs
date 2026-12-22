@@ -103,6 +103,10 @@ public sealed class TrailingNewlineTests
             var id = await Entries.CreateAsync(host, entry);
             var refused = (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.UnprocessableEntity).Json;
             Assert.Equal((type, "fieldInvalid"), (type, (string?)refused["reason"]));
+            if (type == "tag")
+            {
+                Assert.Contains("]+$ (it ends with a line break)", (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
+            }
         }
         var author = await Entries.CreateAsync(host, Entries.Author("Kari"));
         JsonObject Article(string key) => Entries.Article("summer", "Summer", author, extra: new()

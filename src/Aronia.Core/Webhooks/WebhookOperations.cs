@@ -280,6 +280,11 @@ internal static class WebhookHandlers
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
             }
+            if (!WebhookRules.IsHeaderName(name))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header: it describes a message's content, and a request can't carry it as a header of its own.",
+                    "Use another name, such as X-Api-Key.", [new ProblemError("/headers", "badInput", name)]);
+            }
             if (value is not null && !WebhookRules.IsHeaderValue(value))
             {
                 // The value may be a secret, so the problem names the header only.

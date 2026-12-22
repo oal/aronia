@@ -100,7 +100,8 @@ public sealed class MaxItemsAttribute(int count) : Attribute
 
 /// <summary>
 /// A regular expression a text value must match, enforced when a publish is validated. <c>$</c> is the end of the text, not
-/// also before a final newline as in .NET, unless the pattern turns on multiline mode (<c>(?m)</c>).
+/// also before a final newline as in .NET, unless the pattern turns on multiline mode anywhere (<c>(?m)</c>, or
+/// <c>(?m:…)</c> in one group), which keeps .NET's in all of it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class PatternAttribute(string pattern) : Attribute

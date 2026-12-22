@@ -750,7 +750,7 @@ internal static class Routing
         }
         else
         {
-            target = (string?)(values["to"] as JsonObject)?["href"];
+            target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
             row = row with { Location = target };
         }
 
@@ -785,7 +785,7 @@ internal static class Routing
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(normalized) : locale;
             var hop = manual.FirstOrDefault(r => r.Kind == RouteRow.Redirect && r.Path == normalized && r.Locale == hopLocale);
-            next = hop is null ? null : hop.Location ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            next = hop is null ? null : RouteRow.CleanLocation(hop.Location) ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);

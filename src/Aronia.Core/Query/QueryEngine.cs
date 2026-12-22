@@ -959,8 +959,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }
                 else
                 {
-                    // As a browser reads a URL: without the line breaks and tabs in it.
-                    var target = route.Location is { } to && to.Any(char.IsControl) ? string.Concat(to.Where(c => !char.IsControl(c))) : route.Location;
+                    var target = RouteRow.CleanLocation(route.Location);
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
                         var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);

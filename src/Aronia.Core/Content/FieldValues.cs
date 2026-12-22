@@ -270,7 +270,7 @@ public static partial class FieldValues
             }
             if (constraints.Pattern is { } pattern && !Matches(pattern, text))
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}{(EndsWithLineBreakOnly(pattern, text) ? " (it ends with a line break)" : "")}"));
             }
             if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
             {
@@ -534,11 +534,17 @@ public static partial class FieldValues
         }
     }
 
-    private static bool Matches(string pattern, string text)
+    private static bool Matches(string pattern, string text) => MatchesAsWritten(PatternEnd.For(pattern, text), text);
+
+    /// <summary>Whether a value breaks a pattern only by the line break it ends with, which no one sees in what the pattern says.</summary>
+    private static bool EndsWithLineBreakOnly(string pattern, string text) => text.EndsWith('\n') && MatchesAsWritten(pattern, text);
+
+    /// <summary>By .NET's own rules, where <c>$</c> also matches before a final newline.</summary>
+    private static bool MatchesAsWritten(string pattern, string text)
     {
         try
         {
-            return Regex.IsMatch(text, PatternEnd.For(pattern, text), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+            return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
         }
         catch (RegexMatchTimeoutException)
         {

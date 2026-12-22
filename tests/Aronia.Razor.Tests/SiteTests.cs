@@ -95,6 +95,36 @@ public sealed class SiteTests
             [.. JsonNode.Parse(Regex.Match(page.Text[..page.Text.IndexOf("</head>", StringComparison.Ordinal)], "<script type=\"application/ld\\+json\">([^<>&]+)</script>").Groups[1].Value)!["@graph"]!.AsArray().OfType<JsonObject>()];
     }
 
+    /// <summary>Over a real server, which refuses a response whose header has a control character (the test server doesn't).</summary>
+    [Fact]
+    public async Task A_redirect_whose_location_has_a_line_break_answers()
+    {
+        await using var host = await SiteHost.StartAsync(listen: true).SeededAsync();
+        foreach (var (from, to) in new[]
+        {
+            ("/en/broken", new JsonObject { ["kind"] = "external", ["href"] = "/en/ja\r\nm\n" }),
+            ("/en/old/*", new JsonObject { ["kind"] = "internal", ["ref"] = Id("jam").ToString() }),
+        })
+        {
+            var created = await host.SendAsync("entries", new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = from, ["to"] = to } });
+            Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+            var published = await host.SendAsync($"entries/{(string?)JsonNode.Parse(created.Text)!["entry"]!["id"]}/publish", new JsonObject());
+            Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        }
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = host.Address };
+        await RedirectsAsync("/en/broken", "/en/jam");
+        await RedirectsAsync("/en/old/a%0D%0Ab", "/en/jam/a%0D%0Ab");
+        // One stored before the address was cleaned as it is published.
+        await host.SqlAsync("UPDATE aronia.routes SET location = '/en/ja\r\nm\n' WHERE path = '/en/broken'");
+        await RedirectsAsync("/en/broken", "/en/jam");
+
+        async Task RedirectsAsync(string path, string location)
+        {
+            using var reply = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+            Assert.Equal((path, 301, location), (path, (int)reply.StatusCode, reply.Headers.TryGetValues("Location", out var values) ? values.Single() : null));
+        }
+    }
+
     [Fact]
     public async Task Paths_redirect_and_end_as_the_query_api_says()
     {

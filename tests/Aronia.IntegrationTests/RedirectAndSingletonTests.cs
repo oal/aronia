@@ -94,6 +94,18 @@ public sealed class RedirectTests
         var back = await Entries.CreateAsync(host, Redirect("/b", Href("/a")));
         (await host.Authoring.PostJson($"entries/{back}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
+        // A line break in an address isn't part of where it leads, here or in one stored before it was left out.
+        foreach (var href in new[] { "/x\n", "/\r\nx" })
+        {
+            var broken = await Entries.CreateAsync(host, Redirect("/x", Href(href)));
+            (await host.Authoring.PostJson($"entries/{broken}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+        }
+        await Entries.CreateAndPublishAsync(host, Redirect("/d", Href("/e\n")));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE path = '/d' AND location = '/e'"));
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = '/e\n' WHERE path = '/d'");
+        var stored = await Entries.CreateAsync(host, Redirect("/e", Href("/d")));
+        (await host.Authoring.PostJson($"entries/{stored}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+
         // A from-path that isn't a path, and a status that isn't a redirect.
         var bad = await Entries.CreateAsync(host, Redirect("old", To(news)));
         (await host.Authoring.PostJson($"entries/{bad}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");

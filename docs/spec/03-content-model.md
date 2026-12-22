@@ -1084,7 +1084,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
   one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
+  back to its own path, directly or through other manual redirects, is `redirectLoop`. Control characters in an address (a line
+  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. A manual redirect wins over one
   from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
