@@ -93,6 +93,23 @@ public sealed partial class PostgresStorageOptions
         }
     }
 
+    /// <summary>
+    /// Whether the Query API's lookups and the tree's walk are prepared, so the server plans the lookups once per connection
+    /// (docs/spec/02-architecture.md#kept-plans). Null: yes, unless the connection string says <c>Max Auto Prepare=0</c>. False is for
+    /// a connection pooler between the host and the server that gives a connection's transactions to different servers and doesn't
+    /// follow prepared statements.
+    /// </summary>
+    public bool? PrepareStatements { get; set; }
+
+    /// <summary>What a pool over <paramref name="pool"/> prepares; a <c>plan_cache_mode</c> among its <c>Options</c> is kept.</summary>
+    internal KeptPlans PlansOf(NpgsqlConnectionStringBuilder pool)
+    {
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        var off = pool.MaxAutoPrepare == 0 && (raw.ContainsKey("Max Auto Prepare") || raw.ContainsKey("MaxAutoPrepare"));
+        // Npgsql can't prepare a statement on a multiplexed connection.
+        return new KeptPlans((PrepareStatements ?? !off) && !pool.Multiplexing, choosesMode: pool.Options?.Contains("plan_cache_mode", StringComparison.Ordinal) != true);
+    }
+
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString))
@@ -160,7 +177,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource);
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource, options.PlansOf(reads.ConnectionStringBuilder));
         var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;

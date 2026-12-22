@@ -96,6 +96,27 @@ app.Run();
 - The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
   and added with `AddSite<MainSite>()`.
 
+### Kept plans
+
+Postgres plans a statement again each time it runs, and for a page of the site that took longer than reading it. The Query API's lookups
+over what is published are therefore prepared, and each connection keeps one plan for each: the page at a path, redirects,
+breadcrumbs, routes, singletons, referenced entries and documents by id. `KeptPlans` (`Aronia.Postgres`) reads them.
+
+- **Only lookups by key.** A listing, a search, the tree's walk and anything else with the reader's own filter or limit is planned
+  with its values, as before. A plan made without them read up to 1 500 times as much on 100 000 pages (a search: 66 blocks became 101 000), and
+  Postgres picks that plan by itself once such a statement is prepared, so they aren't. Nor is a preview's: its statements
+  name its layers and can carry its documents.
+- **What a connection holds:** a statement is prepared on a connection when it was also read within the last minute, so a page asked for now and then costs no
+  extra round trip. A site needs about ten, some 2 MB of the server's memory per connection, and there are never more than 32, whatever fields
+  requests select. Operations, the worker and event consumers prepare nothing.
+- **When tables change** (a migration, a schema plan, another host's), Postgres plans again by itself. If a returned column changed its
+  type, a prepared statement fails once on each connection; the lookup is then read again without it, and its answer is the same.
+- **The connection string wins:** `Options=-c plan_cache_mode=…` is kept, and statements are planned as it says. `Max Auto Prepare` turns on
+  Npgsql's own automatic preparation, which Aronia leaves off, since it would prepare the listings and searches too.
+- **To turn it off**, put `Max Auto Prepare=0` in the connection string, or `UsePostgres(…, o => o.PrepareStatements = false)`. A
+  pooler between the host and Postgres that hands each transaction to any server needs that, unless it follows prepared
+  statements (PgBouncer: `max_prepared_statements` above 0). Npgsql's multiplexing turns it off too.
+
 ### One process, two host names (M19)
 
 A host with a [Razor front end](07-frontend.md#the-razor-front-end-m19) serves the site and the CMS. They share a host name, or have one
