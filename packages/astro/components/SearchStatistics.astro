@@ -1,0 +1,20 @@
+---
+// Counts a page of search results for the statistics module (docs/spec/07-frontend.md#statistics): put it around the
+// results, and `data-aronia-entry={id}` on what each result's link is in, so that opening one counts as the search's click.
+// In a preview it renders the results alone.
+interface Props {
+  /** What was searched for. */
+  term: string;
+  locale: string;
+  /** How many results there are. */
+  results: number;
+}
+
+const { term, locale, results } = Astro.props;
+const preview = (Astro.locals.aronia?.preview ?? null) !== null;
+---
+{preview ? <slot /> : <aronia-search term={term} locale={locale} results={results}><slot /></aronia-search>}
+
+<script>
+  import "@aronia-cms/client/statistics-element";
+</script>

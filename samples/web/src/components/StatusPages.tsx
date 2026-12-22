@@ -1,3 +1,4 @@
+import { AroniaStatistics } from "@aronia-cms/tanstack-start";
 import { useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
 import { useContext } from "react";
 import { homeOf, localeOfPath, wordsOf, type Locale } from "../i18n";
@@ -47,6 +48,7 @@ export function NotFoundPage() {
       <h1>{words.notFoundTitle}</h1>
       <p className="summary">{words.notFoundText}</p>
       <UsefulLinks locale={locale} />
+      <AroniaStatistics missing />
     </article>
   );
 }

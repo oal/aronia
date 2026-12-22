@@ -17,6 +17,7 @@ export function NewEntryDialog({
   scope,
   parent,
   heading,
+  title,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -26,6 +27,8 @@ export function NewEntryDialog({
   /** New child page: the page it goes under. */
   parent?: FixedParent | undefined;
   heading: string;
+  /** The title to begin with (a search that found nothing). */
+  title?: string | undefined;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -57,6 +60,7 @@ export function NewEntryDialog({
               types={[type]}
               scope={scope}
               parent={parent}
+              title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
               onCreated={(entry, created) => {
                 onClose();

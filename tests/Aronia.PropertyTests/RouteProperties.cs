@@ -1433,6 +1433,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     {
         await using var connection = await TestDb.OpenAsync(host.ConnectionString);
 
+        // Many addresses looked up together lead where each does alone (what the statistics leave missing addresses out by).
+        var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, site, "/", "/nothing", "/nb");
+        Expect(differences.Count == 0, "Addresses looked up together: " + string.Join("; ", differences));
+
         // The tree index follows the placements: every published document's parent and sort key are its placement's.
         await using (var command = connection.Command(Invariants.TreeColumnsSql))
         {

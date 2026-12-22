@@ -19,6 +19,9 @@ public sealed record OperationMetadata(string Name, Effect Effect, string Scope,
     /// <summary>The MCP tool the operation is exposed as (<see cref="McpToolAttribute"/>), or null.</summary>
     public McpToolMetadata? McpTool { get; init; }
 
+    /// <summary>The module the operation comes with (<see cref="OperationCatalogAttribute.Module"/>); null for the core's own.</summary>
+    public string? Module { get; init; }
+
     /// <summary>Every write can be dry-run.</summary>
     public bool DryRunnable => Effect != Effect.Read;
 

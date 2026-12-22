@@ -613,7 +613,8 @@ public sealed class NotifySlack : IEventHandler
     nomic-embed-text`, and start the sample with `Aronia__Search__Vector__Provider=ollama`,
     `Aronia__Search__Vector__Model=nomic-embed-text` and `Aronia__Search__Vector__Dimensions=768` (the sample adds
     vector search only when a model is configured).
-- **Not in core:** analytics, best bets, synonym management. They are candidates for modules.
+- **Not in core:** what people search for, which the [statistics module](#statistics) counts; best bets and synonym management, candidates for
+  modules.
 
 ## Media
 
@@ -868,7 +869,7 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do);
 - its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
-  `Aronia.Search.Vector` and `Aronia.Assistant` make theirs) rather than migrations Aronia runs;
+  `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
@@ -952,6 +953,30 @@ var rows = await (
   proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over
   its own endpoints while content is edited, published in a changeset, unpublished and renamed, and on a compiled
   model.
+
+## Statistics
+
+`Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
+things to do in the [admin](13-admin.md#statistics). The exact contract is the [plan](../plans/statistics.md).
+
+- **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
+  bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together
+  ([ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md), [07](07-frontend.md#statistics)).
+- **What is stored.** Totals per UTC day in the module's own tables, made at startup on both storages. No events, cookies, IP addresses or visitor ids. Terms and
+  missing addresses that look like personal data are dropped before they are stored, and a term shows only when it was searched for three times.
+  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them. Counts aren't in the
+  event log and aren't synced between environments.
+- **What bots are.** What they identify as, from their user agent. The name is stored; whether it fetches for a person, for AI search, for training or for a
+  search engine is looked up when reading. `Aronia:Statistics:KnownBots` adds to the list.
+- **When it counts.** Not in development unless `Aronia:Statistics:Enabled` says so, and never in [restored mode](11-dx-testing.md#environment-sync). `People`,
+  `Search` and `Bots` switch the kinds off one by one.
+- **How.** The site's server posts batches to `POST /api/authoring/v1/statistics/collect` with a token that can do nothing else
+  ([09](09-security.md#statistics)). The CMS checks them, counts in memory and writes every ten seconds, each replica adding to the same rows. What is lost
+  when a process dies is lost: the numbers show direction, not accounts. A site rendered by the host itself needs no token;
+  [a site-only host](02-architecture.md#site-only-hosts-m19) posts like any other front end.
+- **Reading.** `statistics.findings` (the things to do, the same list in the admin, the CLI, MCP and the assistant), `.dismiss`, `.site`, `.entry`, `.pages`,
+  `.searches`, `.missing`, `.referrers` and `.bots`. All need `statistics.read`.
+- **What it can't see.** Fetches a CDN answers from its own cache, and fully static sites.
 
 ## Observability
 

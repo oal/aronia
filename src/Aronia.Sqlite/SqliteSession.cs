@@ -63,6 +63,7 @@ internal sealed class SqliteSession : IStorageSession
         _operations = new(() => new SqliteOperationStore(this));
         _platform = new(() => new SqlitePlatformStore(this));
         _identity = new(() => new SqliteIdentityStore(this));
+        _statistics = new(() => new SqliteStatisticsStore(this));
     }
 
     private readonly Lazy<SqliteContentStore> _content;
@@ -71,6 +72,7 @@ internal sealed class SqliteSession : IStorageSession
     private readonly Lazy<SqliteOperationStore> _operations;
     private readonly Lazy<SqlitePlatformStore> _platform;
     private readonly Lazy<SqliteIdentityStore> _identity;
+    private readonly Lazy<SqliteStatisticsStore> _statistics;
 
     public IContentStore Content => _content.Value;
 
@@ -83,6 +85,8 @@ internal sealed class SqliteSession : IStorageSession
     public IPlatformStore Platform => _platform.Value;
 
     public IIdentityStore Identity => _identity.Value;
+
+    IStatisticsStore IStorageSession.Statistics => _statistics.Value;
 
     /// <summary>The connection this session's statements run on. The stores reach it through <see cref="Read"/> and <see cref="Write"/>, which hold the gate.</summary>
     public SqliteDb Db => Root._own ?? throw new ObjectDisposedException(nameof(SqliteSession));

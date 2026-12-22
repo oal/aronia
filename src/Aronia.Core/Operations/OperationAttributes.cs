@@ -121,7 +121,11 @@ public sealed class McpToolAttribute(string name) : Attribute
 
 /// <summary>Marks the partial static class the generator fills with an assembly's operation descriptors.</summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-public sealed class OperationCatalogAttribute : Attribute;
+public sealed class OperationCatalogAttribute : Attribute
+{
+    /// <summary>The module the operations come with (<c>statistics</c>): a host has them only when it adds it, and OpenAPI says so.</summary>
+    public string? Module { get; set; }
+}
 
 /// <summary>The OAuth scopes (docs/spec/09-security.md#effective-rights): coarse, picked on the consent page and carried by tokens.</summary>
 public static class Scopes
@@ -133,5 +137,16 @@ public static class Scopes
     public const string SchemaApply = "schema:apply";
     public const string Admin = "admin";
 
-    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin];
+    /// <summary>
+    /// Sends counts to the statistics module's endpoint, and nothing else (docs/spec/09-security.md#statistics): it covers no
+    /// permission, a token with it alone is refused every operation, and neither <c>*</c> nor <see cref="Admin"/> stands
+    /// for it there. Only a service token that names it has it.
+    /// </summary>
+    public const string StatisticsCollect = "statistics:collect";
+
+    /// <summary>Every scope a token can be given by name.</summary>
+    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin, StatisticsCollect];
+
+    /// <summary>What a token gets when nobody names its scopes: all of them but <see cref="StatisticsCollect"/>.</summary>
+    public static IReadOnlyList<string> Default { get; } = [.. All.Where(s => s != StatisticsCollect)];
 }

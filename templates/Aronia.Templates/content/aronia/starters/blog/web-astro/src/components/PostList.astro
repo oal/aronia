@@ -29,7 +29,7 @@ const leadSizes = "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw";
           : <Image asset={hero} preset={presets.photo} sizes={isLead ? leadSizes : sizes} alt="" priority={isLead} />}
         <div>
           <p class="meta"><a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} /></p>
-          <h2 {...editable(post, "heading")}><a href={post.sys.url}>{heading}</a></h2>
+          <h2 data-aronia-entry={post.id} {...editable(post, "heading")}><a href={post.sys.url}>{heading}</a></h2>
           {hero !== null && <p class="muted" {...editable(post, "summary")}>{summary}</p>}
         </div>
       </article>

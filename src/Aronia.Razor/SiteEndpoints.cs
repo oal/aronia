@@ -13,7 +13,7 @@ using Aronia.Reading;
 namespace Aronia.Razor;
 
 /// <summary>
-/// The site's addresses, mapped with <c>MapAronia()</c>: preview's routes, <c>sitemap.xml</c>, <c>robots.txt</c>, and every path
+/// The site's addresses, mapped with <c>MapAronia()</c>: preview's routes, those of the statistics where the host counts any, <c>sitemap.xml</c>, <c>robots.txt</c>, and every path
 /// no other endpoint of the app has. The last three come after everything else by their order, so an app's own endpoint or
 /// static file at the same address wins, whichever was mapped first.
 /// </summary>
@@ -36,7 +36,13 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
             return Task.CompletedTask;
         });
         site.MapMethods(PreviewRules.Path + "/stream", [HttpMethods.Get], Guarded(PreviewRoutes.StreamAsync));
-        site.MapMethods(PreviewRules.Path + "/overlay.js", Read, OverlayScript.WriteAsync);
+        site.MapMethods(EmbeddedScript.Overlay.Path, Read, EmbeddedScript.Overlay.WriteAsync);
+        if (StatisticsRoutes.Collector(endpoints.ServiceProvider) is not null)
+        {
+            // A policy of its own: what browsers post never uses up the reads of the pages.
+            site.Map(StatisticsRoutes.CollectPath, StatisticsRoutes.CollectAsync).RequireRateLimit(RateLimitPolicies.Statistics);
+            site.MapMethods(StatisticsRoutes.Script.Path, Read, StatisticsRoutes.Script.WriteAsync);
+        }
         site.MapMethods("/sitemap.xml", Read, Guarded(SitemapAsync)).WithOrder(int.MaxValue - 1);
         site.MapMethods("/robots.txt", Read, Guarded(RobotsAsync)).WithOrder(int.MaxValue - 1);
         site.MapMethods("{**path}", Read, PageAsync).WithOrder(int.MaxValue).WithDisplayName("Aronia site pages");

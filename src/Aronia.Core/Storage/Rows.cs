@@ -703,8 +703,8 @@ public sealed record SiteFootprint
     public int Grants { get; init; }
 }
 
-/// <summary>An entry's publication event (M24-B): its position in the log, type, changeset and payload.</summary>
-public sealed record PublicationEventRow(Guid EntryId, long Position, string Type, Guid? ChangesetId, JsonObject Payload);
+/// <summary>An entry's publication event (M24-B): its position in the log, type, changeset, payload and time.</summary>
+public sealed record PublicationEventRow(Guid EntryId, long Position, string Type, Guid? ChangesetId, JsonObject Payload, DateTimeOffset At);
 
 /// <summary>
 /// A stored version overlay (M24-B, ADR 0037): a published changeset's entries at the versions of one side, for one site and the

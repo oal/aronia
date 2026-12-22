@@ -17,7 +17,7 @@
             }
             <div>
                 <p class="meta"><a href="@UrlOf(post.Entry.Category)">@post.Entry.Category.Title</a> · <PostDate Value="post.Entry.PublishedOn" /></p>
-                <h2 @attributes="Edit(post, p => p.Heading)"><a href="@UrlOf(post)">@post.Entry.Heading</a></h2>
+                <h2 data-aronia-entry="@post.Id" @attributes="Edit(post, p => p.Heading)"><a href="@UrlOf(post)">@post.Entry.Heading</a></h2>
                 @if (post.Entry.Hero is not null)
                 {
                     <p class="muted" @attributes="Edit(post, p => p.Summary)">@post.Entry.Summary</p>

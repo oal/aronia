@@ -138,6 +138,8 @@ public static class RateLimiting
             // The assistant's turns are an Authoring API endpoint (session-bound tokens, which it checks itself).
             RateLimitPolicies.Authoring or RateLimitPolicies.Assistant => TokenKinds.IsAuthoring(row.Kind) && (row.Kind != TokenKinds.OAuth || audience == TokenAudiences.Authoring),
             RateLimitPolicies.Mcp => row.Kind == TokenKinds.OAuth && audience == TokenAudiences.Mcp,
+            // Counts come with a service token that may send them (the endpoint refuses any other); browsers send none.
+            RateLimitPolicies.Statistics => row.Kind == TokenKinds.Service && row.Scopes.Contains(Aronia.Operations.Scopes.StatisticsCollect),
             RateLimitPolicies.Query or RateLimitPolicies.GraphQL => row.Kind is TokenKinds.Read or TokenKinds.Preview,
             _ => false,
         };
@@ -198,6 +200,12 @@ public static class RateLimiting
                 }),
             };
             await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+        if (policy == RateLimitPolicies.Statistics && context.GetEndpoint()?.Metadata.GetMetadata<SiteSurface>() is not null)
+        {
+            // A browser's count, which nobody reads the answer to.
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             return;
         }
         await ProblemWriter.WriteAsync(context, problem).ConfigureAwait(false);

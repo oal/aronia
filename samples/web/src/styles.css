@@ -80,9 +80,9 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .wordmark-name { font-family: var(--serif); font-size: 1.45rem; font-weight: 700; letter-spacing: 0.02em; }
 .wordmark-sub { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
 .main-nav ul, .language ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; padding: 0; margin: 0; }
-.main-nav a { display: inline-block; padding: 0.35rem 0; color: var(--ink); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; }
-.main-nav a:hover { color: var(--accent); }
-.main-nav a[aria-current="page"] { border-bottom-color: var(--accent); }
+.main-nav a, .search-link { display: inline-block; padding: 0.35rem 0; color: var(--ink); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; }
+.main-nav a:hover, .search-link:hover { color: var(--accent); }
+.main-nav a[aria-current="page"], .search-link[aria-current="page"] { border-bottom-color: var(--accent); }
 /* A group without a link of its own: a disclosure whose links drop below it (in the flow on narrow screens). */
 .main-nav-group { position: relative; }
 .main-nav-group summary { padding: 0.35rem 0; color: var(--ink); font-weight: 500; cursor: pointer; }
@@ -219,6 +219,13 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .section-nav a:hover { color: var(--accent); text-decoration: underline; }
 .section-nav a[aria-current="page"] { color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.75rem; }
 .section-nav h2 a[aria-current="page"] { box-shadow: none; padding-left: 0; }
+
+/* The search page: the form, then the pages found. */
+.search-form { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+.search-form input { flex: 1; min-width: 12rem; padding: 0.55rem 0.9rem; border: 1px solid var(--muted); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; }
+.search-form button { border: 0; font-size: inherit; font-family: inherit; cursor: pointer; }
+.search-results { max-width: var(--text); list-style: none; padding: 0; margin: 0; }
+.search-results li { border-top: 1px solid var(--line); padding: 0.75rem 0; font-size: 1.1rem; }
 
 /* The not-found and error pages: what happened, and where to go instead. */
 .status-page { max-width: var(--text); padding-top: clamp(1rem, 4vw, 3rem); }

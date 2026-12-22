@@ -125,6 +125,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>Users, OAuth clients' metadata, authorizations, codes and refresh tokens.</summary>
     IIdentityStore Identity { get; }
 
+    /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
+    IStatisticsStore Statistics { get; }
+
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
@@ -1283,6 +1286,13 @@ public interface IQueryStore
     /// another after the site's default locale or URL strategy changed.
     /// </summary>
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRouteAsync"/> for many paths, each in its locale, in a constant number of statements (one read on SQLite): what each matches, in their order.</summary>
+    ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRedirectsAsync(string, IReadOnlyList{string}, string, DateTimeOffset, CancellationToken)"/> for many paths, each in locales of its own.</summary>
+    ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document

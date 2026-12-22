@@ -87,6 +87,61 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return matches;
     }
 
+    public async ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken ct)
+    {
+        var matches = new RouteMatch?[paths.Count];
+        // The order FindRouteAsync asks in, each time for what is still without an answer.
+        async ValueTask FindAsync(string sql, NpgsqlParameter fourth, Func<NpgsqlDataReader, RouteMatch> map)
+        {
+            var left = Enumerable.Range(0, paths.Count).Where(i => matches[i] is null).ToList();
+            foreach (var (at, match) in await ForEachAsync(sql, "text", siteId, [.. left.Select(i => paths[i].Locale)], [.. left.Select(i => paths[i].Path)], fourth, map, ct).ConfigureAwait(false))
+            {
+                matches[left[at]] = match;
+            }
+        }
+        foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
+        {
+            await FindAsync(PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", Sql.Text(kind), r => new RouteMatch(MapHolder(r), null, null)).ConfigureAwait(false);
+        }
+        await FindAsync(RedirectSql, Sql.Time(now), r => new RouteMatch(MapHolder(r), r.GetText(15), r.GetText(16))).ConfigureAwait(false);
+        return matches;
+    }
+
+    public async ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var found = await ForEachAsync(RedirectsSql, "text[]", siteId, [.. paths.Select(p => Json(p.Locales))], [.. paths.Select(p => p.Path)], Sql.Time(now),
+            r => new RouteMatch(MapHolder(r), r.GetText(15), r.GetText(16)), ct).ConfigureAwait(false);
+        var byPath = found.ToLookup(f => f.At, f => f.Row);
+        return [.. Enumerable.Range(0, paths.Count).Select(i => (IReadOnlyList<RouteMatch>)[.. byPath[i]])];
+    }
+
+    /// <summary>
+    /// A statement about one path (its site <c>$1</c>, locale or locales <c>$2</c>, path <c>$3</c> and the path's prefixes <c>$5</c>; <c>$4</c> is
+    /// the same for all) run for each of many, in their order: the same text, so the two can't come to differ.
+    /// </summary>
+    private async ValueTask<IReadOnlyList<(int At, T Row)>> ForEachAsync<T>(string sql, string locales, string siteId, string[] of, string[] paths, NpgsqlParameter fourth, Func<NpgsqlDataReader, T> map,
+        CancellationToken ct)
+    {
+        if (paths.Length == 0)
+        {
+            return [];
+        }
+        static string List(string json) => $"ARRAY(SELECT jsonb_array_elements_text({json}::jsonb))";
+        var each = sql.Replace("$2", "k.locale", StringComparison.Ordinal).Replace("$3", "k.path", StringComparison.Ordinal).Replace("$5", "k.prefixes", StringComparison.Ordinal);
+        return await ListAsync(
+            $"""
+            WITH k AS MATERIALIZED (
+                SELECT {(locales == "text[]" ? List("locale") : "locale")} AS locale, path, {List("prefixes")} AS prefixes, n FROM unnest($2::text[], $3::text[], $5::text[]) WITH ORDINALITY AS u(locale, path, prefixes, n)
+            )
+            SELECT m.*, k.n FROM k CROSS JOIN LATERAL ({each}) m ORDER BY k.n
+            """,
+            r => ((int)r.GetInt64(r.FieldCount - 1) - 1, map(r)), ct,
+            Sql.Text(siteId), Sql.TextArray(of), Sql.TextArray(paths), fourth, Sql.TextArray(paths.Select(p => Json(Aronia.Content.RoutePaths.Prefixes(p))))).ConfigureAwait(false);
+    }
+
+    private static string Json(IEnumerable<string> texts) => new System.Text.Json.Nodes.JsonArray([.. texts.Select(t => (System.Text.Json.Nodes.JsonNode?)t)]).ToJsonString();
+
     /// <summary><see cref="RedirectSql"/> over several locales ($2), every candidate, the locales in the order given.</summary>
     internal const string RedirectsSql = """
         SELECT u.* FROM (

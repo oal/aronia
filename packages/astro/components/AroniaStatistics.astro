@@ -1,0 +1,17 @@
+---
+// Counts the page for the statistics module (docs/spec/07-frontend.md#statistics): a view of the page's entry, also after
+// navigation with Astro's client router, or (`missing`, in src/pages/404.astro) that the address leads nowhere. Renders
+// nothing in a preview or on a page that resolved no entry.
+interface Props {
+  /** On the not-found page. */
+  missing?: boolean;
+}
+
+const { missing = false } = Astro.props;
+const { page, preview } = Astro.locals.aronia ?? { page: null, preview: null };
+---
+{!preview && (missing ? <aronia-statistics missing /> : page && <aronia-statistics entry={page.entry.id} locale={page.entry.locale} />)}
+
+<script>
+  import "@aronia-cms/client/statistics-element";
+</script>

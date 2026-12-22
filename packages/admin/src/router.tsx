@@ -6,6 +6,7 @@ import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
+import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ChangesetReview } from "./pages/ChangesetReview.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
@@ -190,6 +191,66 @@ const assets = createRoute({
   },
 });
 
+/** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
+const StatisticsLayout = lazy(() => import("./pages/statistics/Statistics.js").then((m) => ({ default: m.StatisticsLayout })));
+const ToDoPage = lazy(() => import("./pages/statistics/ToDo.js").then((m) => ({ default: m.ToDoPage })));
+const StatisticsPagesPage = lazy(() => import("./pages/statistics/Pages.js").then((m) => ({ default: m.StatisticsPagesPage })));
+const StatisticsSearchesPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSearchesPage })));
+const StatisticsMissingPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsMissingPage })));
+const StatisticsSourcesPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSourcesPage })));
+
+const statistics = createRoute({ getParentRoute: () => root, path: "/statistics", component: () => <Suspense fallback={<EditorLoading />}><StatisticsLayout /></Suspense> });
+
+const statisticsToDo = createRoute({
+  getParentRoute: () => statistics,
+  path: "/",
+  validateSearch: (search: Record<string, unknown>): PeriodSearch => readPeriod(search),
+  component: () => <Suspense fallback={<EditorLoading />}><ToDoPage /></Suspense>,
+});
+
+/** `?filter=&sort=` the list, `?entry=&locale=` the page whose numbers are open. */
+const statisticsPages = createRoute({
+  getParentRoute: () => statistics,
+  path: "/pages",
+  validateSearch: (search: Record<string, unknown>): PagesSearch => readPagesSearch(search),
+  component: function StatisticsPagesRoute() {
+    const search = statisticsPages.useSearch();
+    return <Suspense fallback={<EditorLoading />}><StatisticsPagesPage search={search} /></Suspense>;
+  },
+});
+
+/** `?filter=` the list, `?term=` a search opened to what people chose. */
+const statisticsSearches = createRoute({
+  getParentRoute: () => statistics,
+  path: "/searches",
+  validateSearch: (search: Record<string, unknown>): SearchesSearch => readSearchesSearch(search),
+  component: function StatisticsSearchesRoute() {
+    const search = statisticsSearches.useSearch();
+    return <Suspense fallback={<EditorLoading />}><StatisticsSearchesPage search={search} /></Suspense>;
+  },
+});
+
+/** `?by=bots` what bots asked for, never in one list with people's. */
+const statisticsMissing = createRoute({
+  getParentRoute: () => statistics,
+  path: "/missing",
+  validateSearch: (search: Record<string, unknown>): MissingSearch => readMissingSearch(search),
+  component: function StatisticsMissingRoute() {
+    const search = statisticsMissing.useSearch();
+    return <Suspense fallback={<EditorLoading />}><StatisticsMissingPage search={search} /></Suspense>;
+  },
+});
+
+const statisticsSources = createRoute({
+  getParentRoute: () => statistics,
+  path: "/sources",
+  validateSearch: (search: Record<string, unknown>): PeriodSearch => readPeriod(search),
+  component: function StatisticsSourcesRoute() {
+    const search = statisticsSources.useSearch();
+    return <Suspense fallback={<EditorLoading />}><StatisticsSourcesPage search={search} /></Suspense>;
+  },
+});
+
 /** People loads when first opened (its own chunk). */
 const PeoplePage = lazy(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
 
@@ -292,7 +353,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

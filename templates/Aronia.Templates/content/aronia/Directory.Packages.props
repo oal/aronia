@@ -15,6 +15,7 @@
     <!--#endif -->
     <PackageVersion Include="Aronia.Abstractions" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Media.NetVips" Version="$(AroniaVersion)" />
+    <PackageVersion Include="Aronia.Statistics" Version="$(AroniaVersion)" />
     <!--#if (razor) -->
     <PackageVersion Include="Aronia.Razor" Version="$(AroniaVersion)" />
     <!--#endif -->

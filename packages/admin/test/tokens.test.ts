@@ -96,6 +96,8 @@ const EDGES: [string, string][] = [
   ["cs", "surface"],
   ["cs", "bg"],
   ["agent", "agent-soft"],
+  // Charts: a line and a bar on a panel, on the page and on the chosen row; a bar on its track.
+  ...["chart-people", "chart-ai"].flatMap((line): [string, string][] => ["surface", "bg", "accent-soft", "surface-3"].map((g) => [line, g])),
 ];
 
 describe.each(["light", "dark"] as const)("contrast in the %s theme", (theme) => {
