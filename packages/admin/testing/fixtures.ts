@@ -1729,6 +1729,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
   const library = libraryHost();
   const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
   const steppedUp = !options.needsStepUp;
+  const tests: { [key: string]: Json }[] = [];
   return (call: Call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
@@ -1746,13 +1747,19 @@ export function systemHost(options: SystemOptions = {}): Handler {
     }
     const hook = Object.values(webhooks).find((w) => path.startsWith(`${BASE}/webhooks/${w.id}`));
     if (hook) {
-      if (path.endsWith("/deliveries")) return ok(deliveryList(hook.id));
-      if (path.endsWith("/test"))
-        return ok({
+      if (path.endsWith("/deliveries")) return ok({ items: [...tests.filter((d) => d["webhook"] === hook.id), ...(deliveryList(hook.id) as { items: Json[] }).items] });
+      if (path.endsWith("/test")) {
+        const delivery = {
           ...((deliveryList(hook.id) as { items: Json[] }).items[0] as { [key: string]: Json }),
+          id: `0195f3a2-1111-7000-8000-0000000001${String(tests.length).padStart(2, "0")}`,
+          messageId: `msg_test${String(tests.length).padStart(2, "0")}`,
           type: "webhook.test",
-          ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error" } : {}),
-        });
+          ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error", lastError: "HTTP 500", deliveredAt: null } : {}),
+        };
+        // Recorded with the receiver's answer, as the core does.
+        if (!dry) tests.unshift(delivery);
+        return ok(delivery);
+      }
       if (call.method === "PATCH") return ok({ ...hook, ...body, enabled: body["enabled"] === true ? true : hook.enabled });
       if (path.endsWith("/delete")) return ok({ webhook: hook.id, deliveries: 3 });
       return ok(hook);
