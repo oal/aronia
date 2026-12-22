@@ -39,7 +39,8 @@ public sealed record SiteStatistics(string Site, DateOnly From, DateOnly To, Sta
     long Fetches, double? FetchesChange, IReadOnlyList<long> FetchSeries);
 
 /// <summary>Whether this host counts now, and each part: switched on, and the first and last day it has a count (null when it has none).</summary>
-public sealed record StatisticsCollecting(bool On, StatisticsPart People, StatisticsPart Search, StatisticsPart Bots);
+/// <param name="Off">Why it doesn't count: <c>disabled</c> (it isn't switched on here, as in development) or <c>restored</c> (its database was restored from another environment); null while it counts.</param>
+public sealed record StatisticsCollecting(bool On, string? Off, StatisticsPart People, StatisticsPart Search, StatisticsPart Bots);
 
 public sealed record StatisticsPart(bool On, DateOnly? Since, DateOnly? Last);
 

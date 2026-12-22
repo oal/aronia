@@ -5689,6 +5689,7 @@ export interface StatisticsFindingsResult {
   limited: boolean;
   collecting: {
     on: boolean;
+    off: string | null;
     people: {
       on: boolean;
       since: string | null;
@@ -5859,6 +5860,7 @@ export interface StatisticsSiteResult {
   to: string;
   collecting: {
     on: boolean;
+    off: string | null;
     people: {
       on: boolean;
       since: string | null;

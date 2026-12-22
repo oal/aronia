@@ -65,11 +65,14 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
         }
     }
 
-    public async ValueTask<StatisticsCollecting> CollectingAsync(OperationContext ctx, SiteDefinition site, StatisticsCollected collected, CancellationToken ct) => new(
-        await state.IsOnAsync(ct).ConfigureAwait(false),
-        new StatisticsPart(Options.People, collected.PeopleSince, collected.PeopleLast),
-        new StatisticsPart(Options.Search, collected.SearchSince, collected.SearchLast),
-        new StatisticsPart(Options.Bots, collected.BotsSince, collected.BotsLast));
+    public async ValueTask<StatisticsCollecting> CollectingAsync(OperationContext ctx, SiteDefinition site, StatisticsCollected collected, CancellationToken ct)
+    {
+        var on = await state.IsOnAsync(ct).ConfigureAwait(false);
+        return new StatisticsCollecting(on, on ? null : state.Enabled ? "restored" : "disabled",
+            new StatisticsPart(Options.People, collected.PeopleSince, collected.PeopleLast),
+            new StatisticsPart(Options.Search, collected.SearchSince, collected.SearchLast),
+            new StatisticsPart(Options.Bots, collected.BotsSince, collected.BotsLast));
+    }
 
     /// <summary>A value for each day of a period.</summary>
     public static long[] Series(StatisticsPeriod period, IEnumerable<(DateOnly Day, long Count)> counts)

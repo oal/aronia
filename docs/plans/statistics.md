@@ -513,9 +513,10 @@ elsewhere; `url` null without a route. Series have one value per day, zeros incl
 `statistics.site` and `statistics.dismiss` aren't in the issue's list: To do's side column and "Not collecting yet" need the first, dismissing needs
 the second.
 
-**`statistics.site`** `{ site, days }` → `{ …, collecting: { on, people, search, bots }, views, entrances, change, viewSeries: long[], fetches,
-fetchesChange, fetchSeries: long[] }`. `collecting.on`: whether this host counts now; each of the three is `{ on, since, last }` (the first and last
-day with a count, null when none). `fetches` are AI's (three kinds) alone.
+**`statistics.site`** `{ site, days }` → `{ …, collecting: { on, off, people, search, bots }, views, entrances, change, viewSeries: long[], fetches,
+fetchesChange, fetchSeries: long[] }`. `collecting.on`: whether this host counts now;
+`off`: why it doesn't, `disabled` (it isn't switched on here, as in development) or `restored` (its database is another environment's), else null; each of the three
+is `{ on, since, last }` (the first and last day with a count, null when none). `fetches` are AI's (three kinds) alone.
 
 **`statistics.entry`** `{ entry (any ref), site?, locale?, days? }` → `{ …, entry: EntryRef, published: at | null, views, entrances, change,
 viewSeries, publishes: [{ at }], fetches, fetchSeries, fetchesByKind: { person, aiSearch, training }, bots: [{ bot, kind, fetches, lastFetched,

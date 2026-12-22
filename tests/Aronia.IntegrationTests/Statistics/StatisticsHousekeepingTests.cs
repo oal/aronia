@@ -80,7 +80,7 @@ public sealed class StatisticsHousekeepingTests
         await FlushAsync(host);
         Assert.Equal("", await RowsAsync(host));
         var collecting = (await ReadAsync(host, "site"))["collecting"]!;
-        Assert.Equal((false, true), ((bool)collecting["on"]!, (bool)collecting["people"]!["on"]!));
+        Assert.Equal((false, "disabled", true), ((bool)collecting["on"]!, (string?)collecting["off"], (bool)collecting["people"]!["on"]!));
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class StatisticsHousekeepingTests
             await CountAsync(host, View(home).Times(5));
             await FlushAsync(host);
             var site = await ReadAsync(host, "site");
-            Assert.Equal((false, 2), ((bool)site["collecting"]!["on"]!, (int)site["views"]!));
+            Assert.Equal((false, "restored", 2), ((bool)site["collecting"]!["on"]!, (string?)site["collecting"]!["off"], (int)site["views"]!));
         }
         finally
         {

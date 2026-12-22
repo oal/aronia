@@ -27,6 +27,7 @@ public sealed class StatisticsReadTests
         await using var host = await StartAsync(start: new DateTimeOffset(2027, 3, 1, 23, 59, 50, TimeSpan.Zero));
         var home = await PageAsync(host, "home");
         var empty = await ReadAsync(host, "site");
+        Assert.Null(empty["collecting"]!["off"]);
         Assert.Equal((true, true, null, null), ((bool)empty["collecting"]!["on"]!, (bool)empty["collecting"]!["people"]!["on"]!, (string?)empty["collecting"]!["people"]!["since"], (string?)empty["change"]));
 
         await CountAsync(host, [.. View(home).Times(2), Fetch(home, GoogleBot)]);
