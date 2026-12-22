@@ -112,6 +112,24 @@ public sealed class ListingTests
     }
 
     [Fact]
+    public async Task An_entrys_routes_in_a_stack_are_found_by_the_entry()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(session.Db, new StackSource([StackSource.SharedLayer, Guid.NewGuid()]));
+        try
+        {
+            var plan = session.Db.List("EXPLAIN QUERY PLAN " + RouteSql.InStackSql, r => r.GetString(3), Sql.Uuid(host.Home), Sql.Text("main"), Sql.Text(null));
+            Assert.Contains(plan, step => step.Contains("draft_routes_entry (entry_id=?", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, step => step.StartsWith("SEARCH r USING INDEX draft_routes_path", StringComparison.Ordinal));
+        }
+        finally
+        {
+            PreviewStack.Close(session.Db);
+        }
+    }
+
+    [Fact]
     public async Task An_entrys_routes_are_found_by_the_entry()
     {
         await using var host = await SqliteHost.StartAsync();
