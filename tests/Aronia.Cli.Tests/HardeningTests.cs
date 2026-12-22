@@ -43,19 +43,24 @@ public sealed class HardeningTests : IDisposable
         using var writer = new StringWriter();
         var context = Context(writer, writer, idle: TimeSpan.FromMilliseconds(600));
         using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://cms.example.com");
+        // The file of an earlier export is there already.
         var path = Path.Combine(_dir, "files", "a.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "earlier");
         var download = Aronia.Cli.Plans.PlanExport.DownloadAsync(connection, "a", "a.bin", new string('0', 64), path, TestContext.Current.CancellationToken)
             .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
         if (stalls)
         {
             var problem = (await Assert.ThrowsAsync<CliProblemException>(() => download)).Problem;
             Assert.Equal(("unavailable", "unreachable"), (problem.Code, problem.Reason));
+            Assert.Equal("earlier", File.ReadAllText(path));
         }
         else
         {
             Assert.True(await download);
             Assert.Equal(8, new FileInfo(path).Length);
         }
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
     }
 
     /// <summary>A body that comes a byte at a time, then ends or goes silent.</summary>
