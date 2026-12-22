@@ -195,7 +195,9 @@ The elements, for pages the server renders (Astro and Razor use the same file):
 ```
 
 `<aronia-search>` counts a settled search when connected, and a click on a link in or at a `data-aronia-entry`. An element connected again with the
-same entry and address doesn't count again within the same page load.
+same entry and address doesn't count again within the same page load. Both count **a task after they are connected**, when they are still there: a client-side
+router may put the new page in before it moves the address (Astro's does, some microtasks before), and the address, the history entry and whether the page was
+reloaded are what the count goes by.
 
 `packages/client/src/cache.ts` exports `ENTRY_HEADER = "Aronia-Entry"`, value `{entryId};{locale}`: internal, like `SITE_HEADER`.
 
@@ -220,6 +222,7 @@ export function looksAutomated(userAgent: string | null): boolean;
 |---|---|
 | Sent | when 100 events wait, or 10 s after the first of them (an `unref`ed timer, and also checked at each event, for platforms that stop a process between requests). A batch ends before 262 144 bytes too, whichever comes first: 100 of the longest events are over it, and the CMS refuses a batch whole |
 | Waiting at most | 1 000 events; past that new ones are dropped |
+| Clock | one that only goes forward (`performance.now()`), for sending, pausing and warning: a clock set back would hold everything |
 | Timeout | 2 s (`AbortSignal.timeout`), one request at a time |
 | Any answer but 204, or none | the batch is **dropped**, never retried: numbers may be low, a page is never late. Logged with `console.warn` at most once in 10 minutes, with the status and never the token |
 | 401 or 403 | also: nothing is kept or sent for 5 minutes |

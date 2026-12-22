@@ -133,22 +133,24 @@ export function createCollector(options: { url: () => string; token: () => strin
   let sending: Promise<void> | null = null;
   /** Browser events whose site is still being asked for. */
   const locating = new Set<Promise<void>>();
-  let pausedUntil = 0;
+  let pausedUntil = -Infinity;
   let warnedAt = -Infinity;
 
+  // Waiting is measured on a clock that only goes forward: one set back an hour would keep everything for that hour.
+  const now = (): number => performance.now();
   const token = (): string | undefined => options.token()?.trim() || undefined;
-  const counting = (): boolean => token() !== undefined && Date.now() >= pausedUntil;
+  const counting = (): boolean => token() !== undefined && now() >= pausedUntil;
 
   function add(event: Record<string, unknown>): void {
     if (waiting.length >= MAX_WAITING) return;
-    waiting.push({ json: JSON.stringify(event), at: Date.now() });
+    waiting.push({ json: JSON.stringify(event), at: now() });
     sendWhenDue();
   }
 
   /** Starts sending when enough waits or the oldest has waited long enough; else sees to it that somebody looks again. */
   function sendWhenDue(): void {
     if (waiting.length === 0 || sending !== null) return;
-    const left = waiting[0]!.at + MAX_WAIT_MS - Date.now();
+    const left = waiting[0]!.at + MAX_WAIT_MS - now();
     if (waiting.length >= MAX_BATCH || left <= 0) {
       void send();
     } else if (timer === undefined) {
@@ -195,7 +197,7 @@ export function createCollector(options: { url: () => string; token: () => strin
       if (response?.status === 204) return;
       if (response !== null) void response.body?.cancel().catch(() => {});
       if (response?.status === 401 || response?.status === 403) {
-        pausedUntil = Date.now() + REFUSED_PAUSE_MS;
+        pausedUntil = now() + REFUSED_PAUSE_MS;
         waiting = [];
       }
       outcome = response === null ? "no answer" : `status ${response.status}`;
@@ -203,8 +205,8 @@ export function createCollector(options: { url: () => string; token: () => strin
       outcome = "no answer";
     }
     // Without the error: a runtime's may quote the header the token is in.
-    if (Date.now() - warnedAt >= WARN_EVERY_MS) {
-      warnedAt = Date.now();
+    if (now() - warnedAt >= WARN_EVERY_MS) {
+      warnedAt = now();
       console.warn(`Aronia: the CMS didn't take the statistics it was sent (${outcome}), so they weren't counted. Pages aren't affected.`);
     }
   }

@@ -214,7 +214,7 @@ describe("sending", () => {
   });
 
   it("looks at the clock at each event, where timers stop between requests", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     vi.spyOn(globalThis, "setTimeout").mockReturnValue(0 as never);
     const collector = make();
     bot(collector);
@@ -223,6 +223,45 @@ describe("sending", () => {
     vi.mocked(setTimeout).mockRestore();
     await collector.flush();
     expect(sent.map((s) => s.events.length)).toEqual([2]);
+  });
+
+  it("goes on sending, pausing and warning when the clock is set back or far ahead", async () => {
+    vi.useFakeTimers();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const collector = make();
+    const start = Date.now();
+    bot(collector);
+    vi.setSystemTime(start - 3_600_000);
+    await vi.advanceTimersByTimeAsync(5000);
+    bot(collector);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent.map((s) => s.events.length)).toEqual([2]);
+
+    // A year back, a wait worked out from the clock would be more than a timer takes, and be none at all.
+    bot(collector);
+    vi.setSystemTime(start - 365 * 86_400_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    bot(collector);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(sent.map((s) => s.events.length)).toEqual([2, 2]);
+    expect(Math.max(...timers.mock.calls.map(([, wait]) => wait ?? 0))).toBeLessThanOrEqual(10_000);
+
+    // Refused: five minutes by the time that passes, not by the clock's.
+    answer = async () => new Response("no", { status: 401 });
+    bot(collector, 100);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.setSystemTime(start - 730 * 86_400_000);
+    answer = async () => new Response(null, { status: 204 });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    bot(collector, 100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.map((s) => s.events.length)).toEqual([2, 2, 100, 100]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    answer = async () => new Response("no", { status: 500 });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    bot(collector, 100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it("keeps a batch under the CMS's limit, however long its events are", async () => {
