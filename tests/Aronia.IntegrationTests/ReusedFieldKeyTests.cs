@@ -523,7 +523,7 @@ public sealed class ReusedFieldKeyTests
     }
 
     /// <summary>The key history as a version of Aronia before #345 recorded it, whatever hosts have applied.</summary>
-    private static async Task RecordAsEarlierAsync(AroniaTestHost host)
+    internal static async Task RecordAsEarlierAsync(AroniaTestHost host)
     {
         var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
         var revisions = await Database.ScalarAsync(host, "SELECT max(number) FROM aronia.schema_revisions");
@@ -532,7 +532,7 @@ public sealed class ReusedFieldKeyTests
             var model = ContentSchema.Parse((await Database.ScalarTextAsync(host, $"SELECT manifest::text FROM aronia.schema_revisions WHERE number = {number}"))!);
             history = HistoryBefore345.Fold(history, applied, model, number);
             var recorded = JsonNode.Parse(new SchemaHistory(history, new Dictionary<string, int>()).Serialize())!.AsObject();
-            foreach (var later in new[] { "taken", "objectTaken", "typesTaken" })
+            foreach (var later in new[] { "taken", "objectTaken", "typesTaken", "enumsTaken" })
             {
                 Assert.True(recorded.Remove(later, out var value) && value is null);
             }

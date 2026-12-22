@@ -89,6 +89,21 @@ public sealed record ManifestEnum
 
     /// <summary>Earlier keys of renamed members (<c>[RenamedFrom]</c>), by current key. Absent when none were renamed.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>>? RenamedFrom { get; init; }
+
+    /// <summary>The earlier keys that read as a member, with that member's key; not one that is a member itself (again).</summary>
+    /// <param name="prefers">Whether an earlier key is a member's that names it, when several do: one renamed away from a key that was another's before. Else the last one's.</param>
+    internal Dictionary<string, string> Renames(Func<string, string, bool>? prefers = null)
+    {
+        var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (current, earlier) in RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            foreach (var old in earlier.Where(o => !Values.Contains(o) && !(renames.TryGetValue(o, out var other) && prefers?.Invoke(o, other) == true)))
+            {
+                renames[old] = current;
+            }
+        }
+        return renames;
+    }
 }
 
 public sealed record ManifestSite

@@ -911,14 +911,7 @@ public sealed class ContentSchema
                 var declared = enums.GetValueOrDefault(withEnum!.Manifest.Enum!);
                 withEnum.EnumValues = declared?.Values
                     ?? throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' names the enum '{withEnum.Manifest.Enum}', which the manifest doesn't declare.");
-                var renames = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var (current, earlier) in declared.RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
-                {
-                    foreach (var old in earlier.Where(o => !declared.Values.Contains(o)))
-                    {
-                        renames[old] = current;
-                    }
-                }
+                var renames = declared.Renames();
                 withEnum.EnumRenames = renames;
                 withEnum.DeclaredEnumRenames = renames;
                 HasEnumRenames |= renames.Count > 0;
@@ -1072,8 +1065,10 @@ public sealed class ContentSchema
         {
             foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
             {
-                var merged = new Dictionary<string, string>(withEnum!.DeclaredEnumRenames, StringComparer.Ordinal);
-                foreach (var (old, current) in history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!) ?? [])
+                var name = withEnum!.Manifest.Enum!;
+                var recorded = history.Data.Enums?.GetValueOrDefault(name) ?? [];
+                var merged = Manifest.Enums!.First(e => e.Name == name).Renames((old, current) => recorded.GetValueOrDefault(old) == current);
+                foreach (var (old, current) in recorded)
                 {
                     if (!withEnum.EnumValues.Contains(old) && withEnum.EnumValues.Contains(current))
                     {

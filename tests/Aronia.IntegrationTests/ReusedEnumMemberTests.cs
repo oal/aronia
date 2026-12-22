@@ -1,0 +1,184 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// An enum member is renamed, and a later deploy adds a new one under the earlier key (#352): what was stored under the key before that is the renamed
+/// member's, wherever the value is, in what is served, drafted, restored and published again (docs/spec/04-schema.md#reading-old-versions).
+/// </summary>
+public sealed class ReusedEnumMemberTests
+{
+    /// <summary>A note with a mood of its own, a list of them, and one in an object, a component and a component in rich text.</summary>
+    private static Action<JsonObject> Model(int version, string[] members, string? quietFrom = null, string name = "Mood") => m =>
+    {
+        m["enums"]!.AsArray().Add(new JsonObject
+        {
+            ["name"] = name, ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]),
+            ["renamedFrom"] = quietFrom is null ? null : new JsonObject { ["quiet"] = new JsonArray(quietFrom) },
+        });
+        var note = SchemaPlanTests.Type(m, "note")["fields"]!.AsArray();
+        var own = Field("mood");
+        own["filterable"] = true;
+        note.Add(own);
+        var moods = Field("moods");
+        (moods["kind"], moods["enum"], moods["item"], moods["nullable"]) = ("list", null, new JsonObject { ["kind"] = "enum", ["enum"] = name }, false);
+        note.Add(moods);
+        var seo = EditedModel.Field(m, "article", "seo").DeepClone();
+        seo["localized"] = false;
+        note.Add(seo);
+        note.Add(EditedModel.Field(m, "landingPage", "content").DeepClone());
+        m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray().Add(Field("mood"));
+        SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(Field("mood"));
+        // Never a model the database had before, which would be an older one.
+        EditedModel.Field(m, "note", "tagline")["placeholder"] = $"Model {version}";
+
+        JsonNode Field(string key) => new JsonObject
+        {
+            ["key"] = key, ["kind"] = "enum", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["enum"] = name,
+        };
+    };
+
+    private static JsonObject Holding(string mood)
+    {
+        JsonObject Hero() => new() { ["headline"] = "One", ["mood"] = mood };
+        return new()
+        {
+            ["mood"] = mood,
+            ["moods"] = new JsonArray(mood, "loud"),
+            ["seo"] = new JsonObject { ["mood"] = mood },
+            ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["key"] = "a", ["fields"] = Hero() }),
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["key"] = "b", ["componentType"] = "hero", ["fields"] = Hero() } }),
+            },
+        };
+    }
+
+    private static void AssertMood(string expected, JsonNode fields) => Assert.Equal(
+        $"{expected}, {expected} loud, {expected}, {expected}, {expected}",
+        $"{fields["mood"]}, {string.Join(' ', fields["moods"]!.AsArray())}, {fields["seo"]!["mood"]}, {fields["sections"]![0]!["fields"]!["mood"]}, " +
+            $"{fields["content"]!["content"]![0]!["attrs"]!["fields"]!["mood"]}");
+
+    private static async Task<string> NoteAsync(AroniaTestHost host, string mood)
+    {
+        var fields = Holding(mood);
+        fields["heading"] = "Note";
+        return await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields });
+    }
+
+    private static async Task AssertServedAsync(AroniaTestHost host, string note, string mood) =>
+        AssertMood(mood, (await host.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!);
+
+    private static async Task AssertDraftedAsync(AroniaTestHost host, string note, string? changeset, string mood) =>
+        AssertMood(mood, (await Cs.EntryAsync(host, note, changeset, "en"))["fields"]!);
+
+    private static async Task EditAsync(AroniaTestHost host, string note)
+    {
+        (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Edited" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    private static async Task<string> FoundAsync(AroniaTestHost host, string mood) =>
+        string.Join(' ', (await host.Query.GetJson($"entries?site=docs&type=note&locale=en&where[mood]={mood}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string?)i!["id"]));
+
+    [Theory]
+    [InlineData("Mood")]
+    // The enum's class is renamed after, in the deploy that removes the attribute.
+    [InlineData("Feeling")]
+    public async Task What_was_stored_before_a_members_key_was_used_again_stays_the_renamed_members(string later)
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"]));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        // Drafts from before the rename: the shared one, and a changeset's.
+        var drafted = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(first);
+        var inChangeset = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, inChangeset, changeset, Holding("calm"))).Expect(HttpStatusCode.OK);
+        var version = (string)(await first.Authoring.GetJson($"entries/{note}/versions?locale=invariant&kind=published")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"]!;
+
+        EditedModel.Use(Model(2, ["quiet", "loud"], "calm"));
+        await using var renamed = await first.RestartAsync();
+        await AssertServedAsync(renamed, note, "quiet");
+
+        EditedModel.Use(Model(3, ["quiet", "loud", "calm"], "calm"));
+        await using var reused = await renamed.RestartAsync();
+        await CheckAsync(reused);
+        EditedModel.Use(Model(4, ["quiet", "loud", "calm"], name: later));
+        await using var host = await reused.RestartAsync();
+        await CheckAsync(host);
+
+        // What is written now is the new member's.
+        var since = await NoteAsync(host, "calm");
+        await AssertServedAsync(host, since, "calm");
+        Assert.Equal(since, await FoundAsync(host, "calm"));
+        Assert.Equal(note, await FoundAsync(host, "quiet"));
+        // Another field is edited and published, and drafts from before are published.
+        await EditAsync(host, note);
+        await AssertServedAsync(host, note, "quiet");
+        (await host.Authoring.PostJson($"entries/{drafted}/publish")).Expect(HttpStatusCode.OK);
+        await AssertServedAsync(host, drafted, "quiet");
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        await AssertServedAsync(host, inChangeset, "quiet");
+        // And the version from before all of it is restored as it was.
+        (await Cs.PatchAsync(host, note, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/versions/{version}/restore", new JsonObject { ["target"] = "shared" })).Expect(HttpStatusCode.OK);
+        await AssertDraftedAsync(host, note, null, "quiet");
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            await AssertServedAsync(now, note, "quiet");
+            await AssertDraftedAsync(now, note, null, "quiet");
+            await AssertDraftedAsync(now, drafted, null, "quiet");
+            await AssertDraftedAsync(now, inChangeset, changeset, "quiet");
+            AssertMood("quiet", (await now.Authoring.GetJson($"entries/{note}/versions/{version}")).Expect(HttpStatusCode.OK).Json["fields"]!);
+        }
+    }
+
+    /// <summary>
+    /// A database where a version of Aronia before #345 has used the key again: the first start reads published versions as what they were written as, and leaves drafts
+    /// alone, which don't say.
+    /// </summary>
+    [Fact]
+    public async Task What_an_earlier_version_misread_is_put_right_where_it_is_published_and_left_in_drafts()
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"]));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        var drafted = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        var stored = await Database.ScalarTextAsync(first, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", drafted);
+        EditedModel.Use(Model(2, ["quiet", "loud"], "calm"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Model(3, ["quiet", "loud", "calm"], "calm"));
+        await using var third = await second.RestartAsync();
+        var since = await NoteAsync(third, "calm");
+        // As the older version left it: its history, the draft, and a document it projected again.
+        await ReusedFieldKeyTests.RecordAsEarlierAsync(third);
+        await Database.ExecuteAsync(third, "UPDATE aronia.drafts SET data = $2::jsonb WHERE entry_id = $1::uuid AND locale = ''", drafted, stored!);
+        var document = (await Database.ScalarTextAsync(third, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note))!;
+        await Database.ExecuteAsync(third, "UPDATE aronia.published_documents SET doc = $2::jsonb WHERE entry_id = $1::uuid AND locale = 'en'", note, document.Replace("\"quiet\"", "\"calm\"", StringComparison.Ordinal));
+        await AssertServedAsync(third, note, "calm");
+
+        await using var healed = await third.RestartAsync();
+        await CheckAsync(healed);
+        var events = await Database.ScalarAsync(healed, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied'");
+        await using var host = await healed.RestartAsync();
+        Assert.Equal(events, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied'"));
+        await CheckAsync(host);
+        await EditAsync(host, note);
+        await AssertServedAsync(host, note, "quiet");
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            await AssertServedAsync(now, note, "quiet");
+            await AssertServedAsync(now, since, "calm");
+            await AssertDraftedAsync(now, drafted, null, "calm");
+        }
+    }
+}

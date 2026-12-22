@@ -327,11 +327,11 @@ public sealed class SchemaPlannerTests
 
     /// <summary>
     /// The test manifest with an article whose fields hold plain objects (<paramref name="held"/>, a key and an object type each) and
-    /// those types: a field is <c>key</c>, <c>key&lt;earlier</c>, <c>key:Object</c> or <c>key=enum</c> (of <paramref name="members"/>).
+    /// those types: a field is <c>key</c>, <c>key&lt;earlier</c>, <c>key:Object</c> or <c>key=enum</c> (of <paramref name="members"/>, each a key or <c>key&lt;earlier</c>).
     /// </summary>
-    private static ContentSchema Holding(string held, string objects, string members = "draft live")
+    private static ContentSchema Holding(string held, string objects, string members = "draft live", string mood = "Mood")
     {
-        static JsonObject Field(string spec)
+        JsonObject Field(string spec)
         {
             var names = spec.Split('<');
             var parts = names[0].Split(':', '=');
@@ -343,12 +343,12 @@ public sealed class SchemaPlannerTests
             if (parts.Length > 1)
             {
                 field["kind"] = names[0].Contains('=') ? "enum" : "object";
-                field[names[0].Contains('=') ? "enum" : "object"] = names[0].Contains('=') ? "Mood" : parts[1];
+                field[names[0].Contains('=') ? "enum" : "object"] = names[0].Contains('=') ? mood : parts[1];
             }
             return field;
         }
         var manifest = JsonNode.Parse(WithEnums(renamed: false, ownFields: false).Json)!;
-        manifest["hash"] = $"sha256:{held}/{objects}/{members}";
+        manifest["hash"] = $"sha256:{held}/{objects}/{members}/{mood}";
         var fields = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray();
         fields.Remove(fields.Single(f => (string?)f!["key"] == "seo"));
         foreach (var field in held.Split(' '))
@@ -360,7 +360,12 @@ public sealed class SchemaPlannerTests
             ["name"] = o[0], ["fields"] = new JsonArray([.. o.Skip(1).Select(Field)]),
         })]);
         manifest["types"]!.AsArray().Add(new JsonObject { ["key"] = "author", ["name"] = "Author", ["kind"] = "entry", ["fields"] = new JsonArray(Field("name")) });
-        manifest["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Mood", ["values"] = new JsonArray([.. members.Split(' ').Select(m => (JsonNode)m)]) });
+        var named = members.Split(' ').Select(m => m.Split('<')).ToList();
+        var renamed = new JsonObject(named.Where(m => m.Length > 1).Select(m => KeyValuePair.Create(m[0], (JsonNode?)new JsonArray([.. m[1].Split('|').Select(k => (JsonNode)k)]))));
+        manifest["enums"]!.AsArray().Add(new JsonObject
+        {
+            ["name"] = mood, ["values"] = new JsonArray([.. named.Select(m => (JsonNode)m[0])]), ["renamedFrom"] = renamed.Count == 0 ? null : renamed,
+        });
         return ContentSchema.Parse(manifest.ToJsonString());
     }
 
@@ -1076,6 +1081,149 @@ public sealed class SchemaPlannerTests
         Assert.Empty(step.Actions);
         Assert.Equal(checks ? SchemaCheck.Values : SchemaCheck.None, step.Check);
         Assert.False(step.ConsumerSafe || step.ExpandCompatible || step.Destructive);
+    }
+
+    /// <summary>
+    /// Members of an enum are renamed, merged, removed and their keys used again, a deploy at a time, with the attributes kept or not and the enum's class renamed at times (#352):
+    /// what each model wrote reads, by every later one, as the member it was written as, while there is one. So do drafts, which a plan rewrites when they say it no more.
+    /// </summary>
+    [Fact]
+    public void Every_version_is_read_as_the_member_it_was_written_as_whatever_the_keys_were_and_are()
+    {
+        const string Held = "a:Seo own=enum", Objects = "Seo mood=enum";
+        string[] keys = ["p", "q", "r", "s", "t"];
+        var reused = 0;
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var members = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
+            var (next, name) = (2, "Mood");
+            var merged = new Dictionary<int, int>();
+            int Now(int id) => merged.TryGetValue(id, out var into) ? Now(into) : id;
+            var (revisions, versions, drafts, log) = (new Dictionary<string, int>(), new List<(string Hash, int Id, string Key)>(), new List<(int Id, JsonObject Data)>(), new List<string>());
+            var documents = new List<(int Id, string Held)>();
+            var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                if (revision > 1)
+                {
+                    var before = members.Select(m => m.Key).ToHashSet();
+                    var now = new List<(int Id, string Key, string[] From)>();
+                    string? Free() => keys.Where(k => !before.Contains(k) && now.All(m => m.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+                    foreach (var member in members)
+                    {
+                        var from = random.Next(3) == 0 ? [] : member.From;
+                        switch (random.Next(10))
+                        {
+                            case 0 or 1 or 2 or 3 when Free() is { } key:
+                                // Not with a key another member has: a new member that names it is that one renamed.
+                                now.Add((member.Id, key, [member.Key, .. from.Where(k => k != key && !before.Contains(k))]));
+                                break;
+                            case 4 when members.Count > 1:
+                                break;
+                            default:
+                                now.Add(member with { From = from });
+                                break;
+                        }
+                    }
+                    if ((now.Count == 0 || random.Next(2) == 0) && Free() is { } fresh)
+                    {
+                        now.Add((next++, fresh, []));
+                    }
+                    now = [.. now.OrderBy(_ => random.Next())];
+                    // One that goes while another names its key is that one's from now on.
+                    foreach (var gone in members.Where(m => now.All(n => n.Id != m.Id && n.Key != m.Key)))
+                    {
+                        if (now.LastOrDefault(n => n.From.Contains(gone.Key)) is { From: not null } into)
+                        {
+                            merged[gone.Id] = into.Id;
+                        }
+                    }
+                    members = now;
+                    name = random.Next(6) == 0 ? name == "Mood" ? "Tone2" : "Mood" : name;
+                }
+                var spec = string.Join(' ', members.Select(m => m.From.Length == 0 ? m.Key : $"{m.Key}<{string.Join('|', m.From)}"));
+                log.Add($"{name}: {spec}");
+                var manifest = JsonNode.Parse(Holding(Held, Objects, spec, name).Json)!;
+                manifest["hash"] = $"sha256:{revision}";
+                var bare = ContentSchema.Parse(manifest.ToJsonString());
+                var plan = SchemaPlanner.Plan(applied, bare);
+                history = SchemaHistory.Fold(history, applied, bare, revision);
+                revisions[bare.Hash] = revision;
+                var code = bare.With(new SchemaHistory(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), revisions));
+                var article = code.FindType("article")!;
+                static JsonObject Values(string key) => new() { ["own"] = key, ["a"] = new JsonObject { ["mood"] = key } };
+                string Read(JsonObject data)
+                {
+                    var (own, inside) = ((string)article.FindField("own")!.UpgradeValue(data["own"])!, (string)article.FindField("a")!.UpgradeValue(data["a"])!["mood"]!);
+                    Assert.Equal(own, inside);
+                    return own;
+                }
+                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RewriteDrafts)))
+                {
+                    reused++;
+                    drafts = [.. drafts.Select(d => (d.Id, Values(Read(code.History.Rekey(article, d.Data, revision - 1)))))];
+                }
+                // Documents are read as they are: a plan has them written again when a member is renamed, and needn't when a key is used again.
+                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
+                {
+                    documents = [.. versions.Select(v => (v.Id, Read(code.History.Rekey(article, Values(v.Key), v.Hash))))];
+                }
+                foreach (var member in members)
+                {
+                    versions.Add((code.Hash, member.Id, member.Key));
+                    documents.Add((member.Id, member.Key));
+                    drafts.Add((member.Id, Values(member.Key)));
+                }
+                foreach (var (hash, id, key) in versions)
+                {
+                    if (members.FirstOrDefault(m => m.Id == Now(id)) is { Key: { } expected })
+                    {
+                        Assert.True(Read(code.History.Rekey(article, Values(key), hash)) == expected, $"seed {seed}, {hash} '{key}' isn't '{expected}': {string.Join(" / ", log)}");
+                    }
+                }
+                foreach (var (id, held) in documents)
+                {
+                    if (members.FirstOrDefault(m => m.Id == Now(id)) is { Key: { } expected })
+                    {
+                        Assert.True(held == expected, $"seed {seed}, a document's '{held}' isn't '{expected}': {string.Join(" / ", log)}");
+                    }
+                }
+                foreach (var (id, data) in drafts)
+                {
+                    if (members.FirstOrDefault(m => m.Id == Now(id)) is { Key: { } expected })
+                    {
+                        Assert.True(Read(data) == expected, $"seed {seed}, a draft's '{data["own"]}' isn't '{expected}': {string.Join(" / ", log)}");
+                    }
+                }
+                applied = code;
+            }
+        }
+        Assert.True(reused > 100, $"{reused} plans used a key again");
+    }
+
+    [Theory]
+    [InlineData("quiet<calm loud", "quiet<calm loud calm", "add the member(s) calm, use the key 'calm' again, an earlier key of the member 'quiet'", true)]
+    [InlineData("quiet<calm loud", "quiet calm<loud", "use the key 'calm' again, an earlier key of the member 'quiet'", true)]
+    // Renamed back, and undone with the attribute gone: nothing else can have the values.
+    [InlineData("quiet<calm loud", "calm<quiet loud", "reorder its members", false)]
+    [InlineData("quiet<calm loud", "calm loud", "remove the member(s) quiet, add the member(s) calm", false)]
+    [InlineData("calm loud", "calm loud quiet<calm", "deploy the rename first and add 'calm' in a later deploy", false)]
+    public void The_step_that_uses_a_members_earlier_key_again_says_whose_the_values_are_and_rewrites_drafts(string before, string after, string says, bool rewrites)
+    {
+        const string Held = "a:Seo own=enum", Objects = "Seo mood=enum";
+        var (applied, code) = (Holding(Held, Objects, before), Holding(Held, Objects, after));
+        var plan = SchemaPlanner.Plan(applied, code);
+
+        var own = plan.Steps.Single(s => s is { Kind: SchemaStepKind.AlterField, Type: "article", Field: "own" });
+        Assert.Contains(says, own.Description, StringComparison.Ordinal);
+        Assert.False(own.ExpandCompatible || own.Destructive);
+        var inside = plan.Steps.SingleOrDefault(s => s is { Kind: SchemaStepKind.AlterField, Object: "Seo" });
+        foreach (var step in new[] { own, inside }.OfType<SchemaStep>())
+        {
+            Assert.Equal(rewrites ? [(SchemaActionKind.RewriteDrafts, "article")] : [], step.Actions.Select(a => (a.Kind, a.Type!)));
+        }
+        Assert.True(inside is not null || !rewrites);
     }
 
     /// <summary>The model with one field of a type (<c>article.own</c>) or an object type (<c>Link.label</c>) changed.</summary>

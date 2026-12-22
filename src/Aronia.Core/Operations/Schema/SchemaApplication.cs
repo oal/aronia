@@ -813,7 +813,7 @@ internal static class SchemaApplication
             var stored = renamed.GetValueOrDefault(type.Key, type.Key);
             var found = new Misread([], []);
             var own = history.Misread(type).Select(m => m.Key).ToHashSet(StringComparer.Ordinal);
-            var holders = type.Fields.Where(f => f.VersionKeys.Any(own.Contains) || f.Object is not null || f.Components.Count > 0).ToList();
+            var holders = type.Fields.Where(f => f.VersionKeys.Any(own.Contains) || history.HasTakenMembers(f) || f.Object is not null || f.Components.Count > 0).ToList();
             var keys = holders.SelectMany(f => f.VersionKeys).Concat(own).ToHashSet(StringComparer.Ordinal);
             var variants = type.Fields.Any(f => f.Localized);
             for (Guid? after = null; await ctx.Content.GetPublishedValuesAsync(stored, keys, variants, after, BatchSize, ct).ConfigureAwait(false) is { Count: > 0 } page; after = page[^1].Entry)
