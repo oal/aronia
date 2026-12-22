@@ -1248,6 +1248,19 @@ stream both say where they are in the event log:
 - **Older versions.** Without a position on the page (an older host) the first `ready` is where the page is taken to be, as
   before; an older `@aronia-cms/preview` ignores the field.
 
+### A stream that ended
+
+A browser opens a dropped stream again by itself (after the host's `retry`, 3 s), but gives up for good on an answer that isn't
+an event stream: the 502 the adapter's proxy, or one in front of a Razor site, gives while the CMS restarts. The bridge then
+asks the stream's address once with `fetch`, since `EventSource` doesn't say why it ended, and goes by the status:
+
+- **The token stopped working** (401): as with `expired`, the page reloads and shows published content. A page whose stream
+  never started does nothing, so it can't reload over and over.
+- **There is no stream there** (another answer below 500, except 408 and 429, on a page whose stream never started): the bridge
+  stops. Once a stream has started, such an answer comes from a proxy that has lost the site for now.
+- **Anything else** (no answer, 5xx, 429 as `tooManyStreams`): the bridge opens a new stream after 2 s, then 4, 8, 16 and every
+  30 s, for as long as the page is open; a `ready` starts the waits over. What was saved meanwhile shows by the rule above.
+
 ### The admin preview pane
 
 *As built (M13-B)*: the admin ([13](13-admin.md#preview)) shows the site in an iframe, so the handshake carries the

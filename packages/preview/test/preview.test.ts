@@ -117,6 +117,18 @@ describe("the preview handshake", () => {
     expect(await handlePreviewRequest(new Request("https://www.example.com/en/news"), options)).toBeNull();
   });
 
+  it("answers the stream with 401 only when the CMS refuses the token, and 502 for what may pass", async () => {
+    const answer = async (upstream: () => Response) =>
+      (await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview/stream", { headers: { cookie: `${PREVIEW_COOKIE}=${token}` } }), {
+        ...options,
+        fetch: async () => upstream(),
+      }))!.status;
+    expect(await answer(() => new Response("", { status: 401 }))).toBe(401);
+    expect(await answer(() => new Response("", { status: 429 }))).toBe(502);
+    expect(await answer(() => new Response("", { status: 503 }))).toBe(502);
+    expect(await answer(() => { throw new TypeError("fetch failed"); })).toBe(502);
+  });
+
   it("keeps the admin's origin the link named only when the CMS confirms it", async () => {
     const enter = async (admin: string) =>
       (await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview", { method: "POST", body: new URLSearchParams({ token, admin, path: "/" }) }), options))!;

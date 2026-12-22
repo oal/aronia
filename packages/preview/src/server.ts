@@ -426,11 +426,18 @@ export async function previewStream(request: Request, options: PreviewOptions): 
   const slot = new URL(request.url).searchParams.get("slot");
   const token = previewTokenFrom(request.headers.get("cookie"), isPreviewSlot(slot) ? slot : null);
   if (!token) return problemResponse(401, "Not in preview.");
-  const upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-    signal: request.signal,
-  });
-  if (!upstream.ok || !upstream.body) return problemResponse(upstream.status === 401 ? 401 : 502, "The preview stream isn't available.");
+  let upstream: Response | null;
+  try {
+    upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+      signal: request.signal,
+    });
+  } catch {
+    // The CMS is away: the bridge asks again later, so this isn't an error of the site's to log each time.
+    upstream = null;
+  }
+  // A 401 is final for the bridge; anything else it takes as passing.
+  if (!upstream?.ok || !upstream.body) return problemResponse(upstream?.status === 401 ? 401 : 502, "The preview stream isn't available.");
   return new Response(upstream.body, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": NO_STORE, "X-Accel-Buffering": "no" },
   });
