@@ -128,6 +128,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
     IStatisticsStore Statistics { get; }
 
+    /// <summary>What a stack's overlay is built from, read by this session: only <see cref="IStorage.BeginQueryReadAsync"/>'s has it.</summary>
+    IStackReads StackReads => throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
+
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
@@ -1273,8 +1276,47 @@ public static class HandlerFailureStates
     public const string Replay = "replay";
 }
 
-public interface IQueryStore
+/// <summary>
+/// The reads a preview stack's overlay is made of (ADR 0013). A session of <see cref="IStorage.BeginQueryReadAsync"/> makes them itself
+/// (<see cref="IStorageSession.StackReads"/>), so that building one takes a single connection.
+/// </summary>
+public interface IStackReads
 {
+    /// <summary>
+    /// Entries of a site with their tree parents as the stack has them (the one their highest document in its layers names, else
+    /// their published placement's), and everything above them, each once, in one statement.
+    /// </summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The pages right below some pages of a site in the stack: those its layers put there, and the published ones no layer has a document of.</summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The canonical routes (full paths) of entries in a site as the source sees them, with the anchors they hang off and
+    /// the visibility of the document in each route's locale.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>Every document of the entries in the given locales, in the site or shared (field fallback reads the chain's other locales), cut by <paramref name="fields"/> when given.</summary>
+    ValueTask<IReadOnlyList<Query.DocumentHit>> GetDocumentsInLocalesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
+        CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);
+}
+
+public interface IQueryStore : IStackReads
+{
+    /// <summary>
+    /// Makes reads that don't depend on each other, each with the store it is given, and ends when all have ended (or throws
+    /// what one failed with, once none is running). Storage with a round trip per statement sends them as one, on one
+    /// connection: a read never holds a connection while it waits for another. The others make them in order.
+    /// </summary>
+    async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken cancellationToken)
+    {
+        foreach (var read in reads)
+        {
+            await read(this).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>
     /// What a full path in a site and locale matches among the published routes, in order: a canonical route (a full
     /// path, or the longest anchor prefix and the rest below it), a fallback route, a manual redirect, a redirect from
@@ -1306,23 +1348,8 @@ public interface IQueryStore
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<string> mountSettings, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Entries of a site with their tree parents as the stack has them (the one their highest document in its layers names, else
-    /// their published placement's), and everything above them, each once, in one statement.
-    /// </summary>
-    ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
-
-    /// <summary>The pages right below some pages of a site in the stack: those its layers put there, and the published ones no layer has a document of.</summary>
-    ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
-
     /// <summary>The entries with a canonical draft route at a full path in one of the stack's layers, highest layer first.</summary>
     ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(Query.StackSource stack, string siteId, string locale, string path, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The canonical routes (full paths) of entries in a site as the source sees them, with the anchors they hang off and
-    /// the visibility of the document in each route's locale.
-    /// </summary>
-    ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in the first
@@ -1371,10 +1398,6 @@ public interface IQueryStore
     /// </summary>
     ValueTask<IReadOnlyDictionary<Guid, Query.FeedState>> GetFeedStatesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
         CancellationToken cancellationToken);
-
-    /// <summary>Every document of the entries in the given locales, in the site or shared (field fallback reads the chain's other locales), cut by <paramref name="fields"/> when given.</summary>
-    ValueTask<IReadOnlyList<Query.DocumentHit>> GetDocumentsInLocalesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
-        CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);
 
     /// <summary>
     /// A page of a navigation tree (docs/spec/06-api.md#trees): the root page (the site's first top-level page live in the
@@ -1443,6 +1466,9 @@ internal static class SystemKeys
     public const string MediaSigning = "media.signing";
 
     public const string QueryCursor = "query.cursor";
+
+    /// <summary>For <c>entries.whereUsed</c>.</summary>
+    public const string AuthoringCursor = "authoring.cursor";
 
     /// <summary>What a site-only host reads with: the host that manages the database makes them at startup, as the other can't.</summary>
     public static IReadOnlyList<string> Shared { get; } = [MediaSigning, QueryCursor];

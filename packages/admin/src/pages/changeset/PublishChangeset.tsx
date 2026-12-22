@@ -120,7 +120,7 @@ export function PublishChangesetDialog({
   return (
     <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={step.kind !== "publishing"}>
       <Modal className="modal modal-wide">
-        <Dialog className="dialog" data-testid="publish-changeset">
+        <Dialog className="dialog dialog-long" data-testid="publish-changeset">
           {({ close }) => (
             <>
               <Heading slot="title" className="dialog-title">

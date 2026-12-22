@@ -24,7 +24,7 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 /// <remarks>
 /// The entries are loaded set-based (<see cref="IContentStore.GetEntryInputsAsync"/>: a fixed number of statements
-/// whatever the overlap) on the Query API's connections, so its <c>statement_timeout</c> applies, and everything above them
+/// whatever the overlap) on one of the Query API's connections, which makes every read here, so its <c>statement_timeout</c> applies, and everything above them
 /// in one statement; the pages below take at most three statements per level, and those below a moved mount four per mount, however many they are. Above
 /// <see cref="QueryOptions.OverlayLimit"/> overlapping entries the rest read as their highest layer has them and the
 /// overlay says how many it left out (<see cref="StackOverlay.LeftOut"/>, a warning in <c>meta</c> and the
@@ -34,8 +34,6 @@ namespace Aronia.Operations.Entries;
 internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry registry, OperationCatalog catalog, IChangesetPolicy changesetPolicy, TimeProvider clock,
     IServiceProvider services, QueryOptions? options = null) : IStackOverlayBuilder
 {
-    private IStorage Storage => storage;
-
     public async ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, SchemaView view, CancellationToken ct)
     {
         try
@@ -61,7 +59,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         var merged = overlap.Count > limit ? [.. overlap.Take(limit)] : overlap;
         await using var session = await storage.BeginQueryReadAsync(ct).ConfigureAwait(false);
         var ctx = new OperationContext(catalog.Get(typeof(GetEntry)), Actor.System, dryRun: true, clock, session, registry, changesetPolicy, services, confirmed: false, view);
-        var run = new Run(this, ctx, naive, site, [.. merged]);
+        var run = new Run(ctx, naive, site, [.. merged]);
         await run.PrepareAsync(ct).ConfigureAwait(false);
         foreach (var id in merged)
         {
@@ -84,7 +82,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
     private static HashSet<string> MountSettings(ContentSchema schema) => schema.Types.Select(t => t.Route?.Mount?.SettingsType).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>One overlay build: the entries merged so far and their routes.</summary>
-    private sealed class Run(StackOverlayBuilder owner, OperationContext ctx, StackSource stack, SiteDefinition site, HashSet<Guid> overlap)
+    private sealed class Run(OperationContext ctx, StackSource stack, SiteDefinition site, HashSet<Guid> overlap)
     {
         private readonly Dictionary<Guid, bool> _done = [];
         private readonly Dictionary<Guid, Prepared> _prepared = [];
@@ -103,7 +101,10 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 
         private Dictionary<(string Key, string Locale), StackMount>? _mounts;
 
-        private IQueryStore Queries => owner.Storage.Query;
+        private static readonly string QueryTimeout = Fail.CamelCase(nameof(UnavailableReason.QueryTimeout));
+
+        /// <summary>Read by the session of <c>ctx</c>: asking the query store would take a second connection while this one is held (#420).</summary>
+        private IStackReads Queries => ctx.Session.StackReads;
 
         public List<OverlayDocument> Documents { get; } = [];
 
@@ -303,9 +304,10 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                     await ProjectAsync(id, prepared, ct).ConfigureAwait(false);
                 }
             }
-            catch (ProblemException)
+            catch (ProblemException ex) when (ex.Problem.Reason != QueryTimeout)
             {
-                // An entry the running model can't project: it reads as its highest layer has it.
+                // An entry the running model can't project: it reads as its highest layer has it. A read that ran out of time
+                // (queryTimeout) says nothing about the entry, and on Postgres it ends the session's transaction.
             }
             _done[id] = true;
         }

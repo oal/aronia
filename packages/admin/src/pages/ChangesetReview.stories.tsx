@@ -74,3 +74,6 @@ export const TwoSites: Story = { args: { id: changesets.april }, parameters: { f
 export const NoPreviewForItsSite: Story = { args: { id: changesets.summer }, parameters: { fakeHost: changesetHost(changesets.summer, { twoSites: true }), previewSite: true } };
 
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** On a phone, with lines of code in the changes and many entries: the page keeps the phone's width, so its dialogs open in sight. */
+export const PhoneWithLongCode: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, long: 25 }) }, globals: { viewport: { value: "mobile2", isRotated: false } } };

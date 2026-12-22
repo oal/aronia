@@ -31,6 +31,46 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private ContentSchema Schema => scope.Schema;
 
+    /// <summary>The canonical routes read so far, by entry; an entry without any has an empty list.</summary>
+    private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _routes = [];
+
+    /// <summary>Reads whose answer is needed later and that wait for nothing: they go with the next one (<see cref="Alongside"/>).</summary>
+    private readonly List<Func<IQueryStore, Task>> _waiting = [];
+
+    /// <summary>
+    /// Leaves a read for the shaper's next one to take along, in the same round trip (<see cref="IQueryStore.TogetherAsync"/>).
+    /// It isn't started before that, so nothing runs on when shaping fails; <see cref="ReadWaitingAsync"/> makes what is left.
+    /// </summary>
+    public void Alongside(Func<IQueryStore, Task> read) => _waiting.Add(read);
+
+    /// <summary>Makes the reads left by <see cref="Alongside"/> that no other took along.</summary>
+    public async ValueTask ReadWaitingAsync()
+    {
+        if (_waiting.Count > 0)
+        {
+            var reads = _waiting.ToArray();
+            _waiting.Clear();
+            await engine.QueryStore.TogetherAsync(reads, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Takes canonical routes of an entry that the caller has read from the scope's source.</summary>
+    public void KnowRoutes(Guid entryId, IReadOnlyList<RouteRow> routes) => _routes[entryId] = routes;
+
+    /// <summary>A storage read, with those that wait for one.</summary>
+    private async ValueTask<T> ReadAsync<T>(Func<IQueryStore, ValueTask<T>> read)
+    {
+        if (_waiting.Count == 0)
+        {
+            return await read(engine.QueryStore).ConfigureAwait(false);
+        }
+        var result = default(T)!;
+        // First, as its answer is waited for first where storage makes them in order.
+        _waiting.Insert(0, async store => result = await read(store).ConfigureAwait(false));
+        await ReadWaitingAsync().ConfigureAwait(false);
+        return result;
+    }
+
     private SiteDefinition Site => scope.Site;
 
     private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, Selection selection, string requestedLocale, string? readLocale = null)
@@ -219,6 +259,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             node.Fields = fields;
         }
+        var urls = FindUrls(nodes);
         await ApplyFieldFallbackAsync(nodes).ConfigureAwait(false);
         foreach (var node in nodes)
         {
@@ -401,7 +442,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
         }
 
-        await SetUrlsAsync(nodes).ConfigureAwait(false);
+        await SetUrlsAsync(nodes, urls).ConfigureAwait(false);
         foreach (var node in nodes)
         {
             node.Document["fields"] = node.Fields;
@@ -580,7 +621,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (missing.Count > 0)
         {
-            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, [.. whole.Intersect(missing)], urls, token).ConfigureAwait(false))
+            foreach (var row in await ReadAsync(store => store.GetReferencedAsync(scope.Source, Site.Id, chain, missing, [.. whole.Intersect(missing)], urls, token)).ConfigureAwait(false))
             {
                 scope.Cache.Add(key, row);
                 rows.Add(row);
@@ -753,7 +794,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             byType[group.Key] = whole ? null : [.. union.Order(StringComparer.Ordinal)];
         }
         var cut = byType.Values.Any(keys => keys is not null) ? new DocumentFieldCut(byType) : null;
-        var docs = await engine.QueryStore.GetDocumentsInLocalesAsync(scope.Source, Site.Id, [.. candidates.Select(n => n.Hit.EntryId).Distinct()], locales, ct, cut).ConfigureAwait(false);
+        var ids = candidates.Select(n => n.Hit.EntryId).Distinct().ToList();
+        var docs = await ReadAsync(store => store.GetDocumentsInLocalesAsync(scope.Source, Site.Id, ids, locales, ct, cut)).ConfigureAwait(false);
         // Only documents the reader may see lend their values.
         var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
         foreach (var node in candidates)
@@ -783,40 +825,63 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private static bool IsEmpty(JsonNode? value) => value is null || (value is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null);
 
+    /// <summary>What a level's URLs are made from: its pages, and what the reading locales' hosts serve them at.</summary>
+    private sealed record LevelUrls(List<Node> Pages, Dictionary<(string Locale, Guid Id), LocaleUrlRow> InLocale);
+
+    /// <summary>Leaves the lookups of a level's URLs for its next read to take along: they need nothing that expanding it finds.</summary>
+    private LevelUrls FindUrls(List<Node> nodes)
+    {
+        var urls = new LevelUrls([.. nodes.Where(n => n.Type is { IsPage: true } && n.Hit.SiteId == Site.Id)], []);
+        var unknown = urls.Pages.Select(n => n.Hit.EntryId).Distinct().Where(id => !_routes.ContainsKey(id)).ToList();
+        if (unknown.Count > 0)
+        {
+            Alongside(async store =>
+            {
+                var routes = (await store.GetCanonicalRoutesAsync(scope.Source, Site.Id, unknown, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+                foreach (var id in unknown)
+                {
+                    _routes[id] = [.. routes[id]];
+                }
+            });
+        }
+        if (!Site.PathsNameLocale)
+        {
+            foreach (var group in urls.Pages.Where(n => n.Locale != n.ReadLocale).GroupBy(n => n.ReadLocale))
+            {
+                var ids = group.Select(n => n.Hit.EntryId).Distinct().ToList();
+                Alongside(async store =>
+                {
+                    foreach (var row in await store.GetUrlsInLocaleAsync(scope.Source, Site.Id, ids, UrlsIn(group.Key)!, ct).ConfigureAwait(false))
+                    {
+                        urls.InLocale[(group.Key, row.EntryId)] = row;
+                    }
+                });
+            }
+        }
+        return urls;
+    }
+
     /// <summary>
-    /// URLs and alternates of pages come from the routes (one lookup per level), so they follow anchor moves without
+    /// URLs and alternates of pages come from the routes (one lookup per level, <see cref="FindUrls"/>), so they follow anchor moves without
     /// rewriting documents. On a site whose paths name no locale (a host per locale) a page read from another locale's
     /// document than the one read in (served there from its fallback's content) takes the reading locale's URL, the one
     /// that locale's host serves it at, when the reader sees what it serves (as references do); its own URL is then one
     /// of its alternates. There <c>sys.locale</c> says which locale <c>sys.url</c> is in, the host to put it on.
     /// </summary>
-    private async ValueTask SetUrlsAsync(List<Node> nodes)
+    private async ValueTask SetUrlsAsync(List<Node> nodes, LevelUrls urls)
     {
-        var pages = nodes.Where(n => n.Type is { IsPage: true } && n.Hit.SiteId == Site.Id).ToList();
+        var (pages, inLocale) = urls;
         var hosts = !Site.PathsNameLocale;
         if (pages.Count > 0)
         {
-            var routes = await engine.QueryStore.GetCanonicalRoutesAsync(scope.Source, Site.Id, [.. pages.Select(n => n.Hit.EntryId).Distinct()], ct).ConfigureAwait(false);
-            var byEntry = routes.ToLookup(r => r.EntryId);
-            var inLocale = new Dictionary<(string Locale, Guid Id), LocaleUrlRow>();
-            if (hosts)
-            {
-                foreach (var group in pages.Where(n => n.Locale != n.ReadLocale).GroupBy(n => n.ReadLocale))
-                {
-                    var urls = UrlsIn(group.Key)!;
-                    foreach (var row in await engine.QueryStore.GetUrlsInLocaleAsync(scope.Source, Site.Id, [.. group.Select(n => n.Hit.EntryId).Distinct()], urls, ct).ConfigureAwait(false))
-                    {
-                        inLocale[(group.Key, row.EntryId)] = row;
-                    }
-                }
-            }
+            await ReadWaitingAsync().ConfigureAwait(false);
             foreach (var node in pages)
             {
                 if (node.Document["sys"] is not JsonObject sys)
                 {
                     continue;
                 }
-                var own = byEntry[node.Hit.EntryId].ToList();
+                var own = _routes[node.Hit.EntryId];
                 var ownRoute = own.FirstOrDefault(r => r.Locale == node.Locale);
                 var alternates = new JsonObject();
                 if (hosts && inLocale.TryGetValue((node.ReadLocale, node.Hit.EntryId), out var read))

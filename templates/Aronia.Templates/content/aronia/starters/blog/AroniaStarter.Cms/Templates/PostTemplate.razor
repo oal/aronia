@@ -65,12 +65,13 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // The newest others in the category.
-        var posts = await Site.Query<Post>().Where(p => p.Category, Entry.Category).OrderByDescending(p => p.PublishedOn).Take(4).ToListAsync();
-        _next = [.. posts.Where(p => p.Id != Page!.Page.Id).Take(3)];
-
+        // Neither read needs the other's answer, so they don't wait for each other. The newest others in the category:
+        var posts = Site.Query<Post>().Where(p => p.Category, Entry.Category).OrderByDescending(p => p.PublishedOn).Take(4).ToListAsync();
         // A post's photo has what an image needs. Its other fields are read from the photo itself.
-        _credit = Entry.Hero is null ? null : (await Site.EntryAsync<Photo>(Entry.Hero.Id))?.Entry.Credit;
+        var photo = Entry.Hero is null ? Task.FromResult<EntryRead<Photo>?>(null) : Site.EntryAsync<Photo>(Entry.Hero.Id);
+        await Task.WhenAll(posts, photo);
+        _next = [.. (await posts).Where(p => p.Id != Page!.Page.Id).Take(3)];
+        _credit = (await photo)?.Entry.Credit;
     }
 
     /// <summary>What the page is about, for search engines: only what it shows. Empty values are left out.</summary>

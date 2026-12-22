@@ -3,7 +3,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Hosting;
 using Aronia.Postgres;
+using Aronia.Statistics;
 using Aronia.Storage;
+using Aronia.Testing;
 using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
@@ -152,6 +154,29 @@ public sealed class ConnectionBudgetTests
         using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
         soon.CancelAfter(TimeSpan.FromSeconds(5));
         await Task.WhenAll(storage.EventLog.GetCursorAsync("test:a", soon.Token).AsTask(), storage.EventLog.GetCursorAsync("test:b", soon.Token).AsTask());
+    }
+
+    [Theory]
+    [InlineData("media.signing")]
+    [InlineData("query.cursor")]
+    [InlineData("authoring.cursor")]
+    [InlineData("statistics.cursor")]
+    public async Task Operations_that_have_every_connection_of_theirs_can_still_read_a_key(string key)
+    {
+        // #426: entries.get reads the media signing key, the first time in a process, while it holds its own connection. As many
+        // first reads at once as the operations pool has connections waited on each other until the pool timed out.
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' connection pools; SQLite has one connection and one writer.");
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddStatistics());
+        await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 10 });
+        Assert.Equal((2, 8), PostgresStorageOptions.ConnectionSplit(10));
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = await storage.BeginAsync(null, ct);
+        await using var second = await storage.BeginAsync(null, ct);
+
+        using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        soon.CancelAfter(TimeSpan.FromSeconds(5));
+        // Made at startup: only making one takes an operations connection.
+        Assert.Equal(32, (await storage.Query.GetSystemKeyAsync(key, soon.Token)).Length);
     }
 
     private sealed class ListLogger : ILogger<AroniaInitializer>

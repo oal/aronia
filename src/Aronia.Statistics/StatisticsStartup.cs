@@ -21,6 +21,8 @@ internal sealed partial class StatisticsStartup(StatisticsState state, Statistic
             await session.Statistics.EnsureAsync(cancellationToken).ConfigureAwait(false);
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
+        // So that no operation has to make it, on a second connection.
+        await storage.Query.GetSystemKeyAsync(StatisticsCursors.KeyName, cancellationToken).ConfigureAwait(false);
         if (!state.Enabled)
         {
             LogOff(logger, state.Options.Enabled is null ? "it is a development environment (Aronia:Statistics:Enabled turns it on)" : "Aronia:Statistics:Enabled is false");

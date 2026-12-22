@@ -1138,6 +1138,16 @@ a prefix redirect at `/` (another locale's old root would catch every miss); whe
 the site's order of locales wins. The redirect carries the locale it was found in, and a miss is tagged with every
 locale's `r:{site}:{locale}`.
 
+A page takes three round trips to Postgres and one connection at a time: its route; its document with its routes (and the route of the
+page it is mounted on); then what it references with its breadcrumbs. Each deeper `select` of a reference adds one, and a preview
+stack a few to match the path. A listing takes two: its documents, then what they reference with their routes. On a site with field
+fallback either takes one more when a localized field of a document is empty (and so does each deeper level where one is): the documents it
+falls back to are read before the references, which can be theirs. With `count=exact` a listing takes one more, the end of the transaction that gives the documents and the count one
+snapshot, and so does a search with snippets or by vectors, whose settings need one. Preparing a lookup takes one too, once per
+connection ([02](02-architecture.md#kept-plans)). Reads that need nothing of each other are sent together (`IQueryStore.TogetherAsync`)
+rather than on several connections, so a small pool can't run dry.
+SQLite has no round trips and makes them in order.
+
 ### As built (M4-A): the query engine and the REST endpoints
 
 Every Query API read goes through the **query engine** (`Aronia.Query.QueryEngine`, in the domain core, with no HTTP in

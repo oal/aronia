@@ -549,6 +549,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on
+  SQLite), or `DocumentShaper.Alongside` for one that can go with the shaper's next read. Don't start tasks for them inside the engine: a read never
+  holds a connection while it waits for another, and nothing it started may outlive it. What a session of `BeginQueryReadAsync` needs of the query store it
+  asks its own `StackReads`, never `IStorage.Query` (#420). An operation may ask `Query` for what takes a read's connection, never for one of its own pool. `ConcurrentReadTests`
+  hold this on pools of one and two connections, and count a page's and a list's round trips.
+- Kept plans on Postgres ([02](docs/spec/02-architecture.md#kept-plans)): a published read that finds rows by key goes through `LookupAsync` or
+  `KeptPlans.ReadAsync` (`PostgresQueryStore`), prepared with one plan for all values, if its text is always the same (a prepared statement stays on its connection). Anything with the reader's filter, sort, search or limit, and every
+  preview stack, stays on `ListAsync`: a plan made without the values reads up to 1 500 times as much. In a batch (`ReadsTogether`) the
+  lookups go last and are prepared alone. `KeptPlansTests` counts the statements and their scans; a new lookup joins it.
 - Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
   missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
   every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.

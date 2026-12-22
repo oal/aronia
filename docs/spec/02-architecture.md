@@ -77,13 +77,17 @@ app.Run();
   of 100 for the wake-up listener, maintenance and backups. Each busy connection keeps 10 to 20 MB of the database server's
   memory until it closes, and more connections than the processors serve make nothing faster: with the earlier default of
   65, a small Postgres ran out of memory under a burst of reads that 10 connections served as fast (#184). A burst then
-  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. An idle
+  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. No read holds
+  a connection while it waits for another ([06](06-api.md#query-api)), a preview that merges its layers included, so waiting is all it does. An
+  operation that reads through the Query API (the statistics of missing pages) waits for a read's connection while it holds its own, and nothing waits the other way. An idle
   pooled connection closes after a minute, in every pool Aronia opens (`Connection Idle Lifetime` in the connection string overrides it, and a longer `Connection Pruning Interval` lengthens it), so a burst's
   memory goes back soon after. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
   `Aronia.Search.Vector` and `Aronia.Assistant` each keep a pool of their own of at most 2 beside it, and the event consumers' claims one of 3 (one each
   for the search indexer, the webhook dispatcher and vector search): a claim holds its connection while the consumer works
-  through its batch and writes on an operations connection, so the loops never take the connections an editor's save needs. Startup logs a warning, and `system.status` (`connections`, which `aronia
+  through its batch and writes on an operations connection, so the loops never take the connections an editor's save needs. The keys
+  the system keeps for itself are made at startup and read from the reads' pool, since an operation that needs one holds its own
+  connection already (#426). Startup logs a warning, and `system.status` (`connections`, which `aronia
   doctor` checks) reports it, when the budget plus the listener and the claims exceed the server's `max_connections` less its
   reserved slots. `Aronia:Identity` is checked too: outside development, `AllowLoopbackClients` set to
   true, or no `Issuer` (the host's public base URL, else taken from each request's `Host` header), stops the host;
@@ -95,6 +99,38 @@ app.Run();
   `Aronia:Webhooks`, `Aronia:Retention` and `Aronia:Media`; `MapAronia()` also maps `/health/live` and `/health/ready`.
 - The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
   and added with `AddSite<MainSite>()`.
+
+### Kept plans
+
+Postgres plans a statement again each time it runs, and for a page of the site that took longer than reading it. The Query API's lookups
+over what is published are therefore prepared, and each connection keeps one plan for each: the page at a path, redirects,
+breadcrumbs, routes, singletons and referenced entries. `KeptPlans` (`Aronia.Postgres`) reads them.
+
+- **Only lookups by key.** A listing, a search, the tree's walk and anything else with the reader's own filter or limit is planned
+  with its values, as before. A plan made without them read up to 1 500 times as much on 100 000 pages (a search: 66 blocks became 101 000), and
+  Postgres picks that plan by itself once such a statement is prepared, so they aren't. Nor is a preview's: its statements
+  name its layers and can carry its documents.
+- **Only statements whose text is always the same.** A prepared statement stays on its connection until that closes, so a referenced entry or a
+  singleton read for a request that selects fields, whose text is written after them, is planned each time, and so are documents by id.
+- **Lookups sent with other reads** (a page's document with its routes) are kept as they are alone. They come last in their batch, as the
+  settings they are planned with hold until its end, and only they are prepared.
+- **What a connection holds:** a statement is prepared on a connection when it was also read within the last minute, so a page asked for now and then costs no
+  extra round trip. There are about ten in all, some 2 MB of the server's memory per connection. Operations, the worker and event consumers prepare nothing.
+- **When a site grows**, a plan stays as it was made until Postgres next analyzes the tables, which autovacuum does about a minute after many rows
+  changed. After an import into an almost empty database, some lookups read a whole index until then (up to 23 000 blocks instead of 44 on 20 000 pages);
+  their answers are right. Planning each time has the same window, with other lookups. `ANALYZE` ends it at once.
+- **When tables change** (a migration, a schema plan, another host's), Postgres plans again by itself. If a returned column changed its
+  type, a prepared statement fails once on each connection; the lookup is then read again without it, and its answer is the same.
+- **The connection string wins:** a `plan_cache_mode` in its `Options` is kept, and statements are planned as it says. `Max Auto Prepare` turns on
+  Npgsql's own automatic preparation, which Aronia leaves off, since it would prepare the listings and searches too.
+- **To turn it off**, put `Max Auto Prepare=0` in the connection string, or `UsePostgres(…, o => o.PrepareStatements = false)`. Npgsql's
+  multiplexing turns it off too.
+- **Behind a pooler nothing is prepared**, the tree's walk included. One that hands each transaction to any server can run a prepared statement on a
+  server that has another under its name. The host asks each new connection once for the server's process id: PgBouncer gives its clients
+  ids of its own, and the first difference turns preparing off. For a pooler that passes the server's id on, set `PrepareStatements = false`.
+- **To prepare behind PgBouncer anyway**, set `PrepareStatements = true`, `max_prepared_statements` above 0 in PgBouncer and `No Reset On Close=true` in the
+  connection string. Without `max_prepared_statements`, reads fail or **answer with another statement's rows**; without `No Reset On Close`, Npgsql's reset between
+  requests drops statements PgBouncer counts on, and reads fail now and then.
 
 ### One process, two host names (M19)
 

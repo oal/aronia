@@ -95,6 +95,31 @@ public sealed partial class PostgresStorageOptions
         }
     }
 
+    /// <summary>
+    /// Whether the Query API's lookups and the tree's walk are prepared, so the server plans the lookups once per connection
+    /// (docs/spec/02-architecture.md#kept-plans). Null: yes, unless the connection string says <c>Max Auto Prepare=0</c> or the connection goes
+    /// through a pooler. True prepares behind a pooler too, which must then follow prepared statements and needs <c>No Reset On Close=true</c>
+    /// in the connection string: without them reads fail, or answer with another statement's rows.
+    /// </summary>
+    public bool? PrepareStatements { get; set; }
+
+    /// <summary>What a pool over <paramref name="pool"/> prepares; a <c>plan_cache_mode</c> among its <c>Options</c> is kept.</summary>
+    internal KeptPlans PlansOf(NpgsqlDataSourceBuilder pool)
+    {
+        var settings = pool.ConnectionStringBuilder;
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        var off = settings.MaxAutoPrepare == 0 && (raw.ContainsKey("Max Auto Prepare") || raw.ContainsKey("MaxAutoPrepare"));
+        // Postgres takes -c plan_cache_mode=… and --plan-cache-mode=….
+        var mode = settings.Options?.Replace('-', '_').Contains("plan_cache_mode", StringComparison.OrdinalIgnoreCase) == true;
+        // Npgsql can't prepare a statement on a multiplexed connection.
+        var plans = new KeptPlans((PrepareStatements ?? !off) && !settings.Multiplexing, choosesMode: !mode);
+        if (plans.Enabled && PrepareStatements is null)
+        {
+            plans.StopBehindPooler(pool);
+        }
+        return plans;
+    }
+
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString))
@@ -161,8 +186,9 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
             reads.ConnectionStringBuilder.Options = (string.IsNullOrWhiteSpace(existing) ? "" : existing + " ") +
                 "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
+        var plans = options.PlansOf(reads);
         _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource);
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans);
         var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
@@ -324,7 +350,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn);
+            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn,
+                source == _queryDataSource ? ((PostgresQueryStore)Query).On(connection) : null);
         }
         catch
         {
@@ -341,7 +368,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 }
 
-internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null) : IStorageSession
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null,
+    IStackReads? stackReads = null) : IStorageSession
 {
     private bool _completed;
 
@@ -384,6 +412,8 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     }
 
     private readonly PendingWrites _writes = new(connection, transaction);
+
+    public IStackReads StackReads => stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 
     public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes, turn);
 
