@@ -672,8 +672,13 @@ The first two also need that the key, and the renamed field's other keys, had be
 renamed field stays empty. Nothing marks these drafts, so after the upgrade look through the open drafts and changesets of the types the plan step names, for a renamed field that is empty: move the value by hand, or take it from
 the entry's history (restore the field's version, or discard the draft to go back to what is published).
 
-One kind of value is lost to the reading. The earlier version sometimes stored a draft from before the key was used again as a version of the newer model (a checkpoint, or a publish), so the version says the
-value is the new field's. While that field is there the value reads as its; once it is pruned the value is dropped with it, though the earlier version could then read it as the renamed field's again. It is still in the stored version.
+A draft shows its changed fields over what is published. Where the earlier version showed the draft's value in a renamed field because it read that field from another's key, the field keeps the value and is marked as changed. A field the draft
+doesn't mark as changed shows what is published, so one emptied while the earlier version showed the published value as missing shows that value again.
+
+One kind of stored version is read wrong. The earlier version sometimes stored a value from before the key was used again as a version of the newer model (a checkpoint, or a publish of a draft), so the version says the value is the new field's, and
+nothing tells it from one that was written there. It is read as that field's wherever the version is: in the history, and when it is the published one, in what is served and in the drafts over it. So the new field, or the one it was renamed to since,
+can show the older field's value where the earlier version showed nothing, and once the new field is pruned the value is dropped with it, though the earlier version could then read it as the renamed field's again. It is still in the stored version:
+set the field right and publish.
 
 The host logs how many entries it writes before it starts. It holds the publish lock meanwhile, so publishing waits, and so does another host that starts, for the schema lock (it logs that it does). On Postgres, 100,000 entries of which
 1,000 were affected took 6 seconds, and 20,000 that all were took 33. A changeset whose drafts are rewritten loses its approval and has to be approved again. A database where no key was used again has nothing to do.

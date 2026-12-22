@@ -675,7 +675,7 @@ public sealed class SchemaPlannerTests
                 {
                     if (random.Next(4) == 0)
                     {
-                        drafts[i] = (Edited(earlier.ReadDraft(type, drafts[i].Draft.Data), drafts[i].Draft, drafts[i].Given), drafts[i].Given);
+                        drafts[i] = (Edited(earlier.ReadOver(type, versions[drafts[i].Draft.EntryId], drafts[i].Draft), drafts[i].Draft, drafts[i].Given), drafts[i].Given);
                     }
                 }
                 var given = new[] { new Dictionary<int, string?>(), new Dictionary<int, string?>() };
@@ -685,7 +685,8 @@ public sealed class SchemaPlannerTests
                 var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, data, null, model.Hash, [], null, Aronia.Operations.Actor.System.ToRef(), appliedAt[revision]);
                 versions[version.Id] = version;
                 // As it was published, or edited.
-                var draft = new DraftRow(Guid.Empty, "", null, 1, (JsonObject)data.DeepClone(), null, [], [], [], Aronia.Operations.Actor.System.ToRef(), appliedAt[revision].AddMinutes(30))
+                // The version it is based on goes for its entry's id here.
+                var draft = new DraftRow(version.Id, "", null, 1, (JsonObject)data.DeepClone(), null, [], [], [], Aronia.Operations.Actor.System.ToRef(), appliedAt[revision].AddMinutes(30))
                 {
                     Bases = new JsonObject(fields.Select(f => f.Key).Append("o").Select(k => KeyValuePair.Create(k, (JsonNode?)version.Id.ToString()))),
                 };
@@ -696,28 +697,37 @@ public sealed class SchemaPlannerTests
                 var repaired = drafts.Select(d => code.History.Repair(read, d.Draft, new CompletedHistory(appliedAt, recorded), versions)).ToList();
                 foreach (var ((stored, last), now) in drafts.Zip(repaired))
                 {
-                    var (old, reads) = (earlier.ReadDraft(type, stored.Data), read.Upgrade(now.Data));
+                    var (based, mended) = (versions[stored.EntryId], Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(read, now));
+                    // What the entry is read as: the changed fields over the version.
+                    var (old, reads) = (earlier.ReadOver(type, based, stored),
+                        read.Upgrade(Aronia.Content.Drafts.Overlay(code.History.Rekey(read, based.Data, based.SchemaHash), mended.Data, mended.ChangedFields)));
                     foreach (var (field, place) in fields.SelectMany(f => new[] { (f, 0), (f, 1) }))
                     {
                         var (was, then) = place == 0 ? ((string?)old[field.Key], (string?)reads[field.Key]) : ((string?)old["o"]?[field.Key], (string?)reads["o"]?[field.Key]);
                         var its = last[place].GetValueOrDefault(field.Id);
                         var right = was?.StartsWith($"{field.Id}@", StringComparison.Ordinal) == true || (was is null && last[place].ContainsKey(field.Id) && its is null);
-                        // One that started with a copy has what the other had then.
-                        var copy = copied.Any(c => c.Id == field.Id && then?.StartsWith($"{c.Of}@", StringComparison.Ordinal) == true) && !last[place].ContainsKey(field.Id);
+                        // One that started with a copy has what the other had then, which can have been a copy too.
+                        var others = Sources(field.Id).Any(of => then?.StartsWith($"{of}@", StringComparison.Ordinal) == true);
+                        var copy = others && !last[place].ContainsKey(field.Id);
                         // It had another's, which that one has got back: it reads what an earlier version left under its own earlier key.
                         var moved = was is not null && fields.Any(f => (string?)(place == 0 ? reads : reads["o"])![f.Key] == was);
+                        // The version has its own, where nothing or another's was read: the draft doesn't say the field changed.
+                        var published = others || then?.StartsWith($"{field.Id}@", StringComparison.Ordinal) == true;
                         healed += was != then && then is not null && then == its ? 1 : 0;
-                        Assert.True(was == then || (then is not null && then == its) || (!right && (then is null || copy || moved)),
-                            $"Seed {seed}: '{(place == 1 ? "o." : "")}{field.Key}' of a draft edited at {stored.UpdatedAt:HH:mm}, {stored.Data.ToJsonString()}, was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
-                            $"{now.Data.ToJsonString()} {code.History.Serialize()} (field {field.Id} was last given {(last[place].ContainsKey(field.Id) ? its ?? "nothing, on purpose" : "nothing")}). Models, an hour apart: {string.Join(" / ", log)}");
+                        Assert.True(was == then || (last[place].ContainsKey(field.Id) && then == its) || (!right && (then is null || copy || moved)) || (published && (was is null || !right)),
+                            $"Seed {seed}: '{(place == 1 ? "o." : "")}{field.Key}' of a draft edited at {stored.UpdatedAt:HH:mm}, {stored.Data.ToJsonString()} with {string.Join(",", stored.ChangedFields)} changed of " +
+                            $"{based.Data.ToJsonString()} (revision {revisions[based.SchemaHash]}), was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
+                            $"{now.Data.ToJsonString()} with {string.Join(",", now.ChangedFields)} changed, {code.History.Serialize()} (field {field.Id} was last given {(last[place].ContainsKey(field.Id) ? its ?? "nothing, on purpose" : "nothing")}). Models, an hour apart: {string.Join(" / ", log)}");
                     }
                 }
                 if (seed % 2 == 1 && random.Next(5) == 0)
                 {
                     rows[^1] = Row(model, revision, SchemaHistories.Complete(rows));
                     recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
-                    drafts = [.. drafts.Zip(repaired, (d, now) => (now with { Data = read.Upgrade(now.Data) }, d.Given))];
+                    drafts = [.. drafts.Zip(repaired, (d, now) => (Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(read, now) is var its ? its with { Data = read.Upgrade(its.Data) } : now, d.Given))];
                 }
+
+                IEnumerable<int> Sources(int id) => copied.Where(c => c.Id == id).SelectMany(c => Sources(c.Of).Append(c.Of));
 
                 DraftRow Edited(JsonObject view, DraftRow edited, Dictionary<int, string?>[] last)
                 {
@@ -728,7 +738,15 @@ public sealed class SchemaPlannerTests
                             values![field.Key] = last[place][field.Id] = random.Next(3) == 0 ? null : $"{field.Id}@{written++}";
                         }
                     }
-                    return edited with { Data = view, UpdatedAt = appliedAt[revision].AddMinutes(30) };
+                    var published = versions[edited.EntryId];
+                    var changed = Aronia.Content.Drafts.ChangedFields(type, view, earlier.Read(type, published.Data, published.SchemaHash));
+                    return edited with
+                    {
+                        Data = view,
+                        ChangedFields = changed,
+                        Bases = new JsonObject(changed.Select(f => KeyValuePair.Create(f, (JsonNode?)published.Id.ToString()))),
+                        UpdatedAt = appliedAt[revision].AddMinutes(30),
+                    };
                 }
             }
         }
@@ -768,15 +786,20 @@ public sealed class SchemaPlannerTests
         static JsonObject Both(string json) { var data = JsonNode.Parse(json)!.AsObject(); data["o"] = data.DeepClone(); return data; }
         var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, Both("""{ "p": "P1", "s": "S1" }"""), null, rows[0].Hash, [], null, Aronia.Operations.Actor.System.ToRef(), start);
         var id = version.Id.ToString();
-        var draft = new DraftRow(Guid.Empty, "", null, 1, Both(held), null, ["p", "o"], new JsonObject { ["p"] = id, ["o"] = id }, [], Aronia.Operations.Actor.System.ToRef(), start.AddHours(editedAfter).AddMinutes(30));
+        // An edit names the fields it changed by their keys in the model it was made in, and a plan that rewrites the draft leaves those.
+        List<string> changed = [.. models.Split(" / ")[Math.Min(editedAfter, rows.Count) - 1].Split(' ').Select(f => f.Split('<')[0]), "o"];
+        var draft = new DraftRow(Guid.Empty, "", null, 1, Both(held), null, changed, new JsonObject(changed.Select(k => KeyValuePair.Create(k, (JsonNode?)id))), [], Aronia.Operations.Actor.System.ToRef(), start.AddHours(editedAfter).AddMinutes(30));
 
         var now = code.History.Repair(code.FindType("article")!, draft, new CompletedHistory(rows.ToDictionary(r => r.Number, r => start.AddHours(r.Number)), recorded), new Dictionary<Guid, VersionRow> { [version.Id] = version });
 
-        foreach (var values in new[] { now.Data, now.Data["o"]!.AsObject() })
+        // As the entry is read, with the draft over the version it is based on.
+        var (type, was) = (code.FindType("article")!, new HistoryBefore345(recorded, revisions).ReadOver(code.FindType("article")!, version, draft));
+        var its = Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(type, now);
+        var reads = type.Upgrade(Aronia.Content.Drafts.Overlay(code.History.Rekey(type, version.Data, version.SchemaHash), its.Data, its.ChangedFields));
+        foreach (var (old, values) in new[] { (was, reads), (was["o"]!.AsObject(), reads["o"]!.AsObject()) })
         {
-            Assert.Equal(moves ? ("P2", null) : ((string?)draft.Data["q"], (string?)draft.Data["p"]), ((string?)values["q"], (string?)values["p"]));
+            Assert.Equal(moves ? ("P2", null) : ((string?)old["q"], (string?)old["p"]), ((string?)values["q"], (string?)values["p"]));
         }
-        Assert.Equal(moves ? ["q", "o"] : ["p", "o"], now.ChangedFields);
     }
 
     /// <summary>A later model: fields renamed, removed, added, or added with a copy of another's values, with their attributes kept or not.</summary>

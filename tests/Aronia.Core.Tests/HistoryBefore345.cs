@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Schema;
+using Aronia.Storage;
 
 namespace Aronia.Core.Tests;
 
@@ -25,6 +27,19 @@ internal sealed class HistoryBefore345(SchemaHistoryData data, IReadOnlyDictiona
             result[field.Key] = ReadKeys(field, type, Data.Fields?.GetValueOrDefault(type.Key)).FirstOrDefault(values.ContainsKey) is { } key ? Upgraded(field, values[key]) : null;
         }
         return result;
+    }
+
+    /// <summary>What an entry with a draft was read as: the draft's changed fields laid over the version it is based on, each under the key the draft names.</summary>
+    public JsonObject ReadOver(ContentTypeSchema type, VersionRow version, DraftRow draft)
+    {
+        var renames = Data.Fields?.GetValueOrDefault(type.Key);
+        string Now(string key) => type.FindField(key) is not null ? key : type.Fields.FirstOrDefault(f => ReadKeys(f, type, renames).Contains(key))?.Key ?? key;
+        var values = new JsonObject();
+        foreach (var (key, value) in draft.Data.OrderBy(p => Now(p.Key) == p.Key ? 0 : 1))
+        {
+            values.TryAdd(Now(key), value?.DeepClone());
+        }
+        return ReadDraft(type, Drafts.Overlay(DropStale(type, version.Data, version.SchemaHash), values, draft.ChangedFields.Select(Now)));
     }
 
     private JsonNode? Upgraded(FieldSchema field, JsonNode? value)
