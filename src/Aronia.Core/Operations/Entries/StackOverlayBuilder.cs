@@ -101,6 +101,8 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 
         private Dictionary<(string Key, string Locale), StackMount>? _mounts;
 
+        private static readonly string QueryTimeout = Fail.CamelCase(nameof(UnavailableReason.QueryTimeout));
+
         /// <summary>Read by the session of <c>ctx</c>: asking the query store would take a second connection while this one is held (#420).</summary>
         private IStackReads Queries => ctx.Session.StackReads;
 
@@ -302,9 +304,10 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                     await ProjectAsync(id, prepared, ct).ConfigureAwait(false);
                 }
             }
-            catch (ProblemException)
+            catch (ProblemException ex) when (ex.Problem.Reason != QueryTimeout)
             {
-                // An entry the running model can't project: it reads as its highest layer has it.
+                // An entry the running model can't project: it reads as its highest layer has it. A read that ran out of time
+                // (queryTimeout) says nothing about the entry, and on Postgres it ends the session's transaction.
             }
             _done[id] = true;
         }

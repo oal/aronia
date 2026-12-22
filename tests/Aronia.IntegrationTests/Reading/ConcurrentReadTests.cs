@@ -123,6 +123,46 @@ public sealed class ConcurrentReadTests
         }
     }
 
+    /// <summary>
+    /// The mount's settings are read while an entry is merged. When that read runs out of time, the preview says so: it isn't an entry
+    /// that can't be merged, and on Postgres the overlay's transaction is over.
+    /// </summary>
+    [Fact]
+    public async Task An_overlay_whose_read_runs_out_of_time_is_a_query_timeout()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:00.500" });
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var tale = await Entries.CreateAndPublishAsync(host, Routes.Story("tale"));
+        var lower = await Cs.CreateAsync(host, "Lower");
+        var upper = await Cs.CreateAsync(host, "Upper");
+        foreach (var (layer, slug) in new[] { (lower, "blog"), (upper, "journal") })
+        {
+            (await Routes.SlugAsync(host, news, slug, layer)).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, tale, layer, new JsonObject { ["heading"] = "From " + slug })).Expect(HttpStatusCode.OK);
+        }
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, lower, upper);
+        Task<Reply> PreviewAsync() => host.Query.GetJson("sites/main/resolve?path=/journal/2027/tale", PreviewTests.With(token));
+        Assert.Equal("From journal", (string?)(await PreviewAsync()).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["heading"]);
+
+        // The settings' document alone never comes; every other one is read as before.
+        await Database.ExecuteAsync(host, TestDb.Either($"""
+            CREATE FUNCTION aronia.test_slow(id uuid) RETURNS boolean LANGUAGE plpgsql STABLE COST 1000000
+                AS $$ BEGIN IF id = '{settings}' THEN PERFORM pg_sleep(30); END IF; RETURN true; END $$;
+            ALTER TABLE aronia.published_documents RENAME TO real_documents;
+            CREATE VIEW aronia.published_documents AS SELECT * FROM aronia.real_documents WHERE aronia.test_slow(entry_id);
+            """, $"""
+            ALTER TABLE published_documents RENAME TO real_documents;
+            CREATE VIEW published_documents AS SELECT * FROM real_documents WHERE CASE WHEN entry_id = '{settings}'
+                THEN (WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n) ELSE 1 END;
+            """));
+        (await PreviewAsync()).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
+        // A read that needs no overlay still has its answer.
+        (await host.Query.GetJson("sites/main/resolve?path=/news")).Expect(HttpStatusCode.OK);
+    }
+
     [Theory]
     [InlineData("query.cursor")]
     [InlineData("authoring.cursor")]
