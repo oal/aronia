@@ -337,20 +337,11 @@ public sealed class FieldSchema
     /// An embedded component in the current shape: a renamed component type's earlier key becomes its current one. It is a
     /// component field's value (its type in <c>type</c>) or a rich-text node's attrs (<c>componentType</c>).
     /// </summary>
-    internal static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
+    private static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
     {
         var result = (JsonObject)component.DeepClone();
         var typeKey = component.ContainsKey("componentType") ? "componentType" : "type";
-        if ((string?)component[typeKey] is not { } type)
-        {
-            return result;
-        }
-        var found = schema.FindTypeOrAlias(type);
-        if (found is null && result["fields"] is JsonObject left)
-        {
-            schema.History.UpgradeRemoved(schema, type, left);
-        }
-        else if (found is { IsComponent: true } componentType)
+        if ((string?)component[typeKey] is { } type && schema.FindTypeOrAlias(type) is { IsComponent: true } componentType)
         {
             result[typeKey] = componentType.Key;
             if (component["fields"] is JsonObject fields)
@@ -518,6 +509,10 @@ internal static class FieldSets
     /// </summary>
     public static FieldSchema? EarlierField(this IFieldSet set, FieldSchema field, IFieldSet previous) =>
         previous.FindField(field.Key) ?? field.RenamedFrom.Where(k => set.FindField(k) is null).Select(previous.FindField).FirstOrDefault(f => f is not null);
+
+    /// <summary>The keys of the fields of another set that this one has no field for, nor one renamed from it.</summary>
+    public static IEnumerable<string> Lacks(this IFieldSet set, IFieldSet other) =>
+        other.Fields.Select(f => f.Key).Where(k => set.FindField(k) is null && !set.Fields.Any(f => f.RenamedFrom.Contains(k)));
 }
 
 /// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>

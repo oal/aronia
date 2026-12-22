@@ -28,6 +28,32 @@ public sealed class LateComponentRenameTests
             (headline["key"], headline["renamedFrom"]) = ("title", new JsonArray("headline"));
         }
         SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(EditedModel.Field(m, "landingPage", "content").DeepClone());
+        EditedModel.Field(m, "faq", "items")["components"]!.AsArray().Add(type[0]);
+        var kicker = EditedModel.Field(m, type[0], "kicker");
+        kicker["retired"] = false;
+        if (parts.Contains("switch"))
+        {
+            (kicker["kind"], kicker["nullable"], kicker["constraints"]) = ("boolean", true, new JsonObject());
+        }
+        if (parts.Contains("bare"))
+        {
+            SchemaPlanTests.Type(m, type[0])["fields"]!.AsArray().Remove(kicker);
+        }
+        if (parts.FirstOrDefault(p => p.StartsWith("mood=", StringComparison.Ordinal)) is { } mood)
+        {
+            // The members, the first of them renamed from calm unless it is calm.
+            var members = mood[5..].Split(',');
+            m["enums"]!.AsArray().Add(new JsonObject
+            {
+                ["name"] = "Mood", ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]),
+                ["renamedFrom"] = members[0] == "calm" ? null : new JsonObject { [members[0]] = new JsonArray("calm") },
+            });
+            SchemaPlanTests.Type(m, type[0])["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "mood", ["kind"] = "enum", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["enum"] = "Mood",
+            });
+        }
         // An unrelated change that projects the notes again.
         var tagline = EditedModel.Field(m, "note", "tagline");
         tagline["placeholder"] = $"Model {version}";
@@ -64,8 +90,7 @@ public sealed class LateComponentRenameTests
     [InlineData("hero; banner<hero; poster; poster<banner; poster unrelated", "hero banner banner poster poster")]
     // One that is gone stays the same, whatever projects the documents again; and so it is when it comes back.
     [InlineData("hero; banner<hero; poster; poster unrelated; banner unrelated", "hero banner banner banner banner")]
-    // The former type's renamed field is read by the type that names it, and by the type itself when it comes back.
-    [InlineData("hero; hero title; banner title; banner<hero title; banner title unrelated", "hero hero hero banner banner")]
+    // The former type's renamed field is read by the type itself when it comes back.
     [InlineData("hero; hero title; banner title; hero title unrelated", "hero hero hero hero")]
     public async Task What_is_served_drafted_and_stored_has_the_same_type_after_every_deploy(string deploys, string types)
     {
@@ -134,66 +159,124 @@ public sealed class LateComponentRenameTests
         AssertHolds("banner", "Ride", "authored", (await Cs.EntryAsync(host, note, null, "en"))["fields"]!);
     }
 
-    /// <summary>The step says what is renamed, and isn't there when nothing is stored under the key.</summary>
+    /// <summary>The step says what is renamed, and what goes with a field the new type lacks. Neither is there when nothing is stored for it.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task The_rename_is_planned_where_a_component_is_stored(bool stored)
+    [InlineData("banner<hero", true, "rename banner from hero")]
+    [InlineData("banner<hero bare", true, "rename banner from hero, prune banner.kicker from hero")]
+    [InlineData("banner<hero bare", false, "")]
+    public async Task The_rename_is_planned_where_a_component_is_stored(string named, bool stored, string planned)
     {
         EditedModel.Use(Model(1, "hero"));
         await using var first = await EditedModel.StartAsync();
         if (stored)
         {
             // In a draft alone.
-            (await first.Authoring.PostJson("entries", new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = Holding("Ride") })).Expect(HttpStatusCode.Created);
+            var fields = Holding("Ride");
+            fields["sections"]![0]!["fields"]!["kicker"] = "New";
+            (await first.Authoring.PostJson("entries", new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields })).Expect(HttpStatusCode.Created);
         }
-        EditedModel.Use(Model(2, "banner"));
+        EditedModel.Use(Model(2, "banner bare"));
         await using var second = await first.RestartAsync();
-        EditedModel.Use(Model(3, "banner<hero"));
+        EditedModel.Use(Model(3, named));
         await using var host = await second.RestartAsync();
+        if (planned.Contains("prune", StringComparison.Ordinal))
+        {
+            // Values go, so a person says so.
+            await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        }
 
         var steps = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray();
-        Assert.Equal(stored ? ["banner from hero"] : [], steps.Where(s => (string?)s!["kind"] == "rename").Select(s => $"{s!["type"]} from {s["from"]}"));
+        Assert.Equal(planned, string.Join(", ", steps.Where(s => s!["from"] is not null).Select(s => $"{s!["kind"]} {s["type"]}{(s["field"] is { } field ? $".{field}" : "")} from {s["from"]}")));
     }
 
-    /// <summary>
-    /// A type that reads a key otherwise than the removed one it names is refused while a component is stored with it, and as the step says the removed type can come back instead (#419).
-    /// </summary>
+    /// <summary>A type that could read a value otherwise than the removed one it names is refused while a component of that one is stored, and as the step says the removed type can come back instead.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_type_that_reads_a_stored_key_differently_is_refused(bool stored)
+    [InlineData("hero; hero title; banner title; banner<hero title; hero title", "one of them has had a field key renamed, removed or used again")]
+    [InlineData("hero; banner switch; banner<hero switch; hero", "their fields 'kicker' hold values of different kinds, classes or enums")]
+    [InlineData("hero mood=calm; hero mood=quiet; hero mood=quiet,calm; banner mood=quiet,calm; banner<hero mood=quiet,calm; hero mood=quiet,calm", "an enum member's key in one of them has gone to another member")]
+    public async Task A_type_that_could_read_a_value_differently_is_refused(string deploys, string why)
     {
-        // The headline is renamed to title in hero, and both are fields of banner.
-        static Action<JsonObject> Both(int version, string spec) => m =>
+        var models = deploys.Split("; ");
+        EditedModel.Use(Model(1, models[0]));
+        var host = await EditedModel.StartAsync();
+        try
         {
-            Model(version, spec)(m);
-            var type = spec.Split('<', ' ')[0];
-            var title = EditedModel.Field(m, type, "headline").DeepClone();
-            title["key"] = "title";
-            SchemaPlanTests.Type(m, type)["fields"]!.AsArray().Add(title);
-        };
+            var fields = Holding("Ride");
+            fields["heading"] = "Note";
+            fields["sections"]![0]!["fields"]![models[0].Contains("mood", StringComparison.Ordinal) ? "mood" : "kicker"] = "calm";
+            var note = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields });
+            for (var i = 1; i < models.Length; i++)
+            {
+                EditedModel.Use(Model(i + 1, models[i]));
+                if (i == models.Length - 2)
+                {
+                    var error = await Assert.ThrowsAnyAsync<Exception>(() => host.RestartAsync());
+                    Assert.Contains($"Read the components of the removed type 'hero' as 'banner': {why}", error.ToString(), StringComparison.Ordinal);
+                    continue;
+                }
+                var next = await host.RestartAsync();
+                await host.DisposeAsync();
+                host = next;
+            }
+            var served = (await host.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+            AssertHolds("hero", "Ride", "served", served);
+            var values = served["sections"]![0]!["fields"]!;
+            Assert.Equal(models[0].Contains("mood", StringComparison.Ordinal) ? "quiet" : "calm", (string?)(values["mood"] ?? values["kicker"]));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>Wherever the only component is.</summary>
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("changeset")]
+    [InlineData("version")]
+    [InlineData("deleted")]
+    [InlineData("nested")]
+    [InlineData("text")]
+    [InlineData("nowhere")]
+    public async Task A_component_of_a_removed_type_is_found(string where)
+    {
         EditedModel.Use(Model(1, "hero"));
         await using var first = await EditedModel.StartAsync();
-        var fields = stored ? Holding("Ride") : [];
-        fields["heading"] = "Note";
-        var note = await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields });
-        EditedModel.Use(Model(2, "hero title"));
-        await using var second = await first.RestartAsync();
-        EditedModel.Use(Both(3, "banner"));
-        await using var third = await second.RestartAsync();
-        EditedModel.Use(Both(4, "banner<hero"));
-        if (!stored)
+        var fields = Holding("Ride");
+        fields.Remove(where == "text" ? "sections" : "content");
+        if (where == "nested")
         {
-            await using var named = await third.RestartAsync();
+            fields["sections"] = new JsonArray(new JsonObject { ["type"] = "faq", ["key"] = "f", ["fields"] = new JsonObject { ["items"] = fields["sections"]!.DeepClone() } });
+        }
+        var note = await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = new JsonObject { ["heading"] = "Note" } });
+        if (where != "nowhere")
+        {
+            (await Cs.PatchAsync(first, note, where == "changeset" ? await Cs.CreateAsync(first) : null, fields)).Expect(HttpStatusCode.OK);
+        }
+        if (where is "version" or "deleted" or "nested")
+        {
+            (await first.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+        }
+        if (where == "version")
+        {
+            (await Cs.PatchAsync(first, note, null, new JsonObject { ["sections"] = new JsonArray() })).Expect(HttpStatusCode.OK);
+            (await first.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+        }
+        if (where == "deleted")
+        {
+            (await first.Authoring.PostJson($"entries/{note}/unpublish")).Expect(HttpStatusCode.OK);
+            (await first.Authoring.PostJson($"entries/{note}/delete")).Expect(HttpStatusCode.OK);
+        }
+        EditedModel.Use(Model(2, "banner switch"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Model(3, "banner<hero switch"));
+        if (where == "nowhere")
+        {
+            await using var named = await second.RestartAsync();
             return;
         }
 
-        var error = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
-        Assert.Contains("the stored key 'headline' isn't the same field in both", error.ToString(), StringComparison.Ordinal);
-
-        EditedModel.Use(Model(5, "hero title"));
-        await using var host = await third.RestartAsync();
-        AssertHolds("hero", "Ride", "served", (await host.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!);
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => second.RestartAsync());
+        Assert.Contains("Read the components of the removed type 'hero' as 'banner'", error.ToString(), StringComparison.Ordinal);
     }
 }
