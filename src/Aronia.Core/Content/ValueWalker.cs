@@ -124,80 +124,88 @@ public static class ValueWalker
     }
 
     /// <summary>Every component in the tree, outermost first.</summary>
-    public static IEnumerable<ComponentSite> Components(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    public static IEnumerable<ComponentSite> Components(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
+        Fields(schema, set, values, pointer).SelectMany(ComponentsAt);
+
+    /// <summary>The components a field holds itself, not those inside them.</summary>
+    private static IEnumerable<ComponentSite> ComponentsAt(FieldSite site)
     {
-        foreach (var site in Fields(schema, set, values, pointer))
+        switch (site.Field.Kind)
         {
-            switch (site.Field.Kind)
-            {
-                case FieldKind.Component when site.Value is JsonObject item:
-                    yield return new ComponentSite(item, site.Field, site.Pointer, site.Path);
-                    break;
-                case FieldKind.Components when site.Value is JsonArray items:
-                    for (var i = 0; i < items.Count; i++)
+            case FieldKind.Component when site.Value is JsonObject item:
+                yield return new ComponentSite(item, site.Field, site.Pointer, site.Path);
+                break;
+            case FieldKind.Components when site.Value is JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i] is JsonObject item)
                     {
-                        if (items[i] is JsonObject item)
-                        {
-                            yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
-                        }
+                        yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
                     }
-                    break;
-                case FieldKind.RichText when site.Field.Components.Count > 0 && site.Value is JsonObject doc:
-                    foreach (var (attrs, at, index) in RichTextComponents(doc, site.Pointer))
+                }
+                break;
+            case FieldKind.RichText when site.Field.Components.Count > 0 && site.Value is JsonObject doc:
+                foreach (var (attrs, at, index) in RichTextComponents(doc, site.Pointer))
+                {
+                    yield return new ComponentSite(attrs, site.Field, at, ItemPath(site.Path, attrs, index));
+                }
+                break;
+            case FieldKind.Objects when site.Value is JsonArray objects:
+                // Items of a list of plain objects have keys like components, so they are keyed and checked the same way.
+                for (var i = 0; i < objects.Count; i++)
+                {
+                    if (objects[i] is JsonObject item)
                     {
-                        yield return new ComponentSite(attrs, site.Field, at, ItemPath(site.Path, attrs, index));
+                        yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
                     }
-                    break;
-                case FieldKind.Objects when site.Value is JsonArray objects:
-                    // Items of a list of plain objects have keys like components, so they are keyed and checked the same way.
-                    for (var i = 0; i < objects.Count; i++)
-                    {
-                        if (objects[i] is JsonObject item)
-                        {
-                            yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
-                        }
-                    }
-                    break;
-            }
+                }
+                break;
         }
     }
 
     /// <summary>Every reference in the tree: reference and asset fields, internal links, rich-text links and shared components.</summary>
-    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
+        Fields(schema, set, values, pointer).SelectMany(FieldReferences).Concat(Fields(schema, set, values, pointer).SelectMany(SharedComponents));
+
+    /// <summary>The references a field holds itself, as <see cref="References(ContentSchema, IFieldSet, JsonObject, string)"/> finds them: not those in the fields inside it.</summary>
+    public static IEnumerable<ReferenceOccurrence> References(FieldSite site) => FieldReferences(site).Concat(SharedComponents(site));
+
+    private static IEnumerable<ReferenceOccurrence> FieldReferences(FieldSite site)
     {
-        foreach (var site in Fields(schema, set, values, pointer))
+        var field = site.Field;
+        switch (field.Kind)
         {
-            var field = site.Field;
-            switch (field.Kind)
-            {
-                case FieldKind.Ref or FieldKind.Asset when Target(site.Value) is { } target:
-                    yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
-                        field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required);
-                    break;
-                case FieldKind.Refs when site.Value is JsonArray items:
-                    for (var i = 0; i < items.Count; i++)
+            case FieldKind.Ref or FieldKind.Asset when Target(site.Value) is { } target:
+                yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
+                    field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required);
+                break;
+            case FieldKind.Refs when site.Value is JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (Target(items[i]) is { } item)
                     {
-                        if (Target(items[i]) is { } item)
-                        {
-                            yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required);
-                        }
+                        yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required);
                     }
-                    break;
-                case FieldKind.Link when site.Value is JsonObject link && (string?)link["kind"] == "internal" && Target(link["ref"]) is { } linked:
-                    yield return new ReferenceOccurrence(linked.Id, linked.Type, site.Path, site.Pointer + "/ref", ReferenceKind.Link, site.Required);
-                    break;
-                case FieldKind.RichText when site.Value is JsonObject doc:
-                    foreach (var (node, at) in RichTextLinks(doc, site.Pointer))
+                }
+                break;
+            case FieldKind.Link when site.Value is JsonObject link && (string?)link["kind"] == "internal" && Target(link["ref"]) is { } linked:
+                yield return new ReferenceOccurrence(linked.Id, linked.Type, site.Path, site.Pointer + "/ref", ReferenceKind.Link, site.Required);
+                break;
+            case FieldKind.RichText when site.Value is JsonObject doc:
+                foreach (var (node, at) in RichTextLinks(doc, site.Pointer))
+                {
+                    if (Target(node) is { } richTarget)
                     {
-                        if (Target(node) is { } richTarget)
-                        {
-                            yield return new ReferenceOccurrence(richTarget.Id, richTarget.Type, site.Path, at, ReferenceKind.RichTextLink, false);
-                        }
+                        yield return new ReferenceOccurrence(richTarget.Id, richTarget.Type, site.Path, at, ReferenceKind.RichTextLink, false);
                     }
-                    break;
-            }
+                }
+                break;
         }
-        foreach (var component in Components(schema, set, values, pointer))
+    }
+
+    private static IEnumerable<ReferenceOccurrence> SharedComponents(FieldSite site)
+    {
+        foreach (var component in ComponentsAt(site))
         {
             var shared = component.Item["ref"] ?? component.Item["sys"]?["ref"];
             if (shared is JsonValue value && value.GetValueKind() == JsonValueKind.String && Guid.TryParse(value.GetValue<string>(), out var id))

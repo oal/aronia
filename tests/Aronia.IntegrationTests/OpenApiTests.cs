@@ -72,6 +72,11 @@ public sealed class OpenApiTests
             Assert.NotNull(item["responses"]![http.SuccessStatus.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
             Assert.Equal(operation.Metadata.Reasons.Count, item["x-aronia-reasons"]!.AsArray().Count);
         }
+        // If-Match is an entry's draft revision or a changeset's version, and each says its own.
+        string? IfMatch(string path, string method) => (string?)document["paths"]![path]![method]!["parameters"]!.AsArray()
+            .SingleOrDefault(p => (string?)p!["name"] == "If-Match")?["description"];
+        Assert.Contains("fills baseRevision", IfMatch("/entries/{entry}", "patch"), StringComparison.Ordinal);
+        Assert.Equal("The changeset version the change is based on; fills version.", IfMatch("/changesets/{changeset}/abandon", "post"));
         var reasons = document["components"]!["schemas"]!["Problem"]!["x-aronia-reasons"]!.AsArray();
         Assert.Contains(reasons, r => (string?)r!["reason"] == "idempotencyKeyReused" && ((string?)r["hint"])!.Length > 0);
         // Every $ref resolves inside the document.

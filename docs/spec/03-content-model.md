@@ -176,7 +176,8 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
   - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
     locale with `from`). The locale must be one of the entry's site locales.
   - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
-    parts) and field revisions compare across parts.
+    parts) and field revisions compare across parts. A changeset's view has its own: its draft's, or the published view's
+    for a part it doesn't draft ([06](06-api.md#concurrency-and-idempotency)).
   - `entries.publish` publishes the invariant part and, by default, every variant with unpublished changes;
     `locales` picks variants (`[]` for the invariant part alone) and `invariant: false` leaves the invariant draft out.
   - Unpublishing a part keeps its values: its drafts stay based on the version it was last published as (their
@@ -492,9 +493,12 @@ comes due.
     draft's items, and read-only values the write leaves out are kept. A list operation or a nested path starts from the shared draft's field, so an agent that read
     the shared draft can address its items by key, and is a change when the result differs from what the changeset
     shows. The other fields are the shared draft's.
-  - **Protected values inside an object.** A whole object that leaves out a nested field with `[RequiresPermission]` gives that
-    field its default in the changeset, also when the shared draft has another value, and needs no permission where the changeset
-    shows the default. A nested path (`social.title`) changes one field and keeps the rest, so prefer it there.
+  - **Protected values inside an object.** A nested field with `[RequiresPermission]` that a whole value leaves out, and the
+    writer may not change, is the shared draft's too ([09](09-security.md#permissions)), so publishing the changeset doesn't
+    drop it; where the shared draft has none (its object is null, or the item gone) it is the default, whatever the changeset
+    showed. A writer who may change it resets it by leaving it out. One the write names is compared with what the changeset
+    shows, like any field: the shown value needs no permission and is written as given, any other does, the shared draft's
+    included.
   - **Read-only values.** Retired fields and a keyed singleton's own key are always the shared draft's in such a fork. A
     write may send them back, as the shared draft or as the changeset has them, without being refused as read-only.
   - The comparison is the core's, so patches, whole-part replacements, `entries.restoreVersion` and plan steps share it.
@@ -751,7 +755,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
-  a field retired, made writable again or made required counts so for what was published before, without publishing it again (the
+  a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
+  lists the published entries whose target isn't live, [04](04-schema.md#schema-migrations); the
   index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
@@ -924,9 +929,9 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 |---|---|
 | `.Slug()` | The entry's localized slug |
 | `.Parent()` | The path of the tree parent. A pattern that uses it makes the type a **tree page**. |
-| `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required. |
-| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to |
-| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives |
+| `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required, and shouldn't be `[Retired]`: a new page can't have a value there, so it can't be published (`ARN0040`, [04](04-schema.md#retired-fields-that-are-still-needed)). |
+| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to. The build warns when the reference, that slug or every type it can point to is `[Retired]` (`ARN0040`) |
+| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives. The build warns when the settings type, the reference or every type it can point to is `[Retired]` (`ARN0040`) |
 | `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
 
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the

@@ -1061,6 +1061,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
         string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The published parts of those of these entries (each named once) that are active and exist outside changesets: each with the entry's type and site as
+    /// stored, and the part's locale (empty for the invariant part).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);
 
