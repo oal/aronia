@@ -524,7 +524,7 @@ internal static class SchemaAnalysis
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException)
             {
-                // A value of another kind: plans applied a kind change inside a plain object before #288.
+                // A value of another kind: earlier versions applied a kind change inside a plain object (#288).
                 return !required;
             }
         }

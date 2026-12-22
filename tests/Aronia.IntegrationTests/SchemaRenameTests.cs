@@ -1114,4 +1114,60 @@ public sealed class SchemaRenameTests
         AssertAffected(steps, "alterField", "article", "aside", tooLong);
         AssertAffected(steps, "require", "article", "aside", missing, docs);
     }
+
+    /// <summary>
+    /// A plain object's field with new rules lists the published entries that break them, wherever the object is, and one whose kind
+    /// changes is refused, as a type's field is (#288).
+    /// </summary>
+    [Fact]
+    public async Task A_plain_objects_field_with_new_rules_lists_the_entries_and_a_kind_change_is_refused()
+    {
+        static void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            var label = ObjectField(m, "LinkItem", "label");
+            label["required"] = false;
+            label["nullable"] = true;
+            label["constraints"] = new JsonObject();
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+        async Task<string> Linked(string slug, string? label) => await Entries.CreateAndPublishAsync(older, Entries.LandingPage(slug, slug, "main", page, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = label } }),
+        }));
+        var missing = await Linked("missing", null);
+        await Linked("fine", "Fine");
+        // Stored before a kind change was refused.
+        var number = await Linked("number", "1");
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\": \"1\"', '\"label\": 1')::jsonb WHERE entry_id = $1::uuid", number);
+        await Database.ExecuteAsync(older, "UPDATE aronia.versions SET data = replace(data::text, '\"label\":\"1\"', '\"label\":1')::jsonb WHERE entry_id = $1::uuid", number);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            ObjectField(m, "NavLink", "caption")["kind"] = "boolean";
+        });
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => older.RestartAsync());
+        Assert.Contains("Change 'NavLink.caption' from text to boolean", refused.ToString(), StringComparison.Ordinal);
+
+        EditedModel.Use(m =>
+        {
+            Before(m);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObject(m, "LinkItem", "NavLink");
+            var caption = ObjectField(m, "NavLink", "caption");
+            caption["required"] = true;
+            caption["nullable"] = false;
+            caption["constraints"] = new JsonObject { ["maxLength"] = 5 };
+        });
+        await using var host = await older.RestartAsync();
+
+        var steps = await AppliedAsync(host);
+        AssertAffected(steps, "alterField", "NavLink", "caption", page, article, number);
+        AssertAffected(steps, "require", "NavLink", "caption", missing);
+    }
 }
