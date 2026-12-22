@@ -312,7 +312,7 @@ internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings 
         }
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9][a-z0-9-]{0,31}$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,31}\z")]
     private static partial System.Text.RegularExpressions.Regex ProviderName();
 
     /// <summary>Aronia's other cookies, which the session cookie's configured name must not take.</summary>
@@ -320,7 +320,7 @@ internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings 
 
     private static readonly string[] OwnCookiePrefixes = ["aronia_preview", "aronia_flow_", "aronia_oauth_"];
 
-    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9_.-]{1,64}$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_.-]{1,64}\z")]
     private static partial System.Text.RegularExpressions.Regex CookieName();
 }
 

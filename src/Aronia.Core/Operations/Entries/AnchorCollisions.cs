@@ -22,29 +22,31 @@ internal sealed class AnchorCollisions
     public sealed record Subtree(string SiteId, string Locale, Guid Root, string From, string To, IReadOnlyList<(Guid Entry, string Path)> Pages);
 
     /// <summary>A stored anchor and where the publish leaves it.</summary>
-    private sealed record Placed(RouteRow Anchor, string Path)
+    /// <param name="Returns">That is where it is stored, but an earlier change had moved it away.</param>
+    private sealed record Placed(RouteRow Anchor, string Path, bool Returns = false)
     {
         public Guid Id => Anchor.Id!.Value;
 
-        public bool Moves => Anchor.Path != Path;
+        public bool Moves => Returns || Anchor.Path != Path;
     }
 
-    private readonly Dictionary<Guid, (RouteRow Anchor, string? Path)> _known = [];
+    private readonly Dictionary<Guid, (RouteRow Anchor, string? Path, bool Returns)> _known = [];
 
     /// <summary>Adds an anchor the publish decides the path of (null when it goes away with what is below it).</summary>
-    public void Add(RouteRow anchor, string? path) => _known[anchor.Id!.Value] = (anchor, path);
+    /// <param name="returns"><see cref="FutureState.AnchorReturns"/>.</param>
+    public void Add(RouteRow anchor, string? path, bool returns) => _known[anchor.Id!.Value] = (anchor, path, returns);
 
     public async ValueTask CheckAsync(FutureState state, IReadOnlyList<Subtree> subtrees, CancellationToken ct)
     {
         var content = state.Context.Content;
-        var moves = _known.Values.Where(k => k.Path is not null && k.Path != k.Anchor.Path).Select(k => new Placed(k.Anchor, k.Path!)).ToList();
+        var moves = _known.Values.Where(k => k.Path is not null).Select(k => new Placed(k.Anchor, k.Path!, k.Returns)).Where(p => p.Moves).ToList();
         if (moves.Count == 0 && subtrees.Count == 0)
         {
             return;
         }
         var near = await content.FindAnchorsNearAsync(
             [.. moves.Select(m => (m.Anchor.SiteId, m.Anchor.Locale, m.Path)).Concat(subtrees.Select(s => (s.SiteId, s.Locale, s.To))).Distinct()], ct).ConfigureAwait(false);
-        List<Placed> all = [.. moves, .. near.Where(a => !_known.TryGetValue(a.Id!.Value, out var known) || known.Path == a.Path).Select(a => new Placed(a, a.Path))];
+        List<Placed> all = [.. moves, .. near.Where(a => !_known.TryGetValue(a.Id!.Value, out var known) || (known.Path == a.Path && !known.Returns)).Select(a => new Placed(a, a.Path))];
         var at = all.ToLookup(p => (p.Anchor.SiteId, p.Anchor.Locale, p.Path));
 
         await CheckAnchorsAsync(state, all, at, ct).ConfigureAwait(false);

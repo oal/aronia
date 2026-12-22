@@ -943,7 +943,7 @@ internal static class SyncApplier
             {
                 return (ex.Problem.Detail ?? ex.Problem.Title) + (locale is null ? "" : $" (in '{locale}')");
             }
-            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema, targetType: targetType) is { Count: > 0 } issues)
+            if (FieldValues.Check(schema, schema.Upgrade(values), ctx.Schema, ctx.Patterns, targetType: targetType) is { Count: > 0 } issues)
             {
                 return string.Join(" ", issues.Select(i => i.Message + (locale is null ? "" : $" in '{locale}'") + "."));
             }

@@ -305,7 +305,7 @@ internal static class SearchSql
 
 
     private static string Ident(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]*$") ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-z_][a-z0-9_]*\z") ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 }
 
 /// <summary>pgvector's text form, shared with <c>Aronia.Search.Vector</c>, which stores the embeddings this searches.</summary>

@@ -192,6 +192,13 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>The visibility of the route's document, when the Query API reads canonical routes (alternates follow it).</summary>
     public string? Visibility { get; init; }
 
+    /// <summary>
+    /// A redirect's address as a browser reads a URL: without the line breaks, tabs and other control characters in it. One stored
+    /// before it was written this way is read through this too.
+    /// </summary>
+    public static string? CleanLocation(string? location) =>
+        location is not null && location.Any(char.IsControl) ? string.Concat(location.Where(c => !char.IsControl(c))) : location;
+
     /// <summary>The path below the anchor (<c>2027/hello</c>), or the full path without one.</summary>
     public string StoredPath => AnchorPath is { } anchor ? RelativeTo(anchor, Path) : Path;
 

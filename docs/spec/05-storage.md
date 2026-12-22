@@ -382,7 +382,7 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 | Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
 | Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end when those paths' prefix redirects do, or would have if another anchor hadn't come to the path) |
 | Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
-| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
+| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints. They also say which layer a `baseRevision` was written in ([06](06-api.md#concurrency-and-idempotency)): one older than this is no longer checked for that |
 | Webhook deliveries | 30 days |
 | Job runs | 30 days |
 | Idempotency keys | 24 hours |

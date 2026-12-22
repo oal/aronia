@@ -1,4 +1,5 @@
 using Npgsql;
+using NpgsqlTypes;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -713,13 +714,30 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         ids.Count == 0 ? [] : await ListAsync(Referenced.Sql, Referenced.Map, ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(null), Sql.NullTextArray(), Sql.NullTextArray(),
             whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole)).ConfigureAwait(false);
 
-    public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson,
+        IReadOnlyCollection<Guid> except, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, 
-            "SELECT entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3 " +
-            "AND doc->'fields'->$4 = $5::jsonb AND NOT (entry_id = ANY($6)) ORDER BY entry_id LIMIT 1",
-            Sql.Text(type), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field), Sql.Jsonb(valueJson), Sql.UuidArray(except));
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as Guid?;
+        var result = new Guid?[valuesJson.Count];
+        var rows = result.Length == 0 ? [] : await ListAsync(
+            // The documents are read once, whatever the join does: each value's first holder, then which of the values asked for it is.
+            // IS TRUE keeps each IN a hashed subquery; = ANY of an array is hashed only when the plan is made for these parameters.
+            """
+            WITH held AS MATERIALIZED (
+                SELECT DISTINCT ON (value) value, entry_id
+                FROM (SELECT doc->'fields'->$4 AS value, entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3) d
+                WHERE (value IN (SELECT unnest($5::jsonb[]))) IS TRUE AND (entry_id IN (SELECT unnest($6::uuid[]))) IS NOT TRUE
+                ORDER BY value, entry_id
+            )
+            SELECT k.n, h.entry_id FROM unnest($5::jsonb[]) WITH ORDINALITY AS k(value, n) JOIN held h ON h.value = k.value
+            """,
+            r => (Index: (int)r.GetInt64(0) - 1, Entry: r.GetGuid(1)), ct,
+            Sql.Text(type), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field), new() { Value = valuesJson.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Jsonb },
+            Sql.UuidArray(except)).ConfigureAwait(false);
+        foreach (var (index, entry) in rows)
+        {
+            result[index] = entry;
+        }
+        return result;
     }
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";

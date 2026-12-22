@@ -119,7 +119,8 @@ public sealed class RetiredFieldRulesTests
             await PublishesAsync(tightened, entry, new() { ["tagline"] = "Again" });
         }
         await RefusedAsync(tightened, written, new() { ["heading"] = "Again" },
-            ("/fields/blocks/0/fields/headline", "fieldInvalid"), ("/fields/blocks/0/fields/headline", "fieldInvalid"),
+            // Its length only: a text that is too long isn't matched against the pattern.
+            ("/fields/blocks/0/fields/headline", "fieldInvalid"),
             ("/fields/blocks/0/fields/callToAction", "requiredMissing"), ("/fields/blocks/1/fields/items", "requiredMissing"));
         // The scheduled changeset publishes when it comes due, and what is stored is served as it was.
         tightened.Clock.Advance(TimeSpan.FromHours(2));
@@ -136,7 +137,7 @@ public sealed class RetiredFieldRulesTests
         Assert.Equal(Sorted(values, items, missing), Affected(await AppliedStepsAsync(host), "alterField", "note", "sections"));
         await PublishesAsync(host, fine, new() { ["tagline"] = "Writable" });
         await RefusedAsync(host, values, new() { ["tagline"] = "Writable" },
-            ("/fields/sections/0/fields/headline", "fieldInvalid"), ("/fields/sections/0/fields/headline", "fieldInvalid"), ("/fields/sections/0/fields/callToAction", "requiredMissing"));
+            ("/fields/sections/0/fields/headline", "fieldInvalid"), ("/fields/sections/0/fields/callToAction", "requiredMissing"));
         await RefusedAsync(host, items, new() { ["tagline"] = "Writable" }, ("/fields/sections", "fieldInvalid"));
         await RefusedAsync(host, missing, new() { ["tagline"] = "Writable" }, ("/fields/sections/0/fields/items", "requiredMissing"));
         // An editor can mend all of it now.

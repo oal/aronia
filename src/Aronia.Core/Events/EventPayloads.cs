@@ -102,7 +102,11 @@ public sealed record ChangesetPayload(string Title, string Kind, string State, l
 }
 
 /// <summary><c>changeset.entryAdded</c> and <c>changeset.entryRemoved</c>: the parts forked into (or removed from) the changeset; null is the invariant part.</summary>
-public sealed record ChangesetEntryPayload(Guid Entry, IReadOnlyList<string?> Parts, string? From);
+public sealed record ChangesetEntryPayload(Guid Entry, IReadOnlyList<string?> Parts, string? From)
+{
+    /// <summary>The entry's revision the added parts' drafts were written at, in the changeset.</summary>
+    public long? Revision { get; init; }
+}
 
 /// <summary><c>changeset.changeAdded</c>: a structural change recorded in the changeset.</summary>
 public sealed record ChangesetChangePayload(Guid Entry, string Kind, string? Locale);
