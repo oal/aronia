@@ -433,20 +433,21 @@ public sealed class AdminFoundationTests : IDisposable
     public async Task Entries_find_over_the_keys_finds_what_a_walk_over_every_entry_finds_in_every_view_and_order()
     {
         await using var host = await StartAsync();
-        async Task<string> Step(Task<string> made)
+        // Takes what to start, not a task: a request already running when the clock moves gets the time before or after, by chance.
+        async Task<string> Step(Func<Task<string>> make)
         {
             host.Clock.Advance(TimeSpan.FromMinutes(1));
-            return await made;
+            return await make();
         }
-        var anna = await Step(Entries.CreateAndPublishAsync(host, Entries.Author("Anna")));
-        var bjorn = await Step(Entries.CreateAndPublishAsync(host, Entries.Author("Bjørn")));
-        var cecilie = await Step(Entries.CreateAsync(host, Entries.Author("Cecilie")));
-        await Step(Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["bio"] = "Anonymous" } }));
-        var erik = await Step(Entries.CreateAndPublishAsync(host, Entries.Author("Erik")));
-        var frida = await Step(Entries.CreateAndPublishAsync(host, Entries.Author("frida")));
-        var gro = await Step(Entries.CreateAndPublishAsync(host, Entries.Author("Gro")));
+        var anna = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Author("Anna")));
+        var bjorn = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Author("Bjørn")));
+        var cecilie = await Step(() => Entries.CreateAsync(host, Entries.Author("Cecilie")));
+        await Step(() => Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["bio"] = "Anonymous" } }));
+        var erik = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Author("Erik")));
+        var frida = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Author("frida")));
+        var gro = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Author("Gro")));
         // An article titled apart in each locale.
-        var home = await Step(Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", anna)));
+        var home = await Step(() => Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", anna)));
         (await host.Authoring.PostJson($"entries/{home}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "hjem" } })).Expect(HttpStatusCode.Created);
         (await host.Authoring.PostJson($"entries/{home}/publish")).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -464,8 +465,8 @@ public sealed class AdminFoundationTests : IDisposable
             article["locale"] = "nb";
             return article;
         }
-        var fjell = await Step(Entries.CreateAndPublishAsync(host, Norwegian("fjell", "Fjell")));
-        await Step(Entries.CreateAsync(host, Norwegian("dal", "Dal")));
+        var fjell = await Step(() => Entries.CreateAndPublishAsync(host, Norwegian("fjell", "Fjell")));
+        await Step(() => Entries.CreateAsync(host, Norwegian("dal", "Dal")));
         // A changeset with a draft of a published entry, a variant's, an entry made in it and a delete; a scheduled one.
         var view = await Cs.CreateAsync(host, "View");
         host.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -474,10 +475,10 @@ public sealed class AdminFoundationTests : IDisposable
         (await Cs.PatchAsync(host, home, view, new JsonObject { ["heading"] = "Aaa" }, "nb")).Expect(HttpStatusCode.OK);
         var made = Entries.Author("Hilde");
         made["changeset"] = view;
-        await Step(Entries.CreateAsync(host, made));
+        await Step(() => Entries.CreateAsync(host, made));
         var elv = Norwegian("elv", "Elv");
         elv["changeset"] = view;
-        await Step(Entries.CreateAsync(host, elv));
+        await Step(() => Entries.CreateAsync(host, elv));
         (await Cs.PatchAsync(host, fjell, view, new JsonObject { ["heading"] = "Ås" }, "nb")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{gro}/delete", new JsonObject { ["changeset"] = view })).Expect(HttpStatusCode.OK);
         var later = await Cs.CreateAsync(host, "Later");
