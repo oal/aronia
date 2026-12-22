@@ -217,6 +217,19 @@ public sealed class StatisticsReadTests
     }
 
     [Fact]
+    public async Task A_redirect_from_a_counted_address_is_from_that_address_alone()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await PageAsync(host, "copied", home);
+        await CountAsync(host, [.. Missing("/copied%20").Times(3), .. Missing("/shop/*").Times(2), Missing("/shop/tea")]);
+        Assert.Equal(["/copied :3", "/shop/*:2", "/shop/tea:1"], await PathsAsync(host, "site=main"));
+        await RedirectAsync(host, StatisticsText.Written("/copied "), home);
+        await RedirectAsync(host, StatisticsText.Written("/shop/*"), home);
+        Assert.Equal(["/shop/tea:1"], await PathsAsync(host, "site=main"));
+    }
+
+    [Fact]
     public async Task A_locale_narrows_a_list()
     {
         await using var host = await StartAsync();

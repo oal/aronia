@@ -69,10 +69,16 @@ public static class StatisticsText
 
     /// <summary>
     /// A counted path as a URL has it, which is how resolve reads one: it is counted decoded, so a <c>%</c>, <c>?</c> or <c>#</c> in it is a
-    /// character, but for one that couldn't be decoded, whose <c>%</c> is as it was asked for. The admin's <c>writtenPath</c> is the same.
+    /// character, but for one that couldn't be decoded, whose <c>%</c> is as it was asked for. A <c>*</c> is encoded, as a redirect from
+    /// <c>/a/*</c> is from everything below, and so is white space at the end, which a field loses. The admin's <c>writtenPath</c> is the same.
     /// </summary>
-    internal static string Written(string path) => (Decode(path) == path ? path : path.Replace("%", "%25", StringComparison.Ordinal))
-        .Replace("?", "%3F", StringComparison.Ordinal).Replace("#", "%23", StringComparison.Ordinal);
+    internal static string Written(string path)
+    {
+        var written = (Decode(path) == path ? path : path.Replace("%", "%25", StringComparison.Ordinal))
+            .Replace("?", "%3F", StringComparison.Ordinal).Replace("#", "%23", StringComparison.Ordinal).Replace("*", "%2A", StringComparison.Ordinal);
+        var end = written.TrimEnd().Length;
+        return written[..end] + Uri.EscapeDataString(written[end..]);
+    }
 
     /// <summary>A referrer's host as it is counted, without its port and a leading <c>www.</c>; empty when it names none.</summary>
     public static string Referrer(string? text) => Host(text) is { } host && host.Contains('.', StringComparison.Ordinal) ? host : "";

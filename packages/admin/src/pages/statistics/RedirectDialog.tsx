@@ -21,7 +21,8 @@ export function redirectType(model: FormModel): TypeDef | null {
 
 /**
  * A counted address as a redirect's `from`, which is read as written in a URL: the path is counted decoded, so a `?` or `#` in it
- * is a character, and a `%` too, but in one that couldn't be decoded, which is counted as it was asked for.
+ * is a character, and a `%` too, but in one that couldn't be decoded, which is counted as it was asked for. A `*` is one too (a
+ * redirect from `/a/*` would be from everything below), and white space at the end is encoded, or the field would lose it.
  */
 export function writtenPath(path: string): string {
   let decoded = true;
@@ -30,7 +31,7 @@ export function writtenPath(path: string): string {
   } catch {
     decoded = false;
   }
-  return (decoded ? path.replaceAll("%", "%25") : path).replaceAll("?", "%3F").replaceAll("#", "%23");
+  return (decoded ? path.replaceAll("%", "%25") : path).replaceAll("?", "%3F").replaceAll("#", "%23").replaceAll("*", "%2A").replace(/\s+$/u, encodeURIComponent);
 }
 
 export function RedirectDialog({ isOpen, onClose, model, site, address }: { isOpen: boolean; onClose: () => void; model: FormModel; site: string; address: MissingAddress }) {

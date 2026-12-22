@@ -1272,7 +1272,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   on the scheme's default port) matches the host on any port, one with a port only that port (the scheme's default
   when the URL has none); matching ignores case and the scheme (http or https). When no site has an origin and the host
   serves one site, every host is that site's. A host no site has is `not_found`/`host`, a URL that isn't absolute
-  http(s) `usage`/`badInput`. On the origin's host, the URL's path, decoded, then resolves as `sites/{site}/resolve?path=`
+  http(s) `usage`/`badInput`. On the origin's host, the URL's path then resolves as `sites/{site}/resolve?path=`
   does (locale prefix, fallback routing, redirects, misses), with the same body, cache tags and ETag; its query string
   and fragment are ignored. On an **alias**, the answer is `{ kind: "redirect", location, status: 308 }` with
   `location` the origin plus the URL's path and query (published or not: the front end redirects before it resolves),
