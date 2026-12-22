@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EditBuffer, formatPath, getAt, identityOf, parsePath, pathOf, rebase, setAt, toPatch, type Change, type FieldShape, type Shape } from "../src/model/patch.js";
+import { merge } from "../src/model/undo.js";
 
 const fields = () => ({
   heading: "Hello",
@@ -305,6 +306,48 @@ describe("a refused batch", () => {
   });
 });
 
+describe("Undo over a batch on its way (#280)", () => {
+  const list = (s1: string) => ({ sections: [{ key: "s1", type: "hero", fields: { headline: s1 } }, { key: "s2", type: "hero", fields: { headline: "Two" } }] });
+  const path = "sections[k:s1].headline";
+  const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }) };
+  /** "Saved" is in the draft and "Sent" on its way when Undo goes back to "First"; the item is moved after. */
+  const undone = (open: string) => {
+    const buffer = new EditBuffer(list("Saved"), 4, keys, shape);
+    buffer.set(path, "Sent");
+    buffer.take();
+    buffer.undo([open], list("First"), new Set(), () => [{ kind: "set", path, value: "First", unset: false }]);
+    buffer.op({ op: "move", path: "sections", key: "s1", after: "s2" });
+    return buffer;
+  };
+
+  it("asks nothing about what Undo wrote in an item the person moved since, where someone else's stays", () => {
+    const buffer = undone("sections");
+    expect(buffer.conflicted(list("Kari's"), 5)).toEqual([]);
+    expect(getAt(buffer.local(), path)).toBe("Kari's");
+    expect((buffer.local()["sections"] as { key: string }[]).map((i) => i.key)).toEqual(["s2", "s1"]);
+    expect(Object.keys(toPatch(buffer.take()!.changes))).toEqual(["ops"]);
+  });
+
+  it("asks nothing about an item Undo took out inside one the person moved since", () => {
+    const nested: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "sections" ? "components" : key === "facts" ? "objects" : "text", object: key === "facts" ? "Fact" : null }) };
+    const draft = (...facts: string[]) => ({
+      sections: [{ key: "s1", type: "box", fields: { headline: "One", facts: facts.map((text) => ({ key: "f1", fields: { text } })) } }, { key: "s2", type: "box", fields: { headline: "Two", facts: [] } }],
+    });
+    const buffer = new EditBuffer(draft("Saved"), 4, keys, nested);
+    buffer.set(path, "Sent");
+    buffer.take();
+    buffer.undo(["sections"], draft(), new Set(), () => [{ kind: "set", path, value: "One", unset: false }, { kind: "op", op: { op: "remove", path: "sections[k:s1].facts", key: "f1" } }]);
+    buffer.op({ op: "move", path: "sections", key: "s1", after: "s2" });
+    expect(buffer.conflicted(draft("Kari's"), 5)).toEqual([]);
+  });
+
+  it("asks about a text typed there after Undo, though the draft held the same", () => {
+    const buffer = undone(path);
+    buffer.set(path, "Saved");
+    expect(buffer.conflicted(list("Kari's"), 5)).toEqual([{ path, mine: "Saved", theirs: "Kari's" }]);
+  });
+});
+
 describe("a single component", () => {
   const shape: Shape = {
     root: { type: "article" },
@@ -375,6 +418,32 @@ describe("the edit buffer's bases", () => {
     expect(buffer.conflicts.size).toBe(0);
     expect(buffer.succeeded({ ...fields(), summary: "Kari's", heading: "A" }, 3)).toEqual([]);
     expect(buffer.pending).toEqual([{ kind: "set", path: "heading", value: "B", base: "A" }]);
+  });
+});
+
+describe("refused items beside each other", () => {
+  it("stay so when the item before them is moved, sent and answered", () => {
+    const item = (key: string) => ({ key, type: "hero", fields: { headline: key } });
+    const order = (f: { [key: string]: unknown }) => (f["sections"] as { key: string }[]).map((i) => i.key);
+    const buffer = new EditBuffer({ sections: ["s1", "s2", "s3"].map(item) }, 1, keys);
+    buffer.op({ op: "insert", path: "sections", value: item("h1"), after: "s1" });
+    buffer.op({ op: "insert", path: "sections", value: item("h2"), after: "h1" });
+    buffer.take();
+    buffer.refuse(new Set([0, 1]), () => ({ code: "validation", reason: "fieldInvalid", message: "No" }));
+    buffer.op({ op: "move", path: "sections", key: "s1", after: "s3" });
+    const shown = order(buffer.local());
+    buffer.take();
+    expect(order(buffer.local())).toEqual(shown);
+    buffer.succeeded({ sections: ["s2", "s3", "s1"].map(item) }, 2);
+    expect(order(buffer.local())).toEqual(shown);
+  });
+});
+
+describe("what Undo goes back to", () => {
+  it("takes someone else's change in an item the person added without a refused text beside it", () => {
+    const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }) };
+    const item = (headline: string, note: string) => [{ key: "n1", type: "hero", fields: { headline, note } }];
+    expect(merge(shape, "sections", item("BAD", "T"), [], item("BAD", "Kari's"), "theirs", false, item("A", "Kari's"))).toEqual(item("A", "Kari's"));
   });
 });
 

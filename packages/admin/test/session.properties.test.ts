@@ -678,6 +678,19 @@ async function run(commands: readonly Command[]): Promise<void> {
     }
     return refuse(named, refusalOf);
   };
+  // Sending changes nothing of what the form shows, neither a value nor a list's order, beside refused values and items
+  // (a refused move or removal can be what an operation sent now was placed by: then only the order may differ).
+  const unordered = (v: JsonValue): JsonValue =>
+    Array.isArray(v) ? v.map(unordered).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unordered(x)])) : v;
+  const take = session.buffer.take.bind(session.buffer);
+  session.buffer.take = () => {
+    const before = session.buffer.local();
+    const batch = take();
+    const after = session.buffer.local();
+    const refusedOp = session.heldAt().some((h) => h.change.kind === "op" && h.change.op.op !== "insert");
+    if (!(refusedOp ? same(unordered(before), unordered(after)) : same(before, after))) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
+    return batch;
+  };
   let shown = session.buffer.revision;
   /** Values the form has shown, by text path (in its fields, or as theirs in a conflict). */
   const seen = new Map<string, Set<string>>();
@@ -722,7 +735,7 @@ async function run(commands: readonly Command[]): Promise<void> {
     host.external(patch);
     const a = textsOf(host.fields);
     for (const path of new Set([...b.keys(), ...a.keys()])) {
-      if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) elsewhere.set(path, (elsewhere.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
+      if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) for (const at of [karis, elsewhere]) at.set(path, (at.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
     }
   };
   /** A list operation of the person's shows what it says: the list as it was shown, with only that done to it. */
@@ -1162,10 +1175,6 @@ async function run(commands: readonly Command[]): Promise<void> {
         } else if (cmd.what === 9) patch = { set: { seo: { title: cmd.value } } };
         else patch = { set: { author: { id: cmd.pick % 2 === 0 ? "A1" : "A2" } } };
         external(patch);
-        const [b, a] = [textsOf(f), textsOf(host.fields)];
-        for (const path of new Set([...b.keys(), ...a.keys()])) {
-          if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) karis.set(path, (karis.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
-        }
         markSaved();
         break;
       }
@@ -1393,6 +1402,60 @@ describe("saving under concurrent edits (property)", () => {
       { c: "fieldUndo" },
       ok,
       ok,
+    ]);
+  });
+
+  it("keeps a text typed again after Undo in an item moved since, when the save Undo met is refused over someone else's change there", async () => {
+    // Typed as the draft has it, so nothing differs from it, but Kari's is there by then: it shows as a conflict (#280).
+    await run([
+      { c: "fieldOpen", pick: 39, widen: false },
+      { c: "type", pick: 0, value: "Kx" },
+      { c: "send" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "answer", how: "ok" },
+      { c: "kari", what: 0, pick: 0, value: "K1", here: true },
+      { c: "fieldUndo" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "move", list: 0, pick: 0, to: 3 },
+      { c: "type", pick: 1, value: "Kx" },
+    ]);
+  });
+
+  it("doesn't write a refused text back when Undo leaves a component the person chose for someone else's change in it", async () => {
+    const box: Command = { c: "box", value: "A" };
+    const bad: Command = { c: "type", pick: 0, value: "BAD" };
+    await run([{ c: "fieldOpen", pick: 28, widen: false }, box, box, { c: "saved" }, bad, { c: "saved" }, { c: "kari", what: 0, pick: 3, value: "K1", here: true }, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }]);
+  });
+
+  it("keeps a refused item where it is shown when the item it was placed beside is moved", async () => {
+    // Undo puts the item back and moves the other one; a refused text in it holds it back while the move is saved.
+    await run([
+      { c: "fieldOpen", pick: 34, widen: false },
+      { c: "remove", list: 0, pick: 0 },
+      { c: "move", list: 0, pick: 0, to: 1 },
+      { c: "send" },
+      { c: "fieldUndo" },
+      { c: "type", pick: 0, value: "BAD" },
+      { c: "saved" },
+      { c: "fieldUndo" },
+      { c: "saved" },
+    ]);
+    // And without Undo: one put in before s3, which is moved to the front after.
+    await run([{ c: "insert", list: 0, anchor: 2, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 0 }, { c: "saved" }]);
+  });
+
+  it("leaves a text that a restore wrote as well as the person", async () => {
+    await run([
+      { c: "type", pick: 0, value: "A" },
+      { c: "own", pick: 13, value: "A" },
+      { c: "fieldOpen", pick: 5, widen: false },
+      { c: "answer", how: "ok" },
+      { c: "answer", how: "lost" },
+      { c: "type", pick: 0, value: "C" },
+      { c: "send" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "saved" },
+      { c: "fieldUndo" },
     ]);
   });
 
