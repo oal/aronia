@@ -51,6 +51,11 @@ internal static class Publishing
     {
         var type = after.Type;
         var live = state.LiveKeys(after);
+        if (type.IsRedirect && live.Count > 0)
+        {
+            // A manual redirect's `to` is checked in the locale its from-path is among, not each document's locale.
+            live = Routing.RedirectLocale(ctx.Schema, after) is { } redirectLocale ? [live[0] with { Locale = redirectLocale }] : [];
+        }
         var required = live
             .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale)))
                 .Where(r => r.Required)
@@ -195,7 +200,8 @@ internal static class Publishing
     /// <summary>
     /// The other direction: an entry can't stop being live where published content requires it. Every required
     /// reference published content will hold to the entry must still resolve, through the referrer's locale fallback
-    /// chain, once the change is made (a referrer changed by the same publish counts as it will be). No force flag.
+    /// chain (a manual redirect's <c>to</c> through its from-path's locale chain), once the change is made (a referrer
+    /// changed by the same publish counts as it will be). No force flag.
     /// </summary>
     public static async ValueTask CheckReferrersAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
@@ -208,9 +214,23 @@ internal static class Publishing
 
         var stillLive = state.LiveKeys(after);
         var referrerDocs = await state.LiveDocumentsAsync([.. referrers.Select(r => r.FromEntryId).Distinct()], ct).ConfigureAwait(false);
+        // Only redirects of the entry's own site point to it: a target needs a URL there.
+        var siteId = after.Entry.SiteId;
+        var storedRedirects = siteId is null ? new Dictionary<Guid, string>() : await state.StoredRedirectLocalesAsync(siteId, ct).ConfigureAwait(false);
         var broken = new List<(ReferenceRow Row, DocumentKey Doc)>();
         foreach (var row in referrers)
         {
+            var changed = state.Get(row.FromEntryId);
+            if (changed is { Type.IsRedirect: true } || (changed is null && storedRedirects.ContainsKey(row.FromEntryId)))
+            {
+                // One changed here whose from-path doesn't say its locale is refused when its route is planned.
+                var redirectLocale = changed is null ? storedRedirects[row.FromEntryId] : Routing.RedirectLocale(ctx.Schema, changed);
+                if (redirectLocale is not null && !IsLiveIn(stillLive, siteId, EntryLoader.FallbackChain(ctx.Schema, siteId, redirectLocale)))
+                {
+                    broken.Add((row, new DocumentKey(siteId, redirectLocale)));
+                }
+                continue;
+            }
             // A reference in the invariant part applies wherever the referrer is live; one in a variant, in its locale.
             foreach (var doc in referrerDocs.GetValueOrDefault(row.FromEntryId) ?? [])
             {

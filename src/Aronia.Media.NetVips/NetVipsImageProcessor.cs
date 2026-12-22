@@ -108,7 +108,8 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         {
             using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
             var (sourceWidth, sourceHeight) = Oriented(header);
-            var (resizeWidth, resizeHeight, boxWidth, boxHeight) = Plan(sourceWidth, sourceHeight, request);
+            var (resizeWidth, resizeHeight, boxWidth, boxHeight) =
+                ImagePlan.Of(sourceWidth, sourceHeight, request.Width, request.Height, request.Fit, request.Enlarge);
             // Shrink-on-load and upright by EXIF orientation, to exactly the resized size.
             using var resized = Image.Thumbnail(path, resizeWidth, height: resizeHeight, size: Enums.Size.Force, failOn: Enums.FailOn.Error);
             using var srgb = resized.Interpretation is Enums.Interpretation.Srgb or Enums.Interpretation.Bw ? resized.Copy() : resized.Colourspace(Enums.Interpretation.Srgb);
@@ -118,61 +119,6 @@ public sealed class NetVipsImageProcessor : IImageProcessor
         catch (VipsException ex)
         {
             throw Invalid(ex, path);
-        }
-    }
-
-    /// <summary>The size to resize to and the box to crop or pad it into, by fit.</summary>
-    internal static (int ResizeWidth, int ResizeHeight, int BoxWidth, int BoxHeight) Plan(int width, int height, RenderRequest request)
-    {
-        var plan = PlanAtSize(width, height, request);
-        if (request.Enlarge || (plan.ResizeWidth <= width && plan.ResizeHeight <= height))
-        {
-            return plan;
-        }
-        // Unsigned: never larger than the source. The whole plan shrinks by one factor, so a crop keeps its aspect.
-        var factor = Math.Min(width / (double)plan.ResizeWidth, height / (double)plan.ResizeHeight);
-        static int Scale(int value, double factor) => Math.Max(1, (int)Math.Round(value * factor));
-        var (rw, rh) = (Math.Min(width, Scale(plan.ResizeWidth, factor)), Math.Min(height, Scale(plan.ResizeHeight, factor)));
-        var (bw, bh) = (Scale(plan.BoxWidth, factor), Scale(plan.BoxHeight, factor));
-        // A crop's box stays inside the resized image (rounding could push it a pixel over).
-        return plan.BoxWidth <= plan.ResizeWidth && plan.BoxHeight <= plan.ResizeHeight ? (rw, rh, Math.Min(bw, rw), Math.Min(bh, rh)) : (rw, rh, bw, bh);
-    }
-
-    private static (int ResizeWidth, int ResizeHeight, int BoxWidth, int BoxHeight) PlanAtSize(int width, int height, RenderRequest request)
-    {
-        static int Px(double value) => Math.Max(1, (int)Math.Round(value));
-        var (w, h) = (request.Width, request.Height);
-        if (w is null && h is null)
-        {
-            return (width, height, width, height);
-        }
-        if (w is null || h is null)
-        {
-            // One side given: scale to it, keeping the aspect (every fit agrees).
-            var scale = w is { } ww ? ww / (double)width : h!.Value / (double)height;
-            var (rw, rh) = (Px(width * scale), Px(height * scale));
-            return (rw, rh, rw, rh);
-        }
-        switch (request.Fit)
-        {
-            case "fill":
-                return (w.Value, h.Value, w.Value, h.Value);
-            case "inside":
-            {
-                var scale = Math.Min(w.Value / (double)width, h.Value / (double)height);
-                var (rw, rh) = (Px(width * scale), Px(height * scale));
-                return (rw, rh, rw, rh);
-            }
-            case "contain":
-            {
-                var scale = Math.Min(w.Value / (double)width, h.Value / (double)height);
-                return (Px(width * scale), Px(height * scale), w.Value, h.Value);
-            }
-            default:
-            {
-                var scale = Math.Max(w.Value / (double)width, h.Value / (double)height);
-                return (Math.Max(w.Value, Px(width * scale)), Math.Max(h.Value, Px(height * scale)), w.Value, h.Value);
-            }
         }
     }
 

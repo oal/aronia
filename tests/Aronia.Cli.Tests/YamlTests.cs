@@ -68,6 +68,7 @@ public sealed class YamlTests
     [InlineData("a: [1, 2", "unclosed '['")]
     [InlineData("a: 1\n  b: 2", "indented more")]
     [InlineData("a: 1\na: 2", "appears twice")]
+    [InlineData("{ \"version\": 1,\n  \"steps\": [] }", "A plan written as JSON goes in a .json file.")]
     public void Refuses_what_it_doesnt_read_with_the_line(string yaml, string message)
     {
         var problem = Assert.Throws<CliProblemException>(() => Yaml.Parse(yaml, "plan.yaml")).Problem;

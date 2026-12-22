@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
 import { markTarget } from "../src/editor/EntryEditor.js";
+import { writeWorkingIn } from "../src/model/workingIn.js";
 import { focusTarget } from "../src/editor/focusTarget.js";
 import { PreviewChannel, previewLink, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
 
@@ -191,8 +192,9 @@ afterEach(() => {
 });
 
 async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
-  renderAt(path, fake, { previewUrl: PREVIEW, ...(languages ? { browserLanguages: languages } : {}) });
+  const { router } = renderAt(path, fake, { previewUrl: PREVIEW, ...(languages ? { browserLanguages: languages } : {}) });
   await screen.findByTestId("entry-editor");
+  return router;
 }
 
 // happy-dom loads no page into the iframe (`disableIframePageLoading`), so it has no window: each test gives it one
@@ -804,6 +806,39 @@ describe("the preview pane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByRole("dialog", { name: "Preview" })).toBeTruthy();
     await frame();
+  });
+
+  it("closes the sheet too when the region belongs to another entry, whose form opens at the field", async () => {
+    viewport(1000);
+    const use: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
+    await open(host({ uses: [use] }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const iframe = await frame();
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    const name = await screen.findByRole("textbox", { name: /^Name/ });
+    await waitFor(() => expect(document.activeElement).toBe(name), { timeout: 3000 });
+    expect(name.closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
+    // The same page is in the sheet when it is opened again.
+    expect(screen.getByTestId("preview-frame")).toBe(iframe);
+  });
+
+  it("shows the form's tab when the address names a field of the entry that is open", async () => {
+    const router = await open(host());
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    expect(screen.getByRole("tab", { name: "Details" }).getAttribute("aria-selected")).toBe("true");
+    await act(() => router.navigate({ to: "/entries/$id", params: { id: ID }, search: { locale: "en", field: "summary" } }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ })), { timeout: 3000 });
+    expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps the field an address names when the tab works in a changeset it doesn't name", async () => {
+    const changeset = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e22";
+    writeWorkingIn(changeset);
+    const router = await open(host({ closed: changeset }), `/admin/entries/${ID}?locale=en&field=summary`);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ })), { timeout: 3000 });
+    expect(router.state.location.search).toEqual({ locale: "en", changeset, field: "summary" });
   });
 
   it("speaks Norwegian", async () => {

@@ -321,9 +321,9 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
 /// <summary>
 /// Sends webhook deliveries (docs/spec/10-platform.md#webhooks): claims due ones with <c>FOR UPDATE SKIP LOCKED</c> under a
 /// lease, posts each signed body through <see cref="SafeHttp"/> (no private targets outside development, no redirects,
-/// a timeout and a capped response read), and records the outcome: succeeded on a 2xx, otherwise pending again with
-/// exponential backoff, dead after the last attempt. A webhook whose consecutive failures reach the threshold is
-/// disabled.
+/// a timeout and a capped response read), once more at once when a kept-alive connection ends without any answer, and records the
+/// outcome: succeeded on a 2xx, otherwise pending again with exponential backoff, dead after the last attempt. A webhook
+/// whose consecutive failures reach the threshold is disabled.
 /// </summary>
 public sealed partial class WebhookSender : IDisposable
 {
@@ -332,6 +332,9 @@ public sealed partial class WebhookSender : IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger<WebhookSender> _logger;
     private readonly HttpClient _http;
+
+    /// <summary>Sends each request on a connection of its own, for one whose kept-alive connection the receiver had closed.</summary>
+    private readonly HttpClient _newConnection;
 
     private readonly Hosting.EnvironmentState? _environment;
     private readonly Schema.SchemaRegistry? _registry;
@@ -348,11 +351,19 @@ public sealed partial class WebhookSender : IDisposable
         _options = options;
         _clock = clock;
         _logger = logger;
-        _http = new HttpClient(handler ?? SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout), disposeHandler: true)
-        {
-            Timeout = options.Timeout,
-        };
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Aronia-Webhooks", "1.0"));
+        SocketsHttpHandler Handler() => WebhookExchange.Watch(SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout));
+        _http = Client(handler ?? Handler());
+        var newConnection = Handler();
+        newConnection.PooledConnectionLifetime = TimeSpan.Zero;
+        _newConnection = Client(newConnection);
+    }
+
+    /// <summary>A client without a timeout of its own: an attempt has one for all it sends (<see cref="SendAsync"/>).</summary>
+    private static HttpClient Client(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Aronia-Webhooks", "1.0"));
+        return client;
     }
 
     /// <summary>Sends every due delivery (none on a restored database until it is adopted). Returns how many attempts it made.</summary>
@@ -419,7 +430,11 @@ public sealed partial class WebhookSender : IDisposable
     /// <summary>What one attempt got: the HTTP status (null when there was no response), the start of the response body, and the error.</summary>
     public sealed record Attempt(bool Success, int? Status, string? Response, string? Error);
 
-    /// <summary>Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome.</summary>
+    /// <summary>
+    /// Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome. A kept-alive
+    /// connection that ends without a byte of an answer (closed by the receiver just as the request went out) isn't one yet: the
+    /// message goes out once more, on a new connection and within the same timeout, and what that gets is the attempt's outcome.
+    /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to deliver is recorded on the delivery.")]
     public async Task<Attempt> SendAsync(WebhookRow webhook, DeliveryRow delivery, CancellationToken cancellationToken)
     {
@@ -433,30 +448,20 @@ public sealed partial class WebhookSender : IDisposable
             WebhookPayloads.DropProblemText(payload);
         }
         var body = payload.ToJsonString();
-        var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
         Attempt attempt;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            foreach (var (name, value) in webhook.Headers)
-            {
-                if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
-                {
-                    request.Headers.TryAddWithoutValidation(name, v.GetValue<string>());
-                }
-            }
-            request.Headers.Remove("webhook-id");
-            request.Headers.Add("webhook-id", delivery.MessageId);
-            request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
-            request.Headers.Add("webhook-signature", WebhookSignature.Sign(webhook.Secret, delivery.MessageId, timestamp, body));
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(_options.Timeout);
+            using var response = await PostAsync(_http, webhook, delivery.MessageId, body, limit.Token).ConfigureAwait(false)
+                ?? (await PostAsync(_newConnection, webhook, delivery.MessageId, body, limit.Token, last: true).ConfigureAwait(false))!;
             var text = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             attempt = new Attempt(response.IsSuccessStatusCode, status, text, response.IsSuccessStatusCode ? null : $"HTTP {status}");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            attempt = new Attempt(false, null, null, ex is TaskCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : ex.Message);
+            attempt = new Attempt(false, null, null, ex is OperationCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : ex.Message);
         }
         WorkerTelemetry.WebhookDeliveries.Add(1, new KeyValuePair<string, object?>("outcome", attempt.Success ? "succeeded" : "failed"));
         if (!attempt.Success)
@@ -465,6 +470,34 @@ public sealed partial class WebhookSender : IDisposable
             activity?.SetStatus(ActivityStatusCode.Error, attempt.Error);
         }
         return attempt;
+    }
+
+    /// <summary>Posts a message, signed now. Null when a kept-alive connection ended without any answer, unless this is the <paramref name="last"/> try, which throws.</summary>
+    private async Task<HttpResponseMessage?> PostAsync(HttpClient client, WebhookRow webhook, string messageId, string body, CancellationToken cancellationToken, bool last = false)
+    {
+        var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
+        using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        foreach (var (name, value) in webhook.Headers)
+        {
+            if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
+            {
+                request.Headers.TryAddWithoutValidation(name, v.GetValue<string>());
+            }
+        }
+        request.Headers.Remove("webhook-id");
+        request.Headers.Add("webhook-id", messageId);
+        request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
+        request.Headers.Add("webhook-signature", WebhookSignature.Sign(webhook.Secret, messageId, timestamp, body));
+        var exchange = WebhookExchange.Begin();
+        try
+        {
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException) when (!last && exchange.KeptAliveClosed && !cancellationToken.IsCancellationRequested)
+        {
+            Activity.Current?.AddEvent(new ActivityEvent("aronia.webhook.connection_closed"));
+            return null;
+        }
     }
 
     private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -503,7 +536,11 @@ public sealed partial class WebhookSender : IDisposable
         }
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _http.Dispose();
+        _newConnection.Dispose();
+    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was disabled after {Threshold} or more failed attempts in a row over the failure period")]
     private static partial void LogDisabled(ILogger logger, string webhook, int threshold);

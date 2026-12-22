@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alternateLinks, canonicalUrl, pictureOf, robots, sitemap, urlOf, type NamedPreset, type RouteItem } from "../src/index.js";
+import { alternateLinks, canonicalUrl, pictureOf, robots, shareImageOf, sitemap, urlOf, type NamedPreset, type RouteItem } from "../src/index.js";
 
 // Image URLs and the head's URLs, which Aronia.Razor has in C# too: both run tests/fixtures/images/cases.json and
 // tests/fixtures/seo/cases.json (FixtureTests in tests/Aronia.Razor.Tests).
@@ -11,6 +11,13 @@ interface ImageCase {
   file: { url?: string; mediaType?: string; width?: number; height?: number; alt?: string; focalPoint?: { x: number; y: number } };
   options: { sizes?: string; preset?: NamedPreset; widths: number[]; alt?: string; priority?: boolean };
   picture: unknown;
+}
+
+interface ShareImageCase {
+  name: string;
+  file: ImageCase["file"];
+  preset?: NamedPreset;
+  image: unknown;
 }
 
 interface SeoCases {
@@ -34,6 +41,7 @@ interface SeoCases {
 
 describe("the shared image cases", () => {
   it.each(read<{ cases: ImageCase[] }>("images").cases)("$name", ({ file, options, picture }) => expect(JSON.parse(JSON.stringify(pictureOf(file, options)))).toEqual(picture));
+  it.each(read<{ shareImages: ShareImageCase[] }>("images").shareImages)("share image: $name", ({ file, preset, image }) => expect(shareImageOf(file, preset)).toEqual(image));
 });
 
 describe("the shared head cases", () => {

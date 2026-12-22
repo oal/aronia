@@ -1016,6 +1016,57 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken ct) =>
+        anchorIds.Count == 0 ? [] :
+        // By the index of prefix redirects, of which there are few: the one of anchored routes has every page below the anchor.
+        await ListAsync(
+            """
+            SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r INDEXED BY routes_prefix_redirect
+            WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id IN (SELECT value FROM json_each($1))
+            """,
+            r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors,
+        DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
+            FROM routes x INDEXED BY routes_prefix_redirect
+            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path IN (SELECT value FROM json_each($3)) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
+              AND x.anchor_route_id NOT IN (SELECT value FROM json_each($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
+            """,
+            r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
+            {
+                AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
+            },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.UuidArray(exceptAnchors), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1 AND kind = 'prefixRedirect' AND path IN (SELECT value FROM json_each($2))", ct,
+            Sql.Uuid(anchorId), Sql.TextArray(paths)).ConfigureAwait(false);
+
+    public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    {
+        foreach (var redirect in redirects)
+        {
+            await WriteAsync(
+                """
+                INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+                SELECT $1, $2, $3, $4, 'redirect', 301, $5, $6
+                WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM routes p
+                                  WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
+                                    AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
+                                        ELSE p.created_at >= $6 AND EXISTS (
+                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                              AND c.path = CASE WHEN p.path = '/' THEN substr($3, 2) ELSE substr($3, length(p.path) + 2) END) END)
+                """,
+                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt),
+                Sql.Text(redirect.AnchorPath), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(redirect.Path))).ConfigureAwait(false);
+        }
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
@@ -1066,6 +1117,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """,
             ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
+    public async ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken ct)
+    {
+        // From the redirects below the path (usually none), each looked up among the anchor's routes: there can be many of
+        // those.
+        var prefix = anchor.Path == "/" ? "" : anchor.Path;
+        await WriteAsync(
+            """
+            DELETE FROM routes AS x
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path >= $3 AND x.path < $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(
             $"""
@@ -1095,7 +1160,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsAsync(string siteId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.kind IN ('mount', 'anchor') ORDER BY r.anchor_key, r.locale", MapRoute, ct, Sql.Text(siteId)).ConfigureAwait(false);
 
-    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken ct)
+    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken ct)
     {
         var rows = await ListAsync(
             "SELECT id, path, entry_id FROM routes WHERE site_id = $1 AND locale = $2 AND kind = $3 AND anchor_key = $4 AND anchor_entry_id IS NOT DISTINCT FROM $5",
@@ -1118,9 +1183,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             if (row.Path != anchor.Path)
             {
                 // One prefix redirect for everything below the old path.
-                await WriteAsync(
-                    "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-                    ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(row.Path)).ConfigureAwait(false);
+                await DeleteLeftBehindAsync(row.Path).ConfigureAwait(false);
                 await WriteAsync(
                     "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, expires_at, created_at) " +
                     "VALUES ($1, $2, $3, $4, 'prefixRedirect', $5, $6, $7, 301, $8, $9)",
@@ -1128,11 +1191,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                     Sql.Uuid(anchor.AnchorEntryId), Sql.Time(redirectExpiry), Sql.Time(anchor.CreatedAt)).ConfigureAwait(false);
             }
         }
-        // A prefix redirect from the anchor's new path would send its own routes away.
-        await WriteAsync(
-            "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(anchor.Path)).ConfigureAwait(false);
+        if (existing?.Path != anchor.Path)
+        {
+            // A prefix redirect from the anchor's new path would send its own routes away. One where it already was is of a prefix
+            // that left the path since: the URLs below that one still need it when the mount only gets another page.
+            await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
+        }
         return existing?.Path;
+
+        async ValueTask DeleteLeftBehindAsync(string path) => await WriteAsync(
+            """
+            DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL
+              AND (anchor_route_id IS NULL OR anchor_route_id NOT IN (SELECT value FROM json_each($4)))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(path), Sql.UuidArray(along)).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,

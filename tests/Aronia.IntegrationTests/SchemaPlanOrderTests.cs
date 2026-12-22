@@ -247,6 +247,272 @@ public sealed class SchemaPlanOrderTests
         }
     }
 
+    /// <summary>A plan that moves a prefix onto a path that another prefix left before it: the URLs from there still lead to their pages (#278).</summary>
+    [Fact]
+    public async Task A_type_that_comes_to_a_prefixs_old_path_leaves_the_urls_from_there()
+    {
+        EditedModel.Use(Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:b", "ref:category:slug", "slug"]));
+        await using var older = await EditedModel.StartAsync();
+        var first = await CategoryAsync(older);
+        var (left, shared) = (await PageAsync(older, "product", "p", first), await PageAsync(older, "product", "x", first));
+        Later(older);
+        (await Cs.PatchAsync(older, first, null, new JsonObject { ["slug"] = "cycles" }, "en")).Expect(System.Net.HttpStatusCode.OK);
+        await Routes.PublishAsync(older, first);
+        var story = await PageAsync(older, "story", "x", await CategoryAsync(older));
+        Later(older);
+
+        await using var host = await ApplyAsync(older, Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:a", "ref:category:slug", "slug"]));
+
+        Assert.Equal((story, shared), (await Routes.EntryAtAsync(host, "/a/bikes/x"), await Routes.EntryAtAsync(host, "/a/cycles/x")));
+        Assert.Equal(("/a/cycles/p", 301), await Routes.RedirectAsync(host, "/a/bikes/p"));
+        Assert.Equal(left, await Routes.EntryAtAsync(host, "/a/cycles/p"));
+    }
+
+    /// <summary>
+    /// A plan that returns a prefix to a path it had and changes what is below it: only the prefix redirect that ends there knew
+    /// the pages' URLs from the first time (#278). Another type below the same category stays elsewhere, comes along, or comes along changed.
+    /// </summary>
+    [Theory]
+    [InlineData("literal:z", "literal:z", false)]
+    [InlineData("literal:a", "literal:b", false)]
+    [InlineData("literal:a", "literal:b", true)]
+    public async Task A_prefix_that_returns_to_its_path_with_another_pattern_below_it_keeps_every_url(string other, string otherBetween, bool otherChanges)
+    {
+        static string[] Story(string literal, bool changed) => changed ? [literal, "ref:category:slug", "field:publishedOn:yyyy", "slug"] : [literal, "ref:category:slug", "slug"];
+        // Products have no date: their pattern gains the name.
+        static string[] Product(string literal, bool changed) => changed ? [literal, "ref:category:slug", "field:name", "slug"] : [literal, "ref:category:slug", "slug"];
+        EditedModel.Use(Patterns(Product(other, false), Story("literal:a", false)));
+        await using var first = await EditedModel.StartAsync();
+        var category = await CategoryAsync(first);
+        var urls = new UrlsSoFar();
+        await urls.AddAsync(first, await PageAsync(first, "product", "p", category), await PageAsync(first, "story", "s", category));
+        Later(first);
+        await using var second = await ApplyAsync(first, Patterns(Product(otherBetween, false), Story("literal:b", false)));
+        await urls.CheckAsync(second);
+        Later(second);
+
+        await using var host = await ApplyAsync(second, Patterns(Product(other, otherChanges), Story("literal:a", true)));
+
+        await urls.CheckAsync(host);
+        Assert.Contains("/a/bikes/2027/s", urls.All);
+        Later(host);
+        await RenameAsync(host, category, "cycles");
+        await urls.CheckAsync(host);
+    }
+
+    // Two types below one category's prefix
+
+    /// <summary>
+    /// The prefix is two anchors at one path, which move together: a rename of the category leaves one prefix redirect for each
+    /// and no redirect per page, there and back. Only the pages that left their paths themselves have redirects of their own.
+    /// </summary>
+    [Fact]
+    public async Task Two_types_below_one_prefix_follow_the_category_without_a_redirect_per_page()
+    {
+        EditedModel.Use(Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:a", "ref:category:slug", "slug"]));
+        await using var host = await EditedModel.StartAsync();
+        var category = await CategoryAsync(host);
+        var urls = new UrlsSoFar();
+        string[] pages = [await PageAsync(host, "product", "p", category), await PageAsync(host, "product", "q", category),
+            await PageAsync(host, "story", "s", category), await PageAsync(host, "story", "t", category)];
+        await urls.AddAsync(host, pages);
+        foreach (var (slug, prefixes) in new[] { ("cycles", 1), ("wheels", 2), ("bikes", 2), ("cycles", 2) })
+        {
+            Later(host);
+            await RenameAsync(host, category, slug);
+            await urls.CheckAsync(host);
+            Assert.Equal(0, await RedirectsAsync(host, "redirect"));
+            Assert.Equal(2 * prefixes, await RedirectsAsync(host, "prefixRedirect"));
+        }
+
+        // A page of either type that leaves its path is still known at each one it had below the prefix's.
+        foreach (var page in new[] { pages[0], pages[2] })
+        {
+            Later(host);
+            (await Cs.PatchAsync(host, page, null, new JsonObject { ["slug"] = "new-" + page })).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(host, page);
+        }
+        Assert.Equal(6, await RedirectsAsync(host, "redirect"));
+        Later(host);
+        await RenameAsync(host, category, "rides");
+        await urls.CheckAsync(host);
+        Assert.Equal(6, await RedirectsAsync(host, "redirect"));
+    }
+
+    /// <summary>A plan that parts the two types: the paths they left together keep leading to both types' pages, wherever each prefix goes next.</summary>
+    [Theory]
+    [InlineData("literal:b", "literal:a")]
+    [InlineData("literal:a", "literal:b")]
+    [InlineData("literal:b", "literal:c")]
+    public async Task Two_types_that_a_plan_parts_keep_the_urls_they_had_below_one_prefix(string product, string story)
+    {
+        EditedModel.Use(Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:a", "ref:category:slug", "slug"]));
+        await using var older = await EditedModel.StartAsync();
+        var category = await CategoryAsync(older);
+        var urls = new UrlsSoFar();
+        await urls.AddAsync(older, await PageAsync(older, "product", "p", category), await PageAsync(older, "story", "s", category));
+        foreach (var slug in new[] { "cycles", "wheels" })
+        {
+            Later(older);
+            await RenameAsync(older, category, slug);
+            await urls.CheckAsync(older);
+        }
+        Later(older);
+
+        await using var parted = await ApplyAsync(older, Patterns([product, "ref:category:slug", "slug"], [story, "ref:category:slug", "slug"]));
+
+        await urls.CheckAsync(parted);
+        foreach (var slug in new[] { "cycles", "rides" })
+        {
+            Later(parted);
+            await RenameAsync(parted, category, slug);
+            await urls.CheckAsync(parted);
+        }
+        Later(parted);
+        // And together again (the first model itself would be a rollback).
+        await using var host = await ApplyAsync(parted, Patterns(["literal:d", "ref:category:slug", "slug"], ["literal:d", "ref:category:slug", "slug"]));
+        await urls.CheckAsync(host);
+        Later(host);
+        await RenameAsync(host, category, "bikes");
+        await urls.CheckAsync(host);
+    }
+
+    /// <summary>One type's last page leaves the category: its prefix is gone, and the other type's pages are still found at the paths both had.</summary>
+    [Theory]
+    [InlineData("product", "story")]
+    [InlineData("story", "product")]
+    public async Task A_type_that_has_no_page_left_below_a_shared_prefix_leaves_the_other_types_urls(string leaving, string staying)
+    {
+        EditedModel.Use(Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:a", "ref:category:slug", "slug"]));
+        await using var host = await EditedModel.StartAsync();
+        var category = await CategoryAsync(host);
+        var other = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Cars", ["slug"] = "cars" } });
+        var urls = new UrlsSoFar();
+        var leaver = await PageAsync(host, leaving, "l", category);
+        await urls.AddAsync(host, leaver, await PageAsync(host, staying, "s", category));
+        foreach (var slug in new[] { "cycles", "wheels" })
+        {
+            Later(host);
+            await RenameAsync(host, category, slug);
+            await urls.CheckAsync(host);
+        }
+        Later(host);
+        (await Cs.PatchAsync(host, leaver, null, new JsonObject { ["category"] = other })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, leaver);
+        await urls.CheckAsync(host);
+        foreach (var (moved, slug) in new[] { (category, "rides"), (other, "wheels"), (category, "bikes") })
+        {
+            Later(host);
+            await RenameAsync(host, moved, slug);
+            await urls.CheckAsync(host);
+        }
+    }
+
+    /// <summary>Two settings fields that point to one page are two mounts at one path, which part when one points elsewhere.</summary>
+    [Fact]
+    public async Task Two_mounts_at_one_page_keep_every_url_together_and_apart()
+    {
+        EditedModel.Use(TwoMounts);
+        await using var host = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var (news, other) = (await Routes.PageAsync(host, "news", root), await Routes.PageAsync(host, "other", root));
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = news, ["productsPage"] = news },
+        });
+        var urls = new UrlsSoFar();
+        await urls.AddAsync(host, await PageAsync(host, "product", "p", await CategoryAsync(host)), await Entries.CreateAndPublishAsync(host, Routes.Story("s")));
+        foreach (var slug in new[] { "stories", "archive", "news", "stories" })
+        {
+            Later(host);
+            (await Routes.SlugAsync(host, news, slug)).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(host, news);
+            await urls.CheckAsync(host);
+        }
+        // The page's own old paths, and none for the pages below the mounts.
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND entry_id <> $1::uuid", news));
+        Later(host);
+        (await Cs.PatchAsync(host, settings, null, new JsonObject { ["productsPage"] = other })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+        await urls.CheckAsync(host);
+        foreach (var (page, slug) in new[] { (news, "latest"), (other, "goods"), (news, "news") })
+        {
+            Later(host);
+            (await Routes.SlugAsync(host, page, slug)).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(host, page);
+            await urls.CheckAsync(host);
+        }
+    }
+
+    [Fact]
+    public async Task A_mount_that_gets_another_page_at_its_path_leaves_the_urls_of_the_mount_that_left_it()
+    {
+        EditedModel.Use(TwoMounts);
+        await using var host = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var (news, other, next) = (await Routes.PageAsync(host, "news", root), await Routes.PageAsync(host, "other", root), await Routes.PageAsync(host, "next", root));
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = news, ["productsPage"] = news },
+        });
+        var urls = new UrlsSoFar();
+        await urls.AddAsync(host, await PageAsync(host, "product", "p", await CategoryAsync(host)), await Entries.CreateAndPublishAsync(host, Routes.Story("s")));
+        Later(host);
+        (await Cs.PatchAsync(host, settings, null, new JsonObject { ["productsPage"] = other })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+        await urls.CheckAsync(host);
+
+        Later(host);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, news, changeset, new JsonObject { ["slug"] = "oldnews" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, next, changeset, new JsonObject { ["slug"] = "news" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, settings, changeset, new JsonObject { ["newsPage"] = next })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        await urls.CheckAsync(host);
+    }
+
+    private static void TwoMounts(JsonObject m)
+    {
+        var field = EditedModel.Field(m, "settings", "newsPage").DeepClone();
+        field["key"] = "productsPage";
+        SchemaPlanTests.Type(m, "settings")["fields"]!.AsArray().Add(field);
+        SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray("mount:settings:productsPage", "slug");
+    }
+
+    private static Task<long> RedirectsAsync(AroniaTestHost host, string kind) =>
+        Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = $1", kind);
+
+    private static async Task RenameAsync(AroniaTestHost host, string category, string slug)
+    {
+        (await Cs.PatchAsync(host, category, null, new JsonObject { ["slug"] = slug }, "en")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, category);
+    }
+
+    /// <summary>Every URL some pages have had: each leads to its page, now and after whatever moves it.</summary>
+    private sealed class UrlsSoFar
+    {
+        private readonly Dictionary<string, string> _pages = [];
+
+        public IEnumerable<string> All => _pages.Keys;
+
+        public async Task AddAsync(AroniaTestHost host, params string[] pages)
+        {
+            foreach (var page in pages)
+            {
+                _pages[await EarlierPrefixRedirectTests.UrlAsync(host, page)] = page;
+            }
+        }
+
+        public async Task CheckAsync(AroniaTestHost host)
+        {
+            await AddAsync(host, [.. _pages.Values.Distinct()]);
+            foreach (var (url, page) in _pages)
+            {
+                Assert.Equal((url, page), (url, await EarlierPrefixRedirectTests.FollowAsync(host, url)));
+            }
+        }
+    }
+
     /// <summary>Another page at the same path in the end state refuses the plan, whichever type is first, and nothing is applied.</summary>
     [Fact]
     public async Task Types_that_end_up_on_one_path_refuse_the_plan()

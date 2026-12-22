@@ -1004,7 +1004,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// What a path matches in the scope. Published reads match the routes table. A stack first looks for draft routes
     /// at the path (the highest layer whose route is still the entry's route in the stack wins); a published canonical
     /// route then counts only while it is still its page's route in the stack: a page the stack moves gets a redirect to
-    /// its new path, and one the stack takes down (a tombstone, no path in its layer) is gone.
+    /// its new path, and one the stack takes down (a tombstone, no path in its layer) is gone. The same goes for a page
+    /// that a prefix redirect leads to.
     /// </summary>
     private async ValueTask<RouteMatch?> FindAsync(ReadScope scope, string locale, string path, DateTimeOffset now, CancellationToken ct)
     {
@@ -1027,6 +1028,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }
         }
         var match = await Store.FindRouteAsync(site.Id, locale, path, now, ct).ConfigureAwait(false);
+        if (scope.Source is StackSource && match is { Route.Kind: RouteRow.PrefixRedirect, TargetPrefix: { } target })
+        {
+            // It leads below the anchor's published path, where another page may be in the stack: the page meant is the one published there.
+            var below = await Store.FindRouteAsync(site.Id, locale, RouteRow.Join(target, match.Rest ?? ""), now, ct).ConfigureAwait(false);
+            if (below?.Route is { Kind: RouteRow.Canonical } page)
+            {
+                return new RouteMatch(new RouteRow(site.Id, locale, path, page.EntryId, RouteRow.Redirect, now) { Status = 301 }, null, null);
+            }
+        }
         if (scope.Source is StackSource && match?.Route is { Kind: RouteRow.Canonical } published)
         {
             var routes = await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, [published.EntryId], ct).ConfigureAwait(false);

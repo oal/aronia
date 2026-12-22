@@ -160,6 +160,20 @@ public sealed class SchemaHistory
     }
 
     /// <summary>
+    /// What a value stored under a key of a plain object type is read as (the type with this history attached): its field, or null
+    /// when it is dropped, and the revision from which that holds (<see cref="DropStale(ContentTypeSchema, JsonObject, string)"/> drops older ones).
+    /// </summary>
+    internal (FieldSchema? Field, int From) ReadAs(ObjectSchema type, string key)
+    {
+        if ((type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key))) is not { } field)
+        {
+            return default;
+        }
+        var from = Data.ObjectValidFrom?.GetValueOrDefault(type.Name);
+        return (field, Math.Max(from?.GetValueOrDefault(key) ?? 0, from?.GetValueOrDefault(field.Key) ?? 0));
+    }
+
+    /// <summary>
     /// The history after a revision applies <paramref name="code"/> over <paramref name="applied"/>: the renames both
     /// manifests declare, the renames and prunes between them, and keys added again.
     /// </summary>
@@ -187,8 +201,7 @@ public sealed class SchemaHistory
             foreach (var type in code.Types)
             {
                 var previousType = applied.FindType(type.Key);
-                if (previousType is null &&
-                    type.RenamedFrom.Where(k => code.FindType(k) is null).Select(applied.FindType).OfType<ContentTypeSchema>().FirstOrDefault() is { } renamed)
+                if (previousType is null && code.EarlierType(type, applied) is { } renamed)
                 {
                     previousType = renamed;
                     Rename(types, renamed.Key, type.Key);
@@ -201,7 +214,7 @@ public sealed class SchemaHistory
                     continue;
                 }
                 matched.Add(previousType.Key);
-                FoldFields(type.Key, previousType, type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), revision);
+                FoldFields(previousType, type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), revision);
             }
             foreach (var type in applied.Types.Where(t => !matched.Contains(t.Key) && code.FindType(t.Key) is null))
             {
@@ -214,12 +227,30 @@ public sealed class SchemaHistory
                     types.Remove(earlier);
                 }
             }
-            foreach (var obj in code.Objects)
+            // Plain objects: a class starts from the history of the earlier ones whose values it holds, whatever they were called.
+            // That of a name no longer in the code stays, for a host on the older model that goes on reading.
+            var (objectFieldsBefore, objectPrunedBefore, objectValidFromBefore) = (Copy(objectFields), Copy(objectPruned), Copy(objectValidFrom));
+            foreach (var (obj, earlier) in code.EarlierObjects(applied))
             {
-                if (applied.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } previousObject)
+                var folded = earlier.Select(previousObject =>
                 {
-                    FoldFields(obj.Name, previousObject, obj, Get(objectFields, obj.Name), Get(objectPruned, obj.Name), Get(objectValidFrom, obj.Name), revision);
-                }
+                    var (renames, gone, from) = (Of(objectFieldsBefore), Of(objectPrunedBefore), Of(objectValidFromBefore));
+                    FoldFields(previousObject, obj, renames, gone, from, revision);
+                    var holds = obj.Fields.Where(f => obj.EarlierField(f, previousObject) is not null).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+                    return (Renames: renames, Pruned: gone, ValidFrom: from, Holds: holds);
+
+                    Dictionary<string, T> Of<T>(Dictionary<string, Dictionary<string, T>> map) => new(map.GetValueOrDefault(previousObject.Name) ?? [], StringComparer.Ordinal);
+                }).ToList();
+                // Classes that become one. A plan is refused where a stored value would read otherwise than in its own class
+                // (SchemaPlanner.PlanMergedObjects), so what is chosen for a key they read differently only has to fit the classes that have
+                // it stored: one that reads as two fields reads as neither, one that is a field's earlier key in any isn't pruned, and one
+                // counts from a revision where that holds in every class that already had the field.
+                objectFields[obj.Name] = folded.SelectMany(f => f.Renames).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal)
+                    .Where(g => g.Distinct(StringComparer.Ordinal).Count() == 1).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                objectPruned[obj.Name] = folded.SelectMany(f => f.Pruned.Concat(f.Renames.Keys.Where(k => !objectFields[obj.Name].ContainsKey(k)).Select(k => KeyValuePair.Create(k, revision))))
+                    .Where(p => !objectFields[obj.Name].ContainsKey(p.Key)).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Max(), StringComparer.Ordinal);
+                objectValidFrom[obj.Name] = folded.SelectMany(f => f.ValidFrom).GroupBy(p => p.Key, p => p.Value, StringComparer.Ordinal)
+                    .Where(g => folded.All(f => !f.Holds.Contains(g.Key) || f.ValidFrom.ContainsKey(g.Key))).ToDictionary(g => g.Key, g => g.Min(), StringComparer.Ordinal);
             }
         }
 
@@ -243,14 +274,14 @@ public sealed class SchemaHistory
         };
     }
 
-    private static void FoldFields(string owner, IFieldSet previous, IFieldSet current, Dictionary<string, string> renames, Dictionary<string, int> pruned,
-        Dictionary<string, int>? validFrom, int revision)
+    private static void FoldFields(IFieldSet previous, IFieldSet current, Dictionary<string, string> renames, Dictionary<string, int> pruned,
+        Dictionary<string, int> validFrom, int revision)
     {
         var matched = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in current.Fields)
         {
             var old = previous.FindField(field.Key);
-            if (old is null && field.RenamedFrom.Where(k => current.FindField(k) is null).Select(previous.FindField).OfType<FieldSchema>().FirstOrDefault() is { } renamed)
+            if (old is null && current.EarlierField(field, previous) is { } renamed)
             {
                 matched.Add(renamed.Key);
                 Rename(renames, renamed.Key, field.Key);
@@ -263,7 +294,7 @@ public sealed class SchemaHistory
             }
             // An added field whose key was pruned, or was an earlier key: values stored under it before now aren't its own.
             var reused = pruned.Remove(field.Key) | renames.Remove(field.Key);
-            if (reused && validFrom is not null)
+            if (reused)
             {
                 validFrom[field.Key] = revision;
             }

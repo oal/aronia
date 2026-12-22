@@ -235,7 +235,7 @@ internal static class Publisher
         }
         if (outcome.Plan.Move is not null)
         {
-            await CheckMoveAsync(ctx, state, after, ct).ConfigureAwait(false);
+            await CheckMoveAsync(ctx, state, after, ct, layer: changesetId).ConfigureAwait(false);
         }
 
         // Publishing order: a variant can't go live before the invariant part.
@@ -327,10 +327,11 @@ internal static class Publisher
     /// ancestors of a page that isn't placed are followed through its drafted place, as the shared draft's tree shows them:
     /// a parent under the page only by its drafted place is in its subtree too. With <paramref name="layerParents"/> (a move
     /// recorded in a changeset: where the changeset's own moves and creates put pages), those come first, so a move under a
-    /// page the changeset has already put below this one is a cycle too.
+    /// page the changeset has already put below this one is a cycle too. <paramref name="layer"/> is the changeset the move is
+    /// recorded in or published from.
     /// </summary>
     public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false,
-        IReadOnlyDictionary<Guid, Guid?>? layerParents = null)
+        IReadOnlyDictionary<Guid, Guid?>? layerParents = null, Guid? layer = null)
     {
         var entry = after.Entry;
         if (!after.Type.IsTreePage)
@@ -362,18 +363,19 @@ internal static class Publisher
                 "Choose a parent of an allowed type.", [new ProblemError("/parent", "notAllowedChild", "The parent doesn't take this page type")]);
         }
         var seen = new HashSet<Guid>();
+        var ancestors = new List<Guid>();
         for (Guid? current = parentId; current is { } id; current = await UpAsync(id).ConfigureAwait(false))
         {
             if (id == entry.Id)
             {
-                throw Fail.Validation(ValidationReason.TreeCycle, "The page can't move there",
-                    $"'{parentId}' is '{entry.Id}' or one of its descendants, so the page would be its own ancestor.",
-                    "Choose a parent outside the page's subtree.", [new ProblemError("/parent", "treeCycle", "The parent is in the page's subtree")]);
+                // A changeset's move was checked when it was made (drafted), so a loop found as it publishes formed across layers.
+                throw await TreeCycles.RefusalAsync(ctx, entry.Id, ancestors, layer, publishing: layer is not null && !drafted, ct).ConfigureAwait(false);
             }
             if (!seen.Add(id))
             {
                 break;
             }
+            ancestors.Add(id);
         }
 
         async ValueTask<Guid?> UpAsync(Guid id)
@@ -482,8 +484,9 @@ internal static class Publisher
     /// state and every scheduled changeset, subtree locks, then the writes.
     /// </summary>
     /// <param name="rerouted">The types and sites a schema plan recomputes the routes of, when it is one (<see cref="ChangesetPublishing.GuardScheduledAsync"/>).</param>
+    /// <param name="earlier">What the plan's own anchor moves found (<see cref="Routing.MoveAnchorAsync"/>).</param>
     public static async ValueTask<List<EntryPublication>> RunAsync(OperationContext ctx, IReadOnlyList<EntryPlan> plans, CancellationToken ct,
-        ChangesetPublishing.Rerouted? rerouted = null)
+        ChangesetPublishing.Rerouted? rerouted = null, IReadOnlyList<RouteRow>? earlier = null)
     {
         // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
         // through a changeset (schema actions recomputing routes are Aronia's own and need none).
@@ -497,7 +500,7 @@ internal static class Publisher
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        return await WriteAsync(ctx, outcomes, null, drafted, ct).ConfigureAwait(false);
+        return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -608,7 +611,7 @@ internal static class Publisher
     /// off the mounts), then the anchors again. Returns what was written per entry, in the outcomes' order.
     /// </summary>
     public static async ValueTask<List<EntryPublication>> WriteAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId,
-        IReadOnlyCollection<Guid> lockedDrafted, CancellationToken ct)
+        IReadOnlyCollection<Guid> lockedDrafted, CancellationToken ct, IReadOnlyList<RouteRow>? earlier = null)
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
@@ -651,6 +654,10 @@ internal static class Publisher
             .Select(r => (r.SiteId, r.Locale, r.AnchorKey!, r.AnchorEntryId!.Value))
             .ToList();
 
+        // Read before the mounts move: one that moves back over a path it had removes the prefix redirect there.
+        var earlierPaths = await Routing.EarlierPathsAsync(ctx, outcomes, existing, ct).ConfigureAwait(false);
+        earlierPaths.AddRange(earlier ?? []);
+
         ctx.Content.DeferWrites();
         try
         {
@@ -661,12 +668,12 @@ internal static class Publisher
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, ct).ConfigureAwait(false);
             }
             var sites = outcomes.Select(o => o.After.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
-            await Routing.SyncAnchorsAsync(ctx, sites, [], [], ct).ConfigureAwait(false);
+            var mounts = await Routing.SyncAnchorsAsync(ctx, sites, [], [], earlierPaths, ct).ConfigureAwait(false);
             foreach (var outcome in outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage))
             {
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, ct).ConfigureAwait(false);
             }
-            await Routing.SyncAnchorsAsync(ctx, sites, ids, released, ct).ConfigureAwait(false);
+            var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
 
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
             await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
@@ -675,6 +682,13 @@ internal static class Publisher
             {
                 await ctx.Content.DeleteSupersededRedirectsAsync(site, locale, moved, ct).ConfigureAwait(false);
             }
+            // And for the pages below the mounts and reference prefixes that moved.
+            foreach (var anchor in mounts.Concat(prefixes))
+            {
+                await ctx.Content.DeleteSupersededRedirectsBelowAsync(anchor, ct).ConfigureAwait(false);
+            }
+            // The URLs that only prefix redirects knew, of the pages that left them and of those whose prefix redirect is gone.
+            await Routing.KeepEarlierPathsAsync(ctx, earlierPaths, ct).ConfigureAwait(false);
 
             // Effective visibility down the tree: the placed subtrees of pages whose effective visibility changed (their
             // descendants were locked with the subtrees, LockSubtreesAsync).

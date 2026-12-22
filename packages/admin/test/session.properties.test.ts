@@ -19,8 +19,10 @@
 // - every patch is one the core's grammar accepts (no set inside an item the patch removes, no op on a value the
 //   patch also sets, set and unset apart), and names no item that the draft it is based on, with the operations before
 //   it, doesn't have;
-// - a list operation shows the list with only that done to it, and what is written alone is saved in the order shown;
-// - every conflict the form shows is at a place another writer changed (a referenced entry published is no change);
+// - a list operation shows the list with only that done to it, what is written alone is saved in the order shown, and
+//   neither a send nor what comes of it (an answer, a refusal, a conflict elsewhere, trying again) changes the order;
+// - every conflict the form shows is at a place another writer changed (a referenced entry published is no change), and
+//   none is over a value the person typed over since with what the draft holds;
 // - a refusal's message is held on the change it names (its index-based pointers read against the patched draft), and
 //   the change it names is held.
 //
@@ -258,6 +260,8 @@ class Host {
   shared: { [id: string]: JsonObject } = { R1: { headline: "Shared" } };
   /** Places (by key path) another writer changed: Kari, or the form's own writes through other operations. */
   othersChanged = new Set<string>();
+  /** The revisions such a write made. */
+  othersRevisions: number[] = [];
   /** The form's last patch: refused for a BAD value (with the places named), refused otherwise, or written. */
   lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
   /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
@@ -310,6 +314,7 @@ class Host {
       if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
     }
     this.commit(fields, changed);
+    if (changed.length > 0) this.othersRevisions.push(this.revision);
   }
 
   /**
@@ -678,6 +683,47 @@ async function run(commands: readonly Command[]): Promise<void> {
     }
     return refuse(named, refusalOf);
   };
+  // Sending changes nothing of what the form shows, neither a value nor a list's order, whatever is refused and held.
+  const take = session.buffer.take.bind(session.buffer);
+  session.buffer.take = () => {
+    const before = session.buffer.local();
+    const batch = take();
+    const after = session.buffer.local();
+    if (!same(before, after)) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
+    return batch;
+  };
+  // Nor does what comes of it change the order of what is still shown, in a list nobody else touched meanwhile (#297).
+  const keepsOrder = <T,>(what: string, untouched: (list: string, server: JsonObject) => boolean, step: () => T): T => {
+    const { buffer } = session;
+    const [server, before] = [buffer.server, ordersOf(buffer.local())];
+    const result = step();
+    const after = ordersOf(buffer.local());
+    for (const [list, keys] of before) {
+      const now = after.get(list);
+      if (!now || !untouched(list, server)) continue;
+      const [was, is] = [keys.filter((k) => now.includes(k)), now.filter((k) => keys.includes(k))];
+      if (was.join() !== is.join()) host.violations.push({ kind: `orderBy${what}`, detail: `${list}: ${keys.join()} -> ${now.join()}` });
+    }
+    return result;
+  };
+  const sameList = (list: string, server: JsonObject) => ordersOf(server).get(list)?.join() === ordersOf(session.buffer.server).get(list)?.join();
+  const refusing = session.buffer.refuse;
+  session.buffer.refuse = (named, refusalOf) => keepsOrder("Refusal", sameList, () => refusing(named, refusalOf));
+  const conflicted = session.buffer.conflicted.bind(session.buffer);
+  session.buffer.conflicted = (read, revision) => keepsOrder("Conflict", sameList, () => conflicted(read, revision));
+  const succeeded = session.buffer.succeeded.bind(session.buffer);
+  session.buffer.succeeded = (answer, revision) => {
+    const base = session.buffer.revision;
+    return keepsOrder("Answer", () => !host.othersRevisions.some((at) => at > base && at <= session.buffer.revision), () => succeeded(answer, revision));
+  };
+  // Nor does sending refused changes again, or discarding some (but for an item whose refused move goes).
+  const releaseHeld = session.buffer.releaseHeld.bind(session.buffer);
+  session.buffer.releaseHeld = (path) => keepsOrder("TryAgain", () => true, () => releaseHeld(path));
+  const discardHeld = session.buffer.discardHeld.bind(session.buffer);
+  session.buffer.discardHeld = (path) => {
+    const moved = session.heldAt().some((h) => h.change.kind === "op" && h.change.op.op === "move" && (path === undefined || isWithin(pathOf(h.change), path)));
+    keepsOrder("Discard", () => !moved, () => discardHeld(path));
+  };
   let shown = session.buffer.revision;
   /** Values the form has shown, by text path (in its fields, or as theirs in a conflict). */
   const seen = new Map<string, Set<string>>();
@@ -713,11 +759,22 @@ async function run(commands: readonly Command[]): Promise<void> {
   let field: OpenInTest = null;
   /** What Kari wrote since the field opened, by text path (null: taken out). */
   const karis = new Map<string, Set<string>>();
+  /** What was written outside the form's buffer (Kari's, a restore) since the field opened, by text path: whose a value is. */
+  const elsewhere = new Map<string, Set<string>>();
+  /** The values the form's own accepted saves set since then, by path: the person's too, where someone wrote the same. */
+  const accepted = new Map<string, Set<string>>();
+  const external = (patch: Patch) => {
+    const b = textsOf(host.fields);
+    host.external(patch);
+    const a = textsOf(host.fields);
+    for (const path of new Set([...b.keys(), ...a.keys()])) {
+      if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) for (const at of [karis, elsewhere]) at.set(path, (at.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
+    }
+  };
   /** A list operation of the person's shows what it says: the list as it was shown, with only that done to it. */
   const operate = (op: ListOp) => {
     const before = keysAt(session.values, op.path);
     session.op(op);
-    if (session.heldAt().length > 0) return;
     const key = op.op === "insert" ? String(op.value["key"]) : op.key;
     const expected = before.filter((k) => k !== key);
     if (op.op !== "remove") {
@@ -739,9 +796,20 @@ async function run(commands: readonly Command[]): Promise<void> {
     const [c, d] = [ordersOf(was), ordersOf(now)];
     for (const list of new Set([...c.keys(), ...d.keys()])) if (c.get(list)?.join() !== d.get(list)?.join()) (own ? field.moved : field.theirs).add(list);
     const [a, b] = [textsOf(was), textsOf(now)];
+    // The component the field opened with, or one the person chose since, can be shown again: its removal or replacement
+    // met Kari's change in it. What the person saved in it before is in it too, and is theirs to undo. That is what
+    // nobody else wrote. A value both wrote counts as the person's where the component was gone from the form: the
+    // session reads the same drafts whoever wrote it last, so there (`karis`, at `fieldUndo`) either outcome passes.
+    const start = field.start;
+    const theirBox = (box: JsonValue | undefined) => isObject(box) && ((isObject(start) && start["key"] === box["key"]) || String(box["key"]).startsWith("own"));
+    const backAgain = !theirBox(was["box"]) && theirBox(now["box"]);
+    const stillMine = (path: string) => {
+      const value = canonical(b.get(path) ?? null);
+      return theirBox(now["box"]) && topOf(path) === "box" && (!elsewhere.get(path)?.has(value) || (backAgain && accepted.get(path)?.has(value) === true));
+    };
     for (const path of new Set([...a.keys(), ...b.keys()])) {
       if (a.has(path) === b.has(path) && same(a.get(path), b.get(path))) continue;
-      if (own) {
+      if (own || stillMine(path)) {
         field.mine.add(path);
         continue;
       }
@@ -762,6 +830,10 @@ async function run(commands: readonly Command[]): Promise<void> {
       for (const path of [...field.before.keys(), ...field.mine]) {
         // (Not what the person's own removal, still to be saved, takes out.)
         if (topOf(path) !== "box" || b.has(path) || removing.some((c) => isWithin(path, pathOf(c)))) continue;
+        if (stillMine(path)) {
+          field.mine.add(path);
+          continue;
+        }
         field.before.delete(path);
         field.mine.delete(path);
       }
@@ -817,6 +889,7 @@ async function run(commands: readonly Command[]): Promise<void> {
     try {
       const alone = host.revision === baseRevision;
       const entry = host.update(patch, baseRevision, next.key ?? "", next.batch);
+      for (const [path, value] of Object.entries(set ?? {})) accepted.set(path, (accepted.get(path) ?? new Set()).add(canonical(value)));
       markSaved();
       if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
       else next.resolve({ entry, warnings: [] });
@@ -835,6 +908,11 @@ async function run(commands: readonly Command[]): Promise<void> {
     for (const c of session.conflictList()) {
       if (![...host.othersChanged].some((p) => isWithin(p, c.path) || isWithin(c.path, p))) {
         host.violations.push({ kind: "falseConflict", detail: `a conflict at ${c.path} (theirs ${canonical(c.theirs ?? null)}, yours ${canonical(c.mine)}) nobody else made` });
+      }
+      // Nor is anything asked about a value the person typed over since with what the draft holds (#296).
+      const latest = typed.get(c.path);
+      if (!c.gone && !c.op && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
+        host.violations.push({ kind: "typedOver", detail: `a conflict at ${c.path} over ${canonical(c.mine)}, typed over since with theirs, ${canonical(latest.value)}` });
       }
     }
     if (field?.undone && !host.closed) {
@@ -1006,10 +1084,19 @@ async function run(commands: readonly Command[]): Promise<void> {
         const { pending, inflight, held, conflicts } = session.buffer;
         session.trackUndo([path]);
         karis.clear();
+        elsewhere.clear();
+        accepted.clear();
         // Written before it opened and not read yet: Kari's as much.
         const [read, there] = [textsOf(session.buffer.server), textsOf(host.fields)];
         for (const path of new Set([...read.keys(), ...there.keys()])) {
           if (read.has(path) !== there.has(path) || !same(read.get(path), there.get(path))) karis.set(path, new Set([canonical(there.get(path) ?? null)]));
+        }
+        // (The form may read a state on the way there first.)
+        for (const h of host.history.filter((h) => h.revision > session.buffer.revision)) {
+          const at = textsOf(h.fields);
+          for (const path of new Set([...read.keys(), ...at.keys()])) {
+            if (read.has(path) !== at.has(path) || !same(read.get(path), at.get(path))) elsewhere.set(path, (elsewhere.get(path) ?? new Set()).add(canonical(at.get(path) ?? null)));
+          }
         }
         othersSide.clear();
         field = {
@@ -1061,7 +1148,9 @@ async function run(commands: readonly Command[]): Promise<void> {
           const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
           // What the person changed holds what Kari wrote there (the same value, maybe): that may stand.
           if (f.mine.has(path) && karis.get(path)?.has(canonical(now.get(path) ?? null))) continue;
-          if (f.mine.has(path) && now.has(path) && othersSide.get(path)?.has(canonical(now.get(path)!))) continue;
+          // Theirs in a conflict stands too, where someone else wrote it: that side is the draft, which holds what the person saved as well.
+          const left = now.has(path) ? canonical(now.get(path)!) : null;
+          if (f.mine.has(path) && left !== null && othersSide.get(path)?.has(left) && elsewhere.get(path)?.has(left)) continue;
           if (f.mine.has(path) ? kept : !kept) {
             const back = f.before.has(path) === now.has(path) && same(f.before.get(path), now.get(path));
             // A component chosen in place of another is one value: with someone else's change in it, it stays.
@@ -1122,11 +1211,7 @@ async function run(commands: readonly Command[]): Promise<void> {
           patch = { set: { box: isObject(f["box"]) ? null : { key: `kb${++itemKeys}`, type: "factBox", fields: { title: cmd.value, facts: [], source: { name: "K" } } } } };
         } else if (cmd.what === 9) patch = { set: { seo: { title: cmd.value } } };
         else patch = { set: { author: { id: cmd.pick % 2 === 0 ? "A1" : "A2" } } };
-        host.external(patch);
-        const [b, a] = [textsOf(f), textsOf(host.fields)];
-        for (const path of new Set([...b.keys(), ...a.keys()])) {
-          if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) karis.set(path, (karis.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
-        }
+        external(patch);
         markSaved();
         break;
       }
@@ -1167,7 +1252,7 @@ async function run(commands: readonly Command[]): Promise<void> {
           .serverWrite(async () => {
             const path = pickOf(textPaths(host.fields), cmd.pick);
             if (!path) return;
-            host.external({ set: { [path]: cmd.value } });
+            external({ set: { [path]: cmd.value } });
             markSaved();
           })
           .catch(() => undefined);
@@ -1307,6 +1392,39 @@ describe("saving under concurrent edits (property)", () => {
     ]);
   });
 
+  it("takes back a saved removal in a component whose replacement met someone else's change in it", async () => {
+    // The box is open: its fact is taken out and saved, the box removed and another chosen, while Kari writes its title.
+    // Theirs is shown, which has the fact taken out as well: Undo puts it back beside Kari's title (seed -1718384431).
+    const replaced: Command[] = [
+      { c: "box", value: "A" },
+      { c: "kari", what: 0, pick: 0, value: "K1", here: true },
+      { c: "box", value: "A" },
+    ];
+    const open: Command[] = [{ c: "fieldOpen", pick: 28, widen: false }, { c: "remove", list: 0, pick: 0 }];
+    await run([...open, { c: "saved" }, ...replaced, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }]);
+    // The same where the form read Kari's by itself, not after a refused save.
+    await run([...open, { c: "saved" }, ...replaced, { c: "refresh", back: 0 }, { c: "fieldUndo" }, { c: "saved" }]);
+    // And where the removal is on its way as the box is replaced: written, with Kari's read before its answer.
+    const ok: Command = { c: "answer", how: "ok" };
+    await run([...open, { c: "send" }, { c: "answer", how: "lostAnswer" }, ...replaced, { c: "refresh", back: 0 }, { c: "retry" }, ok, { c: "fieldUndo" }, { c: "saved" }]);
+    // Where the box is only removed, too; and a text saved in it, and a fact added.
+    const removed = (kari: number): Command[] => [{ c: "saved" }, { c: "box", value: "A" }, { c: "kari", what: 0, pick: kari, value: "K1", here: true }, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }];
+    await run([...open, ...removed(0)]);
+    await run([{ c: "fieldOpen", pick: 28, widen: false }, { c: "type", pick: 0, value: "B" }, ...removed(1)]);
+    await run([{ c: "fieldOpen", pick: 28, widen: false }, { c: "insert", list: 0, anchor: 0, value: "B" }, ...removed(0)]);
+    // Another box of Kari's in its place is theirs whole: the fact doesn't go into that one.
+    const kari: Command = { c: "kari", what: 8, pick: 0, value: "K1", here: true };
+    await run([...open, { c: "saved" }, kari, kari, { c: "box", value: "A" }, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }]);
+    // A fact added in a box the person chose, which Kari wrote in since: theirs is that box, without the fact.
+    const title = (value: string): Command => ({ c: "kari", what: 0, pick: 0, value, here: true });
+    await run([open[0]!, kari, { c: "saved" }, { c: "box", value: "A" }, { c: "send" }, { c: "insert", list: 0, anchor: 0, value: "A" }, ok, title("K1"), { c: "saved" }, { c: "box", value: "A" }, title("K2"), { c: "refresh", back: 0 }, { c: "fieldUndo" }, { c: "saved" }]);
+    // A fact both took out, put back by Undo and met again in the conflict: it stays out, as Kari has it.
+    const out: Command = { c: "kari", what: 6, pick: 0, value: "K1", here: true };
+    await run([open[0]!, out, open[1]!, { c: "refresh", back: 0 }, { c: "kari", what: 0, pick: 0, value: "K1", here: true }, { c: "fieldUndo" }, { c: "box", value: "A" }, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }]);
+    // A fact added and undone, the box removed before that is saved: the fact is in theirs still, and goes again.
+    await run([{ c: "fieldOpen", pick: 28, widen: false }, { c: "insert", list: 0, anchor: 0, value: "B" }, { c: "saved" }, { c: "fieldUndo" }, ...removed(0).slice(1)]);
+  });
+
   it("keeps a list's order when a value in an item Undo moved back is refused", async () => {
     const ok: Command = { c: "answer", how: "ok" };
     await run([
@@ -1321,6 +1439,110 @@ describe("saving under concurrent edits (property)", () => {
       { c: "fieldUndo" },
       ok,
       ok,
+    ]);
+  });
+
+  it("keeps a text typed again after Undo in an item moved since, when the save Undo met is refused over someone else's change there", async () => {
+    // Typed as the draft has it, so nothing differs from it, but Kari's is there by then: it shows as a conflict (#280).
+    await run([
+      { c: "fieldOpen", pick: 39, widen: false },
+      { c: "type", pick: 0, value: "Kx" },
+      { c: "send" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "answer", how: "ok" },
+      { c: "kari", what: 0, pick: 0, value: "K1", here: true },
+      { c: "fieldUndo" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "move", list: 0, pick: 0, to: 3 },
+      { c: "type", pick: 1, value: "Kx" },
+    ]);
+  });
+
+  it("doesn't write a refused text back when Undo leaves a component the person chose for someone else's change in it", async () => {
+    const box: Command = { c: "box", value: "A" };
+    const bad: Command = { c: "type", pick: 0, value: "BAD" };
+    await run([{ c: "fieldOpen", pick: 28, widen: false }, box, box, { c: "saved" }, bad, { c: "saved" }, { c: "kari", what: 0, pick: 3, value: "K1", here: true }, { c: "saved" }, { c: "fieldUndo" }, { c: "saved" }]);
+  });
+
+  it("keeps a refused item where it is shown when the item it was placed beside is moved", async () => {
+    // Undo puts the item back and moves the other one; a refused text in it holds it back while the move is saved.
+    await run([
+      { c: "fieldOpen", pick: 34, widen: false },
+      { c: "remove", list: 0, pick: 0 },
+      { c: "move", list: 0, pick: 0, to: 1 },
+      { c: "send" },
+      { c: "fieldUndo" },
+      { c: "type", pick: 0, value: "BAD" },
+      { c: "saved" },
+      { c: "fieldUndo" },
+      { c: "saved" },
+    ]);
+    // And without Undo: one put in before s3, which is moved to the front after.
+    await run([{ c: "insert", list: 0, anchor: 2, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 0 }, { c: "saved" }]);
+  });
+
+  it("keeps a list's order when the save after a refused item is refused too, or meets a conflict (#297)", async () => {
+    // One put in after s1 and refused, then s3 moved to right after s1.
+    const ok: Command = { c: "answer", how: "ok" };
+    const heading = (value: string): Command => ({ c: "type", pick: 0, value });
+    const closed: Command[] = [{ c: "close", closed: true }, { c: "send" }, ok, ok];
+    const moved: Command[] = [{ c: "insert", list: 0, anchor: 0, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 3 }];
+    await run([...moved, heading("BAD"), { c: "saved" }]);
+    await run([...moved, heading("A"), { c: "kari", what: 0, pick: 0, value: "K1" }, { c: "send" }, ok, ok, { c: "saved" }]);
+    // The move refused too (the changeset was closed), and another item put in beside it.
+    await run([...moved, ...closed, { c: "insert", list: 0, anchor: 1, value: "A" }, { c: "close", closed: false }, { c: "saved" }]);
+  });
+
+  it("keeps a list's order around a refused move, whatever is refused or moved after it (#297)", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    // s1 moved last and refused; then an item put in beside s3 and s3 taken out, refused as well (seed 204).
+    await run([{ c: "move", list: 0, pick: 0, to: 1 }, { c: "close", closed: true }, { c: "send" }, ok, ok, { c: "insert", list: 0, anchor: 1, value: "A" }, { c: "remove", list: 0, pick: 1 }, { c: "send" }, ok, ok]);
+    // s1 moved beside an item put in, with a text typed in s1 while both were sent and refused.
+    await run([
+      { c: "insert", list: 0, anchor: 1, value: "A" },
+      { c: "move", list: 0, pick: 0, to: 4 },
+      { c: "close", closed: true },
+      { c: "send" },
+      { c: "type", pick: 4, value: "B" },
+      ok,
+      ok,
+      { c: "close", closed: false },
+      { c: "saved" },
+    ]);
+    // Undo's own moves refused, with one of the items moved again meanwhile (seed 207).
+    await run([
+      { c: "close", closed: true },
+      { c: "fieldOpen", pick: 34, widen: false },
+      { c: "type", pick: 0, value: "A" },
+      { c: "send" },
+      { c: "fieldUndo" },
+      ok,
+      { c: "move", list: 0, pick: 0, to: 1 },
+      ok,
+      ok,
+      { c: "kari", what: 10, pick: 0, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "keep", pick: 0 },
+    ]);
+  });
+
+  it("asks nothing about a sent value typed over since with what someone else saved there", async () => {
+    const heading = (value: string): Command => ({ c: "type", pick: 0, value });
+    await run([heading("C"), { c: "send" }, { c: "kari", what: 0, pick: 0, value: "A" }, heading("A"), { c: "answer", how: "ok" }, { c: "answer", how: "ok" }]);
+  });
+
+  it("leaves a text that a restore wrote as well as the person", async () => {
+    await run([
+      { c: "type", pick: 0, value: "A" },
+      { c: "own", pick: 13, value: "A" },
+      { c: "fieldOpen", pick: 5, widen: false },
+      { c: "answer", how: "ok" },
+      { c: "answer", how: "lost" },
+      { c: "type", pick: 0, value: "C" },
+      { c: "send" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "saved" },
+      { c: "fieldUndo" },
     ]);
   });
 

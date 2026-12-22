@@ -45,7 +45,7 @@ public enum SchemaStepKind
     /// <summary>A visibility group is declared (<c>[assembly: VisibilityGroup]</c>): content and read tokens may name it.</summary>
     AddGroup,
 
-    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing locales): it needs a content migration.</summary>
+    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing locales, plain object types that can't become one): it needs a content migration.</summary>
     Unsupported,
 }
 
@@ -188,6 +188,12 @@ internal enum SchemaCheck
     /// <summary>Entries whose visibility (own, or a recorded change) names a visibility group the model stops declaring.</summary>
     GroupInUse,
 
+    /// <summary>
+    /// Stored values under a key that plain object types becoming one read as different fields: with none in the types whose
+    /// values would be misread, the step isn't in the plan.
+    /// </summary>
+    MergedObjects,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -206,7 +212,7 @@ public sealed record SchemaStep
     /// <summary>A step about a visibility group (added, renamed or removed): its key.</summary>
     public string? Group { get; init; }
 
-    /// <summary>A step about a plain object type's field (a nested prune): the object type's name.</summary>
+    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, a kind change, a rule or enum members that change, a prune, a stored key object types that become one read differently): the object type's name.</summary>
     public string? Object { get; init; }
 
     /// <summary>A rename's earlier key.</summary>
@@ -245,6 +251,13 @@ public sealed record SchemaStep
     internal SchemaCheck Check { get; init; }
 
     /// <summary>
+    /// The applied object types whose stored values a step about a plain object type's field looks at (other names than
+    /// <see cref="Object"/> when the class is renamed too): the one a pruned field is in, or those a merge would misread.
+    /// </summary>
+    [JsonIgnore]
+    internal IReadOnlyList<string> StoredObjects { get; init; } = [];
+
+    /// <summary>
     /// What the plan's hash (and a confirm token) take of the step in place of <see cref="Description"/>, when that carries
     /// counts that change as people work (a site's removal); null for the description itself.
     /// </summary>
@@ -252,8 +265,9 @@ public sealed record SchemaStep
     internal string? StableDescription { get; init; }
 
     /// <summary>
-    /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a field: <see cref="From"/> is then the field's earlier key.
-    /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's.
+    /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a type's field: <see cref="From"/> is then the field's earlier key.
+    /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's; one that renames a plain
+    /// object's field names the <see cref="Object"/> instead of a type (an older host can't run beside it).
     /// </summary>
     [JsonIgnore]
     internal bool RenamesField { get; init; }
@@ -335,8 +349,8 @@ public static class SchemaPlanner
 
         PlanSites(applied, code, steps);
         PlanGroups(applied, code, steps);
-        PlanTypes(applied, code, steps);
-        PlanObjects(applied, code, steps);
+        var renames = PlanTypes(applied, code, steps);
+        PlanObjects(applied, code, renames, steps);
         return new SchemaPlan { FromHash = applied?.Hash, ToHash = code.Hash, Steps = steps };
     }
 
@@ -528,23 +542,24 @@ public static class SchemaPlanner
         });
     }
 
-    private static void PlanTypes(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    /// <summary>Plans the types, and gives those renamed: the new key by the earlier one.</summary>
+    private static Dictionary<string, string> PlanTypes(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
     {
         var matched = new HashSet<string>(StringComparer.Ordinal);
         // Type renames in this plan, by earlier key: references and component fields that name the earlier key still accept the type.
         var renames = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var type in code.Types.Where(t => applied is not null && applied.FindType(t.Key) is null))
         {
-            if (type.RenamedFrom.Where(k => code.FindType(k) is null).FirstOrDefault(k => applied!.FindType(k) is not null) is { } earlier)
+            if (code.EarlierType(type, applied!) is { } earlier)
             {
-                renames[earlier] = type.Key;
+                renames[earlier.Key] = type.Key;
             }
         }
         foreach (var type in code.Types)
         {
             var previous = applied?.FindType(type.Key);
             if (previous is null && applied is not null &&
-                type.RenamedFrom.Where(k => code.FindType(k) is null).Select(applied.FindType).OfType<ContentTypeSchema>().FirstOrDefault() is { } renamed)
+                code.EarlierType(type, applied) is { } renamed)
             {
                 previous = renamed;
                 renames[renamed.Key] = type.Key;
@@ -593,6 +608,7 @@ public static class SchemaPlanner
                 });
             }
         }
+        return renames;
     }
 
     private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps)
@@ -687,7 +703,7 @@ public static class SchemaPlanner
         foreach (var field in type.Fields)
         {
             var old = previous.FindField(field.Key);
-            if (old is null && field.RenamedFrom.Where(k => type.FindField(k) is null).Select(previous.FindField).OfType<FieldSchema>().FirstOrDefault() is { } renamed)
+            if (old is null && type.EarlierField(field, previous) is { } renamed)
             {
                 old = renamed;
                 // Documents are projected again (once per type), so they hold the value under the current key: filters,
@@ -779,24 +795,183 @@ public static class SchemaPlanner
         }
     }
 
-    /// <summary>Plain object types: a field removed from one (and not renamed) is pruned wherever the object is stored.</summary>
-    private static void PlanObjects(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    /// <summary>
+    /// Plain object types. Nothing filters on what is inside one, but the documents that hold it are what a fresh database
+    /// would have (#210): a renamed field or enum member has them projected again, an earlier key no longer served has drafts
+    /// rewritten too, a kind change is refused, a rule that stored values or front ends can break is a change of the field, and a field
+    /// removed (and not renamed) is pruned, wherever the object is stored. Each is compared with the applied types whose values it takes
+    /// over (<see cref="ContentSchema.EarlierObjects"/>), whatever their classes are called.
+    /// </summary>
+    private static void PlanObjects(ContentSchema? applied, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps)
     {
+        if (applied is null)
+        {
+            return;
+        }
+        var earlier = code.EarlierObjects(applied);
+        var carried = code.EarlierObjects(applied, byName: false);
         foreach (var obj in code.Objects)
         {
-            if (applied?.Objects.FirstOrDefault(o => o.Name == obj.Name) is not { } previous)
+            // The first rename that needs the documents holding the object projected again does it for every rename of it.
+            var rebuild = true;
+            var planned = new List<SchemaStep>();
+            foreach (var previous in earlier[obj])
+            {
+                PlanObject(previous, obj, carried[obj].Contains(previous), code, renames, planned, ref rebuild);
+            }
+            // Classes that became one can each have the same change.
+            steps.AddRange(planned.DistinctBy(s => s.Description));
+        }
+        PlanMergedObjects(applied, code, earlier, steps);
+    }
+
+    /// <summary>
+    /// Object types that become one: a key that meant one thing in one of them and would be read as another in the type they become
+    /// (another field, a removed one, or not from the same revision) can't be told apart in stored versions, so it is refused, unless
+    /// nothing is stored under it (<see cref="SchemaCheck.MergedObjects"/>).
+    /// </summary>
+    private static void PlanMergedObjects(ContentSchema applied, ContentSchema code, IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> earlier, List<SchemaStep> steps)
+    {
+        if (earlier.Values.All(e => e.Count < 2))
+        {
+            return;
+        }
+        // The model as it reads once the plan is applied. No revision is as late as this one: what counts only from it on, no stored value has.
+        const int Next = int.MaxValue;
+        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
+        var after = code.With(history);
+        foreach (var (obj, previous) in earlier.Where(e => e.Value.Count > 1))
+        {
+            var now = after.Objects.First(o => o.Name == obj.Name);
+            foreach (var key in previous.SelectMany(p => p.StoredKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var read = history.ReadAs(now, key);
+                var known = previous.Where(p => p.StoredKeys.Contains(key)).ToList();
+                var misread = known.Where(p => Meaning(p, key) != (read.From == Next ? default : (read.Field?.Key, read.From))).ToList();
+                if (misread.Count > 0)
+                {
+                    steps.Add(Refused(obj, previous, known, misread, key, read.From == Next ? null : read.Field));
+                }
+            }
+
+            // What a stored key means in one of the earlier types, as the field of this one that takes that field over.
+            (string? Field, int From) Meaning(ObjectSchema of, string key) =>
+                applied.History.ReadAs(of, key) is ({ } field, var from) && obj.Fields.FirstOrDefault(f => obj.EarlierField(f, of) == field) is { } current ? (current.Key, from) : default;
+        }
+
+        SchemaStep Refused(ObjectSchema obj, IReadOnlyList<ObjectSchema> previous, List<ObjectSchema> known, List<ObjectSchema> misread, string key, FieldSchema? read)
+        {
+            // The type that may take the name: the others stay beside it.
+            var kept = previous.FirstOrDefault(p => p.Name == obj.Name) ?? previous.FirstOrDefault(p => !misread.Contains(p)) ?? previous[0];
+            var apart = known.Where(p => p != kept).ToList();
+            var meanings = known.Select(p => applied.History.ReadAs(p, key) switch
+            {
+                (null, _) => $"a removed field of '{p.Name}'",
+                ({ } field, var from) => (field.Key == key ? $"the field '{p.Name}.{key}'" : $"an earlier key of '{p.Name}.{field.Key}'") + (from > 0 ? $" (since revision {from})" : ""),
+            });
+            return new SchemaStep
+            {
+                Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = key, ConsumerSafe = false, Supported = false,
+                Check = SchemaCheck.MergedObjects, StoredObjects = [.. misread.Select(p => p.Name)],
+                Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the stored key '{key}' is {string.Join(" and ", meanings)}, and '{obj.Name}' would " +
+                    (read is null ? "drop every value stored under it" : $"read every value stored under it as '{read.Key}'") +
+                    $" (keep {Names(apart.Count > 0 ? apart : previous.Where(p => p != kept))} on the fields that hold it, add new fields of type '{obj.Name}', " +
+                    "migrate the content with a content migration, then retire the old ones)",
+            };
+        }
+
+        static string Names(IEnumerable<ObjectSchema> objects) => string.Join(" and ", objects.Select(o => $"'{o.Name}'"));
+    }
+
+    private static void PlanObject(ObjectSchema previous, ObjectSchema obj, bool carriesValues, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild)
+    {
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in obj.Fields)
+        {
+            if (obj.EarlierField(field, previous) is not { } old)
             {
                 continue;
             }
-            foreach (var field in previous.Fields.Where(f => obj.FindField(f.Key) is null && !obj.Fields.Any(n => n.RenamedFrom.Contains(f.Key))))
+            matched.Add(old.Key);
+            if (old.Key != field.Key)
             {
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.Prune, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData,
-                    Description = $"Remove field '{obj.Name}.{field.Key}' from the object type (its values leave drafts and documents wherever the object is stored; versions keep their history)",
+                    Kind = SchemaStepKind.Rename, Object = obj.Name, Field = field.Key, From = old.Key, ConsumerSafe = true,
+                    Description = $"Rename '{obj.Name}.{old.Key}' to '{field.Key}' in the object type (stored values are read through the rename, and the documents that " +
+                        $"hold the object are projected again under the new key; '{old.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
+                    Actions = Rebuild(ref rebuild),
+                });
+            }
+            var path = $"{obj.Name}.{field.Key}";
+            if (KindChange(path, old, field) is { } kindChange)
+            {
+                if (!carriesValues)
+                {
+                    // Only the class's name is the same: the fields that held it are gone and those that hold it now start empty.
+                    continue;
+                }
+                steps.Add(new SchemaStep { Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = field.Key, Description = kindChange, ConsumerSafe = false, Supported = false });
+                continue;
+            }
+            foreach (var alias in old.RenamedFrom.Except(field.RenamedFrom))
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = false,
+                    Description = $"Stop serving '{obj.Name}.{field.Key}' under its earlier key '{alias}' ([RenamedFrom] removed; stored values are read through the key history, " +
+                        $"and drafts and documents that hold the object move to '{field.Key}')",
                     Actions = RewriteEmbedding(code, null, obj.Name),
                 });
             }
+            foreach (var (member, now) in RenamedMembers(old, field))
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Rename, Object = obj.Name, Field = field.Key, From = member, ConsumerSafe = false,
+                    Description = $"Rename the member '{member}' of '{obj.Name}.{field.Key}' to '{now}' (stored values read as the new key, and the documents that hold the object " +
+                        $"are projected again under it; front ends that compare with '{member}' must move)",
+                    Actions = Rebuild(ref rebuild),
+                });
+            }
+            if (!old.Required && field.Required)
+            {
+                steps.Add(Require(path, field.Key) with { Object = obj.Name });
+            }
+            var changes = new List<string>();
+            var (safe, check) = PlanRules(old, field, renames, changes);
+            var (removes, adds) = PlanMembers(old, field, changes);
+            safe &= !removes && !adds;
+            check |= removes;
+            // A change nothing can break on is only part of what the fields that hold the object say (their object type's fields changed).
+            if (!safe || check)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
+                    Description = Change(path, changes, check),
+                });
+            }
+        }
+
+        // As for a type's fields (and the key history): a field reads one earlier field's values, so any other it names with
+        // [RenamedFrom] loses its own.
+        foreach (var field in previous.Fields.Where(f => !matched.Contains(f.Key) && obj.FindField(f.Key) is null))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Prune, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData, StoredObjects = [previous.Name],
+                Description = $"Remove field '{previous.Name}.{field.Key}' from the object type{(previous.Name == obj.Name ? "" : $", which is '{obj.Name}' now")} " +
+                    "(its values leave drafts and documents wherever the object is stored; versions keep their history)",
+                Actions = RewriteEmbedding(code, null, obj.Name),
+            });
+        }
+
+        List<SchemaAction> Rebuild(ref bool rebuild)
+        {
+            var actions = rebuild ? RebuildEmbedding(code, null, obj.Name) : [];
+            rebuild = false;
+            return actions;
         }
     }
 
@@ -807,7 +982,7 @@ public static class SchemaPlanner
     /// </summary>
     private static List<SchemaAction> RebuildForRename(ContentSchema code, ContentTypeSchema type) =>
         [.. (type.CanBeEntry ? [type.Key] : Array.Empty<string>())
-            .Concat(type.IsComponent ? RewriteEmbedding(code, type.Key, null).Where(a => a.Kind == SchemaActionKind.RebuildDocuments).Select(a => a.Type!) : [])
+            .Concat(type.IsComponent ? RebuildEmbedding(code, type.Key, null).Select(a => a.Type!) : [])
             .Distinct(StringComparer.Ordinal)
             .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t })];
 
@@ -816,8 +991,12 @@ public static class SchemaPlanner
         [.. schema.Types.Where(t => t.CanBeEntry && Embedded(schema, t).Any(set => set is ContentTypeSchema c ? c.Key == component : ((ObjectSchema)set).Name == obj))
             .SelectMany(t => new[] { new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = t.Key }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key } })];
 
-    /// <summary>Every component type and plain object type an entry of a type can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
-    private static HashSet<IFieldSet> Embedded(ContentSchema schema, ContentTypeSchema type)
+    /// <summary>Projects the documents again of every type that stores a component type's or object type's values. Drafts are read through the key history.</summary>
+    private static List<SchemaAction> RebuildEmbedding(ContentSchema schema, string? component, string? obj) =>
+        [.. RewriteEmbedding(schema, component, obj).Where(a => a.Kind == SchemaActionKind.RebuildDocuments)];
+
+    /// <summary>Every component type and plain object type an entry of a type (or a field on its own) can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
+    internal static HashSet<IFieldSet> Embedded(ContentSchema schema, IFieldSet type)
     {
         var found = new HashSet<IFieldSet>();
         var next = new Stack<IFieldSet>([type]);
@@ -836,7 +1015,8 @@ public static class SchemaPlanner
     /// plain object type (the object), in the parts' stored values. Components nest in each other and in rich text, so one is
     /// found by its type wherever it is: <c>$.** ? (@."type" == "hero" || @."componentType" == "hero")."fields"</c> (a rich-text
     /// node names it in <c>componentType</c>), under the type's earlier keys too. A plain object has no type of its own: it
-    /// is found by the fields that hold it, from the entry or a component. A value of a <c>JsonElement</c> field that looks like
+    /// is found by the fields that hold it, from the entry or a component, under each key their values may be stored under
+    /// (<see cref="FieldSchema.ReadKeys"/>: versions are never rewritten when a field is renamed). A value of a <c>JsonElement</c> field that looks like
     /// a component counts as one.
     /// </summary>
     internal static List<(string Type, string Path)> InstancePaths(ContentSchema schema, string? component, string? obj)
@@ -863,9 +1043,13 @@ public static class SchemaPlanner
             {
                 foreach (var field in set.Fields)
                 {
-                    if (field.Object is { } held)
+                    if (field.Object is not { } held)
                     {
-                        var at = $"{prefix}.\"{field.Key}\"" + (field.Kind == FieldKind.Objects ? "[*].\"fields\"" : "");
+                        continue;
+                    }
+                    foreach (var key in field.ReadKeys)
+                    {
+                        var at = $"{prefix}.\"{key}\"" + (field.Kind == FieldKind.Objects ? "[*].\"fields\"" : "");
                         if (held.Name == obj)
                         {
                             result.Add((type.Key, at));
@@ -985,9 +1169,9 @@ public static class SchemaPlanner
     {
         var type = owner.Key;
         var path = $"{type}.{field.Key}";
-        if (old.Kind != field.Kind || old.Format != field.Format || old.Item?.Kind != field.Item?.Kind || old.Item?.Format != field.Item?.Format)
+        if (KindChange(path, old, field) is { } kindChange)
         {
-            steps.Add(Unsupported(type, field.Key, $"Change '{path}' from {Describe(old)} to {Describe(field)} (add a new field, migrate the content with a content migration, then retire this one)"));
+            steps.Add(Unsupported(type, field.Key, kindChange));
             return;
         }
         if (old.Manifest.Localized != field.Manifest.Localized)
@@ -1039,11 +1223,7 @@ public static class SchemaPlanner
         }
         if (!old.Required && field.Required)
         {
-            steps.Add(new SchemaStep
-            {
-                Kind = SchemaStepKind.Require, Type = type, Field = field.Key, ConsumerSafe = false, Check = SchemaCheck.Required,
-                Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again)",
-            });
+            steps.Add(Require(path, field.Key) with { Type = type });
         }
         if (Indexed(old) != Indexed(field))
         {
@@ -1051,6 +1231,44 @@ public static class SchemaPlanner
         }
 
         var changes = new List<string>();
+        var (safe, check) = PlanRules(old, field, renames, changes);
+        PlanEnum(owner, old, field, code, steps, changes, ref safe, ref check, ref rebuild);
+        if (old.Object?.Name != field.Object?.Name ||
+            (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
+        {
+            changes.Add($"change the fields of its object type {field.Object?.Name}");
+            safe &= old.Object is not null && field.Object is not null &&
+                old.Object.Fields.All(f => field.Object.FindField(f.Key) is not null || field.Object.Fields.Any(n => n.RenamedFrom.Contains(f.Key)));
+        }
+        if (changes.Count > 0)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
+                Description = Change(path, changes, check),
+            });
+        }
+    }
+
+    /// <summary>A field's kind change (or its format's, or its list items'), which no plan applies: the same in a type and in a plain object. Null when it has none.</summary>
+    private static string? KindChange(string path, FieldSchema old, FieldSchema field) =>
+        old.Kind == field.Kind && old.Format == field.Format && old.Item?.Kind == field.Item?.Kind && old.Item?.Format == field.Item?.Format
+            ? null
+            : $"Change '{path}' from {Describe(old)} to {Describe(field)} (add a new field, migrate the content with a content migration, then retire this one)";
+
+    /// <summary>The step of a field that becomes required, without what it is a field of.</summary>
+    private static SchemaStep Require(string path, string field) => new()
+    {
+        Kind = SchemaStepKind.Require, Field = field, ConsumerSafe = false, Check = SchemaCheck.Required,
+        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again)",
+    };
+
+    /// <summary>
+    /// The changes of a field's own rules, apart from its enum's members, the same in a type and in a plain object: whether front ends built
+    /// against the previous manifest are safe, and whether published values can break the new ones.
+    /// </summary>
+    private static (bool Safe, bool Check) PlanRules(FieldSchema old, FieldSchema field, Dictionary<string, string> renames, List<string> changes)
+    {
         var safe = true;
         var check = false;
         if (old.Required && !field.Required)
@@ -1100,52 +1318,52 @@ public static class SchemaPlanner
         {
             changes.Add(field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission");
         }
-        PlanEnum(owner, old, field, code, steps, changes, ref safe, ref check, ref rebuild);
-        if (old.Object?.Name != field.Object?.Name ||
-            (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
-        {
-            changes.Add($"change the fields of its object type {field.Object?.Name}");
-            safe &= old.Object is not null && field.Object is not null &&
-                old.Object.Fields.All(f => field.Object.FindField(f.Key) is not null || field.Object.Fields.Any(n => n.RenamedFrom.Contains(f.Key)));
-        }
-        if (changes.Count > 0)
-        {
-            steps.Add(new SchemaStep
-            {
-                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
-                Description = $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : ""),
-            });
-        }
+        return (safe, check);
     }
+
+    private static string Change(string path, List<string> changes, bool check) =>
+        $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : "");
 
     /// <summary>Enum members: a renamed member is a rename; a removed one is breaking and checked; an added one is breaking for exhaustive consumers.</summary>
     private static void PlanEnum(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check,
         ref bool rebuild)
     {
-        var before = old.Item?.Kind == FieldKind.Enum ? old.Item : old;
-        var after = field.Item?.Kind == FieldKind.Enum ? field.Item : field;
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
         if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum || before.EnumValues.SequenceEqual(after.EnumValues))
         {
             return;
         }
         PlanEnumRenames(type, old, field, code, steps, ref rebuild);
+        var (removes, adds) = PlanMembers(old, field, changes);
+        safe &= !removes && !adds;
+        check |= removes;
+        if (!removes && !adds)
+        {
+            changes.Add("reorder its members");
+        }
+    }
+
+    /// <summary>The enum members removed and added (and not renamed) between two versions of a field, or of a list's items, as changes of the field: the same in a type and in a plain object.</summary>
+    private static (bool Removes, bool Adds) PlanMembers(FieldSchema old, FieldSchema field, List<string> changes)
+    {
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
+        if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum)
+        {
+            return (false, false);
+        }
         var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !after.EnumRenames.ContainsKey(m)).ToList();
         var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !after.EnumRenames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
         if (removed.Count > 0)
         {
             changes.Add($"remove the member(s) {string.Join(", ", removed)}");
-            safe = false;
-            check = true;
         }
         if (added.Count > 0)
         {
             changes.Add($"add the member(s) {string.Join(", ", added)}");
-            safe = false;
         }
-        if (removed.Count == 0 && added.Count == 0)
-        {
-            changes.Add("reorder its members");
-        }
+        return (removed.Count > 0, added.Count > 0);
     }
 
     /// <summary>
@@ -1158,14 +1376,8 @@ public static class SchemaPlanner
     /// </summary>
     private static void PlanEnumRenames(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, ref bool rebuild)
     {
-        var before = old.Item ?? old;
-        var after = field.Item ?? field;
-        if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum)
-        {
-            return;
-        }
         var routed = type.Route?.Tokens.Any(t => t.Kind == RouteTokenKind.Field && t.Field == field.Key) == true;
-        foreach (var member in before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)))
+        foreach (var (member, now) in RenamedMembers(old, field))
         {
             List<SchemaAction> actions = rebuild ? RebuildForRename(code, type) : [];
             if (routed)
@@ -1175,13 +1387,23 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Rename, Type = type.Key, Field = field.Key, From = member, ConsumerSafe = false,
-                Description = $"Rename the member '{member}' of '{type.Key}.{field.Key}' to '{after.EnumRenames[member]}' (stored values read as the new key, and published " +
+                Description = $"Rename the member '{member}' of '{type.Key}.{field.Key}' to '{now}' (stored values read as the new key, and published " +
                     $"documents are projected again under it; front ends that compare or filter on '{member}' must move)" +
                     (routed ? $"; the route pattern of '{type.Key}' uses the field, so the URLs of pages with '{member}' move when the plan is applied (the old paths redirect)" : ""),
                 Actions = actions,
             });
             rebuild = false;
         }
+    }
+
+    /// <summary>The enum members renamed between two versions of a field (or a computed value, or a list's items), from the earlier key to the new one.</summary>
+    private static IEnumerable<(string From, string To)> RenamedMembers(FieldSchema old, FieldSchema field)
+    {
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
+        return before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum
+            ? []
+            : before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)).Select(m => (m, after.EnumRenames[m]));
     }
 
     /// <summary>Whether new constraints can refuse a value the old ones accepted.</summary>

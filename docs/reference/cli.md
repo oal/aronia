@@ -10,6 +10,8 @@ Apply a plan file (plans.apply): its steps upsert into one changeset by determin
 
 | Option | Description |
 |---|---|
+| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder. |
+| `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-wait` | Return the run (202) instead of following it to its end. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -697,6 +699,8 @@ Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It 
 
 | Option | Description |
 |---|---|
+| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder. |
+| `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |

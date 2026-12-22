@@ -175,7 +175,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 |---|---|---|
 | `blobs` | `sha256` (lowercase hex), `size`, `media_type` (sniffed), `storage_key`, `width`, `height`, `duration`, `metadata` (the upload's name, `locationStripped`), `created_at`, `created_by`, `last_uploaded_at` (when the same bytes were last uploaded again) | Content-addressed. Garbage-collected (`blobs.collect`) when no version, draft or conflict marker names it and it was last uploaded longer ago than the grace period. |
 | `transform_cache` | `blob_sha256`, `params_hash`, `params` (the canonical render), `storage_key`, `media_type`, `size`, `created_at`, `last_used_at`, `pregenerated` (M10-B) | Optional, when transforms aren't delegated to a CDN. Cleaned up by last use (`transforms.cleanup`), except pregenerated AVIF preset renders; removed with its blob. |
-| `removed_files` | `storage_key`, `blob_sha256`, `removed_at`, `pending` | Files whose row (a blob's or a transform's) is gone: written in the transaction that removed it, deleted from the blob store after it, then forgotten. A `pending` row is an upload's key written before the file is put and forgotten when its row commits; the collector takes it only after its grace ([10](10-platform.md#removing-files)). |
+| `removed_files` | `storage_key`, `blob_sha256`, `removed_at`, `pending` | Files whose row (a blob's or a transform's) is gone: written in the transaction that removed it, deleted from the blob store after it, then forgotten. A `pending` row is an upload's key written before the file is put and forgotten when its row commits, or the key of a removed blob that fell through to a sync source, which a fetch may still be putting; the collector takes it only after its grace ([10](10-platform.md#removing-files)). |
 | `transform_queue` (M10-A) | `blob_sha256`, `params_hash`, `params`, `request` (the render), `queued_at`, `attempts`, `preset` (M10-B) | AVIF renders waiting for the background: queued when the AVIF budget was full (the request got WebP) or by `transforms.avif`'s preset sweep, rendered and removed by that job (after three failed attempts, dropped), requests' before the sweep's; at most `Aronia:Media:MaxQueuedTransforms` rows (the sweep fills half). |
 
 ### Identity and access
@@ -328,7 +328,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 |---|---|
 | Published versions | Forever |
 | Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
-| Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path) |
+| Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path; a page's redirects below an anchor's earlier paths end when those paths' prefix redirects do, or would have if another anchor hadn't come to the path) |
 | Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
 | Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
 | Webhook deliveries | 30 days |

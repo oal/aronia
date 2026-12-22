@@ -502,7 +502,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
     <div className="content-tree">
       {problem ? (
         <div className="content-problem">
-          <ProblemNotice error={problem} />
+          <ProblemNotice error={problem} changeset={scope.changeset} />
         </div>
       ) : null}
       {adding.error ? (

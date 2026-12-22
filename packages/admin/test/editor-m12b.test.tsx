@@ -654,6 +654,33 @@ describe("working in a changeset", () => {
     expect(within(panel).queryByText("Other entries in this changeset have problems.")).toBeNull();
   });
 
+  it("shows a loop this page is in with its pages as links, in the page's words", async () => {
+    const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
+    const loop: Json = {
+      title: "The changeset's moves make a loop of pages",
+      code: "validation",
+      reason: "treeCycle",
+      detail: `The changeset puts '${ID}' under '${other}'`,
+      hint: "In the changeset, move one of these pages out of the loop.",
+      errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: ID }],
+      extensions: { pages: [{ entry: ID, type: "article", title: "This page" }, { entry: other, type: "article", title: "The other page" }], acrossLayers: true },
+    };
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: false, contentHash: "h", problem: loop, problems: [{ entry: ID, problem: loop }], problemCount: 1 } };
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    expect((await within(panel).findByRole("link", { name: "The other page" })).getAttribute("href")).toBe(`/admin/entries/${other}?changeset=${CS}`);
+    expect(within(panel).getByText("The pages would be under each other")).toBeTruthy();
+    expect(panel.querySelector(".problem-item")?.getAttribute("data-code")).toBe("treeCycle");
+    expect(panel.textContent).not.toContain("The changeset puts");
+  });
+
   it("creates a changeset from the header, frames the page in it, opens the editor there (?changeset=), and switches back", async () => {
     const h = host(
       ((call) => {

@@ -197,7 +197,14 @@ internal sealed partial class SqliteContentStore
             return false;
         }
         // The anchor's prefix redirects (its earlier paths) keep working for their retention period: they become prefix
-        // redirects to the anchor's last path, where each route that was below it left a redirect of its own.
+        // redirects to the anchor's last path, where each route that was below it left a redirect of its own. One
+        // from a path that another anchor left along with it isn't needed: that one's says the same, and goes on following it.
+        await WriteAsync(
+            """
+            DELETE FROM routes AS x WHERE x.anchor_route_id = $1 AND x.kind = 'prefixRedirect'
+              AND EXISTS (SELECT 1 FROM routes o WHERE o.site_id = x.site_id AND o.locale = x.locale AND o.path = x.path AND o.kind = 'prefixRedirect'
+                                                   AND o.source_entry_id IS NULL AND o.id <> x.id)
+            """, ct, Sql.Uuid(id)).ConfigureAwait(false);
         await WriteAsync("UPDATE routes SET anchor_route_id = NULL, location = (SELECT a.path FROM routes a WHERE a.id = $1) WHERE anchor_route_id = $1 AND kind = 'prefixRedirect'",
             ct, Sql.Uuid(id)).ConfigureAwait(false);
         await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false);
