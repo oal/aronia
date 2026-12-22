@@ -35,7 +35,7 @@ public static class LeadsSomewhere
                 paths.Add(reader.GetString(0).TrimEnd('/') + "/nothing-here");
             }
         }
-        // Each still encoded too: resolve then tries the path it decodes to.
+        // Each still encoded too: it is matched decoded.
         paths.UnionWith([.. paths.Select(Encoded)]);
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var scope = await host.Services.GetRequiredService<ReadScopes>().CreateAsync(new ReadRequest { Site = site }, CancellationToken.None).ConfigureAwait(false);

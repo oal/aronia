@@ -52,6 +52,17 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
+    public async ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            """
+            SELECT EXISTS (SELECT 1 FROM published_documents d WHERE d.type = $1 AND jsonb_path_exists(d.doc, $2::jsonpath))
+                OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.type = $1 AND jsonb_path_exists(d.doc, $2::jsonpath))
+            """,
+            Sql.Text(type), Sql.Text(jsonPath));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
         await ListAsync(
             """

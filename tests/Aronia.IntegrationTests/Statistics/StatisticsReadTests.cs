@@ -201,6 +201,35 @@ public sealed class StatisticsReadTests
     }
 
     [Fact]
+    public async Task A_missing_address_is_looked_up_as_the_visitor_s_url_had_it()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await PageAsync(host, "za", home);
+        await CountAsync(host, [.. Missing("/z%2561").Times(5), .. Missing("/a%3Fb").Times(4), .. Missing("/bl%C3%A5").Times(3), .. Missing("/r%E5d").Times(2), Missing("/za%3Fb")]);
+        // The page at /za isn't what /z%2561 asked for, nor what /za%3Fb did.
+        Assert.Equal(["/z%61:5", "/a?b:4", "/blå:3", "/r%E5d:2", "/za?b:1"], await PathsAsync(host, "site=main"));
+        foreach (var from in new[] { "/z%2561", "/a%3Fb", "/bl%C3%A5", "/r%E5d" })
+        {
+            await RedirectAsync(host, from, home);
+        }
+        Assert.Equal(["/za?b:1"], await PathsAsync(host, "site=main"));
+    }
+
+    [Fact]
+    public async Task A_redirect_from_a_counted_address_is_from_that_address_alone()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await PageAsync(host, "copied", home);
+        await CountAsync(host, [.. Missing("/copied%20").Times(3), .. Missing("/shop/*").Times(2), Missing("/shop/tea")]);
+        Assert.Equal(["/copied :3", "/shop/*:2", "/shop/tea:1"], await PathsAsync(host, "site=main"));
+        await RedirectAsync(host, StatisticsText.Written("/copied "), home);
+        await RedirectAsync(host, StatisticsText.Written("/shop/*"), home);
+        Assert.Equal(["/shop/tea:1"], await PathsAsync(host, "site=main"));
+    }
+
+    [Fact]
     public async Task A_locale_narrows_a_list()
     {
         await using var host = await StartAsync();

@@ -1070,6 +1070,9 @@ public interface IContentStore
     /// <summary>Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects).</summary>
     ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
 
+    /// <summary>Whether the SQL/JSON path finds anything in a document of the type, published or drafted in any layer: computed values are stored nowhere else.</summary>
+    ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
+
     /// <summary>Entries of the type whose published documents share a non-empty value of the field with another entry's, in one site and locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 

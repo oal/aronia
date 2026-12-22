@@ -1117,14 +1117,13 @@ then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location
 with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
-backslash) is percent-encoded. `resolve?url=` and the Razor front end match the path decoded
-and take the rest from the URL. `resolve?path=` (a batch's `resolve`, GraphQL's and the typed
-reads' too) matches the path as it is given, a query string or fragment cut off, and then, when nothing is there, the path a web
-server would decode it to: `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. It is
-decoded once, `%2F` stays (so `/a%2Fb` is never the page at `/a/b`), and `%3F` and `%23` are characters of the path. When only a
-prefix redirect covers the path as given, what is at the decoded path, or a longer prefix of it, comes first, as for `resolve?url=`.
-An answer that took both lookups is tagged with the `r:{site}:{locale}` of both; a path with nothing to decode is looked up once.
-It takes the rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
+backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
+and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
+`/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. `%2F` stays (so `/a%2Fb` is never the
+page at `/a/b`), and so do bytes that aren't UTF-8, so `/a%252Fb` is matched as `/a%2Fb` is. `%3F` and `%23` are characters of the path, and
+nothing is at one with a dot segment or `%00`. A manual redirect's `from` is read the same way
+([03](03-content-model.md#as-built-m2-d)).
+`resolve?path=` takes the rest below a prefix as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
 encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
 told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
 written. A path whose page isn't live any more is a 404 with
@@ -1281,7 +1280,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   on the scheme's default port) matches the host on any port, one with a port only that port (the scheme's default
   when the URL has none); matching ignores case and the scheme (http or https). When no site has an origin and the host
   serves one site, every host is that site's. A host no site has is `not_found`/`host`, a URL that isn't absolute
-  http(s) `usage`/`badInput`. On the origin's host, the URL's path, decoded, then resolves as `sites/{site}/resolve?path=`
+  http(s) `usage`/`badInput`. On the origin's host, the URL's path then resolves as `sites/{site}/resolve?path=`
   does (locale prefix, fallback routing, redirects, misses), with the same body, cache tags and ETag; its query string
   and fragment are ignored. On an **alias**, the answer is `{ kind: "redirect", location, status: 308 }` with
   `location` the origin plus the URL's path and query (published or not: the front end redirects before it resolves),

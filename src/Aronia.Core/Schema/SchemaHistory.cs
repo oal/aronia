@@ -285,6 +285,13 @@ public sealed class SchemaHistory
     })?.GetValueOrDefault(field);
 
     /// <summary>
+    /// The keys a stored value of an enum field may have that reads as a former member: its own, and those that were an earlier key of it and another member's since. After
+    /// a rename versions keep the key they were written with, so the member itself can be in no version, only in the documents.
+    /// </summary>
+    internal IReadOnlyList<string> KeysReadAs(IFieldSet set, string field, string member) =>
+        [member, .. (MembersTakenIn(set, field) ?? new Dictionary<string, List<KeyReading>>()).Where(t => t.Key != member && t.Value.Any(r => r.Fields.Contains(member))).Select(t => t.Key)];
+
+    /// <summary>
     /// The earlier member keys an enum field reads, by the member they read as: those its enum had while the field was of it. One the enum renamed before the field moved to it
     /// is of no member there (#402), though the field may have held the same key as a member of the enum it had.
     /// </summary>
@@ -993,6 +1000,11 @@ public sealed class SchemaHistory
                 !(meant.TryGetValue(p.Key, out var member) && (now.EnumValues.Contains(member) ? member : renames.GetValueOrDefault(member, member)) == p.Value))
                 .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
             var reads = now.DeclaredEnum.Reads(recorded.Where(p => !foreign.Contains(p.Key)).ToDictionary(StringComparer.Ordinal));
+            // Those of a member that went in an earlier deploy are the member's that names it now (#406), whoever takes the key later.
+            foreach (var (from, to) in reads.Where(r => !was.EnumValues.Contains(r.Key)))
+            {
+                Retarget(readings, from, to);
+            }
             foreach (var key in readings.Where(r => IsForeign(r.Value) && !foreign.Contains(r.Key)).Select(r => r.Key).ToList())
             {
                 readings[key].RemoveAt(readings[key].Count - 1);

@@ -65,6 +65,10 @@ public sealed class StatisticsFixtureTests
     });
 
     [Fact]
+    public void A_counted_path_is_asked_about_as_a_url_has_it() =>
+        Assert.All(Load("text.json")["written"]!.AsArray(), c => Assert.Equal((string?)c!["written"], StatisticsText.Written((string)c["counted"]!)));
+
+    [Fact]
     public void Half_a_surrogate_pair_is_dropped()
     {
         Assert.Null(StatisticsText.Term("a\ud800b"));

@@ -1214,14 +1214,17 @@ public sealed class SchemaPlannerTests
     public void Every_version_is_read_as_the_member_it_was_written_as_whatever_enums_its_field_has_had()
     {
         string[] keys = ["p", "q", "r", "s", "t"], names = ["Mood", "Pace", "Feel"];
-        var (moved, merged, reused, gone) = (0, 0, 0, 0);
-        for (var seed = 0; seed < 600; seed++)
+        var (moved, merged, reused, gone, unstored) = (0, 0, 0, 0, 0);
+        for (var seed = 0; seed < 1200; seed++)
         {
-            var random = new Random(seed);
+            // In every other program little is stored, so the plan's analysis finds nothing for some steps.
+            var (random, stores) = (new Random(seed), new Random(~seed));
             // Each field has an enum of its own to begin with. The first is also in an object.
             string[] fields = ["own", "other"], of = ["Mood", "Pace"];
             var enums = new Dictionary<string, List<(string Key, string[] From)>> { ["Mood"] = [("p", []), ("q", [])], ["Pace"] = [("p", []), ("q", [])] };
             var (revisions, log) = (new Dictionary<string, int>(), new List<string>());
+            // The revision each field came to the enum it has.
+            int[] came = [1, 1];
             // What each version, draft and document of a field stored, and the member it is now: null once that is gone. Then the key it had last, while no member has that, or the one
             // stored, or names either: until then it is no member's (#402).
             var versions = new List<(string Hash, int Field, string Key, string? Now, string? Gone)>();
@@ -1234,9 +1237,10 @@ public sealed class SchemaPlannerTests
                 {
                     var before = enums.ToDictionary(e => e.Key, e => e.Value.Select(m => m.Key).ToHashSet());
                     var had = of.Select(name => before[name]).ToArray();
+                    var was = of.ToArray();
                     foreach (var name in enums.Keys.ToList())
                     {
-                        enums[name] = Next(random, keys, enums[name]);
+                        enums[name] = Next(random, keys, enums[name], late: true);
                     }
                     switch (random.Next(5))
                     {
@@ -1261,6 +1265,7 @@ public sealed class SchemaPlannerTests
                             break;
                     }
                     enums = enums.Where(e => of.Contains(e.Key)).ToDictionary();
+                    came = [.. came.Select((c, i) => of[i] == was[i] ? c : revision)];
                     string? Now(int field, string? key)
                     {
                         var members = enums[of[field]];
@@ -1298,7 +1303,17 @@ public sealed class SchemaPlannerTests
                     reused++;
                     drafts = [.. drafts.Select(d => d with { Key = Read(d.Field, code.History.Rekey(article, Values(d.Field, d.Key), revision - 1)) })];
                 }
-                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
+                // As the analysis: a step about a former member isn't in the plan when nothing stored reads as it.
+                var steps = plan.Steps.Where(s => s.Check != SchemaCheck.FormerMember || Stored(s)).ToList();
+                unstored += plan.Steps.Count - steps.Count;
+                bool Stored(SchemaStep step)
+                {
+                    var set = step.Object is null ? applied!.FindType("article")! : (IFieldSet)applied!.Objects.Single(o => o.Name == step.Object);
+                    var its = applied.History.KeysReadAs(set, step.Field!, step.StoredMember!);
+                    var field = step.Field is "own" or "mood" ? 0 : 1;
+                    return versions.Any(v => v.Field == field && its.Contains(v.Key));
+                }
+                if (steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
                 {
                     documents = [.. versions.Select((v, i) => (i, Read(v.Field, code.History.Rekey(article, Values(v.Field, v.Key), v.Hash))))];
                 }
@@ -1306,6 +1321,10 @@ public sealed class SchemaPlannerTests
                 {
                     foreach (var (key, _) in enums[of[field]])
                     {
+                        if (seed % 2 == 1 && stores.Next(5) != 0)
+                        {
+                            continue;
+                        }
                         documents.Add((versions.Count, key));
                         versions.Add((code.Hash, field, key, key, null));
                         drafts.Add((field, key, key));
@@ -1326,6 +1345,15 @@ public sealed class SchemaPlannerTests
                 {
                     Assert.True(held == versions[version].Now, $"seed {seed}, a document's {fields[versions[version].Field]} '{held}' isn't '{versions[version].Now}': {string.Join(" / ", log)}");
                 }
+                // Whatever it was written as, a document holds the member its version is read as (#406): filters and counts go by it. But for a key that was renamed in an enum the
+                // field left, and is a member again in the one it has: that one's history has nothing of it.
+                foreach (var (version, held) in documents)
+                {
+                    var (hash, field, key, _, _) = versions[version];
+                    var read = Read(field, code.History.Rekey(article, Values(field, key), hash));
+                    Assert.True(held == read || !enums[of[field]].Any(m => m.Key == held || m.Key == read) || (read == key && revisions[hash] < came[field]),
+                        $"seed {seed}, a document's {fields[field]} '{held}' is read as '{read}' from {hash} '{key}': {string.Join(" / ", log)}");
+                }
                 foreach (var (field, key, now) in drafts.Where(d => d.Now is not null))
                 {
                     var read = Read(field, Values(field, key));
@@ -1334,11 +1362,11 @@ public sealed class SchemaPlannerTests
                 applied = code;
             }
         }
-        Assert.True(moved > 100 && merged > 100 && reused > 100 && gone > 100, $"{moved} moves, {merged} merges, {gone} values of no member, {reused} plans rewrote drafts");
+        Assert.True(moved > 100 && merged > 100 && reused > 100 && gone > 100 && unstored > 100, $"{moved} moves, {merged} merges, {gone} values of no member, {reused} plans rewrote drafts, {unstored} steps of nothing stored");
     }
 
     /// <summary>An enum's next members: some renamed, removed or added, with the attributes kept or not.</summary>
-    private static List<(string Key, string[] From)> Next(Random random, string[] keys, List<(string Key, string[] From)> members)
+    private static List<(string Key, string[] From)> Next(Random random, string[] keys, List<(string Key, string[] From)> members, bool late = false)
     {
         var before = members.Select(m => m.Key).ToHashSet();
         var now = new List<(string Key, string[] From)>();
@@ -1361,6 +1389,12 @@ public sealed class SchemaPlannerTests
         if ((now.Count == 0 || random.Next(2) == 0) && Free() is { } fresh)
         {
             now.Add((fresh, []));
+        }
+        // An attribute that comes a deploy or more after the member it names went (#406), also one another member has had renamed.
+        if (late && random.Next(4) == 0 && keys.Where(k => !before.Contains(k) && now.All(m => m.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault() is { } former)
+        {
+            var at = random.Next(now.Count);
+            now[at] = (now[at].Key, [.. now[at].From.Append(former).Distinct()]);
         }
         return [.. now.OrderBy(_ => random.Next())];
     }
@@ -1479,6 +1513,9 @@ public sealed class SchemaPlannerTests
         // With [RenamedFrom] the model says so itself.
         Assert.Equal("still still", Read(8, "calm", 1));
 
+        Assert.Equal([(SchemaStepKind.Rename, "article", "own", "calm"), (SchemaStepKind.Rename, "Seo", "mood", "calm")],
+            Become(models[..7], models[7], out _).Where(s => s.Check == SchemaCheck.FormerMember).Select(s => (s.Kind, s.Type ?? s.Object!, s.Field!, s.From!)));
+
         // Pruned before the move, the key is still not the other enum's.
         ContentSchema[] gone = [Model("Pace", "calm loud"), Model("Pace", "quiet<calm loud", "loud"), Model("Pace", "quiet loud", "loud"), Model("Mood", "quiet loud", "loud")];
         Assert.Null(new SchemaHistory(History(gone), new Dictionary<string, int>()).EarlierMembers(gone[^1].FindType("article")!, gone[^1].FindType("article")!.FindField("own")!).GetValueOrDefault("calm"));
@@ -1559,6 +1596,52 @@ public sealed class SchemaPlannerTests
         Assert.Equal("still", History(applied, code).Enums!["Mood"]["calm"]);
     }
 
+    /// <summary>
+    /// The keys whose reading a deploy changes though the applied model has no member under them (#406), after some deploys, each with the step that has the documents projected again, in a field
+    /// and in an object; and that the next deploy with the same enum has none.
+    /// </summary>
+    [Theory]
+    // The attribute comes a deploy after the member went, or more; and with a member of its own.
+    [InlineData("calm loud; quiet loud; quiet<calm loud", "Rename calm to quiet", true)]
+    [InlineData("calm loud; quiet loud; quiet loud; quiet<calm loud", "Rename calm to quiet", true)]
+    [InlineData("calm loud; loud; quiet<calm loud", "Rename calm to quiet", false)]
+    // In the deploy that renames the member again, and after one it was renamed to went.
+    [InlineData("calm loud; quiet loud; still<quiet|calm loud", "Rename calm to still", false)]
+    [InlineData("calm loud; quiet<calm loud; loud still; loud still<calm", "Rename calm to still", true)]
+    // Two that name it: the last one's, and it stays the one's that had it.
+    [InlineData("calm loud; quiet still loud; quiet<calm still<calm loud", "Rename calm to still", true)]
+    [InlineData("calm loud; quiet<calm still loud; quiet<calm still<calm loud", "", true)]
+    [InlineData("calm loud; quiet<calm still loud; quiet still<calm loud", "", true)]
+    // The key is a member (again), so the attribute reads nothing.
+    [InlineData("calm loud; quiet loud; quiet<calm loud calm", "", true)]
+    [InlineData("calm loud; quiet loud; quiet loud calm; quiet<calm loud calm", "", true)]
+    // The member it was renamed to comes back, or it is one again once that is gone.
+    [InlineData("calm loud; quiet<calm loud; loud; quiet loud", "Rename calm to quiet", false)]
+    [InlineData("calm loud; quiet<calm loud; loud; calm loud", "Again calm", false)]
+    [InlineData("calm loud; quiet<calm loud; calm loud", "Again calm", false)]
+    public void A_key_no_member_has_that_reads_as_another_than_before_has_the_documents_projected_again(string deploys, string expected, bool safe)
+    {
+        const string Held = "a:Seo own=enum", Objects = "Seo mood=enum";
+        var models = deploys.Split("; ").Select((m, i) => Holding(Held, Objects, m, enums: [$"Deploy{i} x"])).ToArray();
+        var steps = Become(models[..^1], models[^1], out var after).Where(s => s.Check == SchemaCheck.FormerMember).ToList();
+        foreach (var its in new[] { steps.Where(s => s is { Type: "article", Field: "own" }), steps.Where(s => s is { Object: "Seo", Field: "mood" }) })
+        {
+            Assert.Equal(expected, string.Join(", ", its.Select(s => s.Kind == SchemaStepKind.Rename ? $"Rename {s.From} to {after.FindType("article")!.FindField("own")!.EnumRenames[s.From!]}" : $"Again {s.StoredMember}")));
+            Assert.All(its, s => Assert.Equal((safe, safe, false), (s.ConsumerSafe, s.ExpandCompatible, s.Destructive)));
+            // Each has the action itself: the analysis can leave the others out.
+            Assert.All(its, s => Assert.Equal([(SchemaActionKind.RebuildDocuments, "article")], s.Actions.Select(a => (a.Kind, a.Type!))));
+        }
+        Assert.Equal(expected.Length == 0 ? 0 : 2 * expected.Split(", ").Length, steps.Count);
+
+        Assert.Empty(Become(models, Holding(Held, Objects, deploys.Split("; ")[^1], enums: ["Deploy9 x"]), out _));
+        // An older host that has the member goes on beside it.
+        if (safe && expected.Length > 0)
+        {
+            var older = models[^2].With(after.History);
+            Assert.Empty(SchemaPlanner.Incompatible(SchemaPlanner.Plan(older, after), after, older));
+        }
+    }
+
     [Theory]
     [InlineData("quiet<calm loud", "quiet<calm loud calm", "add the member(s) calm; Change 'article.own': use the key 'calm' again, an earlier key of the member 'quiet'", true)]
     [InlineData("quiet<calm loud", "quiet calm<loud", "use the key 'calm' again, an earlier key of the member 'quiet'", true)]
@@ -1577,7 +1660,7 @@ public sealed class SchemaPlannerTests
         Assert.DoesNotContain(own, s => s.ExpandCompatible || s.Destructive);
         foreach (var steps in new[] { own, plan.Steps.Where(s => s is { Kind: SchemaStepKind.AlterField, Object: "Seo" }) })
         {
-            Assert.Equal(rewrites ? [(SchemaActionKind.RewriteDrafts, "article")] : [], steps.SelectMany(s => s.Actions).Select(a => (a.Kind, a.Type!)));
+            Assert.Equal(rewrites ? [(SchemaActionKind.RewriteDrafts, "article")] : [], steps.SelectMany(s => s.Actions).Where(a => a.Kind == SchemaActionKind.RewriteDrafts).Select(a => (a.Kind, a.Type!)));
         }
     }
 

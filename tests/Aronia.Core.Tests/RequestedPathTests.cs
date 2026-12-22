@@ -14,37 +14,31 @@ public sealed class RequestedPathTests
 
     [Theory]
     [InlineData("/bl%C3%A5b%c3%a6r/", "/blåbær")]
+    [InlineData("/blåbær", "/blåbær")]
     [InlineData("old%20page?q=%20", "/old page")]
-    [InlineData("/a%3Fb%23c%25d%5Ce", "/a?b#c%d\\e")]
-    // Decoded once.
+    [InlineData("/a%3Fb%23c%5Cd", "/a?b#c\\d")]
+    // Decoded once, a percent sign too.
     [InlineData("/a%2541", "/a%41")]
-    // A slash stays encoded, and what isn't UTF-8.
+    [InlineData("/100%25", "/100%")]
+    [InlineData("/100%", "/100%")]
+    // A slash stays encoded, and what isn't UTF-8, so one encoded twice is the same path.
     [InlineData("/%C3%A5%2Fb%2fc%FF", "/å%2Fb%2fc%FF")]
-    // No other path, so nothing more to look up.
-    [InlineData("/blåbær", null)]
-    [InlineData("/a/b?q=%20", null)]
-    [InlineData("/a%2Fb", null)]
-    [InlineData("/100%", null)]
-    [InlineData("/a%zz%FF", null)]
+    [InlineData("/%C3%A5%252Fb%25FF", "/å%2Fb%FF")]
+    // As it is written, and not in the other Unicode form.
+    [InlineData("/e%CC%81", "/e\u0301")]
     // Never a route's path.
     [InlineData("/a/%2E%2e/b", null)]
+    [InlineData("/a/../b", null)]
     [InlineData("/a/%2E", null)]
     [InlineData("/%20/a%00", null)]
     [InlineData("//example.org/%20", null)]
-    public void A_given_path_is_also_the_one_a_server_would_decode_it_to(string path, string? decoded) => Assert.Equal(decoded, RequestedPath.AsGiven(path).Decoded);
-
-    [Fact]
-    public void A_path_that_is_decoded_already_is_not_decoded_again()
-    {
-        Assert.Null(RequestedPath.OfUrl(new Uri("https://example.com/a%2541")).Decoded);
-        Assert.Null(RequestedPath.OfServer("/a%41", "/a%2541").Decoded);
-    }
+    public void A_given_path_is_matched_as_a_server_would_decode_it(string path, string? matched) => Assert.Equal(matched, RequestedPath.AsGiven(path).Normalized);
 
     [Theory]
     [InlineData("/old/a%3Fb", "/old/a?b", "/old", "a%3Fb")]
-    [InlineData("/old%2Fa%2Fb", "/old/a/b", "/old", "a%2Fb")]
-    [InlineData("/old%2F2026/a%252Fb", "/old/2026/a%2Fb", "/old/2026", "a%252Fb")]
-    [InlineData("/x%2Fa%2F/%2F", "/x/a///", "/x", "a%2F/%2F")]
+    [InlineData("/old/a%2Fb", "/old/a%2Fb", "/old", "a%2Fb")]
+    [InlineData("/old/2026/a%252Fb", "/old/2026/a%2Fb", "/old/2026", "a%252Fb")]
+    [InlineData("/x/a%2F/%2F", "/x/a%2F/%2F", "/x", "a%2F/%2F")]
     [InlineData("/a%2541", "/a%41", "/", "a%2541")]
     [InlineData("/old/%4%31", "/old/%41", "/old", "%2541")]
     [InlineData("/old/%70ercent%", "/old/percent%", "/old", "percent%")]
