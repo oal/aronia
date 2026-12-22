@@ -1158,8 +1158,9 @@ a personal field ([06](06-api.md#errors)). That holds for a problem that tells o
 failed changeset or a run, and for warnings. `sync.changes` is scrubbed for the assistant. Text that isn't the core's own and
 names no field to go by is withheld whole (`Withheld: the text may name personal data.`): an exception's (an event handler's
 failure, a job run's error, a webhook delivery's `lastError` when it has no status, since the text may quote what the receiver
-sent, the detail of an `internal` problem kept on a changeset or a run, a content migration's skipped entry) and the start of a
-webhook receiver's answer (`lastResponse`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
+sent, the detail of an `internal` problem kept on a changeset or a run or of one about a computed field's code, a content
+migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
+of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
 
 Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
 personal data. Members-only content is sent too: it is the site's

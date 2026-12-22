@@ -212,15 +212,15 @@ internal static partial class EntryLoader
     }
 
     /// <summary>
-    /// Instead of text that isn't the core's own: an exception's (a handler's, a job's, a delivery's, a value the code's type can't hold)
-    /// or a receiver's answer, which may repeat any value and names no field to go by.
+    /// Instead of text that isn't the core's own: an exception's (a handler's, a job's, a delivery's, a computed field's, a value the
+    /// code's type can't hold) or a receiver's or a sync source's answer, which may repeat any value and names no field to go by.
     /// </summary>
     internal const string WithheldText = "Withheld: the text may name personal data.";
 
     /// <summary>
     /// A problem as an actor that withholds personal data gets it: a conflict's <c>current</c> and <c>yours</c> are null with
     /// <c>withheld: true</c>, as is a page's title that comes from such a field (<see cref="TreeCycles"/>), and a message that names a personal-data field's value says it is withheld, wherever the
-    /// problem repeats it.
+    /// problem repeats it. A detail that holds text that isn't the core's own is <see cref="WithheldText"/> (<see cref="HoldsForeignText"/>).
     /// </summary>
     internal static Problem Withhold(Actor actor, ContentSchema schema, Problem problem)
     {
@@ -270,9 +270,15 @@ internal static partial class EntryLoader
                 errors.Add(error);
             }
         }
+        var foreign = HoldsForeignText(schema, type, problem);
+        if (foreign)
+        {
+            // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = WithheldText } : e)];
+        }
         if (replaced.Count == 0)
         {
-            return problem with { Extensions = extensions };
+            return problem with { Extensions = extensions, Errors = foreign ? errors : problem.Errors, Detail = foreign ? WithheldText : problem.Detail };
         }
         // Longest first: one message may begin as another does.
         replaced.Sort((a, b) => b.From.Length.CompareTo(a.From.Length));
@@ -282,7 +288,7 @@ internal static partial class EntryLoader
             Extensions = extensions,
             Errors = [.. errors.Select(e => e with { Message = Replace(e.Message) })],
             // A detail that puts it in other words than its errors do is written from them.
-            Detail = said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
+            Detail = foreign ? WithheldText : said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
             Fix = problem.Fix is { } fix && targets.Any(t => fix.Input.ToJsonString().Contains(t, StringComparison.Ordinal)) ? null : problem.Fix,
         };
 
@@ -292,6 +298,15 @@ internal static partial class EntryLoader
 
         string Replace(string text) => replaced.Aggregate(text, (t, r) => t.Replace(r.From, r.To, StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Whether a problem's detail quotes text that isn't the core's own: the exception of a computed field's code, which reads every
+    /// field of its entry, or what a sync source answered.
+    /// </summary>
+    private static bool HoldsForeignText(ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
+        problem.Reason == "syncSourceUnavailable"
+        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed && (type is null ? schema.Types.Where(t => t.Computed.Any(c => e.Pointer == "/fields/" + c.Key)) : [type])
+            .Any(t => t.HoldsPersonalData));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(ContentTypeSchema type, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => type.IsPersonal(TopOf(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];

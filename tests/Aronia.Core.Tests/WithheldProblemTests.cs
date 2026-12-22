@@ -86,6 +86,56 @@ public sealed class WithheldProblemTests
         Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
     }
 
+    /// <summary>A computed value's exception may quote any field of the entry, and the problem repeats it in its detail alone.</summary>
+    [Theory]
+    [InlineData("article")]
+    [InlineData(null)]
+    public void What_an_exception_said_of_a_computed_value_is_withheld_wherever_it_is_repeated(string? type)
+    {
+        var schema = TestSchemas.With("sha256:computed",
+            ("\"key\": \"summary\",", "\"key\": \"summary\", \"personalData\": true,"),
+            ("\"tree\": true },", "\"tree\": true }, \"computed\": [ { \"key\": \"initials\", \"kind\": \"text\", \"nullable\": false } ],"));
+        var problem = new Problem
+        {
+            Code = ProblemCode.Validation, Reason = "fieldInvalid", Title = "A computed field couldn't be computed",
+            Detail = "'article' couldn't compute 'initials': No initials in 'Kari Nordmann'",
+            Errors = [new("/fields/initials", "fieldInvalid", "Couldn't be computed")],
+            EntryType = type,
+        };
+        var scheduled = problem with
+        {
+            Reason = "breaksScheduled",
+            Detail = "The changeset would fail when it comes due: " + problem.Detail,
+            Errors = [new("/scheduled/1", "fieldInvalid", problem.Detail), .. problem.Errors],
+            EntryType = null,
+        };
+
+        foreach (var told in new[] { problem, scheduled })
+        {
+            var shown = EntryLoader.Withhold(Withholding, schema, told);
+            Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
+            Assert.Equal(EntryLoader.WithheldText, shown.Detail);
+            Assert.Equal("/fields/initials", shown.Errors[^1].Pointer);
+            Assert.Equal("Couldn't be computed", shown.Errors[^1].Message);
+            Assert.Equal(Json(shown), Json(EntryLoader.Withhold(Withholding, schema, shown)));
+            Assert.Equal(Json(told), Json(EntryLoader.Withhold(Reader, schema, told)));
+        }
+        // A type without personal data has none to quote.
+        var plain = TestSchemas.With("sha256:plain", ("\"tree\": true },", "\"tree\": true }, \"computed\": [ { \"key\": \"initials\", \"kind\": \"text\", \"nullable\": false } ],"));
+        Assert.Equal(Json(problem), Json(EntryLoader.Withhold(Withholding, plain, problem)));
+    }
+
+    [Fact]
+    public void What_a_sync_source_answered_is_withheld()
+    {
+        var problem = Fail.Unavailable(UnavailableReason.SyncSourceUnavailable, "The sync source 'prod' answered 500 to sync.changes: Kari Nordmann", "Check its URL.").Problem;
+        var shown = EntryLoader.Withhold(Withholding, Schema, problem);
+
+        Assert.Equal((EntryLoader.WithheldText, problem.Hint, problem.Reason), (shown.Detail, shown.Hint, shown.Reason));
+        Assert.Equal(Json(shown), Json(EntryLoader.Withhold(Withholding, Schema, shown)));
+        Assert.Equal(Json(problem), Json(EntryLoader.Withhold(Reader, Schema, problem)));
+    }
+
     [Theory]
     [InlineData("summary")]
     [InlineData("about")]
