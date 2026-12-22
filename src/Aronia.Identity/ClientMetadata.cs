@@ -180,7 +180,8 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
     /// </summary>
     public static bool RedirectAllowed(string redirect, IReadOnlyList<string> allowed)
     {
-        if (!Uri.TryCreate(redirect, UriKind.Absolute, out var uri) || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0 || redirect.Contains('#', StringComparison.Ordinal))
+        if (redirect.Any(char.IsControl) || !Uri.TryCreate(redirect, UriKind.Absolute, out var uri) || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0 ||
+            redirect.Contains('#', StringComparison.Ordinal))
         {
             return false;
         }

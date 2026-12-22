@@ -395,6 +395,10 @@ publish: true
           fields: { label: Documentation }
         - fields: { label: Contact }      # a key is generated
   ```
+- **Unknown keys are refused.** A key the plan, its `changeset`, a step or a step's target (`{ $key }`, `{ id }`; a
+  `parent` also `{ path, locale? }`) doesn't take is `usage`/`badInput` before anything is written, naming it and the
+  ones it takes: `unpublish: { $key: home, locale: nb }` is a `locale` in the wrong place, not an unpublish of every
+  locale.
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's
@@ -785,6 +789,9 @@ metadata.
   take effect when it publishes, unless it names `target: "shared"` to apply them now. The development
   sign-in marks the agent with `Aronia-Agent: true` and names the client with `Aronia-Client` until OAuth clients
   carry their kind (M7).
+- **A `baseRevision` is read where the write goes.** `get_entry` without a changeset shows the shared draft, whose
+  revision isn't the one in the agent's changeset. The tool descriptions, the `baseRevision` input and the skill say so,
+  and a refused write's hint and `fix` name the changeset to read with ([06](06-api.md#concurrency-and-idempotency)).
 - **Resources:** `aronia://schema`, `aronia://types/{type}`, `aronia://entries/{id}{?locale,changeset}` and
   `aronia://changesets/{id}/diff`, for hosts that use resources.
 - Long-running operations (exports, large plans) map onto MCP tasks where the host supports them, and onto runs
@@ -1165,7 +1172,10 @@ names no field to go by is withheld whole (`Withheld: the text may name personal
 failure, a job run's error, a webhook delivery's `lastError` when it has no status, since the text may quote what the receiver
 sent, the detail of an `internal` problem kept on a changeset or a run or of one about a computed field's code, a content
 migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
-of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
+of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`, and the names of headers left out), which
+is the core's own, as does one that wasn't sent over a stored header's value (`Not sent: …`, which names the header only).
+A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
+same rule, and the rest of the reason stays.
 
 Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
 personal data. Members-only content is sent too: it is the site's

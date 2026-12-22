@@ -383,7 +383,7 @@ async function load(name, { rate, duration, host }) {
   const half = odd => articles[2 * random(Math.floor(articles.length / 2)) + odd];
   const timed = async (what, one) => { const began = performance.now(); try { const r = await one(); (times[what] ??= []).push(performance.now() - began); return r; } catch (e) { (failures[what] ??= []).push(e.message); } };
   const mix = [[45, 'resolve', () => read(`/sites/main/resolve?path=${at().path}`)], [15, 'list', () => read('/entries?site=main&type=article&sort=-publishedOn&limit=20&select=heading,summary')],
-    [10, 'tree', () => read('/sites/main/tree?limit=50')], [10, 'search', () => read(`/search?site=main&q=${words[random(words.length)]}+${words[random(words.length)]}`)], [10, 'entry', () => read(`/entries/${at().id}`)],
+    [10, 'tree', () => read('/sites/main/tree?limit=50')], [10, 'search', () => read(`/search?site=main&q=${words[random(words.length)]}+${words[random(words.length)]}`)], [10, 'entry', () => read(`/entries/${at().id}?site=main`)],
     [10, 'batch', () => read(`/batch?q=${encodeURIComponent(JSON.stringify({ page: { resolve: { site: 'main', path: at().path } }, latest: { entries: { site: 'main', type: 'article', sort: '-publishedOn', limit: 5, select: 'heading' } } }))}`)]];
   const pick = () => { let n = random(100); return mix.find(([share]) => (n -= share) < 0); };
   let stop = false;

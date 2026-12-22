@@ -115,11 +115,11 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     /// <summary>A title's sort key in a locale (an expression's text): of the shared draft where <c>drafted</c> says it counts, else of the published document.</summary>
     private static string FindKeyTitle(string row, string locale) => $"""
         substr(nullif(fold(coalesce(
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE ({row}.shared OR {row}.first_published_at IS NULL)
                AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = {row}.id AND dd.locale = {locale} AND NOT dd.tombstone
              ORDER BY dd.site_id NULLS LAST LIMIT 1),
-            (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = {row}.id AND pd.locale = {locale}
+            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = {row}.id AND pd.locale = {locale}
              ORDER BY pd.site_id NULLS LAST LIMIT 1))), ''), 1, 200)
         """;
 
@@ -1213,18 +1213,19 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, int limit, CancellationToken ct) =>
+        string newPath, string below, int limit, CancellationToken ct) =>
         await ListAsync(
             """
             SELECT t.entry_id, r.entry_id, t.path
             FROM routes a
             JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
             JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
-                         AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
+                         AND t.path = CASE WHEN $5 = '/' THEN '/' ELSE $5 || '/' END || substr(r.path, length($7) + 1)
             WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
+              AND substr(r.path, 1, length($7)) = $7
             ORDER BY t.path LIMIT $6
             """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit), Sql.Text(below)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct)
     {
@@ -1440,8 +1441,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT layer_id, entry_id, doc -> 'sys' ->> 'parent' FROM draft_documents " +
-            "WHERE layer_id IN (SELECT value FROM json_each($1)) AND doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY layer_id, entry_id",
+        await ListAsync("SELECT DISTINCT layer_id, entry_id, head -> 'sys' ->> 'parent' FROM draft_documents " +
+            "WHERE layer_id IN (SELECT value FROM json_each($1)) AND head -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY layer_id, entry_id",
             r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2)), ct, Sql.UuidArray(layerIds), Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
@@ -1450,7 +1451,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             : await ListAsync(DraftedChildrenSql, r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
-    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) ORDER BY entry_id";
+    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) ORDER BY entry_id";
 
     public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("""
@@ -1471,7 +1472,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         SqliteParameter[] IdsAndLayer() => [new() { Value = some }, new() { Value = anyLayer }];
         var revisions = await ListAsync($"SELECT id, revision FROM entries WHERE id {entries}", r => (r.GetGuid(0), r.GetInt64(1)), ct, Ids()).ConfigureAwait(false);
         var drafts = await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id {entries} ORDER BY entry_id, changeset_id, locale", MapDraft, ct, Ids()).ConfigureAwait(false);
-        var stubs = await ListAsync($"SELECT entry_id, site_id, locale, doc -> 'sys' ->> 'title', doc -> 'sys' ->> 'url' FROM published_documents WHERE entry_id {entries}",
+        var stubs = await ListAsync($"SELECT entry_id, site_id, locale, head -> 'sys' ->> 'title', head -> 'sys' ->> 'url' FROM published_documents WHERE entry_id {entries}",
             r => (Entry: r.GetGuid(0), Stub: new DocumentStub(r.GetText(1), r.GetString(2), r.GetText(3), r.GetText(4))), ct, Ids()).ConfigureAwait(false);
         var routes = await GetEntryRoutesAsync(ids, ct).ConfigureAwait(false);
         var referrerRows = await ListAsync(

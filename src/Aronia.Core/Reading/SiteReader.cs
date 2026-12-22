@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Aronia.Content;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Schema;
@@ -126,15 +127,19 @@ public sealed class SiteReader
     /// named one. A type the code no longer has (a schema plan removing it is pending)
     /// is nothing.
     /// </summary>
-    public async Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default)
+    public Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default) => ResolveAsync(RequestedPath.AsGiven(path), cancellationToken);
+
+    /// <summary>What is at a path whose form in the URL is known: what a prefix redirect keeps of it is as it was written there.</summary>
+    public async Task<ResolvedPath> ResolveAsync(RequestedPath requested, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(requested);
+        var path = requested.Path;
         // The language the path starts with, until what is there says better: a not-found page is in one too, and so is the page
         // that says the read failed.
         Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
         var types = Model.EntryTypes(typeof(IPage), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(IPage), types, _includes, template: true, own: []);
-        var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
+        var result = Track(await _engine.ResolveAsync(Scope, requested, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
         if (result.Problem is { } problem)
         {
             return problem.Reason == "restricted" ? new ResolvedRestricted(problem) : new ResolvedNothing(problem);

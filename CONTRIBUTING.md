@@ -107,5 +107,7 @@ the docs run against a test host of the sample in the test suite, so they stay t
 ## Pull requests
 
 - Keep a pull request to one change, with tests that fail without it.
+- Show the change in the description: a small diagram or `diff` sketch of what it does, and before and after screenshots (or a
+  short video) when anything a person sees changes. [AGENTS.md](AGENTS.md#pull-requests) says how.
 - Commit messages say what changed and why.
 - Keep examples generic: made-up hosts (`example.com`) and content (articles, authors, landing pages).

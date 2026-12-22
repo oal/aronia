@@ -107,6 +107,10 @@ internal static class DevCommand
 
             void StartHost()
             {
+                foreach (var file in UnfinishedBuild.RemoveFiles(host))
+                {
+                    log.Note($"Host: removed {context.Display(file)}, which an interrupted build left unfinished.");
+                }
                 var process = Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, HostEnvironmentFor(only));
                 lock (hostGate)
                 {

@@ -95,6 +95,95 @@ public sealed class SiteTests
             [.. JsonNode.Parse(Regex.Match(page.Text[..page.Text.IndexOf("</head>", StringComparison.Ordinal)], "<script type=\"application/ld\\+json\">([^<>&]+)</script>").Groups[1].Value)!["@graph"]!.AsArray().OfType<JsonObject>()];
     }
 
+    /// <summary>Over a real server, which refuses a response whose header has a control character (the test server doesn't).</summary>
+    [Fact]
+    public async Task A_redirect_whose_location_has_a_line_break_answers()
+    {
+        await using var host = await SiteHost.StartAsync(listen: true).SeededAsync();
+        foreach (var (from, to) in new[]
+        {
+            ("/en/broken", new JsonObject { ["kind"] = "external", ["href"] = "/en/ja\r\nm\n" }),
+            ("/en/old/*", new JsonObject { ["kind"] = "internal", ["ref"] = Id("jam").ToString() }),
+        })
+        {
+            var created = await host.SendAsync("entries", new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = from, ["to"] = to } });
+            Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+            var published = await host.SendAsync($"entries/{(string?)JsonNode.Parse(created.Text)!["entry"]!["id"]}/publish", new JsonObject());
+            Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        }
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = host.Address };
+        await RedirectsAsync("/en/broken", "/en/jam");
+        await RedirectsAsync("/en/old/a%0D%0Ab", "/en/jam/a%0D%0Ab");
+        // One stored before the address was cleaned as it is published.
+        await host.SqlAsync("UPDATE aronia.routes SET location = '/en/ja\r\nm\n' WHERE path = '/en/broken'");
+        await RedirectsAsync("/en/broken", "/en/jam");
+
+        async Task RedirectsAsync(string path, string location)
+        {
+            using var reply = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+            Assert.Equal((path, 301, location), (path, (int)reply.StatusCode, reply.Headers.TryGetValues("Location", out var values) ? values.Single() : null));
+        }
+    }
+
+    /// <summary>Over a real server and a bare socket: a client would encode the path its own way first.</summary>
+    [Fact]
+    public async Task A_prefix_redirect_and_an_alias_keep_the_path_as_the_visitor_wrote_it()
+    {
+        await using var host = await SiteHost.StartAsync(listen: true).SeededAsync();
+        foreach (var (from, to) in new[]
+        {
+            ("/en/old/*", new JsonObject { ["kind"] = "internal", ["ref"] = Id("jam").ToString() }), ("/en/ext/*", new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/x" }),
+            ("/en/top/*", new JsonObject { ["kind"] = "external", ["href"] = "/" }),
+        })
+        {
+            var created = await host.SendAsync("entries", new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = from, ["to"] = to } });
+            Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+            var published = await host.SendAsync($"entries/{(string?)JsonNode.Parse(created.Text)!["entry"]!["id"]}/publish", new JsonObject());
+            Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        }
+        foreach (var rest in FixtureTests.Fixture("redirects/paths.json")["rests"]!.AsArray())
+        {
+            var (sent, kept) = ((string)rest!["sent"]!, (string)rest["kept"]!);
+            await LeadsAsync("www.example.com", "/en/old/" + sent, 301, "/en/jam/" + kept);
+            await LeadsAsync("www.example.com", "/en/ext/" + sent + "?page=2", 301, "https://example.org/x/" + kept);
+            await LeadsAsync("www.example.com", "/en/top/" + sent, 301, "/" + kept);
+            await LeadsAsync("old.example.com", $"/en/old/{sent}?q={sent}", 308, $"https://www.example.com/en/old/{sent}?q={sent}");
+        }
+        var table = FixtureTests.Fixture("redirects/paths.json");
+        foreach (var from in table["froms"]!.AsArray().Concat(table["misses"]!.AsArray()).Select(row => (string)row!["from"]!).Distinct())
+        {
+            var created = await host.SendAsync("entries", new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/en/from/" + from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/" + Uri.EscapeDataString(from) } } });
+            Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+            var published = await host.SendAsync($"entries/{(string?)JsonNode.Parse(created.Text)!["entry"]!["id"]}/publish", new JsonObject());
+            Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        }
+        foreach (var row in table["froms"]!.AsArray())
+        {
+            await LeadsAsync("www.example.com", "/en/from/" + (string)row!["sent"]!, 301, "https://example.org/" + Uri.EscapeDataString((string)row["from"]!));
+        }
+        foreach (var row in table["misses"]!.AsArray())
+        {
+            await LeadsAsync("www.example.com", "/en/from/" + (string)row!["sent"]!, 404, null);
+        }
+        // The path is matched as the server decoded it: an encoded letter is the letter, and an encoded question mark a character.
+        await LeadsAsync("www.example.com", "/en/%6Fld/a%3Fb", 301, "/en/jam/a%3Fb");
+        await LeadsAsync("www.example.com", "/en/x/../old/a%3Fb", 301, "/en/jam/a%3Fb");
+        await LeadsAsync("www.example.com", "/en/j%61m", 200, null);
+        await LeadsAsync("www.example.com", "/en/jam%3Fx", 404, null);
+
+        async Task LeadsAsync(string name, string target, int status, string? location)
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            await client.ConnectAsync(host.Address!.Host, host.Address.Port, TestContext.Current.CancellationToken);
+            await using var stream = client.GetStream();
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"GET {target} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n"), TestContext.Current.CancellationToken);
+            using var reader = new StreamReader(stream, System.Text.Encoding.Latin1);
+            var head = (await reader.ReadToEndAsync(TestContext.Current.CancellationToken)).Split("\r\n\r\n")[0].Split("\r\n");
+            Assert.Equal((target, status, location), (target, int.Parse(head[0].Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture),
+                head.FirstOrDefault(h => h.StartsWith("Location: ", StringComparison.OrdinalIgnoreCase))?["Location: ".Length..]));
+        }
+    }
+
     [Fact]
     public async Task Paths_redirect_and_end_as_the_query_api_says()
     {

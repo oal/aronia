@@ -611,6 +611,51 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("kari@example.com", (string?)echoed["actor"]);
     }
 
+    [Theory]
+    [InlineData("never published")]
+    [InlineData("published")]
+    [InlineData("drafted in the changeset")]
+    public async Task A_revision_read_without_the_changeset_is_refused_with_a_read_that_works(string state)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var home = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Welcome" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        if (state != "never published")
+        {
+            (await host.Authoring.PostJson($"entries/{home}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        }
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser);
+        await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!);
+        async Task<JsonObject> CallAsync(string tool, JsonNode input, bool refused = false)
+        {
+            var result = await claude.CallToolAsync(tool, input.AsObject().ToDictionary(p => p.Key, p => (object?)p.Value), cancellationToken: Ct);
+            var text = result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().First().Text;
+            Assert.True((result.IsError == true) == refused, text);
+            return JsonNode.Parse(text)!.AsObject();
+        }
+        JsonObject Update(JsonNode revision) => new() { ["entry"] = home, ["set"] = new JsonObject { ["heading"] = "Proposed" }, ["baseRevision"] = revision.DeepClone() };
+
+        // Claude's changeset is open; the page is drafted in it, or another entry is.
+        var drafted = state == "drafted in the changeset" ? home
+            : (string)(await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await CallAsync("update_entry", new JsonObject { ["entry"] = drafted, ["set"] = new JsonObject { [drafted == home ? "heading" : "name"] = "Drafted" } });
+        (await host.Authoring.PatchJson($"entries/{home}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Shared" } })).Expect(HttpStatusCode.OK);
+
+        var read = await CallAsync("get_entry", new JsonObject { ["entry"] = home });
+        var error = (await CallAsync("update_entry", Update(read["sys"]!["revision"]!), refused: true))["error"]!;
+        Assert.Equal("revisionMismatch", (string?)error["reason"]);
+        // The fix's operation is the tool get_entry's, with the same input.
+        Assert.Equal("entries.get", (string?)error["fix"]!["operation"]);
+        Assert.Contains((string)error["fix"]!["input"]!["changeset"]!, (string?)error["hint"], StringComparison.Ordinal);
+        var there = await CallAsync("get_entry", error["fix"]!["input"]!);
+        var written = await CallAsync("update_entry", Update(there["sys"]!["revision"]!));
+        Assert.Equal((string?)error["fix"]!["input"]!["changeset"], (string?)written["target"]!["changeset"]!["id"]);
+    }
+
     [Fact]
     public async Task A_refused_move_names_the_pages_its_hint_speaks_of()
     {

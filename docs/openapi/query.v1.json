@@ -1193,7 +1193,7 @@
             "name": "path",
             "in": "query",
             "required": true,
-            "description": "The path, with the locale prefix (none with a host per locale).",
+            "description": "The path, with the locale prefix (none with a host per locale), as the visitor's URL has it: it is matched as given, then percent-decoded, and a decoded one can't say which of its characters were encoded, which a prefix redirect keeps.",
             "schema": {
               "type": "string"
             }
@@ -3612,14 +3612,14 @@
           {
             "code": "conflict",
             "reason": "revisionMismatch",
-            "description": "The draft or changeset moved on since the revision or version sent.",
-            "hint": "Read it again and retry with the current revision (sys.revision, or the ETag)."
+            "description": "The draft or changeset moved on since the revision or version sent, or the revision was read in another view.",
+            "hint": "Read it again where the write goes (an entry with the same changeset, or without one for the shared draft) and retry with that revision (sys.revision, or the ETag)."
           },
           {
             "code": "conflict",
             "reason": "fieldConflict",
             "description": "A field the patch changes was changed since the base revision.",
-            "hint": "fields[] has both values: merge them and patch again with the current revision."
+            "hint": "fields[] has both values: merge them and patch again with the revision of the entry read where the write goes (the same changeset, or the shared draft)."
           },
           {
             "code": "conflict",

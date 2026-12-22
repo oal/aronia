@@ -381,7 +381,7 @@ below). The principles below hold in both.
   with the same 10-second cache; refresh tokens (`aror_`) and codes are stored hashed in `oauth_grants`. The actor is the
   user (grants by the user id: the provider's email when it says it is verified, or its subject), narrowed by the consented scopes, an
   agent with the client's name and host as its client (except the first-party CLI's, below). Hardening as built: exact redirect URI matching (loopback on any
-  port), errors shown as a page until the redirect URI is trusted, `state` and `iss` (RFC 9207) on every redirect,
+  port; one with a control character never matches or registers), errors shown as a page until the redirect URI is trusted, `state` and `iss` (RFC 9207) on every redirect,
   the authorization request bound to the browser that started it, consent posts checked for same origin and a CSRF
   value, `HttpOnly`, `SameSite=Lax` (Secure over https) cookies, a strict CSP and `frame-ancestors 'none'` on the auth
   pages, repeated parameters ignored (a repeated `resource` refused), a parameter holding U+0000 (or a form that can't be
@@ -499,7 +499,23 @@ changing a user's roles or state drops that cache at once on the replica that ch
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
 permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
-write (sending a value back unchanged needs none; in a changeset, unchanged means what the changeset shows). Grant limits (site,
+write (sending a value back unchanged needs none; in a changeset, unchanged means what the changeset shows). *Left out (#351):* a
+nested field with it that a whole value around it leaves out, and the actor may not change where the entry is, keeps the value the
+write starts from: what the layer has or, where a changeset forks the shared draft with the write, the shared draft's
+([03](03-content-model.md#as-built-m2-b)). It is found in the same plain object, or in the list item, component or rich-text component
+with the same key and type; a new one gets the default. A plain object left out that holds such a field takes its defaults but for
+it (a host on an older model, which doesn't know the field, refuses that instead). A field the actor may change goes to its default when it is left out. This is
+the core's, so patches, `entries.replacePart` (for the values it is sent; a field of the part itself that is left out is set to its
+default, [06](06-api.md#field-patches)), plan steps, sync, restored versions and
+resolved conflicts share it. Naming the field is a write of it, `null` and its default included, and so is setting or unsetting the
+object that holds it to nothing: refused when that changes the value the layer shows (for a write that forks the shared draft, as the
+changeset shows it, also when the shared draft has another; a nested path starts from the shared draft's object). Removing a list item or component is no write of the fields in it, so it
+needs no permission and removes the protected values with it; so does another type of component under the same key. A write's `undo`
+leaves out a value its writer can't change where the write took it from the shared draft, so that value stays and doesn't keep them from
+making the undo. After such a removal the undo gives the item back with its protected value, which is a write of it: someone without
+the permission is refused. Read-only (`[Retired]`) fields are kept the same way
+([04](04-schema.md#schema-migrations)), for every actor and also when sent empty, but only in an object, item or component that is
+sent: leaving out a plain object that holds one with a value is refused (`readOnlyField`). Grant limits (site,
 subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
@@ -556,11 +572,14 @@ As built (M21-A):
 
 - **Where limits are set.** A configuration grant takes `Site`, `Subtree` (a page id), `Types`, `Locales` and `OwnOnly`
   beside `Roles` (`Aronia:Access:Grants:{name}:Site = main`); two grants of one user are allowed when their limits
-  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing). Stored grants carry the
+  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing), as is a setting a grant
+  doesn't take, a list given as one value (`Types = article` for `Types:0 = article`), one value given as a list or an empty limit (`Site =`, as an
+  unset variable gives): left out, each would give the role without the limit. Stored grants carry the
   same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
   subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
   ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
-  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`). The CLI's `users set-roles`
+  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`), and a property a grant
+  doesn't take (`limits`, `own`) or an empty `site` is refused the same way. The CLI's `users set-roles`
   and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
 - **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload`,
   `assistant.use` (M22-B) and field permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
@@ -607,7 +626,8 @@ As built (M21-A):
   gap: a shared entry shows in every site that refers to it, so a person who may change one site's entries mustn't change
   what the others show.
 - **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
-  the entry's draft write (or a create's place) asks for them where the entry is.
+  the entry's draft write (or a create's place) asks for them where the entry is. Elsewhere the actor may not change the
+  field, so a whole value that leaves it out keeps it ([above](#permissions)).
 - **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
   that gives its permissions with limits no narrower (`GrantLimits.Contains`: the same site, a subtree that contains the
   new one by the shared draft's chain, types and locales that are a superset, and not limited to own entries: since M21-B's verification an own-only grant

@@ -18,6 +18,8 @@
     <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="Sdl/%(Filename)%(Extension)" />
     <!-- The query engine's rule of which fields a count goes by, for the schema writer and the analyzer of typed reads. -->
     <Compile Include="../Aronia.Core/Query/CountableFields.cs" Link="Query/%(Filename)%(Extension)" />
+    <!-- What $ means in a [Pattern], for the check of a placeholder. -->
+    <Compile Include="../Aronia.Core/Content/PatternEnd.cs" Link="Content/%(Filename)%(Extension)" />
   </ItemGroup>
   <!-- AnalyzerReleases.Shipped.md and .Unshipped.md (release tracking) are added as AdditionalFiles by
        Microsoft.CodeAnalysis.Analyzers itself; listing them here too made dotnet watch warn "Duplicate source file". -->

@@ -366,10 +366,10 @@ internal static partial class EntryLoader
         var type = TypeOf(ctx, entry);
         var drafts = allDrafts.Where(d => d.ChangesetId == layer).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
         var shared = allDrafts.Where(d => d.ChangesetId is null).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
-        // Versions are read through the key history: values under a key that was pruned and added again aren't the new field's.
+        // Versions are read through the key history: values under a key that has gone to another field since aren't that one's.
         var history = ctx.Schema.History;
-        var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) });
-        var lastVersions = lastVersionRows.ToDictionary(v => v.Locale, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) }, StringComparer.Ordinal);
+        var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.Rekey(type, v.Data, v.SchemaHash) });
+        var lastVersions = lastVersionRows.ToDictionary(v => v.Locale, v => v with { Data = history.Rekey(type, v.Data, v.SchemaHash) }, StringComparer.Ordinal);
         var moved = false;
         CreatedPlace? created = null;
         if (layer is { } changeset && type.IsTreePage && changes.FirstOrDefault(c => c.ChangesetId == changeset && c.Kind == Changesets.ChangeKinds.Move) is { } move)
@@ -447,8 +447,10 @@ internal static partial class EntryLoader
     }
 
     /// <summary>The locales an entry can have documents and variants in: its site's, or every site's for a shared entry.</summary>
-    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) =>
-        entry.SiteId is { } siteId ? schema.FindSite(siteId)?.Locales ?? [] : schema.AllLocales;
+    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) => EntryLocales(schema, entry.SiteId);
+
+    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, string? siteId) =>
+        siteId is not null ? schema.FindSite(siteId)?.Locales ?? [] : schema.AllLocales;
 
     /// <summary>The locale a read or write uses when none is named: the site's default (the first site's for a shared entry).</summary>
     public static string DefaultLocale(ContentSchema schema, string? siteId) =>
@@ -548,7 +550,7 @@ internal static partial class EntryLoader
         if (type.Computed.Count > 0)
         {
             var source = (JsonObject)fields.DeepClone();
-            ComputedValues.Add(ctx.Registry, type, source, strict: false);
+            ComputedValues.AddDraft(ctx.Registry, type, source);
             foreach (var c in type.Computed)
             {
                 computed[c.Key] = source[c.Key]?.DeepClone();
@@ -692,7 +694,7 @@ internal static partial class EntryLoader
 
     /// <param name="targetTypes">The types of the values' doubtful targets (<see cref="TargetTypesAsync"/>).</param>
     public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes) =>
-        [.. FieldValues.Check(type, fields, ctx.Schema, targetType: targetTypes.GetValueOrDefault)
+        [.. FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
             .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
 
     /// <summary>

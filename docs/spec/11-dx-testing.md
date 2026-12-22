@@ -279,7 +279,10 @@ As built (M6-B):
   `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
   touching the container or files; in a pipe or for an agent the flag confirms.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
-  while it waits for the first start. Child output is prefixed (`[host]`,
+  while it waits for the first start. Before each start of the host it removes
+  what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
+  and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
+  host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
@@ -738,7 +741,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
     entry the target lacks) are reported `missingReference`. Before the changeset publishes or goes to review, it is
     validated as publishing would; an entry the validation names (its route taken here, a unique value another entry
-    here has) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
+    here has, a computed value the code here can't compute) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
     created, and the next step publishes the rest. The cursor has moved on: an entry set aside comes again when it
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict

@@ -162,8 +162,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
-  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`. Don't
-  check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
+  keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
+  `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
@@ -295,7 +296,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
-    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
+    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a document's head
+    (`document_head`; `DocumentHead.Sql`: read `sys` and an asset's `blob` and `alt` from `head`, never from `doc`, [05](docs/spec/05-storage.md#document-heads)), a field's value and comparisons in SQL
     (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
     which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
     functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
@@ -317,6 +319,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
+  with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
+  in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
+  revision, so a plan step that gives a key away rewrites both. `SchemaPlannerTests`' random programs of renames, removals and reuse check every version, draft and document;
+  `ReusedFieldKeyTests` the surfaces. Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
+  what is under a key, since plans rewrite drafts and keep it. `HistoryBefore345` is that version's reading, for the tests' random programs; keep it unchanged.
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.
@@ -339,6 +347,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
   (docs/perf/v2.md).
+- Which layer a revision was written in is read from the event log (`IEventStore.IsRevisionOfAnotherLayerAsync`, both providers; [06](docs/spec/06-api.md#concurrency-and-idempotency)),
+  and a `baseRevision` of another layer is refused. So a write to a draft takes a revision for one layer only and emits `entry.draftSaved` (or
+  `changeset.entryAdded`) with it, in the order of the entry's revisions; a number every view may show (a publish's, a schema plan's) has no such event.
+  The property suite's `RevisionModel` holds it.
 - Edit leases (M11-D, `EditLeases`, docs/spec/13-admin.md#edit-leases): every draft write to a part checks its live
   leases with `EditLeases.CheckWriteAsync`, called from the core's draft-writing helpers only (`EntryWrites.SaveDraftAsync`,
   `DraftDiscards`, `Forking.WriteForkAsync`), never from handlers; a new way to write, discard or fork drafts goes
@@ -394,13 +406,17 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
   (`GetEntryInputsAsync`), validation prefetches routes, holders and anchors (`FutureState.PrefetchRoutesAsync`,
-  `PrefetchHoldersAsync`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
+  `PrefetchHoldersAsync`), a check asked for each entry never goes through the values of every entry the state overlays (index them once in `FutureState`, dropped by `Apply`; `FutureStateCostTests`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
   by `PublishWrites`) and defers its writes (`IContentStore.DeferWrites`: statements whose result nothing reads go as
   one `NpgsqlBatch` before the session's next statement of any store, at `FlushWritesAsync`, or at commit). Keep reads
   out of the per-entry write loop: a read there flushes the batch and costs a round trip per entry (count statements
   with a throwaway counter in `PostgresStoreBase` and `QualityBarBenchmark` when in doubt). Store writes whose result
   isn't read use `WriteAsync`, everything else `CommandAsync`/`ExecuteAsync` (which send held-back writes first);
   draft documents are projected again once, after all writes (`DraftProjection.RefreshAsync(ctx, ids)`).
+  `FutureState` is laid over by several changes in turn (scheduled changesets): what one of them moves without changing it is in the state for the next as
+  a section (`FutureState.Sections`, looked up through `StoredPaths`), and pages planned before follow a later move (`Routing.FollowRoutesAsync`). Whether
+  a change moves a page is asked of the state before it (`WasAtAsync`), never of what is stored alone. A new way a
+  publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
 - GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
   validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
   SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a
@@ -504,6 +520,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
   maxBytes)`).
+- A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
+  others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd.For`. `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate
   pair and a property given twice and throws when they are first read (a 500). Stored JSON keeps `JsonNode.Parse`. `MalformedJsonTests` check the surfaces.
 - Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
@@ -1021,6 +1039,30 @@ both. Both front ends pick the site by host name: the TanStack site serves main 
 http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://docs.localhost:5190 (`*.localhost` is loopback in
 browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
 root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
+
+## Pull requests
+
+Every pull request shows its change; prose alone isn't enough. Put both of these in the description:
+
+- **An overview, in every pull request.** Open with the smallest visual that makes the change clear: a `diff` sketch of a
+  call tree, component tree or file layout, pseudocode, or a Mermaid diagram, with a sentence or two beside it. Use
+  the `show-me` skill ([.claude/skills/show-me](.claude/skills/show-me/SKILL.md); read the file if your tool doesn't load skills
+  from there). GitHub doesn't render HTML files, so use its Markdown forms, or attach a screenshot of the HTML.
+- **Screenshots, when anything a person sees changes** (the admin, the host's pages and emails, the preview overlay, the
+  sample sites, the starters, the CLI's output): before and after, of the same state at the same size, or only after for something new.
+  Add dark mode, a phone or Norwegian where the change differs there. Attach a short video when a still can't show it: motion,
+  dragging, a flow over several steps. Take them from the running change, never a mock-up, and look at each one before you attach it.
+
+Good sources for the pictures are Storybook, the admin demonstration's scenes (`?scene=`), and the shots the E2E scripts leave in
+`artifacts/`. Never commit them: upload them with `--attach` (`gh pr create`, `gh pr edit` and `gh pr comment` take it, in recent
+versions of `gh`), which rewrites the body's references to local files:
+
+```sh
+gh pr create --title "…" --body-file body.md --attach before.png --attach after.png   # body.md has ![Before: …](before.png)
+```
+
+The repository is public, so pictures show sample content only: no real sites, names, email addresses or tokens. When a
+later push changes what a picture or the overview shows, replace it.
 
 ## Ground rules
 

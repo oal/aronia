@@ -98,7 +98,11 @@ public sealed class MaxItemsAttribute(int count) : Attribute
     public int Count { get; } = count;
 }
 
-/// <summary>A regular expression a text value must match, enforced when a publish is validated.</summary>
+/// <summary>
+/// A regular expression a text value must match, enforced when a publish is validated. <c>$</c> is the end of the text, not
+/// also before a final newline as in .NET, unless the pattern turns on multiline mode anywhere (<c>(?m)</c>, or
+/// <c>(?m:…)</c> in one group), which keeps .NET's in all of it.
+/// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class PatternAttribute(string pattern) : Attribute
 {
@@ -355,7 +359,9 @@ public sealed class RenamedFromAttribute(string key) : Attribute
 /// <summary>
 /// The field (or content type) is retired: its data stays and it is still served, read-only and deprecated, until it
 /// is pruned (by removing the property or type once consumers have moved off it). A schema plan records the retirement
-/// as a consumer-safe <c>retire</c> step; removing a retired member is a destructive <c>prune</c> step.
+/// as a consumer-safe <c>retire</c> step; removing a retired member is a destructive <c>prune</c> step. A route pattern that uses
+/// the field, or a singleton whose key it is, still needs a value nobody can set any more, and a pattern that needs an entry of the
+/// type one nobody can create (ARN0040): change the pattern first.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class, Inherited = false)]
 public sealed class RetiredAttribute : Attribute;

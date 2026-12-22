@@ -29,7 +29,7 @@ internal sealed partial class PostgresContentStore
             [
                 ("SELECT id, revision FROM entries WHERE id = ANY($1)", [entries]),
                 ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Sql.UuidArray(ids)]),
-                ("SELECT entry_id, site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
+                ("SELECT entry_id, site_id, locale, head -> 'sys'->>'title', head -> 'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
                 ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Sql.UuidArray(ids)]),
                 ($"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
                     "WHERE ri.to_entry_id = ANY($1) AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale COLLATE \"C\", ri.draft, ri.field_path",
@@ -89,28 +89,7 @@ internal sealed partial class PostgresContentStore
         {
             return [];
         }
-        // HoldersSql for each path (its prefixes as a JSON array), the path's index last.
-        var rows = await ListAsync(
-            """
-            SELECT h.site_id, h.locale, h.path, h.entry_id, h.kind, h.created_at, h.anchor_key, h.anchor_entry_id, h.anchor_path, h.status, h.location, h.source_entry_id,
-                   h.expires_at, h.id, h.anchor_route_id, k.n
-            FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
-            CROSS JOIN LATERAL (
-                SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS anchor_path, r.status, r.location,
-                       r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
-                FROM routes r
-                WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.kind = 'canonical' AND r.anchor_route_id IS NULL AND r.path = k.path
-                UNION ALL
-                SELECT r.site_id, r.locale, k.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
-                       r.expires_at, r.id, r.anchor_route_id
-                FROM routes a
-                JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
-                             AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
-                WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
-                  AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes)))
-            ) h
-            ORDER BY k.n
-            """,
+        var rows = await ListAsync(RouteHoldersSql,
             r => (Index: (int)r.GetInt64(15) - 1, Route: MapRoute(r)), ct,
             Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path)),
             PrefixesOf(paths.Select(p => p.Path))).ConfigureAwait(false);
@@ -121,6 +100,32 @@ internal sealed partial class PostgresContentStore
         }
         return result;
     }
+
+    /// <summary>
+    /// <see cref="HoldersSql"/> for each path (its prefixes as a JSON array), the path's index last. A page is found by its path whatever the
+    /// statistics say, as in <see cref="AnchorCollisionsSql"/>.
+    /// </summary>
+    internal const string RouteHoldersSql =
+        """
+        SELECT h.site_id, h.locale, h.path, h.entry_id, h.kind, h.created_at, h.anchor_key, h.anchor_entry_id, h.anchor_path, h.status, h.location, h.source_entry_id,
+               h.expires_at, h.id, h.anchor_route_id, k.n
+        FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
+        CROSS JOIN LATERAL (
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS anchor_path, r.status, r.location,
+                   r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
+            FROM routes r
+            WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path AND (r.kind = 'canonical' AND r.anchor_route_id IS NULL) IS TRUE
+            UNION ALL
+            SELECT r.site_id, r.locale, k.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id
+            FROM routes a
+            JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+                         AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+            WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+              AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes)))
+        ) h
+        ORDER BY k.n
+        """;
 
     /// <summary>Each path's prefixes (where an anchor or a prefix redirect that covers it is), as a JSON array per path.</summary>
     private static NpgsqlParameter PrefixesOf(IEnumerable<string> paths) => new()

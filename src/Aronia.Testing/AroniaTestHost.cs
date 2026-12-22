@@ -470,6 +470,9 @@ internal sealed class FileLoggerProvider(string path) : ILoggerProvider
 {
     private static readonly Lock Gate = new();
 
+    /// <summary>UTF-8 that writes half a surrogate pair as U+FFFD: a message can quote one a test sent, and the default encoding throws on it, into the request that logged.</summary>
+    private static readonly System.Text.UTF8Encoding Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
     public ILogger CreateLogger(string categoryName) => new FileLogger(path, categoryName);
 
     public void Dispose()
@@ -490,7 +493,7 @@ internal sealed class FileLoggerProvider(string path) : ILoggerProvider
             }
             lock (Gate)
             {
-                File.AppendAllText(path, $"{logLevel} {category} [{System.Diagnostics.Activity.Current?.TraceId}]: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}");
+                File.AppendAllText(path, $"{logLevel} {category} [{System.Diagnostics.Activity.Current?.TraceId}]: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}", Encoding);
             }
         }
     }

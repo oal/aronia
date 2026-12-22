@@ -30,7 +30,7 @@ internal static class LabelFiles
     private const string Prefix = "Labels.";
     private const string Suffix = ".resx";
 
-    private static readonly Regex LanguagePattern = new("^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
+    private static readonly Regex LanguagePattern = new(@"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*\z", RegexOptions.CultureInvariant);
 
     /// <summary>The separator of a description key (<c>article:description</c>): not a key character, so no field key collides with it.</summary>
     public const string DescriptionSuffix = ":description";

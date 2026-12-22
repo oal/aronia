@@ -137,8 +137,28 @@ instead of copying them, and a tree reads only the fields it returns. `vps`, `--
 
 The other searches allocate and query the same; their times moved within the noise of a busy machine.
 
+**Titles, URLs and dates from a document's head, LZ4 (#354).** What isn't a field is read from a small generated column instead of the whole document
+([05](../spec/05-storage.md#document-heads), with what it does by document size). `651945c1` → `cecb775a`. The host allocates the same and sends the same statements (within
+noise), as the work saved is in the database. Its time in the statements, `vps`, average per action:
+
+| Time in Postgres | Before | After |
+|---|---|---|
+| A page of the site | 6.6 ms | 1.7 ms |
+| The front page | 8.3 ms | 2.6 ms |
+| 1 000 pages, 16 at once | 22.0 s | 4.6 s |
+| Resolve a page | 1.4 ms | 0.7 ms |
+| Export | 145 ms | 46 ms |
+| Seed, one change | 38 ms | 23 ms |
+| Search | 11.0 ms | 6.0 ms |
+| Search with snippets | 50 ms | 66 ms |
+
+The machine wasn't quiet, so the large differences count and the small ones don't. Snippets are made from whole documents, which the head doesn't change; whether that row
+is more than noise isn't measured. On `small` (SQLite) nothing moved beyond the noise of six runs: the sample's documents are short. The saved `small` "before" ran on another
+disk than its "after", so don't compare their times for what writes (autosave, publishing).
+
 **Kept plans (#354).** The Query API's lookups by key are prepared, and Postgres plans them once per connection instead of for every read
-([02](../spec/02-architecture.md#kept-plans)). `vps`, three rounds (`0fc511d4` → `33ea2485`):
+([02](../spec/02-architecture.md#kept-plans)). `vps`, three rounds (`0fc511d4` → `33ea2485`, both without
+the document heads above):
 
 | | Before | After |
 |---|---|---|
