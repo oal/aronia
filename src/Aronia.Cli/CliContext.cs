@@ -72,6 +72,9 @@ internal sealed class CliContext
     /// <summary>How long a call to a host may take.</summary>
     public TimeSpan HttpTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long a file's download may go without a byte. It has no limit in all: a large file takes the time it takes.</summary>
+    public TimeSpan DownloadIdleTimeout { get; init; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Delay before a watched file is read after it changed, so a writer can finish.</summary>
     public TimeSpan WatchDebounce { get; init; } = TimeSpan.FromMilliseconds(150);
 

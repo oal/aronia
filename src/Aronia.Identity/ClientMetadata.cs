@@ -64,8 +64,12 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
     private static readonly TimeSpan MinLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(1);
 
-    private readonly HttpClient _public = new(Aronia.Webhooks.SafeHttp.CreateHandler(allowPrivate: false, TimeSpan.FromSeconds(5))) { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly HttpClient _loopback = new(Aronia.Webhooks.SafeHttp.CreateHandler(allowPrivate: true, TimeSpan.FromSeconds(5))) { Timeout = TimeSpan.FromSeconds(10) };
+    // Without a timeout of their own, which would end at the headers: a fetch has one for all of it (FetchAsync).
+    private readonly HttpClient _public = new(Aronia.Webhooks.SafeHttp.CreateHandler(allowPrivate: false, TimeSpan.FromSeconds(5))) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    private readonly HttpClient _loopback = new(Aronia.Webhooks.SafeHttp.CreateHandler(allowPrivate: true, TimeSpan.FromSeconds(5))) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
+    /// <summary>How long fetching a document may take, its body included.</summary>
+    internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Checks a client id's form: an <c>https</c> URL with a path, no fragment, user info or dot segments (or <c>http</c> loopback when allowed).</summary>
     public static Uri ParseClientId(string? clientId, bool allowLoopback)
@@ -302,11 +306,13 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         {
             throw new OAuthClientException("invalid_client", $"Too many client metadata documents were fetched from {uri.Host} just now. Try again in {refused.RetryAfterSeconds} seconds.");
         }
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(Timeout);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Accept.ParseAdd("application/json");
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 throw new OAuthClientException("invalid_client", $"The client's metadata document answered {(int)response.StatusCode} (redirects aren't followed).");
@@ -320,10 +326,10 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
             {
                 throw new OAuthClientException("invalid_client", "The client's metadata document is too large.");
             }
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
             var buffer = new byte[MaxDocumentBytes + 1];
             var read = 0;
-            while (read < buffer.Length && await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false) is var n and > 0)
+            while (read < buffer.Length && await stream.ReadAsync(buffer.AsMemory(read), limit.Token).ConfigureAwait(false) is var n and > 0)
             {
                 read += n;
             }
@@ -351,11 +357,11 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
             }
             return (document, lifetime < MinLifetime ? MinLifetime : lifetime > MaxLifetime ? MaxLifetime : lifetime);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             throw new OAuthClientException("invalid_client", $"The client's metadata document couldn't be fetched: {ex.Message}");
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new OAuthClientException("invalid_client", "Fetching the client's metadata document timed out.");
         }
