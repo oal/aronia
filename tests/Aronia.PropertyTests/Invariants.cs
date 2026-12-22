@@ -194,12 +194,12 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
                 (SELECT r.path FROM aronia.routes r WHERE CAST(r.entry_id AS text) = v.page AND r.locale = v.locale AND r.site_id = v.site_id AND r.kind = 'canonical')) AS path
             FROM pointed v
         ), expected AS (
-            SELECT w.layer_id, w.site_id, w.locale, coalesce(w.path, '') AS path, coalesce(w.page, w.settings) AS entry
+            SELECT w.layer_id, w.site_id, w.locale, coalesce(w.path, '') AS path, coalesce(w.page, w.settings) AS entry, 'mount:settings.newsPage' AS anchor
             FROM placed w
             LEFT JOIN aronia.routes a ON a.kind = 'mount' AND a.site_id = w.site_id AND a.locale = w.locale AND a.anchor_key = 'mount:settings.newsPage'
             WHERE CASE WHEN w.path IS NULL THEN a.id IS NOT NULL ELSE a.id IS NULL OR a.path <> w.path OR CAST(a.entry_id AS text) <> w.page END
         ), stored AS (
-            SELECT m.layer_id, m.site_id, m.locale, m.path, CAST(m.entry_id AS text) AS entry FROM aronia.draft_routes m WHERE m.kind = 'mount'
+            SELECT m.layer_id, m.site_id, m.locale, m.path, CAST(m.entry_id AS text) AS entry, m.anchor_key AS anchor FROM aronia.draft_routes m WHERE m.kind = 'mount'
         )
         SELECT x.layer_id, x.side || ' ''' || x.path || ''' at ' || x.entry, x.locale
         FROM (SELECT 'not its own:' AS side, a.* FROM (SELECT * FROM stored EXCEPT SELECT * FROM expected) a

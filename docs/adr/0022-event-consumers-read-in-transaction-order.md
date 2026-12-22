@@ -82,8 +82,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. Projecting the drafts of published pages or of a mount's settings (a publish, a discard, a move, a schema
    apply) takes it exclusive; a write that moves pages in a layer (a slug or a place there that differs from the published one,
-   or stops doing so), changes a tree page's path in a layer with a mount of its own (which can be at that page or below it, also
-   when the page is only drafted), drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
+   or stops doing so), changes a tree page's path in the layer (its mount can be at that page or below it, also when the page is
+   only drafted, or be put there at the same time) or gives a page its first path in a layer with a mount of its own, drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
    settings, whose layer mount the published pages below it derive their routes from there, takes it shared, with its layer's
    own (`draftRoutes:{layer}`) exclusive, and so does removing a changeset's drafts and routes (an abandon, the end of its
    publish), so a publish never derives routes into a layer that is gone. A move recorded in a changeset under another parent

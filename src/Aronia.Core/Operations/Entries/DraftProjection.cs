@@ -63,9 +63,8 @@ internal static class DraftProjection
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var published = type.IsTreePage ? (await ctx.Content.GetEntryRoutesAsync([entry.Id], ct).ConfigureAwait(false))[entry.Id].Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
-        // A page the layer moves, or moved until now, derives the routes of the pages below it. One whose path changes where the
-        // layer has a mount of its own can move that mount (also when it is only drafted), and with it the routes of the pages
-        // below the published one. A publish can change either at the same time: both hold the draft-routes lock from before
+        // A page the layer moves, or moved until now, derives the routes of the pages below it. One whose path changes can move
+        // the layer's mount (also when the page is only drafted), and with it the routes of the pages below the published one. A publish can change either at the same time: both hold the draft-routes lock from before
         // they read to their commit, and before they write any draft document or route (ADR 0022).
         if (mountSettings || (prefixes ? loaded.AllParts.Any(p => p.Published is not null)
             : type.IsTreePage && (Moved(routes, published).Any() || (await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0
@@ -92,8 +91,9 @@ internal static class DraftProjection
     }
 
     /// <summary>
-    /// Whether a tree page's path in a layer changes with <paramref name="routes"/> where the layer has a mount of its own: the mount
-    /// can be at the page or below it, whether the page is published or not. One read when the path stays.
+    /// Whether a tree page's path in a layer changes with <paramref name="routes"/> and a mount can be at the page or below it,
+    /// whether the page is published or not. A page that had a path in the layer counts also where the layer has no mount yet: its
+    /// settings may be pointed at the page at the same time. One read when the path stays.
     /// </summary>
     private static async ValueTask<bool> MovesMountAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition site, IReadOnlyCollection<DraftRouteRow> routes, CancellationToken ct)
     {
@@ -101,6 +101,10 @@ internal static class DraftProjection
         if (before.SetEquals(routes.Select(r => (r.Locale, r.Path))))
         {
             return false;
+        }
+        if (before.Count > 0)
+        {
+            return true;
         }
         foreach (var key in ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).Distinct(StringComparer.Ordinal))
         {

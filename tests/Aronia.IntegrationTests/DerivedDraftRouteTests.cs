@@ -407,6 +407,34 @@ public sealed class DerivedDraftRouteTests
         Assert.Equal(how == "slug" ? "/renamed/2027/story" : null, await PathsAsync(host, story, changeset));
     }
 
+    /// <summary>
+    /// A changeset without a mount of its own gets one at a page while the page is renamed there: whichever is written first, the
+    /// mount is at the page's new path, and with it the routes of the published pages below the published mount.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pointing_a_changesets_mount_at_a_page_and_renaming_the_page_at_once_mounts_it_at_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAsync(host, Routes.Story("story"));
+        await Routes.PublishAsync(host, story);
+        var changeset = await Cs.CreateAsync(host);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("mine", "Mine", "main", root).With("changeset", changeset));
+
+        async Task WriteAsync(string entry, string field, string value) => (await host.Authoring.PatchJson($"entries/{entry}",
+            new JsonObject { ["set"] = new JsonObject { [field] = value }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", field))).Expect(HttpStatusCode.OK);
+        Task RenameAsync() => WriteAsync(page, "slug", "renamed");
+        Task PointAsync() => WriteAsync(settings, "newsPage", page);
+        await AtOnceAsync(host, renameFirst ? RenameAsync : PointAsync, renameFirst ? PointAsync : RenameAsync);
+
+        Assert.Equal("/renamed/2027/story", await PathsAsync(host, story, changeset));
+    }
+
     /// <summary>Runs two writes that take the draft-routes lock at once: the first is held at its last step until the second waits for its lock.</summary>
     private static async Task AtOnceAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
     {
