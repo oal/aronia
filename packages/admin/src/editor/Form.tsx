@@ -26,9 +26,15 @@ export function idFor(path: string): string {
   return `f-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
 }
 
-/** Whether a field is read-only whoever has the entry open: by the model, or (a top field) for want of a permission. */
-function takesNothing(field: FieldDef, isTop: boolean, ctx: Pick<FormContextValue, "readOnlyFields">): boolean {
-  return field.readOnly || field.retired || field.computed || (isTop && ctx.readOnlyFields.has(field.key));
+/**
+ * Why a field is read-only whoever has the entry open, in words: by the model, or (a top field) for want of a permission; null
+ * when it isn't. Nothing inside such a field can be written either.
+ */
+export function whyReadOnly(field: FieldDef, isTop: boolean, readOnlyFields: ReadonlySet<string>, t: I18n["t"]): string | null {
+  if (field.computed) return t("form.computed");
+  if (field.retired) return t("form.retired");
+  if (isTop && readOnlyFields.has(field.key)) return t("form.noPermission");
+  return field.readOnly ? t("form.readOnly") : null;
 }
 
 /** The constraint hints a field shows (hints only: the core decides). */
@@ -70,7 +76,8 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   const labelHidden = unlabelled || appearance === "chip";
   const value = ctx.valueAt(path) ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
-  const readOnly = ctx.readOnly || takesNothing(field, isTop, ctx) || registered === undefined;
+  const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
+  const readOnly = ctx.readOnly || why !== null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
@@ -94,17 +101,6 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   const describedBy = [reqId, sharedId, visibilityId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
   const group = (registered?.labelling ?? "input") === "group";
   const Editor = registered?.component ?? JsonReadOnly;
-  const why = field.computed
-    ? t("form.computed")
-    : field.retired
-      ? t("form.retired")
-      : isTop && ctx.readOnlyFields.has(field.key)
-        ? t("form.noPermission")
-        : field.readOnly
-          ? t("form.readOnly")
-          : registered === undefined
-            ? t("form.noEditor")
-            : null;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
   // earlier patch left it showing another value (M17-B's finding: the page never keeps a value that wasn't saved).
   const patchable = registered?.patches === true && !field.format;
@@ -245,7 +241,7 @@ function RequiredMark() {
 function FormLegend({ fields }: { fields: readonly FieldDef[] }): ReactNode {
   const { t } = useI18n();
   const ctx = useForm();
-  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden && !takesNothing(f, true, ctx));
+  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden && whyReadOnly(f, true, ctx.readOnlyFields, t) === null);
   const anyShared = ctx.localized && fields.some((f) => !f.localized && !f.hidden);
   if (!anyRequired && !anyShared) return null;
   return (

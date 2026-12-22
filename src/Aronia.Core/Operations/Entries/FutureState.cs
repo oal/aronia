@@ -223,13 +223,15 @@ internal sealed class FutureState
 
     /// <summary>
     /// The required references published content will hold to an entry: the reference index's published rows from
-    /// entries the state doesn't overlay, plus the references in the overlaid entries' published values.
+    /// entries the state doesn't overlay, required as the model says now (<see cref="RequiredReferences"/>), plus the
+    /// references in the overlaid entries' published values.
     /// </summary>
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(Guid entryId, CancellationToken ct)
     {
-        var rows = (await _ctx.Content.GetReferencesToAsync(entryId, publishedOnly: true, ct).ConfigureAwait(false))
-            .Where(r => r.Required && r.FromEntryId != entryId && !_entries.ContainsKey(r.FromEntryId))
+        var stored = (await _ctx.Content.GetReferencesToAsync(entryId, publishedOnly: true, ct).ConfigureAwait(false))
+            .Where(r => r.FromEntryId != entryId && !_entries.ContainsKey(r.FromEntryId))
             .ToList();
+        var rows = (await RequiredReferences.AsNowAsync(_ctx, stored, ct).ConfigureAwait(false)).Where(r => r.Required).ToList();
         foreach (var (id, after) in _entries)
         {
             if (id == entryId || after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
@@ -251,15 +253,16 @@ internal sealed class FutureState
     }
 
     /// <summary>
-    /// <see cref="RequiredReferrersAsync"/> for many entries at once (one statement): the required references published
+    /// <see cref="RequiredReferrersAsync"/> for many entries at once: the required references published
     /// content will hold to any of them.
     /// </summary>
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         var targets = entryIds.ToHashSet();
-        var rows = (await _ctx.Content.GetPublishedReferencesToAsync(entryIds, ct).ConfigureAwait(false))
-            .Where(r => r.Required && r.FromEntryId != r.ToEntryId && !_entries.ContainsKey(r.FromEntryId))
+        var stored = (await _ctx.Content.GetPublishedReferencesToAsync(entryIds, ct).ConfigureAwait(false))
+            .Where(r => r.FromEntryId != r.ToEntryId && !_entries.ContainsKey(r.FromEntryId))
             .ToList();
+        var rows = (await RequiredReferences.AsNowAsync(_ctx, stored, ct).ConfigureAwait(false)).Where(r => r.Required).ToList();
         foreach (var (id, after) in _entries)
         {
             if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)

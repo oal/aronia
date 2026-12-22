@@ -331,22 +331,26 @@ public sealed class RetiredFieldRulesTests
         await PublishesAsync(host, still, new() { ["heading"] = "Writable" });
     }
 
+    /// <summary>hero.by, a reference to an author.</summary>
+    private static void Referring(JsonObject m)
+    {
+        var by = EditedModel.Field(m, "article", "related").DeepClone().AsObject();
+        by["key"] = "by";
+        by["targets"] = new JsonArray("author");
+        SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(by);
+    }
+
+    /// <summary>hero.by, required.</summary>
+    private static void Demanding(JsonObject m)
+    {
+        Referring(m);
+        Required(EditedModel.Field(m, "hero", "by"));
+    }
+
     /// <summary>A required reference inside a retired field can't be pointed elsewhere, so it neither holds back its entry nor keeps its target live, as the field's own.</summary>
     [Fact]
     public async Task A_required_reference_inside_a_retired_field_needs_no_live_target()
     {
-        static void Referring(JsonObject m)
-        {
-            var by = EditedModel.Field(m, "article", "related").DeepClone().AsObject();
-            by["key"] = "by";
-            by["targets"] = new JsonArray("author");
-            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(by);
-        }
-        static void Demanding(JsonObject m)
-        {
-            Referring(m);
-            Required(EditedModel.Field(m, "hero", "by"));
-        }
         EditedModel.Use(Referring);
         await using var older = await EditedModel.StartAsync();
         Task<string> AuthorAsync(string name) => Entries.CreateAndPublishAsync(older, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = name } });
@@ -375,5 +379,240 @@ public sealed class RetiredFieldRulesTests
         (await Cs.PatchAsync(host, first, null, new JsonObject { ["tagline"] = "Writable" })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{first}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
         await PublishesAsync(host, first, new() { ["sections"] = new JsonArray() });
+    }
+
+    /// <summary>
+    /// A field being retired, made writable again, made required or renamed counts for the references published before it, without their entries being
+    /// published again: what a retired field holds may stop being live, and what a live required one holds may not. An entry's own field, one
+    /// in a plain object, and one in a component, where another component's field of the same key is optional.
+    /// </summary>
+    [Theory]
+    [InlineData("own", "retired")]
+    [InlineData("own", "writable")]
+    [InlineData("own", "required")]
+    [InlineData("own", "renamed")]
+    [InlineData("object", "retired")]
+    [InlineData("object", "writable")]
+    [InlineData("object", "required")]
+    [InlineData("object", "renamed")]
+    [InlineData("component", "retired")]
+    [InlineData("component", "writable")]
+    [InlineData("component", "required")]
+    [InlineData("component", "renamed")]
+    public async Task What_a_reference_requires_follows_the_model_without_publishing_again(string where, string change)
+    {
+        static JsonArray SeoMeta(JsonObject m) => m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray();
+        static JsonObject Reference(JsonObject m, bool required = false)
+        {
+            var by = EditedModel.Field(m, "article", "related").DeepClone().AsObject();
+            by["key"] = "by";
+            by["localized"] = false;
+            by["targets"] = new JsonArray("author");
+            if (required)
+            {
+                Required(by);
+            }
+            return by;
+        }
+        void Model(JsonObject m, bool required, bool retired, bool renamed = false)
+        {
+            var by = Reference(m, required);
+            if (renamed)
+            {
+                by["key"] = "writer";
+                by["renamedFrom"] = new JsonArray("by");
+            }
+            JsonObject holder;
+            if (where == "own")
+            {
+                SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(holder = by);
+            }
+            else if (where == "object")
+            {
+                holder = EditedModel.Field(m, "article", "seo").DeepClone().AsObject();
+                holder["localized"] = false;
+                SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(holder);
+                SeoMeta(m).Add(by);
+            }
+            else
+            {
+                holder = EditedModel.Field(m, "note", "sections");
+                SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(by);
+                SchemaPlanTests.Type(m, "faq")["fields"]!.AsArray().Add(Reference(m));
+            }
+            if (retired)
+            {
+                holder["retired"] = true;
+            }
+        }
+        JsonObject Holding(string author)
+        {
+            if (where == "own")
+            {
+                return new() { ["by"] = author };
+            }
+            if (where == "object")
+            {
+                return new() { ["seo"] = new JsonObject { ["by"] = author } };
+            }
+            var hero = Hero("a", "One");
+            hero["fields"]!["by"] = author;
+            return new() { ["sections"] = new JsonArray(hero) };
+        }
+        // What entries.whereUsed says of the one published reference to an entry.
+        static async Task<bool> RequiredAsync(AroniaTestHost host, string author) =>
+            (bool)Assert.Single((await host.Authoring.GetJson($"entries/{author}/references?published=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!["required"]!;
+
+        ((bool Required, bool Retired) before, (bool Required, bool Retired) after) = change switch
+        {
+            "retired" => ((true, false), (true, true)),
+            "writable" => ((true, true), (true, false)),
+            "required" => ((false, false), (true, false)),
+            _ => ((true, false), (true, false)),
+        };
+        // Published while the field is still written: a retired one takes no value.
+        EditedModel.Use(m => Model(m, before.Required, retired: false));
+        await using var first = await EditedModel.StartAsync();
+        var authors = new List<string>();
+        for (var i = 0; i < 2; i++)
+        {
+            authors.Add(await Entries.CreateAndPublishAsync(first, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Author " + i } }));
+        }
+        var note = await NoteAsync(first, "Note", Holding(authors[0]));
+        if (where == "component")
+        {
+            // Another component's field of the same key, optional whatever the model.
+            var faq = EmptyFaq("b");
+            faq["fields"]!["by"] = authors[1];
+            await NoteAsync(first, "Faq", new() { ["sections"] = new JsonArray(faq) });
+        }
+        EditedModel.Use(m => Model(m, before.Required, before.Retired));
+        await using var second = await first.RestartAsync();
+        await PublishesAsync(second, note, new() { ["tagline"] = "Again" });
+        Assert.Equal(before is { Required: true, Retired: false }, await RequiredAsync(second, authors[0]));
+
+        EditedModel.Use(m =>
+        {
+            Model(m, after.Required, after.Retired, renamed: change == "renamed");
+            // Never a model the database had before, which would be an older one.
+            EditedModel.Field(m, "note", "tagline")["constraints"] = new JsonObject { ["maxLength"] = 500 };
+        });
+        await using var host = await second.RestartAsync();
+        if (where == "component")
+        {
+            (await host.Authoring.PostConfirmed($"entries/{authors[1]}/unpublish")).Expect(HttpStatusCode.OK);
+            Assert.False(await RequiredAsync(host, authors[1]));
+        }
+        if (after.Retired)
+        {
+            (await host.Authoring.PostConfirmed($"entries/{authors[0]}/unpublish")).Expect(HttpStatusCode.OK);
+        }
+        foreach (var verb in after.Retired ? [] : new[] { "unpublish", "delete" })
+        {
+            var refused = (await host.Authoring.PostConfirmed($"entries/{authors[0]}/{verb}")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+            Assert.Contains(note, (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
+        }
+        Assert.Equal(!after.Retired, await RequiredAsync(host, authors[0]));
+    }
+
+    /// <summary>
+    /// During a deploy both models' hosts read the content: one on the older model holds live what its own model requires, though the newer
+    /// one retired it, and what only the newer one does, in a field the older one doesn't know.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_older_host_keeps_live_what_either_model_requires(bool retires)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, RunningHostTests.Skip);
+        EditedModel.Use(retires ? Demanding : _ => { });
+        await using var older = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(older, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Author" } });
+        var hero = Hero("a", "One");
+        hero["fields"]!["by"] = author;
+        var sections = new JsonObject { ["sections"] = new JsonArray(hero) };
+        if (retires)
+        {
+            await NoteAsync(older, "Note", sections);
+        }
+        EditedModel.Use(m =>
+        {
+            Demanding(m);
+            if (retires)
+            {
+                Retire(m);
+            }
+        });
+        await using var newer = await older.StartReplicaAsync(new Dictionary<string, string?>());
+        if (!retires)
+        {
+            await NoteAsync(newer, "Note", sections);
+        }
+        await RunningHostTests.FollowAsync(older);
+        (await older.Authoring.PostConfirmed($"entries/{author}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        if (retires)
+        {
+            (await newer.Authoring.PostConfirmed($"entries/{author}/unpublish")).Expect(HttpStatusCode.OK);
+        }
+    }
+
+    /// <summary>
+    /// A type with [Computed] values publishes too when a required value is missing inside a retired field. A getter that fails is still a
+    /// problem: one that needs a retired field's missing value reads null there, as the C# type otherwise never does.
+    /// </summary>
+    [Fact]
+    public async Task A_value_missing_in_a_retired_field_doesnt_keep_computed_values_from_being_computed()
+    {
+        static JsonObject Label(JsonObject m) =>
+            m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "LinkItem")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "label")!.AsObject();
+        static void Optional(JsonObject field)
+        {
+            field["required"] = false;
+            field["nullable"] = true;
+        }
+        EditedModel.Use(m =>
+        {
+            // Neither value required yet, and nothing computed: the C# type demands both.
+            Optional(Label(m));
+            Optional(EditedModel.Field(m, "landingPage", "heading"));
+            SchemaPlanTests.Type(m, "landingPage")["computed"] = new JsonArray();
+        });
+        await using var older = await EditedModel.StartAsync();
+        static JsonObject Page(string slug, string? heading, string parent) => new()
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en", ["parent"] = parent,
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = slug, ["heading"] = heading, ["publishedOn"] = "2026-01-01",
+                ["links"] = new JsonArray(new JsonObject { ["key"] = "a", ["fields"] = new JsonObject { ["target"] = Link() } }),
+            },
+        };
+        var root = await Entries.CreateAndPublishAsync(older, new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en", ["fields"] = new JsonObject { ["slug"] = "root", ["heading"] = "Root", ["publishedOn"] = "2026-01-01" },
+        });
+        var page = await Entries.CreateAndPublishAsync(older, Page("page", "Hello", root));
+        // Only a draft: applying the next model computes the values of what is published.
+        var untitled = (string)(await older.Authoring.PostJson("entries", Page("untitled", null, root))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "landingPage", "links")["retired"] = true;
+            EditedModel.Field(m, "landingPage", "heading")["retired"] = true;
+        });
+        await using var host = await older.RestartAsync();
+        Assert.Equal(0, (await AppliedStepsAsync(host)).Sum(s => (int?)s!["affectedCount"] ?? 0));
+        var written = (await Cs.PatchAsync(host, page, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK).Json;
+        // The draft computes them as publishing will.
+        Assert.Equal("HELLO", (string?)written["entry"]!["fields"]!["headingUpper"]);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        var served = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal(("Again", "HELLO", 0), ((string?)served["tagline"], (string?)served["headingUpper"], (int?)served["words"]));
+
+        written = (await Cs.PatchAsync(host, untitled, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(written["entry"]!["fields"]!["headingUpper"]);
+        var refused = (await host.Authoring.PostJson($"entries/{untitled}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("couldn't compute", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Contains("/fields/headingUpper", refused["errors"]!.AsArray().Select(e => (string?)e!["pointer"]));
     }
 }

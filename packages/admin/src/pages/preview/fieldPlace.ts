@@ -26,8 +26,8 @@ export interface PlacedField {
   item: boolean;
   /** The list, object or component around it. */
   around: { path: string; label: string } | null;
-  /** A field around it is read-only by the model (retired, for one), so nothing in it can be written either. */
-  locked: boolean;
+  /** The fields around it, outermost first: nothing in one that can't be written can be either. */
+  inside: PlacedRow[];
 }
 
 export interface FieldWords {
@@ -50,7 +50,7 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
   let last: PlacedRow | null = null;
   let around: PlacedField["around"] = null;
   let item: { label: string } | null = null;
-  let locked = false;
+  const inside: PlacedRow[] = [];
   const enterType = (value: JsonValue | undefined): string | null => {
     const key = isObject(value) && typeof value["type"] === "string" ? value["type"] : null;
     fields = key ? (model.types.get(key)?.fields ?? []) : [];
@@ -65,7 +65,7 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
       const value = valueAt(at);
       if (!Array.isArray(list) || !isObject(value) || isShared(value)) return null;
       around = { path: last.path, label: words.label(last.owner, last.field) };
-      locked ||= last.field.readOnly || last.field.retired || last.field.computed;
+      inside.push(last);
       depth++;
       const values = isObject(value["fields"]) ? value["fields"] : {};
       let name: string;
@@ -89,7 +89,7 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
     if (last !== null) {
       const value = valueAt(last.path);
       around = { path: last.path, label: words.label(last.owner, last.field) };
-      locked ||= last.field.readOnly || last.field.retired || last.field.computed;
+      inside.push(last);
       if (last.field.kind === "object") {
         owner = objectOwner(last.owner, last.field);
         fields = model.objects.get(last.field.object ?? "")?.fields ?? [];
@@ -103,8 +103,8 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
     item = null;
     last = { field, owner, path: at, depth };
   }
-  if (last !== null) return { path, label: words.label(last.owner, last.field), rows: [last], item: false, around, locked };
+  if (last !== null) return { path, label: words.label(last.owner, last.field), rows: [last], item: false, around, inside };
   if (item === null) return null;
   const rows = visible(fields).map((field) => ({ field, owner, path: childPath(at, field.key), depth }));
-  return rows.length === 0 ? null : { path, label: item.label, rows, item: true, around, locked };
+  return rows.length === 0 ? null : { path, label: item.label, rows, item: true, around, inside };
 }

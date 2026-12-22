@@ -67,7 +67,9 @@ export const schema = { /* filterable/sortable fields, selection metadata */ } a
 ```
 
 - **Nullable fields are `| null`, and nothing else is.** A field is `T | null` exactly when the manifest says
-  `nullable`, and a required field is never nullable. Never `?:`.
+  `nullable`, and a required field is never nullable. Never `?:`. The exception at run time is a retired field: a required
+  reference in one, its own or that of a field inside it, can read as `null` though its type isn't nullable, since nothing keeps
+  its target live ([04](04-schema.md#schema-migrations)).
 - **Component lists are discriminated unions.** Typing blocks as `{ _block_type: string; [k]: unknown }` is the
   biggest typegen gap to avoid.
 - Authoring types (`Draft<Article>`) are partial, because drafts may be incomplete.

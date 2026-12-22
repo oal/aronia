@@ -208,6 +208,45 @@ public static class ValueWalker
         }
     }
 
+    /// <summary>
+    /// Whether the field at a <see cref="FieldSite.Path"/> is required (<see cref="FieldSite.Required"/>), told from the path alone; false when
+    /// the schema has no such field. A path doesn't name the types of the components it goes through, so null when some component type
+    /// requires a field at it: then the value says.
+    /// </summary>
+    public static bool? IsRequiredAt(ContentSchema schema, IFieldSet set, string path)
+    {
+        // Every set the path can be in so far: one, until it goes through a component.
+        HashSet<IFieldSet> sets = [set];
+        var certain = true;
+        var segments = path.Split('.');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var bracket = segments[i].IndexOf('[', StringComparison.Ordinal);
+            var key = bracket < 0 ? segments[i] : segments[i][..bracket];
+            var fields = sets.Select(s => s.FindField(key) ?? s.Fields.FirstOrDefault(f => f.IsReadFrom(key, s))).OfType<FieldSchema>().Where(f => !f.Retired).ToList();
+            if (i == segments.Length - 1)
+            {
+                return !fields.Any(f => f.Required) ? false : certain ? true : null;
+            }
+            sets = [];
+            foreach (var field in fields)
+            {
+                switch (field.Kind)
+                {
+                    case FieldKind.Object or FieldKind.Objects when field.Object is { } inner:
+                        sets.Add(inner);
+                        break;
+                    case FieldKind.Component or FieldKind.Components or FieldKind.RichText:
+                        // Any type, not only those the field allows: a value it no longer allows stays stored.
+                        certain = false;
+                        sets.UnionWith(schema.Types.Where(t => t.IsComponent));
+                        break;
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>Every internal link's <c>ref</c> object in a rich-text document, with its pointer.</summary>
     public static IEnumerable<(JsonObject Ref, string Pointer)> RichTextLinks(JsonObject doc, string pointer)
     {
