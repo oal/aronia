@@ -13,6 +13,7 @@ import { claude, claudeNb, ids, ingrid, manifest, publishedEn, SITE, springIssue
 import { createExtraEntries } from "./extra-entries.js";
 import { createPeopleHost, demoRoles } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createDemoStatistics, statisticsOperations } from "./statistics.js";
 import { createSystemHost } from "./system.js";
 
 /** The layer a published-only preview token names (M24): what is published now, no drafts. */
@@ -533,6 +534,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "handlers.replay",
     "handlers.skip",
     "handlers.forget",
+    ...statisticsOperations,
   ];
 
   const settingsState: SettingsState = { language: null };
@@ -547,6 +549,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     actor: { kind: "user", id: ingrid.id, client: null },
     fields: ["slug", "heading", "summary", "body", "name", "alt", "title"],
   });
+  const statistics = createDemoStatistics("journal");
   const extra = createExtraEntries({
     site: SITE,
     actor: ingrid,
@@ -663,7 +666,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     }
 
     // The other admin sections, each its own in-memory host.
-    const section = people(call) ?? settings(call) ?? system(call);
+    const section = people(call) ?? settings(call) ?? system(call) ?? statistics(call);
     if (section !== undefined) return section;
 
     // Entries
