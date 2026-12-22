@@ -6,7 +6,7 @@ import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useAccess, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
-import { getAt, topOf } from "../model/patch.js";
+import { getAt, isWithin, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
 import { rightsFor, writesShared } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
@@ -89,15 +89,17 @@ export function useFormValue({
   // Problems on fields: the last write's warnings, and what the last check found in this locale.
   const fieldProblems = useMemo(() => {
     const byPath = new Map<string, Warning[]>();
-    const add = (path: string | null, w: Warning) => {
+    const add = (path: string | null, w: Warning, said: (x: Warning) => boolean) => {
       if (path === null) return;
       const list = byPath.get(path) ?? [];
-      // The write's warning and the check's problem for the same reason say the same thing: show it once.
-      if (!list.some((x) => x.message === w.message || x.code === w.code)) list.push(w);
+      if (!list.some((x) => x.message === w.message || said(x))) list.push(w);
       byPath.set(path, list);
     };
-    for (const w of session.warnings) add(pointerToPath(model, type.fields, values, w.path), w);
-    for (const p of checked) add(p.path, p.warning);
+    // One answer may have several for a place (two references of a list, a list's own and how many more items).
+    for (const w of session.warnings) add(pointerToPath(model, type.fields, values, w.path), w, () => false);
+    // The write's warning and the check's problem for the same reason say the same thing: show it once.
+    const written = new Set([...byPath.values()].flat());
+    for (const p of checked) add(p.path, p.warning, (x) => written.has(x) && x.code === p.warning.code);
     return byPath;
   }, [session.warnings, checked, model, type, values]);
 
@@ -158,6 +160,7 @@ export function useFormValue({
     slugAuto,
     services,
     warningsAt: (path) => fieldProblems.get(path) ?? [],
+    hasProblems: (path) => [...fieldProblems.keys()].some((at) => isWithin(at, path)),
     conflictAt: (path) => session.conflictAt(path),
     heldAt: (path) => session.heldAt(path),
     renderField,

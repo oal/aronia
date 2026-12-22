@@ -448,6 +448,11 @@ internal static class SchemaAnalysis
     private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
     {
         var refused = new Dictionary<SchemaStep, HashSet<Guid>>(ReferenceEqualityComparer.Instance);
+        // The entries still have the keys of before the plan, which may rename their types.
+        var renamed = plan.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null }).ToDictionary(s => s.From!, s => s.Type!, StringComparer.Ordinal);
+        var targetTypes = new Dictionary<Guid, string?>();
+        // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
+        var doubtful = new List<(Guid Entry, FieldSite Site)>();
         var checks = plan.Steps.Where(s => s.Check is SchemaCheck.Values or SchemaCheck.Required && Checked(s) is not null).ToLookup(s => Checked(s)!);
         foreach (var type in code.Types.Where(t => t.CanBeEntry && checks.Count > 0))
         {
@@ -467,6 +472,7 @@ internal static class SchemaAnalysis
                     Check(entry.Key, type, holders, [.. entry.Where(p => p.SchemaHash is not null)
                         .Select(p => (p.Locale!, code.History.DropStale(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
                 }
+                await CheckDoubtfulAsync().ConfigureAwait(false);
                 after = page[^1].Entry;
             }
         }
@@ -506,21 +512,50 @@ internal static class SchemaAnalysis
             void CheckValue(FieldSchema holder, JsonNode? value)
             {
                 var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
-                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values))
+                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => checks.Contains(s.Field)))
                 {
-                    foreach (var step in checks[site.Field].Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+                    if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                     {
-                        (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+                        doubtful.Add((entry, site));
+                        continue;
                     }
+                    CheckSite(entry, site);
                 }
             }
         }
 
-        static bool Refuses(FieldSite site, bool required)
+        async ValueTask CheckDoubtfulAsync()
+        {
+            if (doubtful.Count == 0)
+            {
+                return;
+            }
+            var wanted = doubtful.SelectMany(d => FieldValues.DoubtfulTargets(d.Site)).Where(t => !targetTypes.ContainsKey(t)).Distinct().ToList();
+            var heads = await ctx.Content.GetEntryHeadsAsync(wanted, ct).ConfigureAwait(false);
+            foreach (var id in wanted)
+            {
+                targetTypes[id] = heads.TryGetValue(id, out var head) ? renamed.GetValueOrDefault(head.Type, head.Type) : null;
+            }
+            foreach (var (entry, site) in doubtful)
+            {
+                CheckSite(entry, site);
+            }
+            doubtful.Clear();
+        }
+
+        void CheckSite(Guid entry, FieldSite site)
+        {
+            foreach (var step in checks[site.Field].Where(s => Refuses(site, s.Check == SchemaCheck.Required)))
+            {
+                (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+            }
+        }
+
+        bool Refuses(FieldSite site, bool required)
         {
             try
             {
-                return FieldValues.CheckField(site.Field, site.Parent).Any(i => (i.Code == "requiredMissing") == required);
+                return FieldValues.CheckField(site, targetTypes.GetValueOrDefault).Any(i => (i.Code == "requiredMissing") == required);
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException)
             {

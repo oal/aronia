@@ -95,7 +95,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             Target = target.ToResult(),
             Draft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision),
             Changes = outcome.Changes,
-            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,

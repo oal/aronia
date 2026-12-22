@@ -217,6 +217,21 @@ public sealed class ValueTests
         Assert.Equal(("/fields/sections/1/type", issues["/fields/sections/1/type"]), (written.Problem.Errors[0].Pointer, written.Problem.Errors[0].Message));
     }
 
+    /// <summary>A reference stored under a type its field doesn't allow is judged by what its target is now; one whose stored type is fine isn't asked about.</summary>
+    [Fact]
+    public void A_references_target_decides_when_its_stored_type_looks_wrong()
+    {
+        var (right, wrong, gone, fine) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var values = Page.CreateDefaults();
+        values["tags"] = new JsonArray([.. new[] { (right, "page"), (wrong, "page"), (gone, "page"), (fine, "author") }
+            .Select(r => (JsonNode)new JsonObject { ["id"] = r.Item1.ToString(), ["type"] = r.Item2 })]);
+
+        Assert.Equal([right, wrong, gone], FieldValues.DoubtfulTargets(Schema, Page, values));
+        var types = new Dictionary<Guid, string> { [right] = "author", [wrong] = "tag" };
+        var issue = Assert.Single(FieldValues.Check(Page, values, Schema, targetType: types.GetValueOrDefault), i => i.Path.StartsWith("/fields/tags/", StringComparison.Ordinal));
+        Assert.Equal(("/fields/tags/1", $"'tags' must point to a 'author'; '{wrong}' is a 'tag'"), (issue.Path, issue.Message));
+    }
+
     [Fact]
     public void A_type_with_localized_fields_splits_them_into_its_variant()
     {

@@ -446,6 +446,54 @@ describe("the problems panel", () => {
   });
 });
 
+describe("a problem with a list item itself", () => {
+  const says = "'sections' doesn't allow the component type 'hero'";
+  const more = "'sections' has 3 more values it doesn't allow";
+
+  it("is on the item's card from the save's warnings, collapsed or not, beside the list's own", async () => {
+    const warnings: Json = [
+      { code: "fieldInvalid", path: "/fields/sections/0/type", message: `${says} (enforced when publishing)` },
+      { code: "fieldInvalid", path: "/fields/sections", message: "'sections' has 9 items; the maximum is 8 (enforced when publishing)" },
+      { code: "fieldInvalid", path: "/fields/sections", message: `${more} (enforced when publishing)` },
+    ];
+    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody({ ...startFields(), heading: "Again" }, 4), warnings } }) });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Again" } });
+    fireEvent.blur(heading);
+    const card = document.querySelector('[data-item-path="sections[k:a1]"]') as HTMLElement;
+    await within(card).findByText(new RegExp(says));
+    const toggle = within(card).getByRole("button", { name: "Collapse Hero: Welcome" });
+    expect(document.getElementById(toggle.getAttribute("aria-describedby")!)?.textContent).toContain(says);
+    fireEvent.click(toggle);
+    expect(within(card).getByText(new RegExp(says)).closest("[hidden]")).toBeNull();
+    const own = document.querySelectorAll('[data-path="sections"] > .field-problems > li');
+    expect([...own].map((li) => li.textContent)).toEqual([expect.stringContaining("the maximum is 8"), expect.stringContaining(more)]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("is where Go to field goes, from the Problems tab", async () => {
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      more: (call) =>
+        pathOf(call) === `${BASE}/entries/${ID}/publish`
+          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: says, entry: ID }] } }
+          : undefined,
+    });
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Hero: Welcome" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    await within(panel).findByText(says);
+    fireEvent.click(within(panel).getByRole("button", { name: "Go to field" }));
+    const card = document.querySelector('[data-item-path="sections[k:a1]"]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Collapse Hero: Welcome" })));
+    expect(card.hasAttribute("data-target")).toBe(true);
+    expect(within(card).getByText(says)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
 describe("component lists", () => {
   it("adds from the allowed types, moves and removes items as list operations by key", async () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });

@@ -943,6 +943,11 @@ public static class SchemaPlanner
             var (removes, adds) = PlanMembers(old, field, changes);
             safe &= !removes && !adds;
             check |= removes;
+            if (old.Retired && !field.Retired)
+            {
+                changes.Add("make it writable again");
+                check = true;
+            }
             // A change nothing can break on is only part of what the fields that hold the object say (their object type's fields changed).
             if (!safe || check)
             {
@@ -1219,7 +1224,12 @@ public static class SchemaPlanner
         }
         else if (old.Retired && !field.Retired)
         {
-            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = true, Description = $"Make the retired '{path}' writable again" });
+            // What the field allows counts again: rules that changed while it was retired listed nothing.
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = true, Check = SchemaCheck.Values,
+                Description = $"Make the retired '{path}' writable again",
+            });
         }
         if (!old.Required && field.Required)
         {

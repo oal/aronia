@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Operations.Changesets;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.IntegrationTests;
@@ -296,5 +297,197 @@ public sealed class DisallowedValuesTests
         (await host.Authoring.PostJson($"entries/{tagged}/publish")).Expect(HttpStatusCode.OK);
         var refused = (await host.Authoring.PostJson($"entries/{wrong}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         Assert.Equal("/fields/tags/1", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
+    }
+
+    /// <summary>
+    /// A retired field can't be written, so a value it no longer takes can't be changed either: it doesn't stop the rest of its part from
+    /// publishing, and the plan doesn't list it, whether the field is an entry's own, inside a component, or around the one that takes fewer.
+    /// </summary>
+    [Fact]
+    public async Task Values_of_retired_fields_are_neither_listed_nor_refused()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var own = await Entries.CreateAndPublishAsync(older, Note("Own", new() { ["sections"] = new JsonArray(Hero()) }));
+        var around = await Entries.CreateAndPublishAsync(older, Note("Around", new() { ["sections"] = new JsonArray(Faq(Doc(Heading()))) }));
+        var nested = await Entries.CreateAndPublishAsync(older, Note("Nested", new() { ["blocks"] = new JsonArray(Faq(Doc(Paragraph("bold")))) }));
+
+        static void Retired(JsonObject m) => EditedModel.Field(m, "note", "sections")["retired"] = true;
+        EditedModel.Use(Retired);
+        await using var second = await older.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Tightened(m);
+            Retired(m);
+            EditedModel.Field(m, "note", "blocks")["components"] = new JsonArray("hero", "faq");
+        });
+        await using var third = await second.RestartAsync();
+        var steps = await AppliedStepsAsync(third);
+        Assert.Equal(0, (int)Step("note", "sections")["affectedCount"]!);
+        // Inside the retired field the narrower one isn't listed; in the one still written it is.
+        Assert.Equal([nested], JsonAssert.Strings(Step("faqItem", "answer")["affected"]));
+
+        foreach (var entry in new[] { own, around })
+        {
+            var written = (await Cs.PatchAsync(third, entry, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK).Json;
+            Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "fieldInvalid");
+            (await third.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
+        }
+        (await Cs.PatchAsync(third, nested, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await third.Authoring.PostJson($"entries/{nested}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+
+        // The nested field retired too: nothing can change its value.
+        void AnswerRetired(JsonObject m)
+        {
+            Tightened(m);
+            Retired(m);
+            EditedModel.Field(m, "note", "blocks")["components"] = new JsonArray("hero", "faq");
+            EditedModel.Field(m, "faqItem", "answer")["retired"] = true;
+        }
+        EditedModel.Use(AnswerRetired);
+        await using var fourth = await third.RestartAsync();
+        (await fourth.Authoring.PostJson($"entries/{nested}/publish")).Expect(HttpStatusCode.OK);
+
+        // Writable again, the rules hold again, and the plan says for which entries.
+        EditedModel.Use(m =>
+        {
+            AnswerRetired(m);
+            EditedModel.Field(m, "note", "sections").Remove("retired");
+        });
+        await using var host = await fourth.RestartAsync();
+        steps = await AppliedStepsAsync(host);
+        Assert.Equal([own], JsonAssert.Strings(Step("note", "sections")["affected"]));
+        (await Cs.PatchAsync(host, own, null, new JsonObject { ["tagline"] = "Once more" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{own}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+
+        JsonNode Step(string type, string field) =>
+            steps.Single(s => (string?)s!["kind"] == "alterField" && (string?)s["type"] == type && (string?)s["field"] == field)!;
+    }
+
+    /// <summary>
+    /// A type's earlier key given to a new type: references stored before the rename still name it, and point where they did. The
+    /// target entry's own type decides then, for a draft's warnings, publishing (many at once too), a plan and the plan that renames.
+    /// </summary>
+    [Fact]
+    public async Task References_to_a_renamed_type_count_after_its_earlier_key_is_a_new_types()
+    {
+        static void Renamed(JsonObject m)
+        {
+            EditedModel.RenameType(m, "tag", "topic");
+            SchemaPlanTests.Type(m, "topic").Remove("renamedFrom");
+        }
+        static void Reused(JsonObject m)
+        {
+            var fresh = SchemaPlanTests.Type(m, "tag").DeepClone();
+            Renamed(m);
+            m["types"]!.AsArray().Add(fresh);
+        }
+        EditedModel.Use(m => EditedModel.Field(m, "article", "tags")["targets"] = new JsonArray("author", "tag"));
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        async Task<string> TagAsync(AroniaTestHost on, string label) =>
+            await Entries.CreateAndPublishAsync(on, new JsonObject { ["type"] = "tag", ["locale"] = "en", ["fields"] = new JsonObject { ["label"] = label } });
+        var tag = await TagAsync(older, "Bikes");
+        async Task<string> ArticleAsync(string slug, params string[] tags) =>
+            await Entries.CreateAndPublishAsync(older, Entries.Article(slug, slug, author, docs, extra: new() { ["tags"] = new JsonArray([.. tags.Select(t => (JsonNode)t)]) }));
+        var one = await ArticleAsync("one", tag);
+        var two = await ArticleAsync("two", tag);
+        var wrong = await ArticleAsync("wrong", tag, author);
+
+        // The plan that renames the type, takes fewer targets.
+        EditedModel.Use(m =>
+        {
+            EditedModel.RenameType(m, "tag", "topic");
+            EditedModel.Field(m, "article", "tags")["targets"] = new JsonArray("author", "topic");
+        });
+        await using var second = await older.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Reused(m);
+            EditedModel.Field(m, "article", "tags")["targets"] = new JsonArray("topic");
+        });
+        // The new type under the earlier key arrives in the plan that takes fewer targets.
+        await using var host = await second.RestartAsync();
+        var step = (await AppliedStepsAsync(host)).Single(s => (string?)s!["kind"] == "alterField" && (string?)s["type"] == "article" && (string?)s["field"] == "tags")!;
+        Assert.Equal([wrong], JsonAssert.Strings(step["affected"]));
+        Assert.Equal("tag", await Database.ScalarTextAsync(host, "SELECT data -> 'tags' -> 0 ->> 'type' FROM aronia.versions WHERE entry_id = $1::uuid AND locale = '' ORDER BY number DESC LIMIT 1", one));
+
+        var written = (await Cs.PatchAsync(host, one, null, new JsonObject { ["publishedOn"] = "2027-04-01" })).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "fieldInvalid");
+        (await host.Authoring.PostJson($"entries/{one}/publish")).Expect(HttpStatusCode.OK);
+
+        var changeset = await Cs.CreateAsync(host);
+        foreach (var entry in new[] { two, wrong })
+        {
+            written = (await Cs.PatchAsync(host, entry, changeset, new JsonObject { ["publishedOn"] = "2027-04-01" })).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(entry == wrong ? ["/fields/tags/1"] : [], written["warnings"]!.AsArray().Where(w => (string?)w!["code"] == "fieldInvalid").Select(w => (string?)w!["path"]));
+        }
+        var refused = (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Equal("/fields/tags/1", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
+        (await Cs.PatchAsync(host, wrong, changeset, new JsonObject { ["tags"] = new JsonArray(tag) })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+        // An entry of the new type isn't one the field takes, whatever its key was.
+        var fresh = await TagAsync(host, "New");
+        (await Cs.PatchAsync(host, one, null, new JsonObject { ["tags"] = new JsonArray(fresh) })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+    }
+
+    /// <summary>What such references point to now is read once for a changeset, however many entries hold one.</summary>
+    [Fact]
+    public async Task References_whose_stored_type_looks_wrong_are_read_once_for_a_changeset()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read is decided in the core, for both storages.");
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        var changesets = new Dictionary<(int Size, bool Reused), string>();
+        foreach (var (size, reused) in new[] { (5, false), (30, false), (5, true), (30, true) })
+        {
+            var changeset = changesets[(size, reused)] = await Cs.CreateAsync(older);
+            for (var i = 0; i < size; i++)
+            {
+                var tag = await Entries.CreateAndPublishAsync(older, new JsonObject { ["type"] = "tag", ["locale"] = "en", ["fields"] = new JsonObject { ["label"] = "Bikes" } });
+                var article = await Entries.CreateAndPublishAsync(older, Entries.Article($"a-{size}-{reused}-{i}".ToLowerInvariant(), "An article", author, docs, extra: new() { ["tags"] = new JsonArray(tag) }));
+                (await Cs.PatchAsync(older, article, changeset, new JsonObject { ["publishedOn"] = "2027-04-01" })).Expect(HttpStatusCode.OK);
+            }
+        }
+
+        EditedModel.Use(m => EditedModel.RenameType(m, "tag", "topic"));
+        await using var second = await older.RestartAsync();
+        // Before the earlier key is used again every stored type looks right.
+        var (few, many) = (await TripsAsync(second, 5, false), await TripsAsync(second, 30, false));
+        EditedModel.Use(m =>
+        {
+            var fresh = SchemaPlanTests.Type(m, "tag").DeepClone();
+            EditedModel.RenameType(m, "tag", "topic");
+            SchemaPlanTests.Type(m, "topic").Remove("renamedFrom");
+            m["types"]!.AsArray().Add(fresh);
+        });
+        await using var host = await second.RestartAsync();
+        // One more each time the publish runs: for its confirm token, and with it.
+        Assert.Equal((few + 2, many + 2), (await TripsAsync(host, 5, true), await TripsAsync(host, 30, true)));
+
+        Task<long> TripsAsync(AroniaTestHost on, int size, bool reused) => DerivedDraftRouteTests.RoundTripsAsync(on, async () =>
+            (await on.Authoring.PostConfirmed($"changesets/{changesets[(size, reused)]}/publish", new JsonObject())).Expect(HttpStatusCode.OK));
+    }
+
+    /// <summary>A long list of values a field doesn't take is one short answer: the first few, and how many more there are.</summary>
+    [Fact]
+    public async Task Many_such_values_in_a_field_are_the_first_few_and_a_count()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var note = await Entries.CreateAndPublishAsync(older, Note("Many", new() { ["sections"] = new JsonArray([.. Enumerable.Range(0, 60).Select(i => (JsonNode)Hero($"h{i}"))]) }));
+        EditedModel.Use(Tightened);
+        await using var host = await older.RestartAsync();
+        var step = (await AppliedStepsAsync(host)).Single(s => (string?)s!["kind"] == "alterField" && (string?)s["type"] == "note" && (string?)s["field"] == "sections")!;
+        Assert.Equal(1, (int)step["affectedCount"]!);
+
+        string[] expected = [.. Enumerable.Range(0, 5).Select(i => $"/fields/sections/{i}/type"), "/fields/sections"];
+        var written = (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(expected, written["warnings"]!.AsArray().Where(w => (string?)w!["code"] == "fieldInvalid").Select(w => (string)w!["path"]!));
+        var refused = (await host.Authoring.PostJson($"entries/{note}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Equal(expected, refused["errors"]!.AsArray().Select(e => (string)e!["pointer"]!));
+        Assert.Equal("'sections' has 55 more values it doesn't allow", (string?)refused["errors"]![5]!["message"]);
     }
 }
