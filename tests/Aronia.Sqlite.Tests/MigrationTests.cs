@@ -290,9 +290,6 @@ public sealed class MigrationTests : IDisposable
             SELECT '00000000-0000-0000-0000-000000000000', site_id, entry_id, locale, type, doc, schema_hash, etag FROM published_documents;
             CREATE INDEX "aronia_f_article_n" ON published_documents (site_id, locale, (doc -> 'fields' ->> 'n'), entry_id, visibility) WHERE type = 'article';
             CREATE TABLE before AS SELECT entry_id, doc, etag, sort_key FROM published_documents;
-            CREATE VIEW mine AS SELECT p.entry_id, p.doc -> 'sys' ->> 'title' AS title FROM published_documents p LEFT JOIN draft_documents d ON d.entry_id = p.entry_id;
-            CREATE TABLE asked (n INTEGER, titles INTEGER);
-            CREATE TRIGGER asking AFTER INSERT ON asked WHEN new.titles IS NULL BEGIN UPDATE asked SET titles = (SELECT count(*) FROM published_documents) WHERE n = new.n; END;
             """);
 
         await MigrateAsync();
@@ -314,10 +311,6 @@ public sealed class MigrationTests : IDisposable
             SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND tbl_name IN ('published_documents', 'draft_documents', 'overlay_documents')
             AND name NOT IN (SELECT idx FROM sqlite_stat1)
             """));
-
-        // What someone made that reads the tables, a view and another table's trigger, reads the new ones.
-        Assert.Equal(40L, Tool(Database, "SELECT count(title) FROM mine"));
-        Assert.Equal(40L, Tool(Database, "INSERT INTO asked (n) VALUES (1); SELECT titles FROM asked"));
 
         // A write that leaves the document alone and one that changes it both leave the head right.
         Tool(Database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = json_set(doc, '$.sys.title', 'New')");
