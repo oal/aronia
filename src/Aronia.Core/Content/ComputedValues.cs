@@ -74,8 +74,9 @@ public static class ComputedValues
     }
 
     /// <summary>
-    /// <see cref="Published"/> where a plan projects published values again, which nobody can change first (#407): when a value the model's rules refuse
-    /// since (a member that is gone, a missing required one) keeps them from being computed they are null, until the entry is published again.
+    /// <see cref="Published"/> where a plan projects published values again, or a version overlay builds earlier ones for comparing a changeset, which
+    /// nobody can change first (#407): when a value the model's rules refuse since, or can't read (a member that is gone, a missing required one, in a
+    /// retired field too), keeps them from being computed they are null, until the entry is published again. A getter that fails on anything else still throws.
     /// </summary>
     public static JsonObject? Projected(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, Guid entry, string locale)
     {
@@ -83,9 +84,23 @@ public static class ComputedValues
         {
             return Published(registry, type, fields, entry, locale);
         }
-        catch (ProblemException) when (FieldValues.Check(type, fields, registry.Schema, patterns: null).Count > 0)
+        catch (ProblemException) when (FieldValues.Check(type, fields, registry.Schema, patterns: null).Count > 0 || !Reads(Info(registry, type)!, fields))
         {
             return null;
+        }
+    }
+
+    /// <summary>Whether the fields can be read as the C# type as they are, with nothing missing or removed read as null.</summary>
+    private static bool Reads(IContentTypeInfo info, JsonObject fields)
+    {
+        try
+        {
+            info.FromFields(fields);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
         }
     }
 

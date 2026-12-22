@@ -692,8 +692,9 @@ An **enum member's** key changes hands in the same way (#352): a version from be
 The history says it for each field, not for the enum: a field can move from one enum to another, and enum classes can become one, and what a field held is always of the enum it had then. Two plain object
 classes whose fields read a member's key differently don't become one while the one that would be misread has that key stored in the field: the plan refuses it, as for a field's key. The class that knows the key as a member's is the one that has it.
 Nor do the members the other enum renamed before the field moved to it count for what the field held (#402): a key that isn't a member there is a removed member's, as the plan's step says, and not the renamed one's that once had the same key.
+It is served as it is stored until the entry is published again, which asks for a member the enum has. Only where the enum still names the key with `[RenamedFrom]` does it read as that member, and the plan has a `rename` step for it.
 One case is left: when the renamed member is gone while the field's class becomes one with a class that knew it, and is added again later, the key reads as that member in both.
-It is served as it is stored until the entry is published again, which asks for a member the enum has. Only where the enum still names the key with `[RenamedFrom]` does it read as that member, and the plan has a `rename` step for it. Three things differ from a field. A member that takes the key back once the renamed one is gone has the values from before the rename again:
+Three things differ from a field. A member that takes the key back once the renamed one is gone has the values from before the rename again:
 nothing else can. When the member that took the key is removed while the renamed one still names it with `[RenamedFrom]`, its values become the renamed one's, and the plan has a `rename` step that says so. And
 when two new members name the key of one that goes in the same deploy, it is the last one's.
 

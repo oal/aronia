@@ -791,6 +791,9 @@ publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as
 as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
 back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
 and one that fails on that fails the publish as any other failure in it does.
+An enum member the model no longer has is no value to a getter either ([04](04-schema.md#reading-old-versions)). When a schema plan
+projects published entries again and a getter fails on one whose values the model refuses or can't read any more, its computed values are
+`null` until it is published again, and the plan goes on; a getter that fails on values the model takes still stops it.
 
 Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
 request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)

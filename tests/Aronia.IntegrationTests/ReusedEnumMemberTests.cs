@@ -446,8 +446,10 @@ public sealed class ReusedEnumMemberTests
     }
 
     /// <summary>A getter that fails on what a published entry no longer has doesn't stop the host: its type's computed values are null until the entry is published again (#407).</summary>
-    [Fact]
-    public async Task Computed_values_that_cant_be_projected_again_are_null_where_the_model_refuses_the_entrys_values()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Computed_values_that_cant_be_projected_again_are_null_where_the_model_refuses_the_entrys_values(bool retired)
     {
         EditedModel.Use(m =>
         {
@@ -461,10 +463,23 @@ public sealed class ReusedEnumMemberTests
             ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en", ["fields"] = new JsonObject { ["slug"] = "home", ["publishedOn"] = "2026-01-01" },
         });
 
-        EditedModel.Use(_ => { });
+        // What is missing in a retired field is no fault of the entry's, but can't be read either.
+        EditedModel.Use(m =>
+        {
+            if (retired)
+            {
+                EditedModel.Field(m, "landingPage", "heading")["retired"] = true;
+            }
+        });
         await using var host = await older.RestartAsync();
         var fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Null(fields["headingUpper"]);
+        if (retired)
+        {
+            (await Cs.PatchAsync(host, page, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"entries/{page}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+            return;
+        }
         (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Home" })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
