@@ -70,7 +70,7 @@ public sealed class FakeOidcProvider : IAsyncDisposable
 
     public static async Task<FakeOidcProvider> StartAsync()
     {
-        var builder = WebApplication.CreateSlimBuilder();
+        var builder = WebApplication.CreateSlimBuilder(AroniaTestHost.WithoutFileWatching);
         builder.WebHost.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
         var app = builder.Build();

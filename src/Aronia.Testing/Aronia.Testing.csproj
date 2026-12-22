@@ -8,6 +8,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
     <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
     <ProjectReference Include="../Aronia.Sqlite/Aronia.Sqlite.csproj" />

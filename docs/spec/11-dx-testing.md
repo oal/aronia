@@ -350,6 +350,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   doesn't register are ignored, so a referenced host project's `appsettings.Development.json` doesn't break a test
   that serves another site; a site named in the test's own `configuration` argument is still refused, as a typo there
   should be (real hosts refuse either).
+  The host reads its appsettings files once and doesn't watch them: on Linux each watching host would hold an inotify instance,
+  and many test runs at once would use up what a user has (`fs.inotify.max_user_instances`).
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
@@ -383,7 +385,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   Podman socket under `$XDG_RUNTIME_DIR/podman/podman.sock`. Testcontainers' reaper (Ryuk) works there; set
   `TESTCONTAINERS_RYUK_DISABLED=true` if it doesn't on a machine. With that socket the Postgres servers run on the
   host's network, on a free port of 127.0.0.1 (`ContainerRuntime.UseHostNetwork`; `ARONIA_TEST_HOST_NETWORK=0` or `1`
-  decides instead), for the reason `aronia dev` does. `ARONIA_TEST_POSTGRES` (a superuser connection
+  decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
+  on another one. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
