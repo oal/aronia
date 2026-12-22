@@ -17,6 +17,11 @@ internal static class Statistics
         ["draft_documents_key"] = ("draft_documents", "1000 100 90 2 1"),
         ["draft_documents_layer_entry"] = ("draft_documents", "1000 100 2"),
         ["draft_documents_parent"] = ("draft_documents", "1000 5"),
+        // A layer that renames a page or a mount has a route for every page below it.
+        ["draft_routes_derived"] = ("draft_routes", "2000 500 200"),
+        ["draft_routes_entry"] = ("draft_routes", "2500 2"),
+        ["draft_routes_mount"] = ("draft_routes", "20 2 2 1 1"),
+        ["draft_routes_path"] = ("draft_routes", "2500 600 600 300 1"),
         ["draft_search_documents_entry"] = ("draft_search_documents", "1000 2"),
         ["draft_search_documents_key"] = ("draft_search_documents", "1000 100 90 2 1"),
         ["drafts_changeset"] = ("drafts", "500 20"),
