@@ -48,6 +48,13 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM entries e CROSS JOIN drafts d ON d.entry_id = e.id WHERE e.type = $1 AND stored_path_exists(d.data, $2))
             """, ct, Sql.Text(type), Sql.Text(jsonPath));
 
+    public ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken ct) =>
+        ExistsAsync(
+            """
+            EXISTS (SELECT 1 FROM published_documents d WHERE d.type = $1 AND stored_path_exists(d.doc, $2))
+                OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.type = $1 AND stored_path_exists(d.doc, $2))
+            """, ct, Sql.Text(type), Sql.Text(jsonPath));
+
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
         // Compared as SQLite's own values, as FindLiveDuplicatesAsync and the field's index have them.
         await ListAsync(
