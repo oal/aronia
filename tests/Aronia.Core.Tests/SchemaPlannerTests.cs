@@ -327,9 +327,10 @@ public sealed class SchemaPlannerTests
 
     /// <summary>
     /// The test manifest with an article whose fields hold plain objects (<paramref name="held"/>, a key and an object type each) and
-    /// those types: a field is <c>key</c>, <c>key&lt;earlier</c>, <c>key:Object</c> or <c>key=enum</c> (of <paramref name="members"/>, each a key or <c>key&lt;earlier</c>).
+    /// those types: a field is <c>key</c>, <c>key&lt;earlier</c>, <c>key:Object</c> or <c>key=enum</c> (of <paramref name="members"/>, each a key or <c>key&lt;earlier</c>), or <c>key=Name</c> of one of
+    /// <paramref name="enums"/> (each a name and members).
     /// </summary>
-    private static ContentSchema Holding(string held, string objects, string members = "draft live", string mood = "Mood")
+    private static ContentSchema Holding(string held, string objects, string members = "draft live", string mood = "Mood", params string[] enums)
     {
         JsonObject Field(string spec)
         {
@@ -343,12 +344,12 @@ public sealed class SchemaPlannerTests
             if (parts.Length > 1)
             {
                 field["kind"] = names[0].Contains('=') ? "enum" : "object";
-                field[names[0].Contains('=') ? "enum" : "object"] = names[0].Contains('=') ? mood : parts[1];
+                field[names[0].Contains('=') ? "enum" : "object"] = parts[1] == "enum" ? mood : parts[1];
             }
             return field;
         }
         var manifest = JsonNode.Parse(WithEnums(renamed: false, ownFields: false).Json)!;
-        manifest["hash"] = $"sha256:{held}/{objects}/{members}/{mood}";
+        manifest["hash"] = $"sha256:{held}/{objects}/{members}/{mood}/{string.Join('/', enums)}";
         var fields = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray();
         fields.Remove(fields.Single(f => (string?)f!["key"] == "seo"));
         foreach (var field in held.Split(' '))
@@ -360,12 +361,15 @@ public sealed class SchemaPlannerTests
             ["name"] = o[0], ["fields"] = new JsonArray([.. o.Skip(1).Select(Field)]),
         })]);
         manifest["types"]!.AsArray().Add(new JsonObject { ["key"] = "author", ["name"] = "Author", ["kind"] = "entry", ["fields"] = new JsonArray(Field("name")) });
-        var named = members.Split(' ').Select(m => m.Split('<')).ToList();
-        var renamed = new JsonObject(named.Where(m => m.Length > 1).Select(m => KeyValuePair.Create(m[0], (JsonNode?)new JsonArray([.. m[1].Split('|').Select(k => (JsonNode)k)]))));
-        manifest["enums"]!.AsArray().Add(new JsonObject
+        foreach (var declared in enums.Prepend($"{mood} {members}").Select(e => e.Split(' ')))
         {
-            ["name"] = mood, ["values"] = new JsonArray([.. named.Select(m => (JsonNode)m[0])]), ["renamedFrom"] = renamed.Count == 0 ? null : renamed,
-        });
+            var named = declared.Skip(1).Select(m => m.Split('<')).ToList();
+            var renamed = new JsonObject(named.Where(m => m.Length > 1).Select(m => KeyValuePair.Create(m[0], (JsonNode?)new JsonArray([.. m[1].Split('|').Select(k => (JsonNode)k)]))));
+            manifest["enums"]!.AsArray().Add(new JsonObject
+            {
+                ["name"] = declared[0], ["values"] = new JsonArray([.. named.Select(m => (JsonNode)m[0])]), ["renamedFrom"] = renamed.Count == 0 ? null : renamed,
+            });
+        }
         return ContentSchema.Parse(manifest.ToJsonString());
     }
 
@@ -1202,8 +1206,168 @@ public sealed class SchemaPlannerTests
         Assert.True(reused > 100, $"{reused} plans used a key again");
     }
 
+    /// <summary>
+    /// The same where fields move between enums, and enum classes become one or are split (#352): a value follows its key, or the rename the plan says, one deploy after the other in the enum
+    /// its field had then, whatever other fields' enums did.
+    /// </summary>
+    [Fact]
+    public void Every_version_is_read_as_the_member_it_was_written_as_whatever_enums_its_field_has_had()
+    {
+        string[] keys = ["p", "q", "r", "s", "t"], names = ["Mood", "Pace", "Feel"];
+        var (moved, merged, reused) = (0, 0, 0);
+        for (var seed = 0; seed < 600; seed++)
+        {
+            var random = new Random(seed);
+            // Each field has an enum of its own to begin with. The first is also in an object.
+            string[] fields = ["own", "other"], of = ["Mood", "Pace"];
+            var enums = new Dictionary<string, List<(string Key, string[] From)>> { ["Mood"] = [("p", []), ("q", [])], ["Pace"] = [("p", []), ("q", [])] };
+            var (revisions, log) = (new Dictionary<string, int>(), new List<string>());
+            // What each version, draft and document of a field stored, and the member it is now: null once that is gone.
+            var versions = new List<(string Hash, int Field, string Key, string? Now)>();
+            var drafts = new List<(int Field, string Key, string? Now)>();
+            var documents = new List<(int Version, string Held)>();
+            var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                if (revision > 1)
+                {
+                    var before = enums.ToDictionary(e => e.Key, e => e.Value.Select(m => m.Key).ToHashSet());
+                    var had = of.Select(name => before[name]).ToArray();
+                    foreach (var name in enums.Keys.ToList())
+                    {
+                        enums[name] = Next(enums[name]);
+                    }
+                    switch (random.Next(5))
+                    {
+                        // A field moves to the enum the other has.
+                        case 0 when of[0] != of[1]:
+                            var mover = random.Next(2);
+                            of[mover] = of[1 - mover];
+                            moved++;
+                            break;
+                        // Two classes become one, under another name or that of one of them.
+                        case 1 when of[0] != of[1]:
+                            var into = names[random.Next(3)];
+                            enums[into] = [.. enums[of[0]].Concat(enums[of[1]]).GroupBy(m => m.Key).Select(g => (g.Key, g.SelectMany(m => m.From).Distinct().ToArray()))];
+                            of = [into, into];
+                            merged++;
+                            break;
+                        // And one is split.
+                        case 2 when of[0] == of[1]:
+                            var apart = names.Where(n => n != of[0]).ElementAt(random.Next(2));
+                            enums[apart] = [.. enums[of[0]].Select(m => (m.Key, random.Next(2) == 0 ? [] : m.From))];
+                            of[random.Next(2)] = apart;
+                            break;
+                    }
+                    enums = enums.Where(e => of.Contains(e.Key)).ToDictionary();
+                    string? Now(int field, string? key)
+                    {
+                        var members = enums[of[field]];
+                        if (key is null || members.Any(m => m.Key == key))
+                        {
+                            return key;
+                        }
+                        var naming = members.Where(m => m.From.Contains(key)).Select(m => m.Key).ToList();
+                        return naming.LastOrDefault(m => !had[field].Contains(m)) ?? naming.LastOrDefault();
+                    }
+                    versions = [.. versions.Select(v => v with { Now = Now(v.Field, v.Now) })];
+                    drafts = [.. drafts.Select(d => d with { Now = Now(d.Field, d.Now) })];
+                }
+                var specs = enums.Select(e => $"{e.Key} {string.Join(' ', e.Value.Select(m => m.From.Length == 0 ? m.Key : $"{m.Key}<{string.Join('|', m.From)}"))}").ToArray();
+                log.Add($"{string.Join(' ', of)}: {string.Join("; ", specs)}");
+                var manifest = JsonNode.Parse(Holding($"a:Seo own={of[0]} other={of[1]}", $"Seo mood={of[0]} pace={of[1]}", mood: "Unused", enums: specs).Json)!;
+                manifest["hash"] = $"sha256:{revision}";
+                var bare = ContentSchema.Parse(manifest.ToJsonString());
+                var plan = SchemaPlanner.Plan(applied, bare);
+                history = SchemaHistory.Fold(history, applied, bare, revision);
+                revisions[bare.Hash] = revision;
+                var code = bare.With(new SchemaHistory(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), revisions));
+                var article = code.FindType("article")!;
+                static JsonObject Values(int field, string key) => new() { [field == 0 ? "own" : "other"] = key, ["a"] = new JsonObject { [field == 0 ? "mood" : "pace"] = key } };
+                string Read(int field, JsonObject data)
+                {
+                    var own = (string)article.FindField(fields[field])!.UpgradeValue(data[fields[field]])!;
+                    Assert.Equal(own, (string)article.FindField("a")!.UpgradeValue(data["a"])![field == 0 ? "mood" : "pace"]!);
+                    return own;
+                }
+                Assert.DoesNotContain(plan.Steps, s => !s.Supported);
+                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RewriteDrafts)))
+                {
+                    reused++;
+                    drafts = [.. drafts.Select(d => d with { Key = Read(d.Field, code.History.Rekey(article, Values(d.Field, d.Key), revision - 1)) })];
+                }
+                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
+                {
+                    documents = [.. versions.Select((v, i) => (i, Read(v.Field, code.History.Rekey(article, Values(v.Field, v.Key), v.Hash))))];
+                }
+                for (var field = 0; field < 2; field++)
+                {
+                    foreach (var (key, _) in enums[of[field]])
+                    {
+                        documents.Add((versions.Count, key));
+                        versions.Add((code.Hash, field, key, key));
+                        drafts.Add((field, key, key));
+                    }
+                }
+                foreach (var (hash, field, key, now) in versions.Where(v => v.Now is not null))
+                {
+                    var read = Read(field, code.History.Rekey(article, Values(field, key), hash));
+                    Assert.True(read == now, $"seed {seed}, {hash} {fields[field]} '{key}' is '{read}', not '{now}': {string.Join(" / ", log)}");
+                }
+                foreach (var (version, held) in documents.Where(d => versions[d.Version].Now is not null))
+                {
+                    Assert.True(held == versions[version].Now, $"seed {seed}, a document's {fields[versions[version].Field]} '{held}' isn't '{versions[version].Now}': {string.Join(" / ", log)}");
+                }
+                foreach (var (field, key, now) in drafts.Where(d => d.Now is not null))
+                {
+                    var read = Read(field, Values(field, key));
+                    Assert.True(read == now, $"seed {seed}, a draft's {fields[field]} '{key}' is '{read}', not '{now}': {string.Join(" / ", log)}");
+                }
+                applied = code;
+            }
+
+            // An enum's next members: some renamed, removed or added, with the attributes kept or not.
+            List<(string Key, string[] From)> Next(List<(string Key, string[] From)> members)
+            {
+                var before = members.Select(m => m.Key).ToHashSet();
+                var now = new List<(string Key, string[] From)>();
+                string? Free() => keys.Where(k => !before.Contains(k) && now.All(m => m.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+                foreach (var member in members)
+                {
+                    var from = random.Next(3) == 0 ? [] : member.From;
+                    switch (random.Next(10))
+                    {
+                        case 0 or 1 or 2 when Free() is { } key:
+                            now.Add((key, [member.Key, .. from.Where(k => k != key && !before.Contains(k))]));
+                            break;
+                        case 3 when members.Count > 1:
+                            break;
+                        default:
+                            now.Add((member.Key, from));
+                            break;
+                    }
+                }
+                if ((now.Count == 0 || random.Next(2) == 0) && Free() is { } fresh)
+                {
+                    now.Add((fresh, []));
+                }
+                return [.. now.OrderBy(_ => random.Next())];
+            }
+        }
+        Assert.True(moved > 100 && merged > 100 && reused > 100, $"{moved} moves, {merged} merges, {reused} plans rewrote drafts");
+    }
+
+    [Fact]
+    public void A_member_that_goes_while_two_new_ones_name_it_is_the_last_ones()
+    {
+        var (applied, code) = (Holding("own=enum", "Seo label", "calm loud"), Holding("own=enum", "Seo label", "quiet<calm loud still<calm"));
+
+        Assert.Contains(SchemaPlanner.Plan(applied, code).Steps, s => s.Description.StartsWith("Rename the member 'calm' of 'article.own' to 'still'", StringComparison.Ordinal));
+        Assert.Equal("still", History(applied, code).Enums!["Mood"]["calm"]);
+    }
+
     [Theory]
-    [InlineData("quiet<calm loud", "quiet<calm loud calm", "add the member(s) calm, use the key 'calm' again, an earlier key of the member 'quiet'", true)]
+    [InlineData("quiet<calm loud", "quiet<calm loud calm", "add the member(s) calm; Change 'article.own': use the key 'calm' again, an earlier key of the member 'quiet'", true)]
     [InlineData("quiet<calm loud", "quiet calm<loud", "use the key 'calm' again, an earlier key of the member 'quiet'", true)]
     // Renamed back, and undone with the attribute gone: nothing else can have the values.
     [InlineData("quiet<calm loud", "calm<quiet loud", "reorder its members", false)]
@@ -1215,15 +1379,34 @@ public sealed class SchemaPlannerTests
         var (applied, code) = (Holding(Held, Objects, before), Holding(Held, Objects, after));
         var plan = SchemaPlanner.Plan(applied, code);
 
-        var own = plan.Steps.Single(s => s is { Kind: SchemaStepKind.AlterField, Type: "article", Field: "own" });
-        Assert.Contains(says, own.Description, StringComparison.Ordinal);
-        Assert.False(own.ExpandCompatible || own.Destructive);
-        var inside = plan.Steps.SingleOrDefault(s => s is { Kind: SchemaStepKind.AlterField, Object: "Seo" });
-        foreach (var step in new[] { own, inside }.OfType<SchemaStep>())
+        var own = plan.Steps.Where(s => s is { Kind: SchemaStepKind.AlterField, Type: "article", Field: "own" }).ToList();
+        Assert.Contains(says, string.Join("; ", own.Select(s => s.Description)), StringComparison.Ordinal);
+        Assert.DoesNotContain(own, s => s.ExpandCompatible || s.Destructive);
+        foreach (var steps in new[] { own, plan.Steps.Where(s => s is { Kind: SchemaStepKind.AlterField, Object: "Seo" }) })
         {
-            Assert.Equal(rewrites ? [(SchemaActionKind.RewriteDrafts, "article")] : [], step.Actions.Select(a => (a.Kind, a.Type!)));
+            Assert.Equal(rewrites ? [(SchemaActionKind.RewriteDrafts, "article")] : [], steps.SelectMany(s => s.Actions).Select(a => (a.Kind, a.Type!)));
         }
-        Assert.True(inside is not null || !rewrites);
+    }
+
+    /// <summary>Object types that become one, where a member's key has been another's in a field of one of them alone: refused where values are stored in the other, which would be read as that one's (#352).</summary>
+    [Fact]
+    public void Two_plain_object_classes_whose_enum_members_read_differently_do_not_become_one()
+    {
+        static ContentSchema Model(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Pace", mood: "Unused", enums: [$"Mood {mood}", "Pace calm quiet"]);
+        ContentSchema[] models = [Model("calm loud"), Model("quiet<calm loud"), Model("quiet<calm loud calm")];
+        var applied = models[^1];
+        applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
+
+        var step = Assert.Single(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
+        Assert.Equal((SchemaStepKind.Unsupported, "Nav", "mood", SchemaCheck.MergedObjects, "Card"), (step.Kind, step.Object, step.Field, step.Check, string.Join(' ', step.StoredObjects)));
+        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", step.Description, StringComparison.Ordinal);
+
+        // With the same enum in both, they read alike.
+        static ContentSchema Same(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Mood", mood: "Unused", enums: [$"Mood {mood}"]);
+        models = [Same("calm loud"), Same("quiet<calm loud"), Same("quiet<calm loud calm")];
+        applied = models[^1];
+        applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
+        Assert.DoesNotContain(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
     }
 
     /// <summary>The model with one field of a type (<c>article.own</c>) or an object type (<c>Link.label</c>) changed.</summary>

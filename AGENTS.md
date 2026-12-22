@@ -322,7 +322,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
   in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
   revision, so a plan step that gives a key away rewrites both. `SchemaPlannerTests`' random programs of renames, removals and reuse check every version, draft and document;
-  `ReusedFieldKeyTests` the surfaces. An enum member's key is the same (#352, `SchemaHistoryData.EnumsTaken`; `ReusedEnumMemberTests`), but nothing in a draft is moved for it afterwards. Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
+  `ReusedFieldKeyTests` the surfaces. An enum member's key is the same (#352, `SchemaHistoryData.MembersTaken`, by field, since a field can move to another enum; `ReusedEnumMemberTests`), but nothing in a draft is moved for it afterwards. Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
   what is under a key, since plans rewrite drafts and keep it. `HistoryBefore345` is that version's reading, for the tests' random programs; keep it unchanged.
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the

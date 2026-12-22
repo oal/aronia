@@ -97,12 +97,26 @@ public sealed record ManifestEnum
         var renames = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (current, earlier) in RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
         {
-            foreach (var old in earlier.Where(o => !Values.Contains(o) && !(renames.TryGetValue(o, out var other) && prefers?.Invoke(o, other) == true)))
+            foreach (var old in earlier.Where(o => !Values.Contains(o) && !(renames.TryGetValue(o, out var other) && prefers?.Invoke(o, other) == true && !prefers(o, current))))
             {
                 renames[old] = current;
             }
         }
         return renames;
+    }
+
+    /// <summary>The earlier keys that read as a member, those the enum declares and those the key history recorded for it.</summary>
+    internal Dictionary<string, string> Reads(IReadOnlyDictionary<string, string>? recorded)
+    {
+        var reads = Renames((old, current) => recorded?.GetValueOrDefault(old) == current);
+        foreach (var (old, current) in recorded ?? new Dictionary<string, string>())
+        {
+            if (!Values.Contains(old) && Values.Contains(current))
+            {
+                reads.TryAdd(old, current);
+            }
+        }
+        return reads;
     }
 }
 

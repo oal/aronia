@@ -246,6 +246,9 @@ public sealed class FieldSchema
     /// </summary>
     public IReadOnlyDictionary<string, string> EnumRenames { get; internal set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
+    /// <summary>The enum an enum field (or a list's item) is of, as the manifest declares it.</summary>
+    internal ManifestEnum DeclaredEnum => Schema!.Manifest.Enums!.First(e => e.Name == Manifest.Enum);
+
     /// <summary>The member renames the manifest itself declares; <see cref="EnumRenames"/> adds the key history's.</summary>
     internal IReadOnlyDictionary<string, string> DeclaredEnumRenames { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -1065,16 +1068,7 @@ public sealed class ContentSchema
         {
             foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
             {
-                var name = withEnum!.Manifest.Enum!;
-                var recorded = history.Data.Enums?.GetValueOrDefault(name) ?? [];
-                var merged = Manifest.Enums!.First(e => e.Name == name).Renames((old, current) => recorded.GetValueOrDefault(old) == current);
-                foreach (var (old, current) in recorded)
-                {
-                    if (!withEnum.EnumValues.Contains(old) && withEnum.EnumValues.Contains(current))
-                    {
-                        merged.TryAdd(old, current);
-                    }
-                }
+                var merged = withEnum!.DeclaredEnum.Reads(history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!));
                 withEnum.EnumRenames = merged;
                 HasEnumRenames |= merged.Count > 0;
             }

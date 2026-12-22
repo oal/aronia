@@ -10,20 +10,22 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class ReusedEnumMemberTests
 {
-    /// <summary>A note with a mood of its own, a list of them, and one in an object, a component and a component in rich text.</summary>
-    private static Action<JsonObject> Model(int version, string[] members, string? quietFrom = null, string name = "Mood") => m =>
+    /// <summary>A note with a mood of its own, a list of them, and one in an object, a component and a component in rich text, all of the enum <paramref name="places"/> when it isn't the one whose members change.</summary>
+    private static Action<JsonObject> Model(int version, string[] members, string? quietFrom = null, string name = "Mood", string? places = null) => m =>
     {
         m["enums"]!.AsArray().Add(new JsonObject
         {
             ["name"] = name, ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]),
             ["renamedFrom"] = quietFrom is null ? null : new JsonObject { ["quiet"] = new JsonArray(quietFrom) },
         });
+        m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Pace", ["values"] = new JsonArray("calm", "quiet", "loud"), ["renamedFrom"] = null });
+        places ??= name;
         var note = SchemaPlanTests.Type(m, "note")["fields"]!.AsArray();
         var own = Field("mood");
         own["filterable"] = true;
         note.Add(own);
         var moods = Field("moods");
-        (moods["kind"], moods["enum"], moods["item"], moods["nullable"]) = ("list", null, new JsonObject { ["kind"] = "enum", ["enum"] = name }, false);
+        (moods["kind"], moods["enum"], moods["item"], moods["nullable"]) = ("list", null, new JsonObject { ["kind"] = "enum", ["enum"] = places }, false);
         note.Add(moods);
         var seo = EditedModel.Field(m, "article", "seo").DeepClone();
         seo["localized"] = false;
@@ -37,7 +39,7 @@ public sealed class ReusedEnumMemberTests
         JsonNode Field(string key) => new JsonObject
         {
             ["key"] = key, ["kind"] = "enum", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
-            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["enum"] = name,
+            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["enum"] = places,
         };
     };
 
@@ -137,6 +139,49 @@ public sealed class ReusedEnumMemberTests
             await AssertDraftedAsync(now, drafted, null, "quiet");
             await AssertDraftedAsync(now, inChangeset, changeset, "quiet");
             AssertMood("quiet", (await now.Authoring.GetJson($"entries/{note}/versions/{version}")).Expect(HttpStatusCode.OK).Json["fields"]!);
+        }
+    }
+
+    /// <summary>
+    /// A field moves from one enum to another after the key was used again: what it held is of the enum it had then, whether it comes to the one that used the key again or leaves it, and
+    /// also where a version of Aronia before #345 applied it all.
+    /// </summary>
+    [Theory]
+    [InlineData("Pace", "Mood", "calm", false)]
+    [InlineData("Pace", "Mood", "calm", true)]
+    [InlineData("Mood", "Pace", "quiet", false)]
+    [InlineData("Mood", "Pace", "quiet", true)]
+    public async Task What_a_field_held_before_it_moved_to_another_enum_is_of_the_one_it_had(string from, string to, string mood, bool upgraded)
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"], places: from));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        var drafted = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        EditedModel.Use(Model(2, ["quiet", "loud"], "calm", places: from));
+        await using var renamed = await first.RestartAsync();
+        EditedModel.Use(Model(3, ["quiet", "loud", "calm"], "calm", places: from));
+        await using var reused = await renamed.RestartAsync();
+        EditedModel.Use(Model(4, ["quiet", "loud", "calm"], "calm", places: to));
+        await using var moved = await reused.RestartAsync();
+        await CheckAsync(moved);
+        if (upgraded)
+        {
+            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
+        }
+        await using var host = await moved.RestartAsync();
+        await CheckAsync(host);
+
+        await EditAsync(host, note);
+        await AssertServedAsync(host, note, mood);
+        (await host.Authoring.PostJson($"entries/{drafted}/publish")).Expect(HttpStatusCode.OK);
+        await AssertServedAsync(host, drafted, mood);
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            await AssertServedAsync(now, note, mood);
+            await AssertDraftedAsync(now, note, null, mood);
+            await AssertDraftedAsync(now, drafted, null, mood);
         }
     }
 

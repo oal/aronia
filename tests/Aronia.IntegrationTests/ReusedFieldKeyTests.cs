@@ -532,7 +532,7 @@ public sealed class ReusedFieldKeyTests
             var model = ContentSchema.Parse((await Database.ScalarTextAsync(host, $"SELECT manifest::text FROM aronia.schema_revisions WHERE number = {number}"))!);
             history = HistoryBefore345.Fold(history, applied, model, number);
             var recorded = JsonNode.Parse(new SchemaHistory(history, new Dictionary<string, int>()).Serialize())!.AsObject();
-            foreach (var later in new[] { "taken", "objectTaken", "typesTaken", "enumsTaken" })
+            foreach (var later in new[] { "taken", "objectTaken", "typesTaken", "membersTaken", "objectMembersTaken" })
             {
                 Assert.True(recorded.Remove(later, out var value) && value is null);
             }
