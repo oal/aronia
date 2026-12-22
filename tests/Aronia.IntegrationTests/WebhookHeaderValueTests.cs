@@ -57,7 +57,7 @@ public sealed class WebhookHeaderValueTests
         await using var receiver = await FakeReceiver.StartAsync();
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
         var id = (string)(await host.Authoring.PostJson("webhooks", Webhook("one", receiver.Url(), "s3cret"))).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
-        foreach (var name in new[] { "Content-Language", "Allow", "Expires", "Content-Length", "Content-Encoding", "Content-MD5", "Last-Modified", "last-modified" })
+        foreach (var name in new[] { "Content-Language", "Allow", "Expires", "Content-Length", "Content-Encoding", "Content-MD5", "Content-Disposition", "Content-Location", "Content-Range", "Last-Modified", "last-modified" })
         {
             var headers = new JsonObject { ["X-Other"] = "kept", [name] = "s3cret" };
             foreach (var reply in new[]
