@@ -19,6 +19,9 @@ public sealed record FieldSite(FieldSchema Field, JsonObject Parent, string Poin
     /// <summary>Whether the field, or one around it, is retired: its value can't be written.</summary>
     public bool Retired { get; init; }
 
+    /// <summary>Whether the field must have a value to publish: never inside a retired field (<see cref="FieldSchema.Required"/> says so of its own).</summary>
+    public bool Required => Field.Required && !Retired;
+
     public JsonNode? Value => Parent[Field.Key];
 }
 
@@ -30,7 +33,10 @@ public sealed record ComponentSite(JsonObject Item, FieldSchema Field, string Po
     public bool IsShared => Item.ContainsKey("ref") || Item["sys"]?["ref"] is JsonValue;
 }
 
-/// <summary>A reference found in a value tree.</summary>
+/// <summary>
+/// A reference found in a value tree. <see cref="Required"/> as the field it is in, and never inside a retired field: like the field's
+/// own reference, it can't be pointed elsewhere. A shared component always is.
+/// </summary>
 public sealed record ReferenceOccurrence(Guid Target, string? TargetType, string Path, string Pointer, ReferenceKind Kind, bool Required);
 
 /// <summary>
@@ -166,19 +172,19 @@ public static class ValueWalker
             {
                 case FieldKind.Ref or FieldKind.Asset when Target(site.Value) is { } target:
                     yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
-                        field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, field.Required);
+                        field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required);
                     break;
                 case FieldKind.Refs when site.Value is JsonArray items:
                     for (var i = 0; i < items.Count; i++)
                     {
                         if (Target(items[i]) is { } item)
                         {
-                            yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, field.Required);
+                            yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required);
                         }
                     }
                     break;
                 case FieldKind.Link when site.Value is JsonObject link && (string?)link["kind"] == "internal" && Target(link["ref"]) is { } linked:
-                    yield return new ReferenceOccurrence(linked.Id, linked.Type, site.Path, site.Pointer + "/ref", ReferenceKind.Link, field.Required);
+                    yield return new ReferenceOccurrence(linked.Id, linked.Type, site.Path, site.Pointer + "/ref", ReferenceKind.Link, site.Required);
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc:
                     foreach (var (node, at) in RichTextLinks(doc, site.Pointer))

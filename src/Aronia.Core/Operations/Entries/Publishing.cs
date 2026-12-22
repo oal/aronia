@@ -284,12 +284,12 @@ internal static class Publishing
 
     /// <summary>
     /// Refuses <c>[Unique]</c> values another live entry of the type will have in the same site and locale. Runs under
-    /// the publish lock, so two publishes can't both take a value.
+    /// the publish lock, so two publishes can't both take a value. A retired field's value, which nobody can change, isn't checked.
     /// </summary>
     public static async ValueTask CheckUniqueAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
         var type = after.Type;
-        var unique = type.Fields.Where(f => f.Constraints.Unique).ToList();
+        var unique = type.Fields.Where(f => f.Constraints.Unique && !f.Retired).ToList();
         if (unique.Count == 0)
         {
             return;

@@ -267,6 +267,24 @@ public sealed class SyncTests : IDisposable
         (await target.Query.GetJson($"entries/{late}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
     }
 
+    /// <summary>A value the source has in a retired field, which breaks a rule inside it, sets nothing aside (#326): the target takes the rest of the entry.</summary>
+    [Fact]
+    public async Task An_entry_whose_retired_field_holds_a_refused_value_syncs()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } });
+        await Database.ExecuteAsync(source, "UPDATE aronia.versions SET data = jsonb_set(data, '{links}', '[{\"key\":\"a\",\"fields\":{\"label\":\"" + new string('x', 41) +
+            "\"}},{\"key\":\"b\",\"fields\":{\"label\":\"\"}}]') WHERE entry_id = $1 AND locale = ''", Guid.Parse(author));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.True((string?)steps[^1]["step"] == "published", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        Assert.Empty(Conflicts(steps));
+        var served = (await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("Kari", (string?)served["name"]);
+    }
+
     /// <summary>
     /// A page the target can't take (its address is the target's own page) is set aside with every page the source made
     /// under it: they are removed from the sync changeset from the bottom up, so removing a page created there never finds

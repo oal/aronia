@@ -20,7 +20,7 @@ import type { EditorTarget } from "../../editor/session.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { UnfinishedContext } from "../../editor/unfinished.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
-import { isWithin } from "../../model/patch.js";
+import { isWithin, topOf } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 import { FieldPopover } from "./FieldPopover.js";
 import { placeField, type PlacedField } from "./fieldPlace.js";
@@ -130,7 +130,8 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const slug = path === type.titleField ? type.fields.find((f) => f.kind === "slug")?.key : undefined;
   useLayoutEffect(() => session.trackUndo(slug === undefined ? [path] : [path, slug]), [session, path, slug]);
   useLayoutEffect(() => () => session.trackUndo(null), [session]);
-  const readOnly = form.readOnly;
+  // Inside a field that can't be written nothing can be, as in the form.
+  const readOnly = form.readOnly || (placed !== null && (placed.locked || (placed.around !== null && form.readOnlyFields.has(topOf(path)))));
   const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
   const ctx = useMemo((): FormContextValue => {
@@ -138,8 +139,8 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
       typed.current = true;
       write();
     };
-    return { ...form, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
-  }, [form]);
+    return { ...form, readOnly, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
+  }, [form, readOnly]);
   // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
   const [undone, setUndone] = useState(0);
   const undo = () => {

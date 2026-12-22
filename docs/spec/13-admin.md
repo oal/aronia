@@ -397,7 +397,8 @@ browser's is `writemodeFlow` (`E2E_ONLY=writemode`), and the demonstration's `wr
 Each field shows its label and description from the manifest, falling back to the field's key
 ([Languages](#languages)). Fields are ordered by `[Display(Order)]`, then declaration order, and grouped by
 `[Display(Group)]` into sections, ordered by where each group's first field is. `[Hidden]` fields aren't shown; `[ReadOnly]`,
-`[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks.
+`[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks, each with
+everything inside it; nothing that is read-only is marked as required.
 Required fields and constraints are marked from the manifest; they are hints, and the core decides.
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's

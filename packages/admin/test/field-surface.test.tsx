@@ -828,6 +828,14 @@ describe("what a path opens, undoing and placing (M23)", () => {
     for (const path of ["internal", "nothing", "sections[k:gone]", "sections[k:s]", "sections[k:s].headline", "heading.x", "heading[k:a]"]) expect(place(path)).toBeNull();
   });
 
+  it("says when a field around it can't be written", () => {
+    const edited = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { [key: string]: Json }[] }[] };
+    for (const f of edited.types[0]!.fields) if (f["key"] === "sections") f["retired"] = true;
+    const retired = readForm(edited as unknown as Json, "en");
+    const locked = (path: string) => placeField(retired, retired.types.get("article")!, (at) => getAt(start(), at), path, words)?.locked;
+    expect([locked("sections"), locked("sections[k:b]"), locked("sections[k:b].headline"), locked("seo.title")]).toEqual([false, true, true, false]);
+  });
+
   // What the person has (`last`), what it held without their changes, and what others did meanwhile: what Undo leaves.
   const shape = shapeOf(model, "article");
   const undone = (field: string, was: Json, last: Json, now: Json) => {
