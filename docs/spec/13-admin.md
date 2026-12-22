@@ -338,7 +338,8 @@ the announcer, and owns the sheet (open, made, `useSheet`, focus back to Preview
 pages that use an entry without a route are read it says nothing, so the frame keeps its arrangement and the preview).
 So switching entries never moves or remounts the iframe. The arrangement can change under an open form (those pages or
 the sites read, the window resized), so the form is one element in all of them, never one per arrangement: the field
-`?field=` focused, and the caret, stay. While the next entry is read the previous form stays on screen
+`?field=` focused, and the caret, stay while its panel is the one shown (a narrow window opens on the tab the side column
+had). While the next entry is read the previous form stays on screen
 (its header, the frame and the preview), the inspector `aria-busy` with *Loading…* in place of its tabs and panels, and
 its leave check stands down (the address already moved on; the router asked it before). Focus that was in the old form
 goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
