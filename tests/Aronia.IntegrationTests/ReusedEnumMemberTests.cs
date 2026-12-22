@@ -187,7 +187,7 @@ public sealed class ReusedEnumMemberTests
 
     /// <summary>
     /// A field moves to an enum that once renamed a member whose key the field still holds, with the attribute gone (#402): the key is a removed member's, in what is served, drafted,
-    /// found and published again, also where a version of Aronia before #345 applied it all.
+    /// found and refused when it is published again, also where a version of Aronia before #345 applied it all.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -220,9 +220,14 @@ public sealed class ReusedEnumMemberTests
         await using var host = await moved.RestartAsync();
         await CheckAsync(host);
 
-        // Another field is edited and published.
-        await EditAsync(host, note);
+        // Another field is edited: publishing asks for a member the enum has, as for any that was removed, and stores none of its own accord.
+        (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Edited" })).Expect(HttpStatusCode.OK);
+        var refused = (await host.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.UnprocessableEntity).Json;
+        Assert.Contains("'mood' is 'calm', which isn't one of: quiet, loud", (string?)refused["detail"], StringComparison.Ordinal);
         await CheckAsync(host);
+        (await Cs.PatchAsync(host, note, null, Holding("loud"))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+        await AssertServedAsync(host, note, "loud");
 
         async Task CheckAsync(AroniaTestHost now)
         {
