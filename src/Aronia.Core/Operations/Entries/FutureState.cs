@@ -44,6 +44,9 @@ internal sealed class FutureState
         /// <summary>The stored canonical routes at full paths, read in bulk (<see cref="PrefetchHoldersAsync"/>).</summary>
         public Dictionary<(string, string, string), IReadOnlyList<RouteRow>> Holders { get; } = [];
 
+        /// <summary>The types of entries references may point to wrongly, read in bulk (<see cref="PrefetchTargetTypesAsync"/>); null for one that doesn't exist.</summary>
+        public Dictionary<Guid, string?> TargetTypes { get; } = [];
+
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
     }
@@ -105,6 +108,20 @@ internal sealed class FutureState
             _stored.Holders[wanted[i]] = holders[i];
         }
     }
+
+    /// <summary>Reads the types these entries have now, in one statement (what <see cref="TargetType"/> answers from).</summary>
+    public async ValueTask PrefetchTargetTypesAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var wanted = ids.Where(id => !_stored.TargetTypes.ContainsKey(id)).Distinct().ToList();
+        var types = await EntryLoader.TargetTypesAsync(_ctx, wanted, ct).ConfigureAwait(false);
+        foreach (var id in wanted)
+        {
+            _stored.TargetTypes[id] = types.GetValueOrDefault(id);
+        }
+    }
+
+    /// <summary>The type a prefetched entry has now, or null when it doesn't exist (or is only named inside a component its field doesn't allow, which is refused itself).</summary>
+    public string? TargetType(Guid id) => _stored.TargetTypes.GetValueOrDefault(id);
 
     public FutureState(OperationContext ctx)
         : this(ctx, [], [], [], new StoredCache())

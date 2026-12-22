@@ -999,7 +999,7 @@ internal static class PlanExecutor
             }
             var ids = _last.Keys.Select(k => k.Entry).Distinct().ToList();
             var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-            var result = new List<WriteWarning>();
+            var states = new List<(ContentTypeSchema Type, JsonObject Fields, int Index, PlanStep Step)>();
             foreach (var ((entry, locale), (index, step)) in _last.OrderBy(p => p.Value.Index))
             {
                 if (!inputs.TryGetValue(entry, out var input))
@@ -1011,8 +1011,13 @@ internal static class PlanExecutor
                 {
                     continue;
                 }
-                var fields = loaded.CurrentFields(locale);
-                foreach (var warning in EntryLoader.Warnings(ctx, loaded.Type, fields))
+                states.Add((loaded.Type, loaded.CurrentFields(locale), index, step));
+            }
+            var types = await EntryLoader.TargetTypesAsync(ctx, states.SelectMany(s => FieldValues.DoubtfulTargets(ctx.Schema, s.Type, s.Fields)), ct).ConfigureAwait(false);
+            var result = new List<WriteWarning>();
+            foreach (var (type, fields, index, step) in states)
+            {
+                foreach (var warning in EntryLoader.Warnings(ctx, type, fields, types))
                 {
                     result.Add(warning with
                     {

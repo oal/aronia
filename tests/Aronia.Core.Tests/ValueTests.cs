@@ -201,6 +201,37 @@ public sealed class ValueTests
         Assert.Contains(("/fields/author", "requiredMissing"), issues);
     }
 
+    /// <summary>A stored value the field doesn't take is refused where a write of the same value is, with the same words (#304).</summary>
+    [Fact]
+    public void Publish_checks_refuse_what_a_write_would_refuse()
+    {
+        var values = Page.CreateDefaults();
+        values["author"] = new JsonObject { ["id"] = Id, ["type"] = "page" };
+        values["tags"] = new JsonArray(new JsonObject { ["id"] = Id }, new JsonObject { ["id"] = Id, ["type"] = "page" });
+        values["sections"] = JsonNode.Parse("""[ { "key": "a1", "type": "hero", "fields": { "headline": "x", "image": null } }, { "key": "b2", "type": "gone", "fields": {} }, { "key": "c3", "type": "gone", "ref": "0197b0a0-0000-7000-8000-000000000001" } ]""");
+        var issues = FieldValues.Check(Page, values, Schema).Where(i => i.Code != "requiredMissing").ToDictionary(i => i.Path, i => i.Message);
+
+        Assert.Equal(["/fields/author", "/fields/sections/1/type", "/fields/sections/2/type", "/fields/tags/1"], issues.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal($"'author' must point to a 'author'; '{Id}' is a 'page'", issues["/fields/author"]);
+        var written = Assert.Throws<ProblemException>(() => new ValueNormalizer(Schema).Normalize(Page.FindField("sections")!, values["sections"], "/fields/sections"));
+        Assert.Equal(("/fields/sections/1/type", issues["/fields/sections/1/type"]), (written.Problem.Errors[0].Pointer, written.Problem.Errors[0].Message));
+    }
+
+    /// <summary>A reference stored under a type its field doesn't allow is judged by what its target is now; one whose stored type is fine isn't asked about.</summary>
+    [Fact]
+    public void A_references_target_decides_when_its_stored_type_looks_wrong()
+    {
+        var (right, wrong, gone, fine) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var values = Page.CreateDefaults();
+        values["tags"] = new JsonArray([.. new[] { (right, "page"), (wrong, "page"), (gone, "page"), (fine, "author") }
+            .Select(r => (JsonNode)new JsonObject { ["id"] = r.Item1.ToString(), ["type"] = r.Item2 })]);
+
+        Assert.Equal([right, wrong, gone], FieldValues.DoubtfulTargets(Schema, Page, values));
+        var types = new Dictionary<Guid, string> { [right] = "author", [wrong] = "tag" };
+        var issue = Assert.Single(FieldValues.Check(Page, values, Schema, targetType: types.GetValueOrDefault), i => i.Path.StartsWith("/fields/tags/", StringComparison.Ordinal));
+        Assert.Equal(("/fields/tags/1", $"'tags' must point to a 'author'; '{wrong}' is a 'tag'"), (issue.Path, issue.Message));
+    }
+
     [Fact]
     public void A_type_with_localized_fields_splits_them_into_its_variant()
     {

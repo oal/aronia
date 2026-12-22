@@ -103,7 +103,7 @@ const ingrid: Json = {
 const authorUse: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
 
 /** `uses` holds back the answer of which pages use the author, `sites` the sites' (and with them whether there is a preview). */
-function host({ readOnlyFields = [], uses, sitesRead }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void> } = {}) {
+function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[] } = {}) {
   let fields = start();
   let revision = 2;
   const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
@@ -129,7 +129,7 @@ function host({ readOnlyFields = [], uses, sitesRead }: { readOnlyFields?: strin
       ];
       fields = applyAsPatch(fields as JsonObject, changes) as { [key: string]: Json };
       revision++;
-      return { status: 200, body: { entry: article("en", fields, revision), warnings: [] } };
+      return { status: 200, body: { entry: article("en", fields, revision), warnings } };
     }
     if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
@@ -293,6 +293,27 @@ describe("write mode", () => {
     expect(document.activeElement?.closest('[data-path="hero"]')).toBeNull();
     // Enter wrote no line break and sent no form.
     expect(patches(fake)).toHaveLength(0);
+  });
+
+  it("shows a problem with a block itself on the block, and marks the chip of a field with one inside it", async () => {
+    const says = "'sections' doesn't allow the component type 'banner'";
+    const fake = host({
+      warnings: [
+        { code: "fieldInvalid", path: "/fields/sections/0/type", message: says },
+        { code: "fieldInvalid", path: "/fields/note/content/0/content/1/type", message: "'note' doesn't allow the node 'heading'" },
+      ],
+    });
+    await open(fake);
+    const heading = screen.getByRole("textbox", { name: /Heading/ });
+    fireEvent.change(heading, { target: { value: "Again" } });
+    fireEvent.blur(heading);
+    const block = document.querySelector('[data-item-path="sections[k:s1]"]') as HTMLElement;
+    await within(block).findByText(says);
+    const described = block.querySelector(".item-toggle")!.getAttribute("aria-describedby")!;
+    expect(document.getElementById(described)?.textContent).toContain(says);
+    expect(document.querySelector('[data-chip="note"]')!.hasAttribute("data-attention")).toBe(true);
+    expect(document.querySelector('[data-chip="author"]')!.hasAttribute("data-attention")).toBe(false);
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("opens a chip's field in a popover, which Escape closes back to the chip; Go to field opens it too", async () => {

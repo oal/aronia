@@ -168,169 +168,335 @@ public static partial class FieldValues
         return result;
     }
 
+    /// <summary>How many of a field's values that it doesn't allow a check names one by one; the rest are counted.</summary>
+    private const int MaxDisallowed = 5;
+
     /// <summary>
-    /// Checks a full set of field values for publishing: required fields have values and constraints hold, inside
-    /// components and plain objects too. The same checks produce the warnings a draft write returns. Pointers start at
+    /// Checks a full set of field values for publishing: required fields have values, constraints hold, and components,
+    /// rich text and references are ones the field allows, inside components and plain objects too. The same checks
+    /// produce the warnings a draft write returns, and find what a schema plan's new rules refuse. Pointers start at
     /// <paramref name="pointer"/> (<c>/fields</c> for an entry's own fields).
     /// </summary>
-    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields")
+    /// <param name="targetType">
+    /// The type a reference's target has now, for the references <see cref="DoubtfulTargets"/> finds; null for a target that doesn't
+    /// exist, which isn't of a wrong type (a required reference to it is refused as one that isn't live). Without it the type stored
+    /// with the reference decides.
+    /// </param>
+    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields", Func<Guid, string?>? targetType = null)
     {
         var issues = new List<FieldIssue>();
-        Check(set, fields, schema, pointer, issues);
+        foreach (var field in set.Fields)
+        {
+            var allowed = new AllowedCheck(issues, targetType);
+            Check(field, fields, schema, pointer, issues, allowed, field.Retired);
+            allowed.Finish(pointer + "/" + field.Key);
+        }
         return issues;
     }
 
-    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues)
+    /// <summary>
+    /// The targets of references whose stored type isn't one their field allows. That type is the target's as it was when the reference was
+    /// written, so it may have been renamed since, also when its key has become another type's: only the target entry says. Nearly
+    /// always there are none, and nothing needs to be read for <see cref="Check(IFieldSet, JsonObject, ContentSchema?, string, Func{Guid, string?}?)"/>.
+    /// </summary>
+    internal static IEnumerable<Guid> DoubtfulTargets(ContentSchema schema, IFieldSet set, JsonObject fields) =>
+        ValueWalker.Fields(schema, set, fields).SelectMany(DoubtfulTargets);
+
+    /// <summary><see cref="DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/> of one field.</summary>
+    internal static IEnumerable<Guid> DoubtfulTargets(FieldSite site)
+    {
+        if (site.Retired || site.Field.Kind is not (FieldKind.Ref or FieldKind.Asset or FieldKind.Refs))
+        {
+            yield break;
+        }
+        foreach (var reference in site.Value is JsonArray list ? list : (IEnumerable<JsonNode?>)[site.Value])
+        {
+            if (WrongStoredType(site.Field, reference) is not null && Guid.TryParse(TextOf(reference!["id"]), out var target))
+            {
+                yield return target;
+            }
+        }
+    }
+
+    /// <summary>The type stored with a reference, under its current key, when the field doesn't allow it; else null.</summary>
+    private static string? WrongStoredType(FieldSchema field, JsonNode? reference) =>
+        reference is JsonObject stored && TextOf(stored["type"]) is { } type &&
+        (field.Schema?.FindTypeOrAlias(type)?.Key ?? type) is var current && !field.Targets.Contains(current) ? current : null;
+
+    private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
+
+    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
     {
         foreach (var field in set.Fields)
         {
-            var value = fields[field.Key];
-            var path = pointer + "/" + field.Key;
-            if (IsEmpty(field, value))
-            {
-                if (field.Required)
-                {
-                    issues.Add(new FieldIssue(path, "requiredMissing", $"'{field.Key}' is required to publish"));
-                }
-                else if (value is null && !field.Nullable && field.Manifest.Default is not null && !field.IsList)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' can't be null"));
-                }
-                continue;
-            }
+            Check(field, fields, schema, pointer, issues, allowed, retired || field.Retired);
+        }
+    }
 
-            var constraints = field.Constraints;
-            if (field.Kind is FieldKind.Text or FieldKind.Slug && value is not null)
+    /// <param name="retired">Whether the field, or one around it, is retired.</param>
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
+    {
+        var value = fields[field.Key];
+        var path = pointer + "/" + field.Key;
+        if (IsEmpty(field, value))
+        {
+            if (field.Required)
             {
-                var text = value.GetValue<string>();
-                var length = new StringInfo(text).LengthInTextElements;
-                if (constraints.MaxLength is { } max && length > max)
+                issues.Add(new FieldIssue(path, "requiredMissing", $"'{field.Key}' is required to publish"));
+            }
+            else if (value is null && !field.Nullable && field.Manifest.Default is not null && !field.IsList)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' can't be null"));
+            }
+            return;
+        }
+
+        var constraints = field.Constraints;
+        if (field.Kind is FieldKind.Text or FieldKind.Slug && value is not null)
+        {
+            var text = value.GetValue<string>();
+            var length = new StringInfo(text).LengthInTextElements;
+            if (constraints.MaxLength is { } max && length > max)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the maximum is {max}"));
+            }
+            if (constraints.MinLength is { } min && length < min)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
+            }
+            if (constraints.Pattern is { } pattern && !Matches(pattern, text))
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
+            }
+            if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {problem}"));
+            }
+        }
+        if (field.Kind == FieldKind.Slug && value is not null && !SlugPattern().IsMatch(value.GetValue<string>()))
+        {
+            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be lowercase letters and digits separated by single hyphens, such as 'hello-world'"));
+        }
+        if (field.Kind == FieldKind.Decimal && value is not null &&
+            decimal.TryParse(value.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
+        {
+            // Compared as decimals: as doubles, 1000.0000000000000000000001 would pass a maximum of 1000.
+            if (constraints.Min is { } min && exact < (decimal)min)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
+            }
+            if (constraints.Max is { } max && exact > (decimal)max)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
+            }
+        }
+        if (field.Kind == FieldKind.Number && value is not null)
+        {
+            var number = AsDouble(value);
+            if (constraints.Min is { } min && number < min)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
+            }
+            if (constraints.Max is { } max && number > max)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
+            }
+        }
+        if (field.IsList && value is JsonArray list && constraints.MaxItems is { } maxItems && list.Count > maxItems)
+        {
+            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {list.Count} items; the maximum is {maxItems}"));
+        }
+        if (field.Kind == FieldKind.Enum && value is JsonValue member && !field.EnumValues.Contains(member.GetValue<string>()))
+        {
+            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is '{member.GetValue<string>()}', which isn't one of: {string.Join(", ", field.EnumValues)}"));
+        }
+        if (field.Kind == FieldKind.List && value is JsonArray values && field.Item is { } itemSchema)
+        {
+            // Each item is checked like a field of the item kind (length, pattern, range, slug format, enum members).
+            for (var i = 0; i < values.Count; i++)
+            {
+                var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
+                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, path + "/" + i))
                 {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the maximum is {max}"));
-                }
-                if (constraints.MinLength is { } min && length < min)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
-                }
-                if (constraints.Pattern is { } pattern && !Matches(pattern, text))
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
-                }
-                if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {problem}"));
+                    issues.Add(issue with { Path = path + "/" + i });
                 }
             }
-            if (field.Kind == FieldKind.Slug && value is not null && !SlugPattern().IsMatch(value.GetValue<string>()))
-            {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be lowercase letters and digits separated by single hyphens, such as 'hello-world'"));
-            }
-            if (field.Kind == FieldKind.Decimal && value is not null &&
-                decimal.TryParse(value.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
-            {
-                // Compared as decimals: as doubles, 1000.0000000000000000000001 would pass a maximum of 1000.
-                if (constraints.Min is { } min && exact < (decimal)min)
+        }
+
+        if (!retired)
+        {
+            // A retired field's value can't be written, so nobody could change one it doesn't allow.
+            allowed.Check(field, value!, path);
+        }
+
+        if (schema is null)
+        {
+            return;
+        }
+        switch (field.Kind)
+        {
+            case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
+                Check(objectSchema, obj, schema, path, issues, allowed, retired);
+                break;
+            case FieldKind.Objects when value is JsonArray objects && field.Object is { } objectItems:
+                for (var i = 0; i < objects.Count; i++)
                 {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
-                }
-                if (constraints.Max is { } max && exact > (decimal)max)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
-                }
-            }
-            if (field.Kind == FieldKind.Number && value is not null)
-            {
-                var number = AsDouble(value);
-                if (constraints.Min is { } min && number < min)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
-                }
-                if (constraints.Max is { } max && number > max)
-                {
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
-                }
-            }
-            if (field.IsList && value is JsonArray list && constraints.MaxItems is { } maxItems && list.Count > maxItems)
-            {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {list.Count} items; the maximum is {maxItems}"));
-            }
-            if (field.Kind == FieldKind.Enum && value is JsonValue member && !field.EnumValues.Contains(member.GetValue<string>()))
-            {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is '{member.GetValue<string>()}', which isn't one of: {string.Join(", ", field.EnumValues)}"));
-            }
-            if (field.Kind == FieldKind.List && value is JsonArray values && field.Item is { } itemSchema)
-            {
-                // Each item is checked like a field of the item kind (length, pattern, range, slug format, enum members).
-                for (var i = 0; i < values.Count; i++)
-                {
-                    var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
-                    foreach (var issue in Check(new ItemSet(itemSchema), holder, null, path + "/" + i))
+                    if (objects[i]?["fields"] is JsonObject itemFields)
                     {
-                        issues.Add(issue with { Path = path + "/" + i });
+                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed, retired);
                     }
                 }
-            }
+                break;
+            case FieldKind.Component when value is JsonObject item:
+                CheckComponent(item, schema, path, issues, allowed, retired);
+                break;
+            case FieldKind.Components when value is JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i] is JsonObject component)
+                    {
+                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed, retired);
+                    }
+                }
+                break;
+            case FieldKind.RichText when value is JsonObject doc && doc["content"] is JsonArray blocks:
+                for (var i = 0; i < blocks.Count; i++)
+                {
+                    if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+                    {
+                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed, retired);
+                    }
+                }
+                break;
+        }
+    }
 
-            if (schema is null)
-            {
-                continue;
-            }
+    /// <summary>
+    /// What fields take, on values that were stored under earlier rules: component types (in rich text too), rich text's nodes and
+    /// marks, and the types references point to. A write is refused by the same rules as it is normalised
+    /// (<see cref="ValueNormalizer"/>, <see cref="ReferenceResolver"/>). One is for one of the checked set's fields and everything in it: of
+    /// the values a field doesn't allow (wherever in there the field is) the first few are named, and the rest counted.
+    /// </summary>
+    private sealed class AllowedCheck(List<FieldIssue> issues, Func<Guid, string?>? targetType)
+    {
+        private Dictionary<FieldSchema, int>? _found;
+
+        public void Check(FieldSchema field, JsonNode value, string path)
+        {
             switch (field.Kind)
             {
-                case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                    Check(objectSchema, obj, schema, path, issues);
-                    break;
-                case FieldKind.Objects when value is JsonArray objects && field.Object is { } objectItems:
-                    for (var i = 0; i < objects.Count; i++)
-                    {
-                        if (objects[i]?["fields"] is JsonObject itemFields)
-                        {
-                            Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues);
-                        }
-                    }
-                    break;
                 case FieldKind.Component when value is JsonObject item:
-                    CheckComponent(item, schema, path, issues);
+                    Component(field, item["type"], path, "/type");
                     break;
                 case FieldKind.Components when value is JsonArray items:
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (items[i] is JsonObject component)
-                        {
-                            CheckComponent(component, schema, $"{path}/{i}", issues);
-                        }
+                        Component(field, items[i]?["type"], $"{path}/{i}", "/type");
                     }
                     break;
-                case FieldKind.RichText when value is JsonObject doc && doc["content"] is JsonArray blocks:
-                    for (var i = 0; i < blocks.Count; i++)
+                case FieldKind.RichText when value is JsonObject doc:
+                    foreach (var (attrs, at, _) in ValueWalker.RichTextComponents(doc, path))
                     {
-                        if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
-                        {
-                            CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues);
-                        }
+                        Component(field, attrs["componentType"], at, "/componentType");
+                    }
+                    if (RichTextValidator.FindDisallowed(field, doc, path) is { } found)
+                    {
+                        Add(field, found.Path, found.Message);
+                    }
+                    break;
+                case FieldKind.Ref or FieldKind.Asset:
+                    Reference(field, value, path);
+                    break;
+                case FieldKind.Refs when value is JsonArray references:
+                    for (var i = 0; i < references.Count; i++)
+                    {
+                        Reference(field, references[i], $"{path}/{i}");
                     }
                     break;
             }
         }
+
+        /// <summary>Adds how many more there are of each field's, at the checked set's field.</summary>
+        public void Finish(string path)
+        {
+            foreach (var (field, count) in _found ?? [])
+            {
+                if (count > MaxDisallowed)
+                {
+                    var more = count - MaxDisallowed;
+                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {more} more {(more == 1 ? "value" : "values")} it doesn't allow"));
+                }
+            }
+        }
+
+        private void Component(FieldSchema field, JsonNode? type, string path, string key)
+        {
+            if (TextOf(type) is { } name && DisallowedComponent(field, name) is { } message)
+            {
+                Add(field, path + key, message);
+            }
+        }
+
+        private void Reference(FieldSchema field, JsonNode? reference, string path)
+        {
+            if (WrongStoredType(field, reference) is not { } type)
+            {
+                return;
+            }
+            var id = TextOf(reference!["id"]);
+            if (targetType is not null)
+            {
+                if (!Guid.TryParse(id, out var target) || targetType(target) is not { } current || field.Targets.Contains(current))
+                {
+                    return;
+                }
+                type = current;
+            }
+            Add(field, path, WrongTarget(field.Targets, id, type));
+        }
+
+        private void Add(FieldSchema field, string path, string message)
+        {
+            _found ??= new Dictionary<FieldSchema, int>(ReferenceEqualityComparer.Instance);
+            if ((_found[field] = _found.GetValueOrDefault(field) + 1) <= MaxDisallowed)
+            {
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {message}"));
+            }
+        }
     }
 
+    /// <summary>What is wrong with a component of <paramref name="type"/> in a field (a component, a list of them, or rich text), or null when the field allows it.</summary>
+    internal static string? DisallowedComponent(FieldSchema field, string type) =>
+        field.Components.Contains(type) ? null : $"doesn't allow the component type '{type}'";
+
+    /// <summary>What is wrong with a reference to an entry of <paramref name="type"/>, which isn't one of the <paramref name="allowed"/> types.</summary>
+    internal static string WrongTarget(IReadOnlyList<string> allowed, object? id, string type) =>
+        $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
+
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
-    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues)
+    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, bool retired)
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
-            Check(type, fields, schema, pointer + "/fields", issues);
+            Check(type, fields, schema, pointer + "/fields", issues, allowed, retired);
         }
     }
 
     /// <summary>
-    /// Checks one field's own rules (required, length, pattern, format, range and list items) against <paramref name="fields"/>,
+    /// Checks one field's own rules (required, length, pattern, format, range, list items, and the types, nodes and targets it allows) against <paramref name="fields"/>,
     /// without the other fields of its set: a keyed singleton's key is checked this way when it is created.
     /// </summary>
-    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields")
+    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, field.Retired, null);
+
+    /// <summary><see cref="CheckField(FieldSchema, JsonObject, string)"/> for a field found in a value.</summary>
+    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType) => CheckField(site.Field, site.Parent, "/fields", site.Retired, targetType);
+
+    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, bool retired, Func<Guid, string?>? targetType)
     {
         var issues = new List<FieldIssue>();
-        Check(new ItemSet(field), fields, null, pointer, issues);
+        var allowed = new AllowedCheck(issues, targetType);
+        Check(field, fields, null, pointer, issues, allowed, retired);
+        allowed.Finish(pointer + "/" + field.Key);
         return issues;
     }
 

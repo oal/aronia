@@ -295,7 +295,9 @@ and **Details** (the entry panel, and where used for an asset): WAI-ARIA tabs (`
 Home, End), opening on Fields for every form, with every panel kept mounted and `hidden`, so the
 form's state, the problems found and the rich-text editors survive a switch. **Check for problems** is in the "…" menu
 and on the Problems tab; it opens that tab, and **Go to field** (or a region clicked in the preview) goes back to
-Fields. **Narrow**: the form is a centred column (780 px, 1080 px in translation mode, where each field shows the
+Fields. A problem with a list item itself (a component of a type its list doesn't take) is on the item's card, collapsed or
+open, in write mode too and above the item's fields in full screen; Go to field focuses the card's toggle, which it
+describes. **Narrow**: the form is a centred column (780 px, 1080 px in translation mode, where each field shows the
 other locale beside it), and the header's **Preview** (`aria-haspopup="dialog"`, `aria-expanded`) opens the preview as
 a **modal sheet** from the right, `min(1120px, 100vw)` wide (since M16-D; its scrim covers the sidebar too) and the whole screen at 820 px and below. It is a
 `role="dialog"` with `aria-modal`, named by the pane's "Preview" heading: opening it moves focus to its **Close the

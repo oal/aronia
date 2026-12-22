@@ -71,7 +71,7 @@ public static class ReferenceResolver
             {
                 throw Invalid(reference, reference.Kind == ReferenceKind.Component
                     ? $"refers to '{id}' as a shared '{allowed[0]}', but it is a '{head.Type}'"
-                    : $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{head.Type}'");
+                    : FieldValues.WrongTarget(allowed, id, head.Type));
             }
             if (head.SiteId is { } targetSite && targetSite != siteId && (siteId is not null || reference.Required))
             {

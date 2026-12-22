@@ -337,7 +337,8 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
 
 - **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
   approval, scheduling and publishing. It checks the resulting published state as a whole:
-  - field validation on every merged result;
+  - field validation on every merged result (required fields, constraints, and the component types, reference targets, and
+    rich-text nodes and marks each field allows now);
   - required references pointing to entries that will be live;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;

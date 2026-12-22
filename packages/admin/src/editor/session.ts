@@ -33,6 +33,12 @@ export type Entry = AuthoringResult<"entries.get">;
 export type Sys = Entry["sys"];
 export type Warning = AuthoringResult<"entries.update">["warnings"][number];
 
+/** A problem placed on a field, or an item, of this locale's form. */
+export interface PlacedProblem {
+  path: string;
+  warning: Warning;
+}
+
 /** The save state the header shows: `attention` while a refused change or a conflict waits for the person. */
 export type SaveState = "saved" | "saving" | "unsaved" | "attention";
 
@@ -112,7 +118,7 @@ export interface SessionOptions {
   delay?: number;
   /** The model's shape (which fields are single components), for paths into them. */
   shape?: Shape;
-  /** A problem's index-based pointer (`/fields/sections/0/fields/headline`) as the form's path, read against these values (the draft with the refused batch applied, as the core counts). */
+  /** A problem's index-based pointer (`/fields/sections/0/fields/headline`) as the form's path, read against these values (the draft as the core counted in it: the one it answered, or with the refused batch applied). */
   locate?: (pointer: string, values: JsonObject) => string | null;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
@@ -143,6 +149,8 @@ export class EditorSession {
   state: SaveState = "saved";
   /** The last write's warnings (problems a publish would refuse, `leasedBy`). */
   warnings: readonly Warning[] = [];
+  /** The last write's warnings about fields, by the path each named in the draft it answered: an item's stays with the item, wherever it goes since. */
+  placedWarnings: readonly PlacedProblem[] = [];
   savedAt: string | null = null;
   /** Changes stamp: every change of what the form shows bumps it. */
   version = 0;
@@ -566,6 +574,10 @@ export class EditorSession {
         this.sys = result.entry.sys;
         this.markers = readMarkers(result.draft?.conflicts);
         this.warnings = result.warnings;
+        this.placedWarnings = result.warnings.flatMap((warning) => {
+          const path = warning.path ? this.locate?.(warning.path, answer) : null;
+          return path ? [{ path, warning }] : [];
+        });
         this.savedAt = result.entry.sys.updatedAt;
       } catch (error) {
         if (isConflict(error)) {
