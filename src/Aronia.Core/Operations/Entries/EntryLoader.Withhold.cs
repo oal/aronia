@@ -197,8 +197,12 @@ internal static partial class EntryLoader
             ? conflict with { Detail = "It can't be published here as it is. The details are withheld: the entry holds personal data." }
             : conflict;
 
-        // What a receiver answered may repeat what it was sent.
-        static DeliveryView Delivery(DeliveryView delivery) => delivery.LastResponse is null ? delivery : delivery with { LastResponse = WithheldText };
+        // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer.
+        static DeliveryView Delivery(DeliveryView delivery) => delivery with
+        {
+            LastResponse = delivery.LastResponse is null ? null : WithheldText,
+            LastError = delivery.LastError is null || delivery.LastStatus is not null ? delivery.LastError : WithheldText,
+        };
 
         static HandlerFailureView Failure(HandlerFailureView failure) => failure with { Error = WithheldText };
 
@@ -208,7 +212,7 @@ internal static partial class EntryLoader
     }
 
     /// <summary>
-    /// Instead of text that isn't the core's own: an exception's (a handler's, a job's, a value the code's type can't hold)
+    /// Instead of text that isn't the core's own: an exception's (a handler's, a job's, a delivery's, a value the code's type can't hold)
     /// or a receiver's answer, which may repeat any value and names no field to go by.
     /// </summary>
     internal const string WithheldText = "Withheld: the text may name personal data.";
