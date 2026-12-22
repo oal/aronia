@@ -172,8 +172,9 @@ public sealed class AroniaPostgres : IAsyncDisposable
             {
                 await container.StartAsync().ConfigureAwait(false);
             }
+            // "Address already in use", or "Address in use" on Alpine.
             catch (ContainerNotRunningException e) when (attempt < Attempts && e.Message.Contains("could not bind", StringComparison.Ordinal)
-                && e.Message.Contains("Address already in use", StringComparison.Ordinal))
+                && e.Message.Contains("in use", StringComparison.Ordinal))
             {
                 await container.DisposeAsync().ConfigureAwait(false);
                 continue;

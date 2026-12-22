@@ -28,11 +28,7 @@ public sealed class TestServerPortTests
         SkipElsewhere();
         using var taken = new TcpListener(IPAddress.Loopback, 0);
         taken.Start();
-        var ports = new Queue<int>([PortOf(taken), FreePort()]);
-        var expected = ports.Last();
-        await using var server = await AroniaPostgres.StartOnHostNetworkAsync(Image, [], ports.Dequeue);
-        Assert.Equal(expected, new NpgsqlConnectionStringBuilder(server.AdminConnectionString).Port);
-        await CheckAsync(server, expected);
+        await StartsElsewhereAsync(PortOf(taken));
     }
 
     [Fact]
@@ -41,11 +37,7 @@ public sealed class TestServerPortTests
         SkipElsewhere();
         // Both runs found the same port free, and the other one's server has it.
         await using var other = await AroniaPostgres.StartOnHostNetworkAsync(Image, [], FreePort);
-        var ports = new Queue<int>([new NpgsqlConnectionStringBuilder(other.AdminConnectionString).Port, FreePort()]);
-        var expected = ports.Last();
-        await using var server = await AroniaPostgres.StartOnHostNetworkAsync(Image, [], ports.Dequeue);
-        Assert.Equal(expected, new NpgsqlConnectionStringBuilder(server.AdminConnectionString).Port);
-        await CheckAsync(server, expected);
+        await StartsElsewhereAsync(new NpgsqlConnectionStringBuilder(other.AdminConnectionString).Port);
     }
 
     [Fact]
@@ -76,6 +68,21 @@ public sealed class TestServerPortTests
         }));
         Assert.Contains("Address already in use", failure.Message);
         Assert.Equal(5, starts);
+    }
+
+    /// <summary>Starts a server that finds this port first and a free one each time after, as many as it takes: those can be taken meanwhile too.</summary>
+    private static async Task StartsElsewhereAsync(int taken)
+    {
+        var found = new List<int>();
+        await using var server = await AroniaPostgres.StartOnHostNetworkAsync(Image, [], () =>
+        {
+            found.Add(found.Count == 0 ? taken : FreePort());
+            return found[^1];
+        });
+        Assert.True(found.Count > 1);
+        Assert.NotEqual(taken, found[^1]);
+        Assert.Equal(found[^1], new NpgsqlConnectionStringBuilder(server.AdminConnectionString).Port);
+        await CheckAsync(server, found[^1]);
     }
 
     private static async Task CheckAsync(AroniaPostgres server, int port)
