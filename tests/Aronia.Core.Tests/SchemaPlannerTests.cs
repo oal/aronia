@@ -536,6 +536,178 @@ public sealed class SchemaPlannerTests
         }
     }
 
+    /// <summary>A model whose articles have sections of the component types given, as <c>key&lt;earlier|earlier:field,field&lt;earlier</c>.</summary>
+    private static ContentSchema WithComponents(string spec, int revision)
+    {
+        var manifest = JsonNode.Parse(Holding("p", "Link url").Json)!;
+        manifest["hash"] = $"sha256:{revision}";
+        var types = spec.Split(' ').Select(t => t.Split(':')).Select(t => (Type: Named(t[0]), Fields: t.ElementAtOrDefault(1) ?? "id")).ToList();
+        foreach (var (type, fields) in types)
+        {
+            (type["name"], type["kind"]) = ((string)type["key"]!, "component");
+            type["fields"] = new JsonArray([.. fields.Split(',').Select(Named).Select(f =>
+            {
+                (f["kind"], f["nullable"]) = ("text", true);
+                return (JsonNode)f;
+            })]);
+            manifest["types"]!.AsArray().Add(type);
+        }
+        manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray().Add(new JsonObject
+        {
+            ["key"] = "sections", ["kind"] = "components", ["components"] = new JsonArray([.. types.Select(t => (JsonNode)(string)t.Type["key"]!)]),
+        });
+        return ContentSchema.Parse(manifest.ToJsonString());
+
+        static JsonObject Named(string named) => named.Split('<') is var names && names.Length > 1
+            ? new() { ["key"] = names[0], ["renamedFrom"] = new JsonArray([.. names[1].Split('|').Select(k => (JsonNode)k)]) } : new() { ["key"] = names[0] };
+    }
+
+    private static JsonObject Section(string type, string field, string value) =>
+        new() { ["sections"] = new JsonArray(new JsonObject { ["type"] = type, ["key"] = "a", ["fields"] = new JsonObject { [field] = value } }) };
+
+    /// <summary>The models of successive deploys, each with the history until then; and what each plans.</summary>
+    private static (List<ContentSchema> Models, List<SchemaPlan> Plans) Deploy(params string[] specs)
+    {
+        var (models, plans, revisions, history) = (new List<ContentSchema>(), new List<SchemaPlan>(), new Dictionary<string, int>(), new SchemaHistoryData());
+        foreach (var spec in specs)
+        {
+            var model = WithComponents(spec, models.Count + 1);
+            plans.Add(SchemaPlanner.Plan(models.LastOrDefault(), model));
+            history = SchemaHistory.Fold(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), models.LastOrDefault(), model, models.Count + 1);
+            revisions[model.Hash] = models.Count + 1;
+            model.AttachHistory(new SchemaHistory(history, revisions));
+            models.Add(model);
+        }
+        return (models, plans);
+    }
+
+    /// <summary>
+    /// Random deploys that rename component types, remove them, use keys again and name with [RenamedFrom] a type that an earlier deploy removed (#419): every version, draft
+    /// and document has its components as the same type. One that is gone keeps the key it had last, until a type has that key or names it.
+    /// </summary>
+    [Fact]
+    public void Every_component_is_of_the_type_it_was_written_as_whatever_the_keys_were_and_are()
+    {
+        string[] keys = ["p", "q", "r", "s", "t"];
+        var late = 0;
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var (types, specs) = (new List<(string Key, string[] From)> { ("p", []), ("q", []) }, new List<string>());
+            // The key each version's component goes by now, and its draft and document.
+            var stored = new List<(JsonObject Version, int Revision, string Now, JsonObject Draft, JsonObject Document)>();
+            for (var revision = 1; revision <= 7; revision++)
+            {
+                var renamed = new Dictionary<string, string>();
+                if (revision > 1)
+                {
+                    var before = types.Select(t => t.Key).ToHashSet();
+                    var now = new List<(string Key, string[] From)>();
+                    string? Free() => keys.Where(k => !before.Contains(k) && now.All(t => t.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
+                    foreach (var type in types)
+                    {
+                        var from = random.Next(3) == 0 ? [] : type.From;
+                        switch (random.Next(8))
+                        {
+                            case 0 or 1 when Free() is { } key:
+                                now.Add((key, [type.Key, .. from.Where(k => k != key)]));
+                                renamed[type.Key] = key;
+                                break;
+                            case 2 when types.Count > 1:
+                                break;
+                            case 3 or 4 when Free() is { } former:
+                                now.Add((type.Key, [.. from.Append(former).Distinct()]));
+                                break;
+                            default:
+                                now.Add((type.Key, from));
+                                break;
+                        }
+                    }
+                    if (random.Next(2) == 0 && Free() is { } added)
+                    {
+                        now.Add((added, []));
+                    }
+                    types = now.Count > 0 ? now : [types[0]];
+                    if (now.Count == 0)
+                    {
+                        renamed.Clear();
+                    }
+                }
+                specs.Add(string.Join(' ', types.Select(t => t.Key + (t.From.Length > 0 ? "<" + string.Join('|', t.From) : ""))));
+                var (models, plans) = Deploy([.. specs]);
+                var (model, article) = (models[^1], models[^1].FindType("article")!);
+                var actions = plans[^1].Steps.SelectMany(s => s.Actions).Where(a => a.Type == "article").Select(a => a.Kind).ToHashSet();
+                late += plans[^1].Steps.Count(s => s.Check == SchemaCheck.FormerType);
+                for (var i = 0; i < stored.Count; i++)
+                {
+                    var (version, written, now, draft, document) = stored[i];
+                    now = renamed.GetValueOrDefault(now, now);
+                    if (types.All(t => t.Key != now))
+                    {
+                        // The models' types are in the order of the list.
+                        now = types.FirstOrDefault(t => t.From.Contains(now)).Key ?? now;
+                    }
+                    var read = article.Upgrade(model.History.Rekey(article, version, $"sha256:{written}"));
+                    draft = actions.Contains(SchemaActionKind.RewriteDrafts) ? article.Upgrade(model.History.Rekey(article, draft, revision - 1)) : draft;
+                    document = actions.Contains(SchemaActionKind.RebuildDocuments) ? read : document;
+                    stored[i] = (version, written, now, draft, document);
+                    string?[] found = [.. new[] { read, draft, document }.Select(d => (string?)d["sections"]![0]!["type"])];
+                    Assert.True(found.All(f => f == now), $"Seed {seed}: the component of version {written} should be of '{now}', not {string.Join(", ", found)} (version, draft, document). Models: {string.Join(" / ", specs)}");
+                }
+                foreach (var type in types)
+                {
+                    var data = Section(type.Key, "id", type.Key);
+                    stored.Add((data, revision, type.Key, data, data));
+                }
+            }
+        }
+        Assert.True(late > 100);
+    }
+
+    [Theory]
+    // Replaced first; and with the type that names it added in the same deploy.
+    [InlineData("hero / banner / banner<hero", "Rename hero to banner safe")]
+    [InlineData("hero / tile / tile banner<hero", "Rename hero to banner")]
+    // Named by a type that was there, in the deploy that removes it.
+    [InlineData("hero banner / banner<hero", "Rename hero to banner safe")]
+    // Removed after a rename: by the key it had last, not by an earlier one.
+    [InlineData("hero / banner<hero / poster / poster<banner", "Rename banner to poster safe")]
+    [InlineData("hero / banner<hero / poster / poster<hero", "")]
+    // Nothing new once it is applied, nor when the attribute comes with the rename, comes back or goes.
+    [InlineData("hero / banner / banner<hero / banner<hero tile", "")]
+    [InlineData("hero / banner<hero", "")]
+    [InlineData("hero / banner<hero / banner / banner<hero", "")]
+    [InlineData("hero / banner<hero / banner", "")]
+    public void A_removed_component_type_named_later_is_renamed(string deploys, string expected)
+    {
+        var steps = Deploy(deploys.Split(" / ")).Plans[^1].Steps.Where(s => s.Check == SchemaCheck.FormerType).ToList();
+
+        Assert.Equal(expected, string.Join(", ", steps.Select(s => $"{s.Kind} {s.From} to {s.Type}{(s is { ConsumerSafe: true, ExpandCompatible: true } ? " safe" : "")}")));
+        Assert.All(steps, s => Assert.Equal([SchemaActionKind.RewriteDrafts, SchemaActionKind.RebuildDocuments], s.Actions.Where(a => a.Type == "article").Select(a => a.Kind)));
+    }
+
+    [Theory]
+    // A former type's renamed, pruned and reused fields read as they did, by a type that is new and by one that has been there.
+    [InlineData("hero:a / hero:b<a / tile / banner<hero:b", "a", "b")]
+    [InlineData("hero:a / hero:b<a / banner:b / banner<hero:b", "a", "b")]
+    [InlineData("hero:a / hero:b<a / banner:c / banner<hero:c<b", "a", "c")]
+    [InlineData("hero:a,b / hero:b / banner:b / banner<hero:b / banner<hero:b,a", "a", null)]
+    [InlineData("hero:a / hero:b<a / tile / banner<hero:a,b", "a", "b")]
+    // But for a key the type has had a field under.
+    [InlineData("hero:a / hero:b<a / banner:a,b / banner<hero:a,b", "a", "a")]
+    // The type itself comes back.
+    [InlineData("hero:a / hero:b<a / tile / hero:b", "a", "b")]
+    [InlineData("hero:a / hero:b<a / tile / hero:a,b", "a", "b")]
+    public void A_removed_component_types_fields_are_read_by_the_type_that_names_it(string deploys, string field, string? reads)
+    {
+        var model = Deploy(deploys.Split(" / ")).Models[^1];
+        var article = model.FindType("article")!;
+
+        var fields = article.Upgrade(model.History.Rekey(article, Section("hero", field, "x"), "sha256:1"))["sections"]![0]!["fields"]!.AsObject();
+
+        Assert.Equal(reads, fields.FirstOrDefault(f => (string?)f.Value == "x").Key);
+    }
+
     /// <summary>
     /// Databases that versions of Aronia before #345 have run on: they recorded the key history (<see cref="HistoryBefore345"/>), read and published through it,
     /// in every other seed after a newer one had completed the history and was rolled back. What the history says once it is completed changes

@@ -50,7 +50,10 @@ public sealed record SchemaHistoryData
     /// <summary>Per plain object type: field keys that have belonged to more than one field, as <see cref="Taken"/>.</summary>
     public Dictionary<string, Dictionary<string, List<KeyReading>>>? ObjectTaken { get; init; }
 
-    /// <summary>Component type keys that have belonged to more than one type, with the type stored components naming them before each change are of, oldest first.</summary>
+    /// <summary>
+    /// Component type keys that have belonged to more than one type, or to one that was removed under a later key (#419), with the type stored components naming them before each
+    /// change are of, oldest first. That type can be one the model no longer has.
+    /// </summary>
     public Dictionary<string, List<KeyReading>>? TypesTaken { get; init; }
 
     /// <summary>
@@ -717,6 +720,12 @@ public sealed class SchemaHistory
     /// <summary>The keys under which older versions hold components of a type though they name another type now.</summary>
     internal IEnumerable<string> MovedTypeKeys(string type) => (Data.TypesTaken ?? []).Where(t => t.Value.Any(r => r.Fields.Contains(type))).Select(t => t.Key);
 
+    /// <summary>The keys components read as a type can be stored under: its own, its earlier ones, and those that name another type now.</summary>
+    internal IEnumerable<string> TypeKeysReadAs(string type) => (Data.Types ?? []).Where(p => p.Value == type).Select(p => p.Key).Concat(MovedTypeKeys(type)).Prepend(type).Distinct(StringComparer.Ordinal);
+
+    /// <summary>Whether the history has anything of the fields of a type.</summary>
+    internal bool KnowsFieldsOf(string type) => _taken.ContainsKey(type) || Data.Fields?.ContainsKey(type) == true || Data.Pruned?.ContainsKey(type) == true;
+
     /// <summary>
     /// Where a model has a field (or a component type) under a key that has gone to another one since it was applied, as "'type.field'": what this
     /// history's model stores under it isn't what the older model reads. Not one that was pruned and has come back, which is the older model's again.
@@ -817,34 +826,20 @@ public sealed class SchemaHistory
 
         if (applied is not null)
         {
-            // Types: a type renamed between the manifests moves its history to the new key.
-            var matched = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var type in code.Types)
+            foreach (var type in applied.Types.Where(t => code.FindType(t.Key) is null && !code.Types.Any(c => code.EarlierType(c, applied) == t)))
             {
-                var previousType = applied.FindType(type.Key);
-                if (previousType is null && code.EarlierType(type, applied) is { } renamed)
+                if (type.IsComponent)
                 {
-                    previousType = renamed;
-                    TakeKey(types, null, typesTaken, type.Key, renamed.Key, revision);
-                    Retarget(typesTaken, renamed.Key, type.Key);
-                    Rename(types, renamed.Key, type.Key);
-                    Move(fields, renamed.Key, type.Key);
-                    Move(pruned, renamed.Key, type.Key);
-                    Move(validFrom, renamed.Key, type.Key);
-                    Move(taken, renamed.Key, type.Key);
-                }
-                if (previousType is null)
-                {
-                    // An added type under a key that was another's: components stored under it are that one's.
-                    TakeKey(types, null, typesTaken, type.Key, null, revision);
+                    // Components of it can still be stored, so its record stays: what is under its earlier keys is of it, also when another type takes one of them, until a type names it
+                    // with [RenamedFrom] (#419). Its own key says so only where it was another's before.
+                    foreach (var earlier in types.Where(p => p.Value == type.Key).Select(p => p.Key).Concat(typesTaken.Keys.Where(k => k == type.Key)).ToList())
+                    {
+                        Get(typesTaken, earlier).Add(new KeyReading(revision, [type.Key]));
+                        types.Remove(earlier);
+                    }
                     continue;
                 }
-                matched.Add(previousType.Key);
-                FoldFields(previousType, type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), Get(taken, type.Key), revision, before345);
-            }
-            foreach (var type in applied.Types.Where(t => !matched.Contains(t.Key) && code.FindType(t.Key) is null))
-            {
-                // A pruned type takes its history with it.
+                // Another pruned type takes its history with it: no entries of it are left.
                 fields.Remove(type.Key);
                 pruned.Remove(type.Key);
                 validFrom.Remove(type.Key);
@@ -854,6 +849,34 @@ public sealed class SchemaHistory
                 {
                     types.Remove(earlier);
                 }
+            }
+            // Types: a type renamed between the manifests moves its history to the new key. An added one can have a key that was another's: components stored under it are that one's.
+            foreach (var type in code.Types.Where(t => applied.FindType(t.Key) is null))
+            {
+                var renamed = code.EarlierType(type, applied);
+                TakeKey(types, null, typesTaken, type.Key, renamed?.Key, revision);
+                if (renamed is not null)
+                {
+                    Retarget(typesTaken, renamed.Key, type.Key);
+                    Rename(types, renamed.Key, type.Key);
+                    Move(fields, renamed.Key, type.Key);
+                    Move(pruned, renamed.Key, type.Key);
+                    Move(validFrom, renamed.Key, type.Key);
+                    Move(taken, renamed.Key, type.Key);
+                }
+            }
+            foreach (var type in code.Types)
+            {
+                var previousType = code.EarlierType(type, applied);
+                foreach (var former in type.IsComponent ? type.RenamedFrom.Where(k => code.FindType(k) is null && !types.ContainsKey(k)).ToList() : [])
+                {
+                    // A component type that went in an earlier deploy, or goes in this one beside the type.
+                    Retarget(typesTaken, former, type.Key);
+                    types[former] = type.Key;
+                    Adopt(former, type.Key, previousType);
+                }
+                // One that is added again has the record it left.
+                FoldFields(previousType ?? (IFieldSet)new PartSchema(type, true, []), type, Get(fields, type.Key), Get(pruned, type.Key), Get(validFrom, type.Key), Get(taken, type.Key), revision, before345);
             }
             // Plain objects: a class starts from the history of the earlier ones whose values it holds, whatever they were called.
             // That of a name no longer in the code stays, for a host on the older model that goes on reading.
@@ -946,6 +969,29 @@ public sealed class SchemaHistory
             MembersTaken = Trim(membersTaken),
             ObjectMembersTaken = Trim(objectMembersTaken),
         };
+
+        // What a former component type's field keys read as goes for the type that names it now, but for the keys that one has had itself: nothing says whose a value under those is.
+        void Adopt(string former, string type, ContentTypeSchema? before)
+        {
+            var renames = Get(fields, type);
+            var known = (before?.Fields.Select(f => f.Key) ?? []).Concat(renames.Keys).Concat(Get(pruned, type).Keys).Concat(Get(taken, type).Keys).ToHashSet(StringComparer.Ordinal);
+            string Now(string field) => renames.GetValueOrDefault(field, field);
+            foreach (var (key, field) in Get(fields, former).Where(p => !known.Contains(p.Key)).ToList())
+            {
+                renames[key] = Now(field);
+            }
+            foreach (var map in new[] { pruned, validFrom })
+            {
+                foreach (var (key, since) in Get(map, former).Where(p => !known.Contains(p.Key)))
+                {
+                    Get(map, type)[key] = since;
+                }
+            }
+            foreach (var (key, readings) in Get(taken, former).Where(p => !known.Contains(p.Key)))
+            {
+                Get(taken, type)[key] = [.. readings.Select(r => r.With(Now))];
+            }
+        }
     }
 
     /// <summary>An enum's earlier member keys, which follow its class to a new name.</summary>

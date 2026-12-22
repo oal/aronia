@@ -203,6 +203,9 @@ internal enum SchemaCheck
     /// </summary>
     FormerMember,
 
+    /// <summary>Embedded components of a type an earlier deploy (or this one) removed, which another type names with <c>[RenamedFrom]</c> from this plan on (#419): with none, the step isn't in the plan.</summary>
+    FormerType,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -291,6 +294,10 @@ public sealed record SchemaStep
     /// </summary>
     [JsonIgnore]
     internal bool RenamesField { get; init; }
+
+    /// <summary>Whether a <see cref="SchemaStepKind.Rename"/> step renames a type the applied model has, which <see cref="From"/> is then: not one that is only what embedded components are stored as (<see cref="SchemaCheck.FormerType"/>).</summary>
+    [JsonIgnore]
+    internal bool RenamesType => this is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null, Check: not SchemaCheck.FormerType };
 }
 
 /// <summary>What removing a site removes or changes (a <see cref="SchemaStepKind.RemoveSite"/> step's analysis), for the dry run to list.</summary>
@@ -612,13 +619,16 @@ public static class SchemaPlanner
                     Actions = actions,
                 });
             }
+            PlanFormerTypes(applied, previous, type, code, history, steps);
             if (previous is null)
             {
+                // Components from when the model had the type before are its own again.
+                var again = type.IsComponent && applied?.History.KnowsFieldsOf(type.Key) == true;
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s){RetiredNeeds.OfType(code, type)}",
-                    Actions = [.. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
+                    Actions = [.. again ? RewriteEmbedding(code, type.Key, null) : [], .. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
                 });
                 continue;
             }
@@ -642,6 +652,30 @@ public static class SchemaPlanner
             }
         }
         return renames;
+    }
+
+    /// <summary>
+    /// The component types the model no longer has that a type names with <c>[RenamedFrom]</c> from this plan on (#419): embedded components still stored as one of them are the type's, as when the attribute
+    /// comes with the rename. Not a key that was an earlier one of a removed type: that type is named by the key it had last.
+    /// </summary>
+    private static void PlanFormerTypes(ContentSchema? applied, ContentTypeSchema? previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, List<SchemaStep> steps)
+    {
+        if (applied is null || !type.IsComponent)
+        {
+            return;
+        }
+        foreach (var former in type.RenamedFrom.Where(k => k != previous?.Key && history.Data.Types?.GetValueOrDefault(k) == type.Key &&
+            (previous is null || applied.History.Data.Types?.GetValueOrDefault(k) != previous.Key) &&
+            (history.Data.TypesTaken?.GetValueOrDefault(k) is not [.., var last] || last.Fields.Contains(type.Key))))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Rename, Type = type.Key, From = former, ConsumerSafe = previous is not null, ExpandCompatible = previous is not null, Check = SchemaCheck.FormerType,
+                Description = $"Rename the former component type '{former}' to '{type.Key}' (embedded components still stored as '{former}' are rewritten in drafts and documents and served under the new key)",
+                // All of its own: the analysis leaves out the steps nothing is stored for.
+                Actions = RewriteEmbedding(code, type.Key, null),
+            });
+        }
     }
 
     private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps)
