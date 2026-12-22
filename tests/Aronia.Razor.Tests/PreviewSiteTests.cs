@@ -221,12 +221,41 @@ public sealed class PreviewSiteTests
     {
         await using var host = await StartAsync();
         var token = await TokenAsync(host);
+        var cookie = $"aronia_preview_s_{Slot}={token}";
+        // The page carries the cursor it was rendered at, so the stream tells the overlay that a draft was saved before it opened.
+        async Task<string> RenderedAtAsync() => Cursor((await host.GetAsync("/en/jam?aronia_slot=" + Slot, headers: ("Cookie", cookie))).Text);
+        var before = await RenderedAtAsync();
+        Assert.False(await MissedAsync(host, "slot=" + Slot, cookie, before));
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
+        Assert.True(await MissedAsync(host, "slot=" + Slot, cookie, before));
+        Assert.False(await MissedAsync(host, "slot=" + Slot, cookie, await RenderedAtAsync()));
+    }
+
+    /// <summary>The cursor the page's overlay is given.</summary>
+    internal static string Cursor(string html) =>
+        (string)JsonNode.Parse(WebUtility.HtmlDecode(Regex.Match(html, "<aronia-preview data-session=\"([^\"]+)\">").Groups[1].Value))!["cursor"]!;
+
+    /// <summary>Whether the preview stream says, as it starts, that something changed since a page's cursor.</summary>
+    internal static async Task<bool> MissedAsync(AroniaTestHost host, string query, string cookie, string cursor)
+    {
         using var client = new HttpClient(host.CreateHandler());
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://www.example.com/__aronia/preview/stream?slot=" + Slot);
-        request.Headers.Add("Cookie", $"aronia_preview_s_{Slot}={token}");
+        return await MissedAsync(client, $"https://www.example.com/__aronia/preview/stream?{query}&since={Uri.EscapeDataString(cursor)}", cookie);
+    }
+
+    internal static async Task<bool> MissedAsync(HttpClient client, string url, string cookie)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("Cookie", cookie);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
         Assert.Equal((HttpStatusCode.OK, "text/event-stream"), (response.StatusCode, response.Content.Headers.ContentType?.MediaType));
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
-        Assert.NotNull(await reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+        while (await reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken) is { } line)
+        {
+            if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                return (bool)JsonNode.Parse(line["data: ".Length..])!["changed"]!;
+            }
+        }
+        throw new InvalidOperationException("The stream ended.");
     }
 }

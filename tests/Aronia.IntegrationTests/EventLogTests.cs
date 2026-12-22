@@ -12,7 +12,7 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class EventLogTests
 {
-    private static async Task InsertEventAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string type)
+    internal static async Task InsertEventAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string type)
     {
         await using var command = new NpgsqlCommand(
             "INSERT INTO aronia.events (id, type, retention, actor, payload, at) VALUES (uuidv7(), $1, 'audit', '{\"kind\":\"system\",\"id\":\"system\",\"client\":null}', '{}', now())",

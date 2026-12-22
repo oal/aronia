@@ -123,7 +123,9 @@ internal static class PreviewRoutes
         {
             var row = await QueryEndpoints.PreviewTokenAsync(context, token).ConfigureAwait(false);
             var named = PreviewRules.AdminOriginFrom(cookies, slot, selector);
-            return new PreviewSession(QueryEndpoints.PreviewSessionJson(row, named is not null && named == AdminOrigin(context) ? named : null), token, row.ExpiresAt);
+            // Before the page reads anything: what is committed while it renders is new to this cursor.
+            var events = await QueryEndpoints.StackEventsAsync(context, row).ConfigureAwait(false);
+            return new PreviewSession(QueryEndpoints.PreviewSessionJson(row, named is not null && named == AdminOrigin(context) ? named : null, events.Cursor), token, row.ExpiresAt);
         }
         catch (ProblemException problem) when (problem.Problem.Code == ProblemCode.Unauthenticated)
         {
