@@ -536,12 +536,12 @@
         "sources": [
           {
             "type": "image/avif",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=avif 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=avif 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=avif 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=avif 384w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=avif 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=avif 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=avif 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=avif 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=640&fmt=avif 400w",
             "sizes": "100vw"
           },
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=webp 384w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=640&fmt=webp 400w",
             "sizes": "100vw"
           }
         ],
@@ -551,8 +551,8 @@
           "height": 225,
           "loading": "lazy",
           "decoding": "async",
-          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=jpeg 384w",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=card&w=640&fmt=jpeg 400w",
           "sizes": "100vw"
         }
       }
@@ -1204,7 +1204,7 @@
         "sources": [
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=webp 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=webp 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=webp 256w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=webp 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=webp 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=webp 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=webp 400w",
             "sizes": "100vw"
           }
         ],
@@ -1214,8 +1214,8 @@
           "height": 600,
           "loading": "lazy",
           "decoding": "async",
-          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=jpeg 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=jpeg 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg 256w",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=64&fmt=jpeg 43w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=128&fmt=jpeg 85w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=256&fmt=jpeg 171w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=384&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=frame&w=640&fmt=jpeg 400w",
           "sizes": "100vw"
         }
       }
@@ -1320,7 +1320,7 @@
         "sources": [
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=webp 384w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=640&fmt=webp 533w",
             "sizes": "100vw"
           }
         ],
@@ -1330,8 +1330,8 @@
           "height": 300,
           "loading": "lazy",
           "decoding": "async",
-          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=jpeg 384w",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=logo&w=640&fmt=jpeg 533w",
           "sizes": "100vw"
         }
       }
@@ -1395,7 +1395,7 @@
       }
     },
     {
-      "name": "a cover preset taller than the file (no bucket wider than the crop)",
+      "name": "a cover preset taller than the file (buckets up to the one that renders the whole crop)",
       "file": {
         "url": "/api/query/v1/assets/hero.jpg?v=ab12",
         "mediaType": "image/jpeg",
@@ -1436,7 +1436,7 @@
         "sources": [
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=webp 128w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=256&fmt=webp 169w",
             "sizes": "100vw"
           }
         ],
@@ -1446,8 +1446,66 @@
           "height": 300,
           "loading": "lazy",
           "decoding": "async",
-          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=jpeg 128w",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=256&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=tall&w=256&fmt=jpeg 169w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a cover preset a little higher than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 1200,
+        "height": 700,
+        "alt": "A lake at dawn"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "photo",
+          "width": 1200,
+          "height": 800,
+          "fit": "cover",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=640&fmt=webp 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=750&fmt=webp 750w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=828&fmt=webp 828w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=1080&fmt=webp 1050w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A lake at dawn",
+          "width": 1050,
+          "height": 700,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=1080&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=640&fmt=jpeg 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=750&fmt=jpeg 750w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=828&fmt=jpeg 828w, /api/query/v1/assets/hero.jpg?v=ab12&preset=photo&w=1080&fmt=jpeg 1050w",
           "sizes": "100vw"
         }
       }
@@ -1494,7 +1552,7 @@
         "sources": [
           {
             "type": "image/webp",
-            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=webp 384w",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=640&fmt=webp 400w",
             "sizes": "100vw"
           }
         ],
@@ -1504,8 +1562,8 @@
           "height": 225,
           "loading": "lazy",
           "decoding": "async",
-          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=jpeg",
-          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=jpeg 384w",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=stretch&w=640&fmt=jpeg 400w",
           "sizes": "100vw"
         }
       }

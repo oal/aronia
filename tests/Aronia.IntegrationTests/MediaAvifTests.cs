@@ -201,19 +201,19 @@ public sealed class MediaAvifTests : IDisposable
         var (asset, _) = await PublishedImageAsync(host, MediaTests.Jpeg(100, 200));
         await host.Authoring.PostJson("jobs/transforms.avif/run");
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
-        // inside: 100x200, and 64 and 128 (256 would only repeat the preset's file). cover: 32x200, and the smallest bucket.
+        // inside: 100x200, and every bucket up to the one that renders it whole. cover: 32x200, and the smallest bucket.
         // contain: 256x64, padded wider than the image, and every bucket up to it.
-        (string Query, int Width, int Height)[] renders = [("frame", 100, 200), ("frame&w=64", 32, 64), ("frame&w=128", 64, 128), ("tall", 32, 200), ("tall&w=64", 32, 200),
+        (string Query, int Width, int Height)[] renders = [("frame", 100, 200), ("frame&w=64", 32, 64), ("frame&w=128", 64, 128), ("frame&w=256", 100, 200), ("tall", 32, 200), ("tall&w=64", 32, 200),
             ("logo", 256, 64), ("logo&w=64", 64, 16), ("logo&w=128", 128, 32), ("logo&w=256", 256, 64)];
-        // The contain preset and its widest bucket are the same render.
-        Assert.Equal(renders.Length - 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+        // The inside and contain presets are the same renders as their widest buckets.
+        Assert.Equal(renders.Length - 2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
         foreach (var (query, width, height) in renders)
         {
             var (status, body, _) = await GetBytesAsync(host, $"/api/query/v1/assets/{asset}/lake.jpg?preset={query}&fmt=avif");
             Assert.Equal(HttpStatusCode.OK, status);
             Assert.Equal((width, height, "heifload_buffer"), Decode(body));
         }
-        Assert.Equal(renders.Length - 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+        Assert.Equal(renders.Length - 2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
     }
 
     /// <summary>A PNG whose header declares <paramref name="width"/>×<paramref name="height"/> and holds no pixel data: a few dozen bytes.</summary>

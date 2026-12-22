@@ -71,9 +71,9 @@ function withTransform(url: string, params: readonly [string, string][]): string
 
 /**
  * The width buckets a `srcset` offers for an image: up to the image's own width (the server never enlarges an unsigned
- * transform, so a larger bucket would only repeat the largest file), and with a preset up to the one that renders the
- * preset's whole size. With an `inside` preset whose height decides, a bucket's file is narrower than the bucket;
- * `imageSrcSet` names the file's width.
+ * transform, so a larger bucket would only repeat the largest file), and with a preset up to its width, without those that
+ * would repeat a file. With an `inside` preset whose height decides, or an image too small for the preset, a bucket's file
+ * is narrower than the bucket; `imageSrcSet` names the file's width.
  */
 export function srcSetWidths(asset: ImageSource, options: { widths?: readonly number[]; preset?: PresetInfo } = {}): number[] {
   return candidates(asset, options).map((c) => c.bucket);
@@ -84,7 +84,8 @@ function candidates(asset: ImageSource, options: { widths?: readonly number[]; p
   const { width, height } = asset;
   const { preset } = options;
   const buckets = [...(options.widths ?? DEFAULT_WIDTHS)].sort((a, b) => a - b);
-  const limit = width && height ? planOf(width, height, preset).widest : Math.min(width ?? Number.POSITIVE_INFINITY, preset?.width ?? Number.POSITIVE_INFINITY);
+  // In a box with both sides the bucket for the whole size can be any up to the box: an image too small for it shrinks every render.
+  const limit = !width || !height ? Math.min(width ?? Number.POSITIVE_INFINITY, preset?.width ?? Number.POSITIVE_INFINITY) : preset?.width && preset.height ? preset.width : planOf(width, height, preset).width;
   const within = buckets.filter((b) => b <= limit);
   const found: { bucket: number; width: number }[] = [];
   for (const bucket of within.length > 0 ? within : buckets.slice(0, 1)) {
@@ -121,14 +122,11 @@ function pixels(value: number): number {
   return Math.max(1, rounded - value === 0.5 && rounded % 2 !== 0 ? rounded - 1 : rounded);
 }
 
-/**
- * What the host renders for a box (`ImagePlan` in Aronia.Core, step by step, so the rounding is the same): the file's
- * size, and the `widest` bucket worth asking for, the box's width shrunk as the render is.
- */
-function planOf(width: number, height: number, box: PresetInfo | undefined): { width: number; height: number; widest: number } {
+/** The size of the file the host renders for a box: `ImagePlan` in Aronia.Core, step by step, so the rounding is the same. */
+function planOf(width: number, height: number, box: PresetInfo | undefined): { width: number; height: number } {
   const w = box?.width || null;
   const h = box?.height || null;
-  if (w === null && h === null) return { width, height, widest: width };
+  if (w === null && h === null) return { width, height };
   // At the box's size: what the image is resized to, and the frame it is cropped or padded into.
   let resize: readonly [number, number];
   let frame: readonly [number, number];
@@ -152,10 +150,9 @@ function planOf(width: number, height: number, box: PresetInfo | undefined): { w
   const shrunk = [pixels(frame[0] * factor), pixels(frame[1] * factor)] as const;
   // A crop's frame stays inside the resized image.
   const crop = frame[0] <= resize[0] && frame[1] <= resize[1];
-  const rendered = crop
+  return crop
     ? { width: Math.min(shrunk[0], width, pixels(resize[0] * factor)), height: Math.min(shrunk[1], height, pixels(resize[1] * factor)) }
     : { width: shrunk[0], height: shrunk[1] };
-  return { ...rendered, widest: box?.fit === "inside" && w !== null && h !== null ? pixels(w * factor) : rendered.width };
 }
 
 /**
@@ -167,8 +164,7 @@ export function imageSize(asset: ImageSource, preset?: PresetInfo): { width: num
   const height = asset.height ?? null;
   if (!preset || (preset.width == null && preset.height == null)) return { width, height };
   if (!width || !height) return { width: preset.width ?? null, height: preset.height ?? null };
-  const plan = planOf(width, height, preset);
-  return { width: plan.width, height: plan.height };
+  return planOf(width, height, preset);
 }
 
 /** `object-position` for a focal point (fractions from the top left), so a CSS crop keeps the subject in view. */

@@ -8,7 +8,7 @@ namespace Aronia.Media;
 /// </summary>
 public readonly record struct ImagePlan(int ResizeWidth, int ResizeHeight, int BoxWidth, int BoxHeight)
 {
-    /// <summary>A width bucket and the width its render has: narrower for an <c>inside</c> preset whose height decides, and for a bucket wider than the image.</summary>
+    /// <summary>A width bucket and the width its render has: narrower for an <c>inside</c> preset whose height decides, and where the image is too small for the bucket's box.</summary>
     public readonly record struct Candidate(int Bucket, int Width);
 
     /// <summary>The plan for an image of this size; <paramref name="enlarge"/> lets it be larger than the image (<see cref="RenderRequest.Enlarge"/>).</summary>
@@ -31,15 +31,18 @@ public readonly record struct ImagePlan(int ResizeWidth, int ResizeHeight, int B
         (bucket, presetWidth is > 0 and { } width && presetHeight is > 0 and { } height ? Px(height * (double)bucket / width) : null);
 
     /// <summary>
-    /// The width buckets a <c>srcset</c> offers for an image, in a preset or without one: up to the widest that renders a
-    /// larger file than the ones before it, or the smallest bucket when all are wider. An image of unknown size gives the
+    /// The width buckets a <c>srcset</c> offers for an image, in a preset or without one: those up to the preset's width (or the
+    /// image's) that render a wider file than the ones before them, or the smallest bucket when all are wider. An image of unknown size gives the
     /// buckets up to the preset's width.
     /// </summary>
     public static IReadOnlyList<Candidate> Candidates(int? width, int? height, int? presetWidth, int? presetHeight, string? fit, IEnumerable<int> buckets)
     {
         var sorted = buckets.Order().ToList();
         var known = width is > 0 && height is > 0;
-        var limit = known ? Widest(width!.Value, height!.Value, presetWidth, presetHeight, fit) : Math.Min(width ?? int.MaxValue, presetWidth ?? int.MaxValue);
+        // In a box with both sides the bucket for the whole size can be any up to the box: an image too small for it shrinks every render.
+        var limit = !known ? Math.Min(width ?? int.MaxValue, presetWidth ?? int.MaxValue)
+            : presetWidth is > 0 and { } box && presetHeight is > 0 ? box
+            : Of(width!.Value, height!.Value, presetWidth, presetHeight, fit).BoxWidth;
         var within = sorted.Where(b => b <= limit).ToList();
         var candidates = new List<Candidate>();
         foreach (var bucket in within.Count > 0 ? within : sorted.Take(1))
@@ -53,12 +56,6 @@ public readonly record struct ImagePlan(int ResizeWidth, int ResizeHeight, int B
         }
         return candidates;
     }
-
-    /// <summary>The bucket that would render the preset's whole size: its box's width, shrunk as the render is. Wider than the render only for an <c>inside</c> preset whose height decides.</summary>
-    private static int Widest(int width, int height, int? presetWidth, int? presetHeight, string? fit) =>
-        fit == "inside" && presetWidth is > 0 and { } box && presetHeight is > 0
-            ? Px(box * Math.Min(1, AtSize(width, height, presetWidth, presetHeight, fit).Shrink(width, height)))
-            : Of(width, height, presetWidth, presetHeight, fit).BoxWidth;
 
     /// <summary>What the plan is scaled by to be no larger than the image; 1 or more when it already isn't.</summary>
     private double Shrink(int width, int height) => Math.Min(width / (double)ResizeWidth, height / (double)ResizeHeight);

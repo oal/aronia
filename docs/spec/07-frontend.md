@@ -2003,9 +2003,9 @@ against it. TipTap's own export format is not the contract.
   `DEFAULT_WIDTHS`), and `@aronia-cms/react`'s `<Image asset sizes preset widths formats alt priority pictureClassName>`
   renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
   it has fewer; since M10-A an AVIF source first, `ImageFormat` being `"avif" | "webp" | "jpeg"`, and with a preset only
-  when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (with a preset, up to the
-  bucket that renders its whole size), each named with the width its file has (narrower than the bucket for an `inside`
-  preset whose height decides), the rendered size (in a preset, that of the file the server makes by its fit,
+  when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (with a preset, up to its
+  width, without those that would repeat a file), each named with the width its file has (narrower than the bucket for an `inside`
+  preset whose height decides, and for an image too small for the preset), the rendered size (in a preset, that of the file the server makes by its fit,
   [10](10-platform.md#media)), the focal point as `object-position`, `alt` from the asset
   (empty when it has none), `loading="lazy"` (`priority` loads eagerly with high fetch priority) and `decoding="async"`.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
