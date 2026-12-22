@@ -634,7 +634,6 @@ public interface IContentStore
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetAnchoredEntriesAsync(string siteId, string locale, string key, Guid? anchorEntry, int limit, CancellationToken cancellationToken);
 
-    /// <summary>Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to <paramref name="newPath"/>.</summary>
     /// <summary>The anchor rows of a key at a path in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken cancellationToken);
 
@@ -654,8 +653,22 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to
+    /// <paramref name="newPath"/>, up to <paramref name="limit"/>.
+    /// </summary>
     ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken cancellationToken);
+        string newPath, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The anchor rows at, above or below any of these paths, each once.</summary>
+    ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The canonical routes that would have one URL if each pair's lower anchor were <see cref="AnchorPair.Below"/> its upper
+    /// one, wherever they are stored: up to <paramref name="limit"/>, by pair and then path. The path is the rest below the lower
+    /// anchor. A pair costs what the anchor with fewer routes there has, not the other.
+    /// </summary>
+    ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken cancellationToken);
 
     /// <summary>Replaces the redirect routes a manual redirect entry declares.</summary>
     ValueTask ReplaceSourceRoutesAsync(Guid sourceEntryId, IReadOnlyList<RouteRow> rows, CancellationToken cancellationToken);
