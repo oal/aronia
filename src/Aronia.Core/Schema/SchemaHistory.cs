@@ -726,6 +726,10 @@ public sealed class SchemaHistory
     /// <summary>A component type the model no longer has, as it was when it went (its fields alone: not what they refer to).</summary>
     internal ContentTypeSchema? RemovedType(string key) => Data.Removed?.GetValueOrDefault(key) is { } type ? new(type) : null;
 
+    /// <summary>The keys a value of a removed type's field can be stored under: the one it had last, and those before it.</summary>
+    internal IEnumerable<string> FormerFieldKeys(string type, string field) => (Data.Fields?.GetValueOrDefault(type) ?? []).Where(p => p.Value == field).Select(p => p.Key)
+        .Concat((_taken.GetValueOrDefault(type) ?? []).Where(t => t.Value.Any(r => r.Readers.Contains(field))).Select(t => t.Key)).Prepend(field).Distinct(StringComparer.Ordinal);
+
     /// <summary>Whether a type has had a field key renamed, removed or used again.</summary>
     internal bool HasFieldHistory(string type) => Data.Fields?.ContainsKey(type) == true || Data.Pruned?.ContainsKey(type) == true || _taken.ContainsKey(type);
 

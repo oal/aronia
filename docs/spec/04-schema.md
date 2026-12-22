@@ -691,15 +691,15 @@ model they are from, so the plan that gives the key away rewrites them. `[Rename
 key is another field's (or was one's that is pruned) the attribute doesn't claim it.
 
 A **component type** that is removed leaves its record in the history, since components of it can still be stored (#419). They keep the key it had last, with their fields under the keys they were stored with, while the model lacks the
-type. When it comes back they are its own again, read as before it went, except that a field it comes back without is pruned. They become another type's when that one names the last key with `[RenamedFrom]`, or is renamed to it.
+type. When it comes back they are its own again, read by the keys it had when it went, except that a field it comes back without is pruned (a destructive step where a value is stored). They become another type's when that one names the last key with `[RenamedFrom]`, or is renamed to it.
 
 Nothing stored says which of the two types wrote a component once both are one, so that is `unsupported` while any version or draft (a deleted entry's and a changeset's too, at any depth) has a component of the removed type, if
 
 - either type has ever had a field key renamed, removed or used again, in this deploy too, or a field of the new one has `[RenamedFrom]`;
 - a field both have is of another kind, plain object class or enum in the two; or
-- an enum member's key in a field of either has gone to another member;
+- an enum member's key in a field of either has gone to another member while the model had the type;
 
-and also if the type was removed by a version of Aronia that kept no record of its fields. Instead, bring the removed type back beside the other one, leave it out of `[RenamedFrom]`, and move its components with a content migration.
+and also if the type was removed by a version of Aronia that kept no record of its fields. What happens to the members of its enums and to its plain object classes while the type is gone isn't recorded: don't use their keys again until its components are moved. Instead of the rename, bring the removed type back beside the other one, leave it out of `[RenamedFrom]`, and move its components with a content migration.
 
 An **enum member's** key changes hands in the same way (#352): a version from before reads as the renamed member, in a field, a list, a component, a plain object or rich text, and the plan rewrites drafts.
 The history says it for each field, not for the enum: a field can move from one enum to another, and enum classes can become one, and what a field held is always of the enum it had then. Two plain object

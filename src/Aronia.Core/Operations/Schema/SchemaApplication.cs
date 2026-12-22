@@ -434,12 +434,15 @@ internal static class SchemaAnalysis
     private static async ValueTask<bool> HasFormerTypeAsync(OperationContext ctx, SchemaStep step, ContentSchema applied, CancellationToken ct)
     {
         var named = string.Join(" || ", applied.History.TypeKeysReadAs(step.From!).SelectMany(k => new[] { $"@.\"type\" == \"{k}\"", $"@.\"componentType\" == \"{k}\"" }));
-        var path = $"$.** ? ({named}).\"fields\"" + (step.Field is null ? "" : $" ? (exists(@.\"{step.Field}\"))");
+        var paths = step.Field is null ? [""] : applied.History.FormerFieldKeys(step.From!, step.Field).Select(k => $" ? (exists(@.\"{k}\"))").ToArray();
         foreach (var type in applied.Types.Where(t => t.CanBeEntry))
         {
-            if (await ctx.Content.HasStoredValuesAsync(type.Key, path, ct).ConfigureAwait(false))
+            foreach (var path in paths)
             {
-                return true;
+                if (await ctx.Content.HasStoredValuesAsync(type.Key, $"$.** ? ({named}).\"fields\"{path}", ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
             }
         }
         return false;

@@ -35,6 +35,10 @@ public sealed class LateComponentRenameTests
         {
             (kicker["kind"], kicker["nullable"], kicker["constraints"]) = ("boolean", true, new JsonObject());
         }
+        if (parts.Contains("eyebrow"))
+        {
+            (kicker["key"], kicker["renamedFrom"]) = ("eyebrow", new JsonArray("kicker"));
+        }
         if (parts.Contains("bare"))
         {
             SchemaPlanTests.Type(m, type[0])["fields"]!.AsArray().Remove(kicker);
@@ -187,6 +191,29 @@ public sealed class LateComponentRenameTests
 
         var steps = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray();
         Assert.Equal(planned, string.Join(", ", steps.Where(s => s!["from"] is not null).Select(s => $"{s!["kind"]} {s["type"]}{(s["field"] is { } field ? $".{field}" : "")} from {s["from"]}")));
+    }
+
+    /// <summary>A type that comes back without a field drops its values only when a person says so, also those stored under a key the field had before.</summary>
+    [Fact]
+    public async Task A_field_a_type_comes_back_without_is_pruned_when_confirmed()
+    {
+        EditedModel.Use(Model(1, "hero"));
+        await using var first = await EditedModel.StartAsync();
+        var fields = Holding("Ride");
+        fields["sections"]![0]!["fields"]!["kicker"] = "New";
+        var note = (await first.Authoring.PostJson("entries", new JsonObject { ["type"] = "note", ["locale"] = "en", ["fields"] = fields })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!.ToString();
+        EditedModel.Use(Model(2, "hero eyebrow"));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Model(3, "banner"));
+        await using var third = await second.RestartAsync();
+        EditedModel.Use(Model(4, "hero bare"));
+        await using var host = await third.RestartAsync();
+
+        var draft = await Database.ScalarTextAsync(host, "SELECT string_agg(data::text, ' ') FROM aronia.drafts WHERE entry_id = $1::uuid", note);
+        Assert.Contains("\"New\"", draft, StringComparison.Ordinal);
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        draft = await Database.ScalarTextAsync(host, "SELECT string_agg(data::text, ' ') FROM aronia.drafts WHERE entry_id = $1::uuid", note);
+        Assert.DoesNotContain("\"New\"", draft, StringComparison.Ordinal);
     }
 
     /// <summary>A type that could read a value otherwise than the removed one it names is refused while a component of that one is stored, and as the step says the removed type can come back instead.</summary>
