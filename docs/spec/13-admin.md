@@ -336,7 +336,9 @@ the announcer, and owns the sheet (open, made, `useSheet`, focus back to Preview
 (`Editor`, keyed by entry, locale, layer and reload) renders its header and inspector into those slots with
 `createPortal` and tells the frame its arrangement, translation mode and what the pane previews (`setChrome`; while the
 pages that use an entry without a route are read it says nothing, so the frame keeps its arrangement and the preview).
-So switching entries never moves or remounts the iframe. While the next entry is read the previous form stays on screen
+So switching entries never moves or remounts the iframe. The arrangement can change under an open form (those pages or
+the sites read, the window resized), so the form is one element in all of them, never one per arrangement: the field
+`?field=` focused, and the caret, stay. While the next entry is read the previous form stays on screen
 (its header, the frame and the preview), the inspector `aria-busy` with *Loading…* in place of its tabs and panels, and
 its leave check stands down (the address already moved on; the router asked it before). Focus that was in the old form
 goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
@@ -896,7 +898,8 @@ layer's draft route, M15-B). A page
   text (never a list item's inside it) or a node view's field focused, or, for an editor that is a group (a list, references, a choice, sections), the
   group itself, named by its label; a path the form has no row for falls back to its closest parent) and marks it, as
   **Go to field** does, with a violet edge and a faint violet wash until focus or a click goes elsewhere; another locale
-  or entry opens that form at the field (`?field=`). In the tabs layout it switches to the Form tab first.
+  or entry opens that form at the field (`?field=`). The form is shown first: its tab, and the narrow arrangement's sheet
+  closes.
 - **Highlight to the preview**: focusing anything inside a field's row or a list item's header posts
   `aronia:highlight` with that path (an item's whole path for its header); the last one is sent again when the overlay
   says it is ready (a new page, a refresh).
@@ -944,8 +947,8 @@ layer's draft route, M15-B). A page
   frame already shows the new entry's page (paths compared without a trailing slash) or while its page is still being
   read, so nothing loads again. A region clicked for an entry without a route keeps the page it was clicked on (chosen
   in the page picker once the pages that use the entry are read, when it is one of them); a region of another entry
-  with a page opens that page. In the narrow arrangement the sheet stays open on the page while the form behind it
-  switches.
+  with a page opens that page. In the narrow arrangement the sheet stays open on a page followed while the form behind it
+  switches; a region clicked closes it, whichever entry's, since the field it points at is behind it.
 
 
 *As built (M16-C)*, the preview in the Canvas layout ([Layout](#layout)):
