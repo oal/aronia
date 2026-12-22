@@ -148,7 +148,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   Podman socket under `$XDG_RUNTIME_DIR`, and with that socket runs the servers on the host's network on a free
   loopback port (published ports stall 8–32 KB results by ~40 ms there; `ARONIA_TEST_HOST_NETWORK=0` turns it off,
   as `ARONIA_DEV_HOST_NETWORK=0` does for `aronia dev`). Each test clones its own database from a template, so tests run in
-  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)).
+  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)). A new test container takes
+  `.WithCreateParameterModifier(ContainerRuntime.KeepLog)`: journald, often Podman's default, drops log lines on a busy machine.
 - Generator output is snapshot-tested. After an intended change to generated code, run the generator tests with
   `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
 - A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;

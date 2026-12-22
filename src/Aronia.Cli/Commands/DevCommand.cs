@@ -993,8 +993,11 @@ internal static class DevCommand
         var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string[] network = hostNetwork ? ["--network", "host"] : ["-p", $"127.0.0.1:{port}:5432"];
         string[] settings = hostNetwork ? ["-c", $"port={portText}", "-c", "listen_addresses=127.0.0.1"] : [];
+        // Its log says why Postgres didn't start, and journald, Podman's default on many systems, drops lines on a busy machine. Docker
+        // and Podman both take json-file. The container is kept between runs, so its log has a limit.
+        string[] logging = ["--log-driver", "json-file", "--log-opt", "max-size=10m"];
         var (started, text) = create
-            ? await RunToEndAsync(runtime, ["run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
+            ? await RunToEndAsync(runtime, ["run", "-d", "--name", name, .. logging, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
                 "-v", $"{name}-pgdata:/var/lib/postgresql", "docker.io/library/postgres:18", .. settings], cancellationToken).ConfigureAwait(false)
             : await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false);
         if (started != 0)

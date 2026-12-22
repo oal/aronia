@@ -52,6 +52,9 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// <summary>A connection string to the server's maintenance database, as a superuser.</summary>
     public string AdminConnectionString { get; }
 
+    /// <summary>The container's id, or null for a server that was already there.</summary>
+    internal string? ContainerId => _container?.Id;
+
     /// <summary>The server shared by every test in the process, started on first use.</summary>
     public static async Task<AroniaPostgres> GetSharedAsync()
     {
@@ -140,6 +143,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
         }
         var container = new PostgreSqlBuilder(image)
             .WithCommand(settings)
+            .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .Build();
         await container.StartAsync().ConfigureAwait(false);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -164,6 +168,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
             var container = new ContainerBuilder(image)
                 .WithEnvironment("POSTGRES_PASSWORD", "postgres")
                 .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
+                .WithCreateParameterModifier(ContainerRuntime.KeepLog)
                 .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("sh", "-c",
                     $"{{ [ -z \"$PGDATA\" ] || grep -qx 127.0.0.1 \"$PGDATA/postmaster.pid\"; }} && pg_isready -h 127.0.0.1 -p {port} -U postgres"))
@@ -329,6 +334,14 @@ public static class ContainerRuntime
                 && Environment.GetEnvironmentVariable("DOCKER_HOST") == "unix://" + Path.Combine(runtimeDir, "podman", "podman.sock");
         }
     }
+
+    /// <summary>
+    /// Keeps a container's log in a file of its own, for <c>WithCreateParameterModifier</c>. Podman's default is often journald, which
+    /// drops lines when much is logged at once, and with them the reason a server didn't start or the line a wait strategy looks for.
+    /// Docker always has <c>json-file</c>, whatever its default is, and Podman takes the name for its own <c>k8s-file</c>.
+    /// </summary>
+    internal static void KeepLog(Docker.DotNet.Models.CreateContainerParameters parameters) =>
+        (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).LogConfig = new Docker.DotNet.Models.LogConfig { Type = "json-file" };
 
     public static void Configure()
     {
