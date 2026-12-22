@@ -189,7 +189,7 @@ public sealed class ScheduledMoveTests
     }
 
     // A manual redirect from where a move brings a page (#344): refused when the page is there as the redirect is published, while a page can
-    // come to a path that is redirected already, where it is served and the redirect waits
+    // come to a path that is redirected already, where it is served, and the redirect waits until it leaves
 
     /// <summary>What moves, with the path it brings a page to that isn't changed itself, and the path the page had.</summary>
     public static TheoryData<string, string, string> Moves => new()
@@ -253,6 +253,9 @@ public sealed class ScheduledMoveTests
             }
             await AllPublishAsync(site);
             Assert.Equal(page, await Routes.EntryAtAsync(site.Host, path));
+            // And the redirect applies again when the page has left.
+            (await PublishAsync(site, Slug(_ => page!, "gone"))).Expect(HttpStatusCode.OK);
+            Assert.Equal(("https://example.com/", 301), await Routes.RedirectAsync(site.Host, path));
         }
     }
 
