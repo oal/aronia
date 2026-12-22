@@ -1077,7 +1077,7 @@ internal sealed partial class PostgresContentStore
             r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken ct) =>
+        string newPath, int limit, CancellationToken ct) =>
         await ListAsync(
             """
             SELECT t.entry_id, r.entry_id, t.path
@@ -1086,9 +1086,79 @@ internal sealed partial class PostgresContentStore
             JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
                          AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
             WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
-            ORDER BY t.path LIMIT 20
+            ORDER BY t.path LIMIT $6
             """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct) =>
+        places.Count == 0 ? [] : await ListAsync(
+            // "0" is the character after "/": a range of routes_path_prefix per place.
+            $"""
+            {RouteSelect} WHERE r.id IN (
+                SELECT near.id FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) AS k(site_id, locale, path, above)
+                CROSS JOIN LATERAL (
+                    SELECT a.id FROM routes a WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                      AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.above)))
+                    UNION ALL
+                    SELECT a.id FROM routes a WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                      AND a.path ~>=~ (rtrim(k.path, '/') || '/') AND a.path ~<~ (rtrim(k.path, '/') || '0')
+                ) near)
+            """,
+            MapRoute, ct, Sql.TextArray(places.Select(p => p.SiteId)), Sql.TextArray(places.Select(p => p.Locale)), Sql.TextArray(places.Select(p => p.Path)),
+            PrefixesOf(places.Select(p => RouteRow.Join(p.Path, "-")))).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken ct)
+    {
+        var found = new List<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>();
+        foreach (var group in pairs.Select((pair, n) => (Pair: pair, N: n)).GroupBy(p => p.Pair.Below.Length > 0))
+        {
+            var some = group.ToList();
+            found.AddRange(await ListAsync(SharedPathsSql(nested: group.Key), r => (some[(int)r.GetInt64(0) - 1].N, r.GetGuid(1), r.GetGuid(2), r.GetString(3)), ct,
+                Sql.TextArray(some.Select(p => p.Pair.SiteId)), Sql.TextArray(some.Select(p => p.Pair.Locale)), Sql.UuidArray(some.Select(p => p.Pair.Upper)),
+                Sql.UuidArray(some.Select(p => p.Pair.Lower)), Sql.TextArray(some.Select(p => p.Pair.Below)), Sql.Int(limit)).ConfigureAwait(false));
+        }
+        return [.. found.OrderBy(f => f.Pair).Take(limit)];
+    }
+
+    /// <summary>
+    /// Goes through the routes of the pair's anchor that has fewer and looks each up below the other. Which one that is comes from asking both
+    /// whether they have more than 64, 512, … until one hasn't, so a page below a mount with many isn't paid for by all of them.
+    /// The planner knows neither (an anchor's routes are what an average one has), so the lookups are written as such. Below a longer
+    /// way only the upper anchor's routes that begin with it count: a range of <c>routes_path_prefix</c>.
+    /// </summary>
+    private static string SharedPathsSql(bool nested)
+    {
+        const string lowers = "l.anchor_route_id = p.lower_id AND l.kind = 'canonical'";
+        // IS NOT DISTINCT FROM uses no index: the planner would read all the anchor's routes to combine them with the range.
+        var uppers = nested
+            ? "u.anchor_route_id IS NOT DISTINCT FROM p.upper_id AND u.kind = 'canonical' AND u.site_id = p.site_id AND u.locale = p.locale AND u.path ~>=~ p.below AND u.path ~<~ (rtrim(p.below, '/') || '0')"
+            : "u.anchor_route_id = p.upper_id AND u.kind = 'canonical'";
+        var order = nested ? "u.path USING ~<~" : "u.path";
+        string More(string size) =>
+            $"EXISTS (SELECT 1 FROM routes l WHERE {lowers} ORDER BY l.path OFFSET {size} LIMIT 1), EXISTS (SELECT 1 FROM routes u WHERE {uppers} ORDER BY {order} OFFSET {size} LIMIT 1)";
+        return $"""
+            SELECT p.n, c.upper_entry, c.lower_entry, c.path
+            FROM unnest($1::text[], $2::text[], $3::uuid[], $4::uuid[], $5::text[]) WITH ORDINALITY AS p(site_id, locale, upper_id, lower_id, below, n)
+            CROSS JOIN LATERAL (
+                WITH RECURSIVE more (size, lowers, uppers) AS (
+                    SELECT 64, {More("64")}
+                    UNION ALL
+                    SELECT m.size * 8, {More("m.size * 8")} FROM more m WHERE m.lowers AND m.uppers
+                )
+                SELECT NOT lowers AS from_lower FROM more WHERE NOT (lowers AND uppers)
+            ) s
+            CROSS JOIN LATERAL (
+                (SELECT o.entry_id AS upper_entry, l.entry_id AS lower_entry, l.path FROM routes l
+                 CROSS JOIN LATERAL (SELECT u.entry_id FROM routes u WHERE u.anchor_route_id = p.upper_id AND u.path = p.below || l.path AND u.kind = 'canonical' LIMIT 1) o
+                 WHERE s.from_lower AND {lowers} ORDER BY l.path LIMIT $6)
+                UNION ALL
+                (SELECT u.entry_id, o.entry_id, o.path FROM routes u
+                 CROSS JOIN LATERAL (SELECT l.entry_id, l.path FROM routes l WHERE l.anchor_route_id = p.lower_id AND l.path = substr(u.path, length(p.below) + 1) AND l.kind = 'canonical' LIMIT 1) o
+                 WHERE NOT s.from_lower AND {uppers} ORDER BY {order} LIMIT $6)
+            ) c
+            ORDER BY p.n, c.path LIMIT $6
+            """;
+    }
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.anchor_key = $3 AND r.path = $4",

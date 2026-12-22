@@ -228,7 +228,11 @@ internal static class PlanExport
     /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, the reference nodes in their values, and the schema.</summary>
     internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
 
-    /// <summary>Saves a published asset's file from the Query API (no token needed); false when it isn't served.</summary>
+    /// <summary>
+    /// Saves a published asset's file from the Query API (no token needed); false when it isn't served. A file that stops coming
+    /// (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a problem, and leaves what was at
+    /// <paramref name="path"/> as it was: the file gets its name once it is whole.
+    /// </summary>
     internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct)
     {
         try
@@ -240,13 +244,49 @@ internal static class PlanExport
                 return false;
             }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await using var file = File.Create(path);
-            await response.Content.CopyToAsync(file, ct).ConfigureAwait(false);
+            var partial = $"{path}.{Guid.NewGuid():N}.part";
+            try
+            {
+                await using (var file = File.Create(partial))
+                {
+                    await CopyAsync(connection, asset, response, file, ct).ConfigureAwait(false);
+                }
+                File.Move(partial, path, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(partial);
+            }
             return true;
         }
         catch (HttpRequestException)
         {
             return false;
+        }
+    }
+
+    private static async Task CopyAsync(Connection connection, string asset, HttpResponseMessage response, FileStream file, CancellationToken ct)
+    {
+        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var buffer = new byte[81920];
+        while (true)
+        {
+            idle.CancelAfter(connection.Context.DownloadIdleTimeout);
+            int read;
+            try
+            {
+                read = await body.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                throw HostClient.Unreachable(connection.BaseUrl, $"the file of the asset {asset} stopped coming before its end");
+            }
+            if (read == 0)
+            {
+                return;
+            }
+            await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
         }
     }
 

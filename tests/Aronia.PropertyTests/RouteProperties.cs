@@ -1439,6 +1439,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             var stale = (long)(await command.ExecuteScalarAsync())!;
             Expect(stale == 0, $"{stale} published documents have a parent or sort key that isn't their placement's.");
         }
+        await using (var command = connection.Command(Invariants.SharedUrlsSql))
+        {
+            var shared = (long)(await command.ExecuteScalarAsync())!;
+            Expect(shared == 0, $"{shared} URLs are more than one page's.");
+        }
         // Every tree page without a placement has a drafted place with a key, under a parent that exists in the shared
         // draft's view (M14-A2, M14-A4: whatever happened to its drafts), and only those pages have one.
         await using (var command = connection.Command(Invariants.DraftPlacesSql))

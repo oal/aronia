@@ -1025,7 +1025,12 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Collisions** are checked against the future state with the moves a publish causes: a stored route that moves with
   an ancestor or an anchor doesn't hold its old path, and the stored descendants of a page whose path changes are checked
   at their new paths, so whole subtrees can swap in one changeset. A collision is `conflict`/`routeTaken` with the
-  `path`, `entry` and `conflictingEntry`. Uniqueness is also enforced in the database at commit.
+  `path`, `entry` and `conflictingEntry`. That goes for pages below two anchors too (#311): two mounts, or a mount and a
+  reference prefix, can be at one path or one below the other as long as no two pages below them get one URL. A publish that moves an
+  anchor compares its stored routes with those of the anchors at, above or below its new path, from the one with fewer, and nothing
+  when there is none; anchors that move together aren't compared. The database enforces uniqueness at commit among tree pages and
+  below one anchor only: the rest is the publish's validation, so a database from before that check can have two pages at one URL.
+  Other publishes go on there; publishing one of the two is refused until its slug or place, or an anchor's path, changes.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so

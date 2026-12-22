@@ -18,6 +18,14 @@ public sealed class FlakyJob : IJob
         context.Run.Attempts == 1 ? throw new InvalidOperationException("first attempt fails") : Task.FromResult<JsonNode?>(new JsonObject { ["attempt"] = context.Run.Attempts });
 }
 
+/// <summary>Fails with a message Postgres' text doesn't take as it is: a NUL and half a surrogate pair, as one quoting another server's answer can hold.</summary>
+public sealed class OddMessageJob : IJob
+{
+    public static JobDefinition Definition => new("test.oddMessage", null) { MaxAttempts = 1 };
+
+    public Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken) => throw new InvalidOperationException("answered a\0b\uD83D");
+}
+
 public sealed class DestructiveTestJob : IJob
 {
     public static JobDefinition Definition => new("test.destructive", null) { Destructive = true };
@@ -29,7 +37,7 @@ public sealed class DestructiveTestJob : IJob
 public sealed class PlatformTests
 {
     private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
-        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddJob<FlakyJob>().AddJob<DestructiveTestJob>(),
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddJob<FlakyJob>().AddJob<OddMessageJob>().AddJob<DestructiveTestJob>(),
             configuration: configuration);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -355,6 +363,16 @@ public sealed class PlatformTests
         var refused = await Assert.ThrowsAsync<HttpRequestException>(() => guarded.GetAsync(new Uri($"http://localhost:{receiver.Address.Port}/"), Ct));
         Assert.Contains("private", refused.Message, StringComparison.Ordinal);
         Assert.Empty(receiver.Requests);
+    }
+
+    [Fact]
+    public async Task A_failed_run_is_recorded_whatever_its_message_holds()
+    {
+        await using var host = await StartAsync();
+        var queued = (await host.Authoring.PostJson("jobs/test.oddMessage/run")).Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        var run = (await host.Authoring.GetJson($"jobs/runs/{queued["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(("failed", "answered a\uFFFDb\uFFFD"), ((string?)run["state"], (string?)run["error"]));
     }
 
     [Fact]

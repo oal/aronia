@@ -245,6 +245,17 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         """;
 
     /// <summary>
+    /// The URLs that more than one page has as its own (canonical), in the tree or below any mount or reference prefix: the
+    /// database refuses two only in the tree or below one anchor, the publish the rest (#311).
+    /// </summary>
+    internal const string SharedUrlsSql = """
+        SELECT count(*) FROM (
+            SELECT r.site_id, r.locale, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END AS url
+            FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
+            WHERE r.kind = 'canonical' GROUP BY 1, 2, 3 HAVING count(*) > 1) shared
+        """;
+
+    /// <summary>
     /// The rows of <c>entry_find_keys</c> that differ from a derivation of them from scratch, either way, for the entries
     /// in <c>$1</c>. Written apart from the migration's <c>refresh_entry_find_keys</c>, from 06's definitions, in two views
     /// of an entry not only in a changeset: as the shared drafts have it (shared) and as published (what a changeset's view

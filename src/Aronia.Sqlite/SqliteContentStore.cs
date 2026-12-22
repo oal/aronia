@@ -1208,7 +1208,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     public async ValueTask<IReadOnlyList<(Guid TreeEntry, Guid AnchoredEntry, string Path)>> FindAnchorCollisionsAsync(string siteId, string locale, string key, Guid? anchorEntry,
-        string newPath, CancellationToken ct) =>
+        string newPath, int limit, CancellationToken ct) =>
         await ListAsync(
             """
             SELECT t.entry_id, r.entry_id, t.path
@@ -1217,9 +1217,63 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             JOIN routes t ON t.site_id = a.site_id AND t.locale = a.locale AND t.kind = 'canonical' AND t.anchor_route_id IS NULL
                          AND t.path = CASE WHEN $5 = '/' THEN '/' || r.path ELSE $5 || '/' || r.path END
             WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind IN ('mount', 'anchor') AND a.anchor_entry_id IS NOT DISTINCT FROM $4
-            ORDER BY t.path LIMIT 20
+            ORDER BY t.path LIMIT $6
             """,
-            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.Text(newPath), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsNearAsync(IReadOnlyCollection<(string SiteId, string Locale, string Path)> places, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, RouteRow>();
+        foreach (var (siteId, locale, path) in places)
+        {
+            var below = path.TrimEnd('/');
+            foreach (var anchor in await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.path IN (SELECT value FROM json_each($3))",
+                MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(RouteRow.Join(path, "-")))).ConfigureAwait(false))
+            {
+                found[anchor.Id!.Value] = anchor;
+            }
+            // "0" is the character after "/".
+            foreach (var anchor in await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.path >= $3 AND r.path < $4",
+                MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(below + "/"), Sql.Text(below + "0")).ConfigureAwait(false))
+            {
+                found[anchor.Id!.Value] = anchor;
+            }
+        }
+        return [.. found.Values];
+    }
+
+    /// <summary>
+    /// Goes through the routes of the pair's anchor that has fewer and looks each up below the other. Which one that is comes from asking both
+    /// whether they have more than 64, 512, … until one hasn't.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>> FindSharedPathsAsync(IReadOnlyList<AnchorPair> pairs, int limit, CancellationToken ct)
+    {
+        var found = new List<(int Pair, Guid UpperEntry, Guid LowerEntry, string Path)>();
+        for (var n = 0; n < pairs.Count && found.Count < limit; n++)
+        {
+            var pair = pairs[n];
+            const string lowers = "l.anchor_route_id = $2 AND l.kind = 'canonical'";
+            var uppers = "u.anchor_route_id = $1 AND u.kind = 'canonical'" + (pair.Below.Length > 0 ? " AND u.path >= $3 AND u.path < rtrim($3, '/') || '0'" : "");
+            var fromLower = false;
+            for (var size = 64L; ; size *= 8)
+            {
+                var (moreLowers, moreUppers) = (await ListAsync(
+                    $"SELECT EXISTS (SELECT 1 FROM routes l WHERE {lowers} ORDER BY l.path LIMIT 1 OFFSET $4), EXISTS (SELECT 1 FROM routes u WHERE {uppers} ORDER BY u.path LIMIT 1 OFFSET $4)",
+                    r => (r.GetBoolean(0), r.GetBoolean(1)), ct, Sql.Uuid(pair.Upper), Sql.Uuid(pair.Lower), Sql.Text(pair.Below), Sql.Long(size)).ConfigureAwait(false))[0];
+                if (!moreLowers || !moreUppers)
+                {
+                    fromLower = !moreLowers;
+                    break;
+                }
+            }
+            // CROSS JOIN keeps SQLite to the order written.
+            found.AddRange(await ListAsync(fromLower
+                ? $"SELECT u.entry_id, l.entry_id, l.path FROM routes l CROSS JOIN routes u ON u.anchor_route_id = $1 AND u.kind = 'canonical' AND u.path = $3 || l.path WHERE {lowers} ORDER BY l.path LIMIT $4"
+                : $"SELECT u.entry_id, l.entry_id, l.path FROM routes u CROSS JOIN routes l ON {lowers} AND l.path = substr(u.path, length($3) + 1) WHERE {uppers} ORDER BY u.path LIMIT $4",
+                r => (n, r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.Uuid(pair.Upper), Sql.Uuid(pair.Lower), Sql.Text(pair.Below), Sql.Int(limit - found.Count)).ConfigureAwait(false));
+        }
+        return found;
+    }
 
     public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
         CancellationToken ct)
