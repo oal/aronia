@@ -33,5 +33,7 @@
     <Compile Include="../Aronia.PropertyTests/Invariants.cs" Link="PropertyTests/Invariants.cs" />
     <Compile Include="../Aronia.PropertyTests/SqliteChecks.cs" Link="PropertyTests/SqliteChecks.cs" />
     <Compile Include="../Aronia.PropertyTests/PropertyFailure.cs" Link="PropertyTests/PropertyFailure.cs" />
+    <!-- The scan for JsonArray.Add<T>, which a native AOT publish refuses. -->
+    <Compile Include="../Aronia.Cli.Tests/JsonArrayAdds.cs" Link="JsonArrayAdds.cs" />
   </ItemGroup>
 </Project>

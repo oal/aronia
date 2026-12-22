@@ -723,7 +723,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - A headless host publishes as native AOT, as an opt-in ([02](docs/spec/02-architecture.md#native-aot)): its packages set `IsAotCompatible`
   (a new one does too), so write `jsonArray.Add((JsonNode)value)`, bind configuration with `EnableConfigurationBindingGenerator`
   and map endpoints with a `RequestDelegate` (route values from `HttpContext`). The analyzers miss a `JsonArray` collection
-  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); only the publish finds that. `scripts/e2e-aot.sh` is the proof: the sample host
+  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
   (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
