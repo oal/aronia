@@ -37,10 +37,11 @@ summary on the same entry, the common case), and a page drafted in one layer und
 gets its path from the published parent. Spec 11 promises preview equivalence, so the stack now reads the overlap
 merged:
 
-- One indexed query over the stack's `draft_documents` and `draft_routes` names the overlap in the request's site:
-  entries with documents in more than one of the stack's layers, pages drafted in one layer whose tree parent has a
-  canonical draft route in another, and mounted pages with a route in one layer under a mount another layer moves
-  (M5-A2).
+- One indexed query over the stack's drafts, recorded changes, `draft_documents` and `draft_routes` names the overlap in
+  the request's site: entries that more than one of the stack's layers changes (by drafts and changes, not by documents: a
+  layer that drafts only the invariant part of a never-published entry has no document of it), pages drafted in one
+  layer whose tree parent has a canonical draft route in another, and mounted pages with a route in one layer under a
+  mount another layer moves (M5-A2).
 - For those entries only, the domain core (`StackOverlayBuilder`) merges the layers' drafts field by field, bottom
   layer first, and projects the result with the projection every layer uses (computed values, `sys.title`, reference
   ids, the route with each tree page's parent path read from the stack, the overlay's own when the parent is in it);

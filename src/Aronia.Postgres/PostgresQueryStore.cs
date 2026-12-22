@@ -145,22 +145,33 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return [];
         }
-        // Per (site, entry, locale): the highest layer's row and how many layers have one. Overlap: more than one layer,
-        // a page whose parent (as its highest layer has it) has a canonical draft route in another layer, or a mounted
+        // Overlap: an entry that more than one layer changes, by its drafts and recorded changes rather than its documents
+        // (a layer that drafts an entry's invariant part alone has no document of it while the variants are in another);
+        // a page whose parent (as its highest layer has it) has a canonical draft route in another layer; or a mounted
         // page with a route of its own in one layer under a mount that another layer moves (each layer derives the routes of
-        // pages it doesn't draft below its own mount, and the highest one's count).
+        // pages it doesn't draft below its own mount, and the highest one's count). At most one layer is the shared drafts,
+        // which no index names, so what the changesets change is looked up there by entry.
+        var shared = stack.Layers.Contains(StackSource.SharedLayer) ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "";
         return await ListAsync(
             $"""
-            SELECT DISTINCT t.entry_id FROM (
+            WITH own AS (
+                SELECT d.entry_id, d.changeset_id FROM drafts d WHERE d.changeset_id = ANY({QuerySql.Layers(stack)})
+                UNION
+                SELECT c.entry_id, c.changeset_id FROM changes c JOIN changesets s ON s.id = c.changeset_id
+                WHERE c.changeset_id = ANY({QuerySql.Layers(stack)}) AND s.state NOT IN ('published', 'abandoned')
+            )
+            SELECT o.entry_id FROM (SELECT entry_id, count(*) AS layers FROM own GROUP BY entry_id) o JOIN entries e ON e.id = o.entry_id
+            WHERE (e.site_id = $1 OR e.site_id IS NULL) AND (o.layers > 1 {shared})
+            UNION
+            SELECT t.entry_id FROM (
                 SELECT dd.entry_id, dd.site_id, layer.n, dd.doc -> 'sys' ->> 'parent' AS parent,
-                       count(*) OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale) AS layers,
                        row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY layer.n DESC) AS rank
                 FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
-                WHERE dd.site_id = $1 OR dd.site_id IS NULL
+                WHERE dd.site_id = $1
             ) t
-            WHERE t.rank = 1 AND (t.layers > 1 OR (t.parent IS NOT NULL AND t.site_id IS NOT NULL AND EXISTS (
+            WHERE t.rank = 1 AND t.parent IS NOT NULL AND EXISTS (
                 SELECT 1 FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS other(id, n) ON r.layer_id = other.id
-                WHERE r.entry_id = t.parent::uuid AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
+                WHERE r.entry_id = t.parent::uuid AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
             UNION
             SELECT r.entry_id FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON r.layer_id = layer.id
             WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (

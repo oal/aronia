@@ -222,6 +222,13 @@ public sealed class QueryProperties
     public sealed record UnpublishArticle(int Layer, string? Locale) : LayerChange(Layer);
 
     /// <summary>
+    /// Drafts a part of an author that was never published (created in the shared drafts, with an en variant): its invariant
+    /// <c>handle</c>, or the en or nb bio (nb is added by the layer). A changeset's layer alone has no document of it, or
+    /// one without the rest of the entry (#270).
+    /// </summary>
+    public sealed record SetAuthor(int Layer, string Part, int Value) : LayerChange(Layer);
+
+    /// <summary>
     /// Restores in a changeset a page deleted before the layers were written (with a shared draft of its summary left over,
     /// when <paramref name="Leftover"/>): the changeset may then draft it, its first draft copying that leftover draft.
     /// </summary>
@@ -244,6 +251,7 @@ public sealed class QueryProperties
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Unpublish(l, p))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Delete(l, p))),
         (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetArticle(l, part, v))),
+        (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetAuthor(l, part, v))),
         (1, Gen.Select(Gen.Int[1, 2], fallbackRouting ? Gen.Const((string?)null) : Gen.OneOfConst<string?>(null, "nb"), (l, locale) => (LayerChange)new UnpublishArticle(l, locale))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], Gen.Bool, (l, p, leftover) => (LayerChange)new RestorePage(l, p, leftover))));
 
@@ -280,6 +288,7 @@ public sealed class QueryProperties
             Delete d => !drafted.Any(x => x.Page == d.Page && x.Layer >= d.Layer) && takenDown.TryAdd(d.Page, d),
             SetArticle a when takenDown.TryGetValue(-1, out var down) && down.Layer == a.Layer => false,
             SetArticle a => (fieldOwner.TryAdd((-1, a.Part), a.Layer) || fieldOwner[(-1, a.Part)] == a.Layer) && (drafted.Add((-1, a.Layer)) || true),
+            SetAuthor a => fieldOwner.TryAdd((-2, a.Part), a.Layer) || fieldOwner[(-2, a.Part)] == a.Layer,
             UnpublishArticle u => !drafted.Contains((-1, u.Layer)) && takenDown.TryAdd(-1, u),
             _ => true,
         }).ToList();
@@ -365,7 +374,10 @@ public sealed class QueryProperties
                 }
                 await api.SendAsync(HttpMethod.Post, $"entries/{pages[restore.Page]}/delete", null, HttpStatusCode.OK);
             }
-            var sharedDrafts = new HashSet<string>();
+            var newAuthor = (string)(await api.SendAsync(HttpMethod.Post, "entries",
+                new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Per" } }, HttpStatusCode.Created))["entry"]!["id"]!;
+            var newAuthorInNb = false;
+            var sharedDrafts = new HashSet<string> { newAuthor };
             var fresh = 0;
             foreach (var change in program.Changes)
             {
@@ -441,6 +453,20 @@ public sealed class QueryProperties
                             sharedDrafts.Add(article);
                         }
                         await api.SendAsync(HttpMethod.Patch, $"entries/{article}", body, HttpStatusCode.OK);
+                        break;
+                    }
+                    case SetAuthor set:
+                    {
+                        var fields = new JsonObject { [set.Part == "invariant" ? "handle" : "bio"] = $"{set.Part}-{set.Value}" };
+                        var adds = set.Part == "nb" && !newAuthorInNb;
+                        var body = new JsonObject { ["locale"] = set.Part == "invariant" ? "en" : set.Part, [adds ? "fields" : "set"] = fields };
+                        if (set.Layer > 0)
+                        {
+                            body["changeset"] = changesets[set.Layer - 1];
+                        }
+                        newAuthorInNb |= adds;
+                        await (adds ? api.SendAsync(HttpMethod.Post, $"entries/{newAuthor}/locales", body, HttpStatusCode.Created)
+                            : api.SendAsync(HttpMethod.Patch, $"entries/{newAuthor}", body, HttpStatusCode.OK));
                         break;
                     }
                     case UnpublishArticle down:
@@ -561,7 +587,7 @@ public sealed class QueryProperties
     /// <summary>
     /// The localized article as its site serves it in each locale (its status when it isn't served): in docs by its
     /// prefixed paths, in hosts by its one path with each locale, with its reference and link to the en-only page, and
-    /// that page's child with its breadcrumbs.
+    /// that page's child with its breadcrumbs. And the shared authors in each locale.
     /// </summary>
     private static async Task ReadLocalizedAsync(Api api, string site, string? token, Dictionary<string, JsonNode?> reads)
     {
@@ -573,6 +599,10 @@ public sealed class QueryProperties
         {
             var (status, json) = await api.QueryStatusAsync($"sites/{site}/resolve?{query}", token);
             reads[site + " " + query] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
+        }
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            reads[$"{site} authors {locale}"] = await PagedAsync(api, $"entries?site={site}&type=author&locale={locale}&sort=title&select=name,handle,bio", token);
         }
     }
 
