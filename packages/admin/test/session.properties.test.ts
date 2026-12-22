@@ -19,7 +19,8 @@
 // - every patch is one the core's grammar accepts (no set inside an item the patch removes, no op on a value the
 //   patch also sets, set and unset apart), and names no item that the draft it is based on, with the operations before
 //   it, doesn't have;
-// - a list operation shows the list with only that done to it, and what is written alone is saved in the order shown;
+// - a list operation shows the list with only that done to it, what is written alone is saved in the order shown, and
+//   neither a send nor what comes of it (an answer, a refusal, a conflict elsewhere, trying again) changes the order;
 // - every conflict the form shows is at a place another writer changed (a referenced entry published is no change), and
 //   none is over a value the person typed over since with what the draft holds;
 // - a refusal's message is held on the change it names (its index-based pointers read against the patched draft), and
@@ -259,6 +260,8 @@ class Host {
   shared: { [id: string]: JsonObject } = { R1: { headline: "Shared" } };
   /** Places (by key path) another writer changed: Kari, or the form's own writes through other operations. */
   othersChanged = new Set<string>();
+  /** The revisions such a write made. */
+  othersRevisions: number[] = [];
   /** The form's last patch: refused for a BAD value (with the places named), refused otherwise, or written. */
   lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
   /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
@@ -311,6 +314,7 @@ class Host {
       if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
     }
     this.commit(fields, changed);
+    if (changed.length > 0) this.othersRevisions.push(this.revision);
   }
 
   /**
@@ -679,18 +683,46 @@ async function run(commands: readonly Command[]): Promise<void> {
     }
     return refuse(named, refusalOf);
   };
-  // Sending changes nothing of what the form shows, neither a value nor a list's order, beside refused values and items
-  // (a refused move or removal can be what an operation sent now was placed by: then only the order may differ).
-  const unordered = (v: JsonValue): JsonValue =>
-    Array.isArray(v) ? v.map(unordered).sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unordered(x)])) : v;
+  // Sending changes nothing of what the form shows, neither a value nor a list's order, whatever is refused and held.
   const take = session.buffer.take.bind(session.buffer);
   session.buffer.take = () => {
     const before = session.buffer.local();
     const batch = take();
     const after = session.buffer.local();
-    const refusedOp = session.heldAt().some((h) => h.change.kind === "op" && h.change.op.op !== "insert");
-    if (!(refusedOp ? same(unordered(before), unordered(after)) : same(before, after))) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
+    if (!same(before, after)) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
     return batch;
+  };
+  // Nor does what comes of it change the order of what is still shown, in a list nobody else touched meanwhile (#297).
+  const keepsOrder = <T,>(what: string, untouched: (list: string, server: JsonObject) => boolean, step: () => T): T => {
+    const { buffer } = session;
+    const [server, before] = [buffer.server, ordersOf(buffer.local())];
+    const result = step();
+    const after = ordersOf(buffer.local());
+    for (const [list, keys] of before) {
+      const now = after.get(list);
+      if (!now || !untouched(list, server)) continue;
+      const [was, is] = [keys.filter((k) => now.includes(k)), now.filter((k) => keys.includes(k))];
+      if (was.join() !== is.join()) host.violations.push({ kind: `orderBy${what}`, detail: `${list}: ${keys.join()} -> ${now.join()}` });
+    }
+    return result;
+  };
+  const sameList = (list: string, server: JsonObject) => ordersOf(server).get(list)?.join() === ordersOf(session.buffer.server).get(list)?.join();
+  const refusing = session.buffer.refuse;
+  session.buffer.refuse = (named, refusalOf) => keepsOrder("Refusal", sameList, () => refusing(named, refusalOf));
+  const conflicted = session.buffer.conflicted.bind(session.buffer);
+  session.buffer.conflicted = (read, revision) => keepsOrder("Conflict", sameList, () => conflicted(read, revision));
+  const succeeded = session.buffer.succeeded.bind(session.buffer);
+  session.buffer.succeeded = (answer, revision) => {
+    const base = session.buffer.revision;
+    return keepsOrder("Answer", () => !host.othersRevisions.some((at) => at > base && at <= session.buffer.revision), () => succeeded(answer, revision));
+  };
+  // Nor does sending refused changes again, or discarding some (but for an item whose refused move goes).
+  const releaseHeld = session.buffer.releaseHeld.bind(session.buffer);
+  session.buffer.releaseHeld = (path) => keepsOrder("TryAgain", () => true, () => releaseHeld(path));
+  const discardHeld = session.buffer.discardHeld.bind(session.buffer);
+  session.buffer.discardHeld = (path) => {
+    const moved = session.heldAt().some((h) => h.change.kind === "op" && h.change.op.op === "move" && (path === undefined || isWithin(pathOf(h.change), path)));
+    keepsOrder("Discard", () => !moved, () => discardHeld(path));
   };
   let shown = session.buffer.revision;
   /** Values the form has shown, by text path (in its fields, or as theirs in a conflict). */
@@ -743,7 +775,6 @@ async function run(commands: readonly Command[]): Promise<void> {
   const operate = (op: ListOp) => {
     const before = keysAt(session.values, op.path);
     session.op(op);
-    if (session.heldAt().length > 0) return;
     const key = op.op === "insert" ? String(op.value["key"]) : op.key;
     const expected = before.filter((k) => k !== key);
     if (op.op !== "remove") {
@@ -1448,6 +1479,39 @@ describe("saving under concurrent edits (property)", () => {
     ]);
     // And without Undo: one put in before s3, which is moved to the front after.
     await run([{ c: "insert", list: 0, anchor: 2, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 0 }, { c: "saved" }]);
+  });
+
+  it("keeps a list's order when the save after a refused item is refused too, or meets a conflict (#297)", async () => {
+    // One put in after s1 and refused, then s3 moved to right after s1.
+    const ok: Command = { c: "answer", how: "ok" };
+    const heading = (value: string): Command => ({ c: "type", pick: 0, value });
+    const closed: Command[] = [{ c: "close", closed: true }, { c: "send" }, ok, ok];
+    const moved: Command[] = [{ c: "insert", list: 0, anchor: 0, value: "BAD" }, { c: "saved" }, { c: "move", list: 0, pick: 3, to: 3 }];
+    await run([...moved, heading("BAD"), { c: "saved" }]);
+    await run([...moved, heading("A"), { c: "kari", what: 0, pick: 0, value: "K1" }, { c: "send" }, ok, ok, { c: "saved" }]);
+    // The move refused too (the changeset was closed), and another item put in beside it.
+    await run([...moved, ...closed, { c: "insert", list: 0, anchor: 1, value: "A" }, { c: "close", closed: false }, { c: "saved" }]);
+  });
+
+  it("keeps a list's order around a refused move, whatever is refused or moved after it (#297)", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    // s1 moved last and refused; then an item put in beside s3 and s3 taken out, refused as well (seed 204).
+    await run([{ c: "move", list: 0, pick: 0, to: 1 }, { c: "close", closed: true }, { c: "send" }, ok, ok, { c: "insert", list: 0, anchor: 1, value: "A" }, { c: "remove", list: 0, pick: 1 }, { c: "send" }, ok, ok]);
+    // Undo's own moves refused, with one of the items moved again meanwhile (seed 207).
+    await run([
+      { c: "close", closed: true },
+      { c: "fieldOpen", pick: 34, widen: false },
+      { c: "type", pick: 0, value: "A" },
+      { c: "send" },
+      { c: "fieldUndo" },
+      ok,
+      { c: "move", list: 0, pick: 0, to: 1 },
+      ok,
+      ok,
+      { c: "kari", what: 10, pick: 0, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "keep", pick: 0 },
+    ]);
   });
 
   it("asks nothing about a sent value typed over since with what someone else saved there", async () => {

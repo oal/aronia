@@ -465,6 +465,113 @@ describe("refused items beside each other", () => {
   });
 });
 
+describe("a list's order around what the core refused (#297)", () => {
+  const list = { path: "sections" };
+  const item = (key: string) => ({ key, type: "hero", fields: { headline: key } });
+  const three = { heading: "Hello", sections: ["s1", "s2", "s3"].map(item) };
+  const order = (f: { [key: string]: unknown }) => (f["sections"] as { key: string }[]).map((i) => i.key).join();
+  const refusal = () => ({ code: "validation", reason: null, message: "No" });
+  const make = () => new EditBuffer(three, 1, keys);
+  /** h put in after s1 and refused. */
+  const withItem = () => {
+    const buffer = make();
+    buffer.op({ op: "insert", ...list, value: item("h"), after: "s1" });
+    buffer.take();
+    buffer.refuse(new Set([0]), refusal);
+    return buffer;
+  };
+  /** s3 moved to the front, and refused. */
+  const withMove = () => {
+    const buffer = make();
+    buffer.op({ op: "move", ...list, key: "s3", before: "s1" });
+    buffer.take();
+    buffer.refuse(new Set([0]), refusal);
+    return buffer;
+  };
+
+  it("is kept when the save after a refused item is refused, or meets a conflict", () => {
+    for (const named of [new Set([1]), new Set<number>()]) {
+      const buffer = withItem();
+      buffer.op({ op: "move", ...list, key: "s3", after: "s1" });
+      buffer.set("heading", "A");
+      expect(order(buffer.local())).toBe("s1,s3,h,s2");
+      buffer.take();
+      expect(order(buffer.local())).toBe("s1,s3,h,s2");
+      buffer.refuse(named, refusal);
+      expect(order(buffer.local())).toBe("s1,s3,h,s2");
+    }
+    const buffer = withItem();
+    buffer.op({ op: "move", ...list, key: "s3", after: "s1" });
+    buffer.set("heading", "A");
+    buffer.take();
+    expect(buffer.conflicted({ ...three, heading: "Kari's" }, 2)).toHaveLength(1);
+    expect(order(buffer.local())).toBe("s1,s3,h,s2");
+    // Sent again and written, too; and tried again, the item goes where it is shown.
+    buffer.take();
+    buffer.succeeded({ heading: "Kari's", sections: ["s1", "s3", "s2"].map(item) }, 3);
+    expect(order(buffer.local())).toBe("s1,s3,h,s2");
+    buffer.releaseHeld();
+    expect(toPatch(buffer.take()!.changes).ops).toEqual([{ op: "insert", ...list, value: item("h"), after: "s3" }]);
+  });
+
+  it("is kept beside a refused move: an item put in beside the moved one goes beside the nearest the draft has there", () => {
+    const buffer = withMove();
+    buffer.op({ op: "insert", ...list, value: item("n"), after: "s3" });
+    expect(order(buffer.local())).toBe("s3,n,s1,s2");
+    expect(toPatch(buffer.take()!.changes).ops).toEqual([{ op: "insert", ...list, value: item("n"), before: "s1" }]);
+    expect(order(buffer.local())).toBe("s3,n,s1,s2");
+    buffer.succeeded({ heading: "Hello", sections: ["n", "s1", "s2", "s3"].map(item) }, 2);
+    expect(order(buffer.local())).toBe("s3,n,s1,s2");
+    buffer.discardHeld();
+    expect(order(buffer.local())).toBe("n,s1,s2,s3");
+  });
+
+  it("is kept when everything sent is refused, with a move refused before placed beside an item put in since", () => {
+    const buffer = make();
+    buffer.op({ op: "move", ...list, key: "s1", after: "s3" });
+    buffer.take();
+    buffer.refuse(new Set(), refusal);
+    buffer.op({ op: "insert", ...list, value: item("n"), after: "s3" });
+    buffer.op({ op: "remove", ...list, key: "s3" });
+    buffer.take();
+    buffer.refuse(new Set(), refusal);
+    expect(order(buffer.local())).toBe("s2,n,s1");
+    // Nothing of it goes when the draft is read again.
+    buffer.refresh({ ...three, heading: "Kari's" }, 2);
+    expect(order(buffer.local())).toBe("s2,n,s1");
+    expect(buffer.held).toHaveLength(3);
+  });
+
+  it("is kept when an item whose move is refused was moved again since, and another placed beside it in between", () => {
+    const buffer = make();
+    buffer.op({ op: "move", ...list, key: "s1", after: "s3" });
+    buffer.op({ op: "insert", ...list, value: item("n"), after: "s1" });
+    buffer.take();
+    buffer.op({ op: "move", ...list, key: "s1", before: "s3" });
+    expect(order(buffer.local())).toBe("s2,s1,s3,n");
+    buffer.refuse(new Set([0]), refusal);
+    expect([order(buffer.local()), buffer.held]).toEqual(["s2,s1,s3,n", []]);
+    // Moved where it already was but for the refused move, which didn't take it there: this one does.
+    const again = make();
+    again.op({ op: "move", ...list, key: "s2", before: "s1" });
+    again.op({ op: "move", ...list, key: "s3", after: "s2" });
+    again.take();
+    again.op({ op: "move", ...list, key: "s2", before: "s3" });
+    again.refuse(new Set(), refusal);
+    expect(order(again.local())).toBe("s2,s3,s1");
+  });
+
+  it("is kept for the others when one of several refused items goes", () => {
+    const buffer = make();
+    buffer.op({ op: "insert", ...list, value: item("h1"), after: "s1" });
+    buffer.op({ op: "insert", ...list, value: item("h2"), after: "h1" });
+    buffer.take();
+    buffer.refuse(new Set(), refusal);
+    buffer.discardHeld("sections[k:h1]");
+    expect(order(buffer.local())).toBe("s1,h2,s2,s3");
+  });
+});
+
 describe("what Undo goes back to", () => {
   it("takes someone else's change in an item the person added without a refused text beside it", () => {
     const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }) };
