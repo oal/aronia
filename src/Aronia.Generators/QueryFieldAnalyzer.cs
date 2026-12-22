@@ -11,7 +11,8 @@ using Aronia.Query;
 namespace Aronia.Generators;
 
 /// <summary>
-/// Checks a <c>SiteQuery&lt;T&gt;</c>'s filters, sorts and counts on a field (docs/spec/04-schema.md#analyzers): the field must be
+/// Checks a typed query's filters, sorts and counts on a field, on a <c>SiteQuery&lt;T&gt;</c> and, after <c>Select</c>, on a
+/// <c>SiteQuery&lt;T, TResult&gt;</c> (docs/spec/04-schema.md#analyzers): the field must be
 /// <c>[Filterable]</c> (or <c>[Sortable]</c>, not a decimal) and take the operator, as <c>QueryPlan</c> requires when the
 /// list is read. For an interface, the types that implement it count: a query fails when a type every site has refuses the
 /// field, or every type does (a type with <c>[AllowedIn]</c> is queried only in its sites, which the build doesn't know).
@@ -42,16 +43,20 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
+            var projected = start.Compilation.GetTypeByMetadataName("Aronia.Reading.SiteQuery`2");
             var types = new Lazy<IReadOnlyList<INamedTypeSymbol>>(() => EntryTypes(start.Compilation));
-            start.RegisterOperationAction(operation => Check(operation, query, types), OperationKind.Invocation);
+            start.RegisterOperationAction(operation => Check(operation, query, projected, types), OperationKind.Invocation);
         });
     }
 
-    private static void Check(OperationAnalysisContext context, INamedTypeSymbol query, Lazy<IReadOnlyList<INamedTypeSymbol>> model)
+    private static void Check(OperationAnalysisContext context, INamedTypeSymbol query, INamedTypeSymbol? projected,
+        Lazy<IReadOnlyList<INamedTypeSymbol>> model)
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
-        if (!SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, query) || method.Parameters.Length == 0 ||
+        var on = method.ContainingType.OriginalDefinition;
+        // The first type argument is the queried type on both; the second is what the selector makes.
+        if (!(SymbolEqualityComparer.Default.Equals(on, query) || SymbolEqualityComparer.Default.Equals(on, projected)) || method.Parameters.Length == 0 ||
             method.Parameters[0].Type is not INamedTypeSymbol { Name: "Expression" or "String" } ||
             method.ContainingType.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Interface } queried)
         {
