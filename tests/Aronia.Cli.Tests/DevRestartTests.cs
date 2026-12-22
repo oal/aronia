@@ -85,7 +85,7 @@ public sealed class DevRestartTests
         var log = Log();
         Assert.True(log.Contains("Running. Press Ctrl+C", StringComparison.Ordinal), log);
         Assert.Contains("the model's site changed from 'main' to 'shop'", log, StringComparison.Ordinal);
-        Assert.Contains($"Host: removed {Path.Combine("Site.Cms", "obj", "Debug", "net10.0", AppHost)}, which an interrupted build left unfinished.", log, StringComparison.Ordinal);
+        Assert.Contains($"Host: removed Site.Cms/obj/Debug/net10.0/{AppHost}, which an interrupted build left unfinished.", log, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -104,6 +104,8 @@ public sealed class DevRestartTests
             cli.Write($"Site.Cms/bin/Debug/net10.0/{copy}", ""),
             cli.Write("Site.Cms/bin/Debug/net10.0/Site.Cms.deps.json", ""),
             cli.Write("Site.Cms/bin/Debug/net10.0/Site.Cms.runtimeconfig.json", ""),
+            cli.Write("Site.Cms/bin/Debug/net10.0/Site.Cms.staticwebassets.endpoints.json", ""),
+            cli.Write($"Site.Cms/bin/Debug/net10.0/linux-x64/{copy}", ""),
         ];
         var finished = cli.Write($"Site.Cms/obj/Release/net10.0/{AppHost}", "finished");
         var finishedCopy = cli.Write($"Site.Cms/bin/Release/net10.0/{copy}", "finished");
@@ -117,6 +119,12 @@ public sealed class DevRestartTests
             cli.Write("Site.Cms/obj/marker", ""),
             cli.Write("Site.Cms/bin/Debug/net10.0/marker", ""),
             cli.Write("Site.Cms/obj/Debug/net10.0/Site.Cms.dll", "finished"),
+            cli.Write("Site.Cms/obj/Debug/net10.0/linux-x64/Site.Cms.dll", "finished"),
+            cli.Write("Site.Cms/obj/Release/net10.0/Site.Cms.dll", "finished"),
+            // The project's own files, copied to the output or put there.
+            cli.Write("Site.Cms/bin/Debug/net10.0/empty.json", ""),
+            cli.Write("Site.Cms/bin/Debug/net10.0/data/Site.Cms.deps.json", ""),
+            cli.Write("Site.Cms/bin/notes.json", ""),
             // Not the host's build.
             cli.Write("Site.Cms/wwwroot/empty.json", ""),
             cli.Write($"Model/obj/Debug/net10.0/{AppHost}", ""),
@@ -136,6 +144,83 @@ public sealed class DevRestartTests
         Assert.All(unfinished, path => Assert.False(File.Exists(path)));
         Assert.All(others, path => Assert.True(File.Exists(path)));
         Assert.Empty(UnfinishedBuild.RemoveFiles(project));
+    }
+
+    [Fact]
+    public void Links_are_not_followed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a right there that a test run may not have.");
+        using var cli = new CliHarness();
+        var project = Path.Combine(cli.Directory, "Site.Cms");
+        cli.Write("Site.Cms/obj/Debug/net10.0/Site.Cms.dll", "finished");
+        cli.Write("Site.Cms/obj/Release/net10.0/Site.Cms.dll", "finished");
+        var unfinished = cli.Write("Site.Cms/bin/Release/net10.0/Site.Cms.deps.json", "");
+        List<string> others =
+        [
+            cli.Write("Site.Cms/empty.json", ""),
+            cli.Write("out/net10.0/Site.Cms.deps.json", ""),
+            cli.Write("out/empty.json", ""),
+        ];
+        // An output folder that is a link, and links in obj and bin that lead out, or round and round.
+        Directory.CreateSymbolicLink(Path.Combine(project, "bin", "Debug"), "../../out");
+        Directory.CreateSymbolicLink(Path.Combine(project, "bin", "loop"), "..");
+        Directory.CreateSymbolicLink(Path.Combine(project, "obj", "loop"), "..");
+        Directory.CreateSymbolicLink(Path.Combine(project, "obj", "Debug", "link"), "../../../out");
+
+        Assert.Equal([unfinished], UnfinishedBuild.RemoveFiles(project));
+        Assert.All(others, path => Assert.True(File.Exists(path)));
+    }
+
+    [Theory]
+    [InlineData("obj")]
+    [InlineData("bin")]
+    public void An_obj_or_bin_that_is_a_link_is_left_alone(string folder)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a right there that a test run may not have.");
+        using var cli = new CliHarness();
+        var project = Path.Combine(cli.Directory, "Site.Cms");
+        cli.Write("Site.Cms/obj/Debug/net10.0/Site.Cms.dll", "finished");
+        cli.Write($"Site.Cms/{folder}/Debug/net10.0/Site.Cms.deps.json", "");
+        var moved = Path.Combine(cli.Directory, "moved");
+        Directory.Move(Path.Combine(project, folder), moved);
+        Directory.CreateSymbolicLink(Path.Combine(project, folder), "../moved");
+
+        Assert.Empty(UnfinishedBuild.RemoveFiles(project));
+        Assert.True(File.Exists(Path.Combine(moved, "Debug", "net10.0", "Site.Cms.deps.json")));
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_deleted_does_not_keep_the_others()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            Assert.Skip("A folder without write access keeps its files only on Unix, and not from root.");
+            return;
+        }
+        using var cli = new CliHarness();
+        var project = Path.Combine(cli.Directory, "Site.Cms");
+        List<string> unfinished =
+        [
+            cli.Write($"Site.Cms/obj/Debug/net10.0/{AppHost}", ""),
+            cli.Write($"Site.Cms/obj/Debug/net8.0/{AppHost}", ""),
+            cli.Write($"Site.Cms/obj/Debug/net9.0/{AppHost}", ""),
+        ];
+        // Each in turn, so one of them is found before the others whatever the order.
+        foreach (var held in unfinished)
+        {
+            unfinished.ForEach(path => File.WriteAllText(path, ""));
+            var folder = Path.GetDirectoryName(held)!;
+            var mode = File.GetUnixFileMode(folder);
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                Assert.Equal(unfinished.Where(path => path != held).Order(StringComparer.Ordinal), UnfinishedBuild.RemoveFiles(project).Order(StringComparer.Ordinal));
+            }
+            finally
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        }
     }
 
     private static string AppHost => OperatingSystem.IsWindows() ? "apphost.exe" : "apphost";

@@ -281,8 +281,8 @@ As built (M6-B):
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
   while it waits for the first start. Before each start of the host it removes
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
-  and `bin`: an empty or not yet executable apphost, or an empty `.json` file, which later builds would take as up to date so
-  that the host could never start. Child output is prefixed (`[host]`,
+  and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
+  host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
