@@ -110,6 +110,67 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         Task AnalyzeAsync() => SqliteTestStorage.Selected ? Task.CompletedTask : Database.ExecuteAsync(host, "ANALYZE");
     }
 
+    /// <summary>What another page's publish pays for changesets scheduled one after another (#327): one with many pages before those that rename a section each.</summary>
+    [Theory]
+    [InlineData("a changeset with 1 000 stories", 1_000, 0)]
+    [InlineData("a changeset with 1 000 pages", 1_000, 0)]
+    [InlineData("nothing", 0, 40)]
+    public async Task Many_changesets_scheduled_after(string what, int pages, int below)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        const int Later = 50;
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        if (pages > 0)
+        {
+            await ScheduleAsync(1, async changeset =>
+            {
+                for (var i = 0; i < pages; i++)
+                {
+                    await Entries.CreateAsync(host, (what.EndsWith("stories", StringComparison.Ordinal) ? Routes.Story($"new-{i}") : Entries.LandingPage($"new-{i}", "New", "main", news)).With("changeset", changeset.ToString()));
+                }
+            });
+        }
+        for (var n = 0; n < Later; n++)
+        {
+            var section = await Routes.PageAsync(host, $"section-{n}", root);
+            for (var i = 0; i < below; i++)
+            {
+                await Routes.PageAsync(host, $"page-{i}", section);
+            }
+            await ScheduleAsync(2 + n, changeset => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(section), Changeset = changeset, Set = new JsonObject { ["slug"] = $"moved-{n}" } }));
+        }
+        var unrelated = await Entries.CreateAsync(host, Entries.LandingPage("unrelated", "Unrelated", "main", root));
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "ANALYZE");
+        }
+        for (var round = 1; round <= 3; round++)
+        {
+            long asked = 0;
+            Func<Task> publish = async () => (await host.Authoring.PostJson($"entries/{unrelated}/publish?dryRun=true")).Expect(System.Net.HttpStatusCode.OK);
+            await MeasureAsync(pages, false, $"{Later} sections with {below} pages scheduled to be renamed after {what}, another page's publish (dry run)", async () =>
+            {
+                if (SqliteTestStorage.Selected)
+                {
+                    await publish();
+                    return;
+                }
+                asked = await DerivedDraftRouteTests.RoundTripsAsync(host, publish);
+            });
+            output.WriteLine($"  {asked} round trips");
+        }
+
+        async Task ScheduleAsync(int hours, Func<Guid, Task> change)
+        {
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Later" });
+            await change(changeset.Id);
+            await host.ExecuteAsync(new ScheduleChangeset { Changeset = changeset.Id, PublishAt = host.Clock.GetUtcNow().AddHours(hours) });
+        }
+    }
+
     /// <summary>The pages have drafts of their own, in the shared draft and in a changeset, which are projected again when something above them moves.</summary>
     [Theory]
     [InlineData(1_000, false)]

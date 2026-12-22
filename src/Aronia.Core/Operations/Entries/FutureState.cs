@@ -26,8 +26,8 @@ internal sealed class FutureState
     private readonly Dictionary<Guid, string?> _anchors;
     private readonly StoredCache _stored;
 
-    // Those the present change took out of _sections: not cloned, as the next change starts from where they are then.
-    private readonly HashSet<(Guid Root, string SiteId, string Locale)> _left = [];
+    // The state the present change is laid over, which tells where a page was before it; null when that is what is stored.
+    private FutureState? _before;
 
     // The sections of _sections by where they are now; made when first asked after one was added or removed.
     private ILookup<(string, string, string), MovedSection>? _sectionsAt;
@@ -57,6 +57,9 @@ internal sealed class FutureState
 
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
+
+        /// <summary>The published values routes are made of (<see cref="PublishedValueAsync"/>): a settings type's mount page, a category's slug.</summary>
+        public Dictionary<(Guid, string SiteId, string Locale, string Field), JsonNode?> Values { get; } = [];
     }
 
     /// <summary>A site's stored anchors (<see cref="IContentStore.GetAnchorsAsync"/>).</summary>
@@ -151,9 +154,18 @@ internal sealed class FutureState
     /// <summary>The entries whose published state differs from storage, with their after-states.</summary>
     public IReadOnlyDictionary<Guid, LoadedEntry> Entries => _entries;
 
-    public FutureState Clone() => new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
-        new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
-        new Dictionary<Guid, string?>(_anchors), _stored);
+    /// <summary>A copy for the next change, which is compared with this state (<see cref="WasAtAsync"/>): nothing more is laid over this one.</summary>
+    public FutureState Clone()
+    {
+        // What was before this one isn't asked any more, and would keep every state of a long schedule.
+        _before = null;
+        return new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
+            new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
+            new Dictionary<Guid, string?>(_anchors), _stored)
+        {
+            _before = this,
+        };
+    }
 
     public OperationContext Context => _ctx;
 
@@ -200,18 +212,15 @@ internal sealed class FutureState
 
     public LoadedEntry? Get(Guid id) => _entries.GetValueOrDefault(id);
 
-    /// <summary>Lays an entry's after-state over the state. Its routes are planned separately (<see cref="SetRoutes"/>).</summary>
+    /// <summary>
+    /// Lays an entry's after-state over the state. Its routes are planned separately (<see cref="SetRoutes"/>), and until then a section it is the root
+    /// of stays: whether the change moves that is known then.
+    /// </summary>
     public void Apply(LoadedEntry after)
     {
         _entries[after.Entry.Id] = after;
         _routes.Remove(after.Entry.Id);
         _planned = null;
-        foreach (var key in _sections.Count == 0 ? [] : _sections.Keys.Where(k => k.Root == after.Entry.Id).ToList())
-        {
-            _sections.Remove(key);
-            _sectionsAt = null;
-            _left.Add(key);
-        }
         _redirects.Remove(after.Entry.Id);
     }
 
@@ -225,7 +234,6 @@ internal sealed class FutureState
             {
                 _sections.Remove(key);
                 _sectionsAt = null;
-                _left.Add(key);
             }
         }
     }
@@ -241,16 +249,23 @@ internal sealed class FutureState
 
         /// <summary>Where a page stored below <see cref="From"/> will be.</summary>
         public string MovedTo(string path) => Rewrite(path, From, To);
+
+        /// <summary>Whether a page stored at a path is below <see cref="From"/>.</summary>
+        public bool Has(string path) => path != From && path.StartsWith(From == "/" ? From : From + "/", StringComparison.Ordinal);
     }
 
     /// <summary>The sections moved so far (<see cref="AddSection"/>), by changes checked before.</summary>
     public IReadOnlyCollection<MovedSection> Sections => _sections.Values;
 
     /// <summary>
-    /// Whether an earlier change had moved a page's section elsewhere than this one does: its pages come from there, also when they come
-    /// back to where they are stored.
+    /// Where a tree page with this stored route was before the present change: where an earlier change left it, itself or along with a
+    /// section above it. Null when it had no URL then.
     /// </summary>
-    public bool SectionLeft(Guid root, string siteId, string locale) => _left.Contains((root, siteId, locale));
+    public async ValueTask<string?> WasAtAsync(RouteRow stored, CancellationToken ct) =>
+        _before is { } before && (before._routes.ContainsKey(stored.EntryId) ||
+            before._sections.Values.Any(s => s.SiteId == stored.SiteId && s.Locale == stored.Locale && s.Has(stored.Path)))
+            ? (await before.CanonicalRouteAsync(stored.SiteId, stored.Locale, stored.EntryId, ct).ConfigureAwait(false))?.Path
+            : stored.Path;
 
     /// <summary>
     /// Notes where a change leaves an anchor (null: nowhere), and says whether that is where it is stored after an earlier change
@@ -630,8 +645,13 @@ internal sealed class FutureState
             }
             return null;
         }
-        var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
-        return rows.FirstOrDefault()?.DocumentJson is { } json && JsonNode.Parse(json)?["fields"]?[field] is { } value ? value.DeepClone() : null;
+        if (!_stored.Values.TryGetValue((entryId, site.Id, locale, field), out var stored))
+        {
+            var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
+            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[field]?.DeepClone() : null;
+            _stored.Values[(entryId, site.Id, locale, field)] = stored;
+        }
+        return stored?.DeepClone();
     }
 
     /// <summary>

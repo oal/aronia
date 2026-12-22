@@ -54,6 +54,7 @@ internal static class Routing
             .ThenBy(o => o.After.Entry.Id)
             .ToList();
         var followed = new List<(Guid Entry, IReadOnlyList<RouteRow> Moved)>();
+        var anchors = new Dictionary<(string, string, string, Guid?), string?>();
         var following = new Queue<LoadedEntry>(follow.OrderBy(e => e.Type.IsTreePage ? 0 : 1).ThenBy(e => depths.GetValueOrDefault(e.Entry.Id)));
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
@@ -106,7 +107,7 @@ internal static class Routing
             while (following.TryPeek(out var next) && (before is null || Order(next).CompareTo(Order(before)) < 0))
             {
                 following.Dequeue();
-                if (await FollowRoutesAsync(state, next.Entry.Id, ct).ConfigureAwait(false) is { Count: > 0 } moved)
+                if (await FollowRoutesAsync(state, next.Entry.Id, anchors, ct).ConfigureAwait(false) is { Count: > 0 } moved)
                 {
                     followed.Add((next.Entry.Id, moved));
                 }
@@ -132,7 +133,11 @@ internal static class Routing
     }
 
     /// <summary>Moves a page's planned canonical routes to where its parent or its anchor is now, and says which of them moved.</summary>
-    private static async ValueTask<List<RouteRow>> FollowRoutesAsync(FutureState state, Guid entry, CancellationToken ct)
+    /// <param name="anchors">
+    /// Where each anchor is, worked out once however many pages are below it. The pages below one come after every page the change
+    /// plans and every tree page that follows, so it stays there.
+    /// </param>
+    private static async ValueTask<List<RouteRow>> FollowRoutesAsync(FutureState state, Guid entry, Dictionary<(string, string, string, Guid?), string?> anchors, CancellationToken ct)
     {
         var moved = new List<RouteRow>();
         var routes = state.PlannedRoutes(entry)!.ToList();
@@ -146,7 +151,12 @@ internal static class Routing
             var now = route;
             if (route.AnchorKey is { } key)
             {
-                if (await state.AnchorPathAsync(route.SiteId, route.Locale, key, route.AnchorEntryId, route.AnchorPath, ct).ConfigureAwait(false) is { } anchor)
+                var id = (route.SiteId, route.Locale, key, route.AnchorEntryId);
+                if (!anchors.TryGetValue(id, out var anchor))
+                {
+                    anchors[id] = anchor = await state.AnchorPathAsync(route.SiteId, route.Locale, key, route.AnchorEntryId, route.AnchorPath, ct).ConfigureAwait(false);
+                }
+                if (anchor is not null)
                 {
                     now = route with { Path = RouteRow.Join(anchor, route.StoredPath), AnchorPath = anchor };
                 }
@@ -555,7 +565,8 @@ internal static class Routing
             foreach (var planned in routes.Where(r => r.Kind == RouteRow.Canonical))
             {
                 var stored = await state.StoredCanonicalRouteAsync(planned.SiteId, planned.Locale, entry.Id, ct).ConfigureAwait(false);
-                if (stored is null || (stored.Path == planned.Path && !state.SectionLeft(entry.Id, planned.SiteId, planned.Locale)))
+                // Where the page was already, so are the pages below it: those an earlier change moved there were checked with it, and stay in Sections.
+                if (stored is null || await state.WasAtAsync(stored, ct).ConfigureAwait(false) == planned.Path)
                 {
                     continue;
                 }

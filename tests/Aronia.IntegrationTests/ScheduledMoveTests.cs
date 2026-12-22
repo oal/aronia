@@ -12,7 +12,7 @@ namespace Aronia.IntegrationTests;
 /// the two is scheduled or published, whichever that is, not when it comes due (#327,
 /// docs/spec/03-content-model.md#scheduled-changesets-are-future-published-state).
 /// </summary>
-/// <remarks>Products are at <c>/{category}/{slug}</c> and stories at <c>{news page}/{year}/{slug}</c>, so that a category, a mount and a section can be at one path.</remarks>
+/// <remarks>Products are at <c>/{category}/{slug}</c> (or <c>/s/{category}/{slug}</c>) and stories at <c>{news page}/{year}/{slug}</c>, so that a category, a mount and a section can be at one path.</remarks>
 public sealed class ScheduledMoveTests
 {
     /// <summary>
@@ -22,11 +22,11 @@ public sealed class ScheduledMoveTests
     private sealed record Site(AroniaTestHost Host, string Root, string Section, string Child, string Deep, string Other, string Bikes, string Product, string Shelf, string News, string Story,
         string Settings) : IAsyncDisposable
     {
-        public static async Task<Site> StartAsync()
+        public static async Task<Site> StartAsync(bool productsBelowS = false)
         {
             EditedModel.Use(m =>
             {
-                Tokens(m, "product", "ref:category:slug", "slug");
+                Tokens(m, "product", productsBelowS ? ["literal:s", "ref:category:slug", "slug"] : ["ref:category:slug", "slug"]);
                 Tokens(m, "story", "mount:settings:newsPage", "field:publishedOn:yyyy", "slug");
             });
             var host = await EditedModel.StartAsync();
@@ -63,6 +63,9 @@ public sealed class ScheduledMoveTests
 
     private static Change Slug(Func<Site, string> entry, string slug) => async (site, changeset) =>
         (await Cs.PatchAsync(site.Host, entry(site), changeset, new JsonObject { ["slug"] = slug }, entry(site) == site.Bikes ? "en" : null)).Expect(HttpStatusCode.OK);
+
+    private static Change Heading(Func<Site, string> entry, string heading) => async (site, changeset) =>
+        (await Cs.PatchAsync(site.Host, entry(site), changeset, new JsonObject { ["heading"] = heading })).Expect(HttpStatusCode.OK);
 
     private static Change Under(Func<Site, string> entry, Func<Site, string> parent) => async (site, changeset) =>
         (await Routes.MoveAsync(site.Host, entry(site), new JsonObject { ["parent"] = parent(site), ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
@@ -177,6 +180,20 @@ public sealed class ScheduledMoveTests
         await AllPublishAsync(site);
     }
 
+    /// <summary>A changeset that changes the section's page and leaves it where it is leaves the pages below it there too.</summary>
+    [Fact]
+    public async Task A_redirect_beside_an_edit_of_the_section_that_brings_a_page_there()
+    {
+        await using var site = await Site.StartAsync();
+        (await ScheduleAsync(site, 2, Changes["section to /cars"])).Expect(HttpStatusCode.OK);
+        Change[] edit = [Heading(s => s.Section, "Edited")];
+        (await ScheduleAsync(site, 3, [.. edit, .. Changes["redirect from /cars/q"]])).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        (await ScheduleAsync(site, 3, edit)).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 4, Changes["redirect from /cars/q"])).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        (await ScheduleAsync(site, 4, Changes["category to /cars"])).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        await AllPublishAsync(site);
+    }
+
     // What an earlier changeset leaves counts, not where it started or passed
 
     [Fact]
@@ -227,6 +244,21 @@ public sealed class ScheduledMoveTests
         var problem = (await ScheduleAsync(site, 4, Beside(s => s.Section, s => s.Other))).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
         Assert.Equal("/s/q", (string?)problem["path"]);
         (await ScheduleAsync(site, 4, Beside(s => s.Section, s => s.Other), Slug(s => s.Child, "r"))).Expect(HttpStatusCode.OK);
+        await AllPublishAsync(site);
+    }
+
+    /// <summary>A page that only went along with the section above it comes from elsewhere as well, when it comes back to its own path by another way.</summary>
+    [Fact]
+    public async Task A_page_below_a_section_that_comes_back_to_a_path_taken_meanwhile()
+    {
+        await using var site = await Site.StartAsync(productsBelowS: true);
+        (await PublishAsync(site, Slug(s => s.Product, "deep"))).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 2, Changes["section to /cars"])).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(site, 3, Slug(s => s.Bikes, "q"))).Expect(HttpStatusCode.OK);
+        Change[] back = [Slug(s => s.Other, "s"), Under(s => s.Child, s => s.Other)];
+        var problem = (await ScheduleAsync(site, 4, back)).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal("/s/q/deep", (string?)problem["path"]);
+        (await ScheduleAsync(site, 4, [.. back, Slug(s => s.Deep, "deeper")])).Expect(HttpStatusCode.OK);
         await AllPublishAsync(site);
     }
 
@@ -391,5 +423,27 @@ public sealed class ScheduledMoveTests
                 (await site.Host.Authoring.PostJson($"changesets/{changeset}/publish?dryRun=true")).Expect(HttpStatusCode.OK)));
         }
         Assert.Equal(asked[0], asked[1]);
+    }
+
+    /// <summary>What a scheduled changeset adds to every publish doesn't grow with the mounted pages of the ones before it, as long as it doesn't move their mount.</summary>
+    [Fact]
+    public async Task A_scheduled_changeset_asks_no_more_after_more_mounted_pages()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts round trips to a server; the statements are the same on both.");
+        var few = await AskedAsync(stories: 5, later: 6) - await AskedAsync(stories: 5, later: 2);
+        var many = await AskedAsync(stories: 40, later: 6) - await AskedAsync(stories: 40, later: 2);
+        Assert.Equal(few, many);
+
+        static async Task<long> AskedAsync(int stories, int later)
+        {
+            await using var site = await Site.StartAsync();
+            (await ScheduleAsync(site, 1, [.. Enumerable.Range(0, stories).Select(i => (Change)((s, changeset) => Entries.CreateAsync(s.Host, Routes.Story($"n{i}").With("changeset", changeset))))])).Expect(HttpStatusCode.OK);
+            for (var i = 0; i < later; i++)
+            {
+                (await ScheduleAsync(site, 2 + i, NewPage($"later-{i}", s => s.Root))).Expect(HttpStatusCode.OK);
+            }
+            var changeset = await DraftAsync(site, NewPage("unrelated", s => s.Root));
+            return await DerivedDraftRouteTests.RoundTripsAsync(site.Host, async () => (await site.Host.Authoring.PostJson($"changesets/{changeset}/publish?dryRun=true")).Expect(HttpStatusCode.OK));
+        }
     }
 }
