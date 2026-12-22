@@ -1274,11 +1274,15 @@ internal sealed partial class PostgresContentStore
     // choice of an index) and doesn't join a list of keys: whatever the planner believes, the table is read once at most.
 
     /// <summary>The draft routes of some entries (<paramref name="entries"/>: a parameter with their ids), in every layer, to select from.</summary>
-    private static string DraftRoutesOf(string entries) => $"(SELECT ctid AS tid, {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY({entries}) OFFSET 0) r";
+    private static string DraftRoutesOf(string entries) => $"(SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id = ANY({entries}) OFFSET 0) r";
 
-    /// <summary>Deletes the draft routes of some entries for which <paramref name="condition"/> holds.</summary>
+    /// <summary>
+    /// Deletes the draft routes of some entries for which <paramref name="condition"/> holds. No index is chosen for an <c>IS TRUE</c>, so
+    /// the rows are found by entry here too. Not by ctid: a row another transaction updates meanwhile (a type's rename) gets a new one,
+    /// and would be left beside the route that is written next.
+    /// </summary>
     private static string DeleteDraftRoutesOf(string entries, string condition) =>
-        $"DELETE FROM draft_routes WHERE ctid = ANY(ARRAY(SELECT tid FROM {DraftRoutesOf(entries)} WHERE {condition}))";
+        $"DELETE FROM draft_routes WHERE entry_id = ANY({entries}) AND ({condition}) IS TRUE";
 
     internal static readonly string EntryDraftRoutesSql =
         $"SELECT {DraftRouteColumns} FROM {DraftRoutesOf("$1")} WHERE kind = 'canonical' AND ($2::uuid IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale";
