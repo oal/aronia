@@ -1,0 +1,64 @@
+@* Search, at /search?q=, on both sites: a page of the site's own rather than an entry (Program.cs maps it), kept out of search
+   engines. Its address has no locale prefix, so it is in the default locale, as every other such address. *@
+@inherits SiteComponent
+
+<PageHead Title="Search" NoIndex />
+<div class="search-page">
+    <header class="page-header">
+        <h1>Search</h1>
+        @* A plain form: it works without JavaScript, and the address holds the search. *@
+        <form class="search-form" action="/search" role="search">
+            <input type="search" name="q" value="@_text" maxlength="@MaxLength" aria-label="Search the site" />
+            <button class="button">Search</button>
+        </form>
+        @if (_found is not null)
+        {
+            <p role="status">@(_found.Next is null ? Found(_pages.Count) : $"The {_pages.Count} best matches.")</p>
+        }
+    </header>
+    @* What people search for, how much they find and what they open (docs/spec/07-frontend.md#statistics): its script goes by
+       data-aronia-entry. *@
+    <SearchStatistics Term="@_text" Results="_pages.Count">
+        @if (_pages.Count > 0)
+        {
+            <ul class="search-results">
+                @foreach (var match in _pages)
+                {
+                    <li data-aronia-entry="@match.Id"><a href="@match.Url">@match.Title</a></li>
+                }
+            </ul>
+        }
+    </SearchStatistics>
+</div>
+
+@code {
+    /// <summary>The longest search the form sends.</summary>
+    private const int MaxLength = 100;
+
+    [Parameter]
+    public string? Query { get; set; }
+
+    private string _text = "";
+    private SearchPage<IPage>? _found;
+    private List<EntryRead<IPage>> _pages = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _text = Query?.Trim() ?? "";
+        if (_text.Length == 0)
+        {
+            return;
+        }
+        // Nothing the form sends is longer or has a NUL, but an address can: those find nothing. Authors and tags match too but
+        // have no page, so only pages are asked for. Titles weigh more than an article's text.
+        _found = _text.Length > MaxLength || _text.Contains('\0') ? new SearchPage<IPage>([], null) : await Site.Search<IPage>(_text).ToPageAsync(Request.HttpContext.RequestAborted);
+        _pages = [.. _found.Items.Select(hit => hit.Entry).Where(page => page.Url is not null)];
+    }
+
+    private static string Found(int count) => count switch
+    {
+        0 => "Nothing matches that. Try another word.",
+        1 => "1 page found.",
+        _ => $"{count} pages found.",
+    };
+}

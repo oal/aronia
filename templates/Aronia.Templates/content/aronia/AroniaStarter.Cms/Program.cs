@@ -12,6 +12,7 @@ using AroniaStarter.Cms;
 //#if (sqlite)
 using Aronia.Sqlite;
 //#endif
+using Aronia.Statistics;
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
 
@@ -70,6 +71,11 @@ builder.AddAronia(cms => cms
     .AddEventHandler<OnPagePublished>()
     .AddJob<AnnouncePage, AnnouncePageInput>()
     .AddMcp()
+    // How people and AI find and read the site, by page. Counted outside development (or with Aronia:Statistics:Enabled).
+//#if (!razor)
+    // The front end sends its counts with ARONIA_STATISTICS_TOKEN: a service token with the one scope statistics:collect.
+//#endif
+    .AddStatistics()
 //#if (razor)
     .AddAdmin()
     // The site, on every address that isn't the CMS's own (/admin, /api, /mcp and the rest, where no page can be published).
