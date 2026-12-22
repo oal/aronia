@@ -83,7 +83,13 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         db.Run("BEGIN IMMEDIATE");
         try
         {
+            // The content model's field indexes, which a script that makes published_documents anew drops with the table.
+            var fields = FieldIndexes(db);
             db.Run(migration.Sql);
+            foreach (var (_, create) in fields.ExceptBy(FieldIndexes(db).Select(i => i.Name), i => i.Name))
+            {
+                db.Run(create);
+            }
             if (db.List("PRAGMA foreign_key_check", r => r.GetString(0)) is [var table, ..])
             {
                 throw new InvalidOperationException($"Rows of '{table}' refer to rows that aren't there.");
@@ -97,6 +103,9 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
             throw new AroniaStartupException($"Aronia: the upgrade of '{path}' failed at {migration.Name}, which was rolled back: {ex.Message}", ex);
         }
     }
+
+    private static List<(string Name, string Create)> FieldIndexes(SqliteDb db) =>
+        db.List("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\'", r => (r.GetString(0), r.GetString(1)));
 
     private void CopyBefore(SqliteDb db, long version, CancellationToken cancellationToken)
     {

@@ -129,7 +129,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         // The strictest document first: visibility is one value per entry, but a file is never served plainly while any of
         // its documents says otherwise.
         await using var command = await CommandAsync(ct,
-            "SELECT type, (doc -> 'fields' -> 'blob')::text, visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
+            "SELECT type, (head -> 'fields' -> 'blob')::text, visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
             Sql.Uuid(entryId));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -225,9 +225,9 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<IReadOnlyList<PublishedImageRow>> ListPublishedImagesAsync(Guid? after, int limit, CancellationToken ct) =>
         await ListAsync("""
-            SELECT DISTINCT ON (entry_id) entry_id, (doc -> 'fields' -> 'blob')::text
+            SELECT DISTINCT ON (entry_id) entry_id, (head -> 'fields' -> 'blob')::text
             FROM published_documents
-            WHERE doc -> 'fields' -> 'blob' ->> 'mediaType' LIKE 'image/%' AND ($1::uuid IS NULL OR entry_id > $1)
+            WHERE head -> 'fields' -> 'blob' ->> 'mediaType' LIKE 'image/%' AND ($1::uuid IS NULL OR entry_id > $1)
             ORDER BY entry_id
             LIMIT $2
             """, r => new PublishedImageRow(r.GetGuid(0), JsonNode.Parse(r.GetString(1))!.AsObject()), ct, Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);

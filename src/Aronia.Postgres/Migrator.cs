@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Aronia.Storage;
 
@@ -9,9 +10,12 @@ namespace Aronia.Postgres;
 /// own transaction; a session-level advisory lock lets many replicas start at once. A database with a migration this build
 /// doesn't know was upgraded by a newer version: <see cref="NewerDatabase"/> says whether to start on it.
 /// </summary>
-internal sealed class Migrator(NpgsqlDataSource dataSource, string schema, NewerDatabase newer)
+internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schema, NewerDatabase newer, ILogger logger)
 {
     private const string Prefix = "Aronia.Postgres.Migrations.";
+
+    /// <summary>The migration that writes the tables of documents anew (<c>0019_document_heads</c>).</summary>
+    private const int DocumentHeads = 19;
 
     public static IReadOnlyList<(int Version, string Name, string Sql)> Migrations { get; } = Load();
 
@@ -52,12 +56,37 @@ internal sealed class Migrator(NpgsqlDataSource dataSource, string schema, Newer
                 }
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
+            // Not in a new database: statistics taken of empty tables would plan for empty ones.
+            if (applied.Count > 0 && !applied.ContainsKey(DocumentHeads))
+            {
+                await VacuumDocumentsAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
         }
         finally
         {
             await ExecuteAsync(connection, null, $"SELECT pg_advisory_unlock({lockKey})", CancellationToken.None).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// A table written anew has no visibility map, which index-only scans (the tree's) need, and its new column no statistics, and
+    /// autovacuum, which counts changes since, wouldn't come for long. It can't run in the migration's transaction. Reads are right without it, so
+    /// one that fails doesn't keep the host down.
+    /// </summary>
+    private async Task VacuumDocumentsAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ExecuteAsync(connection, null, $"VACUUM (ANALYZE) \"{schema}\".published_documents, \"{schema}\".draft_documents, \"{schema}\".overlay_documents", cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex)
+        {
+            LogNoVacuum(logger, schema, ex);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The upgrade is done, but VACUUM (ANALYZE) of published_documents, draft_documents and overlay_documents in schema {Schema} failed. Run it yourself: reads may be slow until then")]
+    private static partial void LogNoVacuum(ILogger logger, string schema, Exception exception);
 
     /// <summary>Whether the database has every migration this build knows. It only reads, so a site-only host's user may ask.</summary>
     public async Task<bool> IsMigratedAsync(CancellationToken cancellationToken)

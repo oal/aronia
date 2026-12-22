@@ -41,13 +41,13 @@ internal sealed class QuerySql
     {
         PublishedSource => "(SELECT pd.*, 0::bigint AS priority FROM published_documents pd)",
         StackSource stack => $"""
-            (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.published_at, 0::bigint AS priority
+            (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.head, pd.published_at, 0::bigint AS priority
              FROM published_documents pd
              WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = pd.entry_id AND x.locale = pd.locale
                                AND x.site_id IS NOT DISTINCT FROM pd.site_id){StoredAnti(stack)}
              UNION ALL
-             SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.published_at, top.priority FROM (
-                 SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type) dd.site_id, dd.entry_id, dd.locale, dd.type, dd.visibility, dd.doc, dd.published_at,
+             SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.head, top.published_at, top.priority FROM (
+                 SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type) dd.site_id, dd.entry_id, dd.locale, dd.type, dd.visibility, dd.doc, dd.head, dd.published_at,
                         dd.tombstone, layer.n AS priority
                  FROM draft_documents dd JOIN unnest({Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
                  ORDER BY dd.site_id, dd.entry_id, dd.locale, dd.type, layer.n DESC
@@ -86,7 +86,7 @@ internal sealed class QuerySql
 
                  AND NOT EXISTS (SELECT 1 FROM {relation} WHERE o.entry_id = top.entry_id AND o.locale = top.locale AND o.site_id IS NOT DISTINCT FROM top.site_id)
              UNION ALL
-             SELECT o.site_id, o.entry_id, o.locale, o.type, o.visibility, o.doc, o.published_at, o.priority FROM {relation} WHERE NOT o.tombstone
+             SELECT o.site_id, o.entry_id, o.locale, o.type, o.visibility, o.doc, o.head, o.published_at, o.priority FROM {relation} WHERE NOT o.tombstone
             """;
     }
 
@@ -95,8 +95,8 @@ internal sealed class QuerySql
     /// <c>$n</c>), so the relation can sit in any statement whatever its parameters, and content can't break out of it.
     /// </summary>
     public static string OverlayDocuments(StackOverlay overlay) => overlay.Stored is { } stored
-        ? $"(SELECT s.site_id, s.entry_id, s.locale, s.type, s.visibility, s.tombstone, s.doc, s.published_at, 1::bigint AS priority FROM overlay_documents s WHERE s.layer_id = {Layer(stored)}) AS o"
-        : $"jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
+        ? $"(SELECT s.site_id, s.entry_id, s.locale, s.type, s.visibility, s.tombstone, s.doc, s.head, s.published_at, 1::bigint AS priority FROM overlay_documents s WHERE s.layer_id = {Layer(stored)}) AS o"
+        : $"(SELECT r.*, document_head(r.doc) AS head FROM jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
         {
             w.WriteString("site_id", d.SiteId);
             w.WriteString("entry_id", d.EntryId);
@@ -111,7 +111,7 @@ internal sealed class QuerySql
                 w.WriteString("published_at", at);
             }
             w.WriteNumber("priority", d.Priority);
-        })}) AS o(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, priority bigint)";
+        })}) AS r(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, priority bigint)) AS o";
 
     /// <summary>The overlay's routes as a relation <c>o</c> (see <see cref="OverlayDocuments"/>).</summary>
     public static string OverlayRoutes(StackOverlay overlay) => overlay.Stored is { } stored
@@ -163,7 +163,7 @@ internal sealed class QuerySql
         var keys = query.Sort.Select(Sort).ToList();
         var keyset = query.After is { } after ? sql.Keyset(keys, after) : "true";
         var limit = sql.Param(Sql.Int(query.Limit + 1));
-        var document = DocumentCutSql.Text("d.doc", "d.type", query.Fields, sql.Param);
+        var document = DocumentCutSql.Text("d", "d.type", query.Fields, sql.Param);
         var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, " + document);
         foreach (var key in keys)
         {
@@ -253,10 +253,10 @@ internal sealed class QuerySql
     private static SortExpression Sort(SortKey key) => key.Field.System switch
     {
         SystemField.PublishedAt => new("d.published_at", "timestamptz", key.Descending),
-        SystemField.UpdatedAt => new("((d.doc -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
-        SystemField.CreatedAt => new("((d.doc -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
-        SystemField.FirstPublishedAt => new("((d.doc -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
-        SystemField.Title => new("(d.doc -> 'sys' ->> 'title')", "text", key.Descending),
+        SystemField.UpdatedAt => new("((d.head -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.CreatedAt => new("((d.head -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.Title => new("(d.head -> 'sys' ->> 'title')", "text", key.Descending),
         null => new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
@@ -414,14 +414,14 @@ internal sealed class QuerySql
                 SELECT {ancestor}::uuid, ARRAY[]::uuid[]
                 UNION ALL
                 SELECT parent.id, up.seen || up.id
-                FROM up JOIN LATERAL (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid AS id FROM {relation} sd
+                FROM up JOIN LATERAL (SELECT (sd.head -> 'sys' ->> 'parent')::uuid AS id FROM {relation} sd
                                       WHERE sd.entry_id = up.id AND sd.site_id = {site} ORDER BY sd.priority DESC LIMIT 1) parent ON true
                 WHERE up.id IS NOT NULL AND NOT up.id = ANY(up.seen)
             ),
             drafted(children) AS MATERIALIZED (
                 SELECT coalesce(jsonb_object_agg(e.parent, e.ids), jsonb_build_object()) FROM (
                     SELECT t.parent, jsonb_agg(t.entry_id) AS ids FROM (
-                        SELECT DISTINCT ON (sd.entry_id) sd.entry_id, sd.doc -> 'sys' ->> 'parent' AS parent FROM {relation} sd
+                        SELECT DISTINCT ON (sd.entry_id) sd.entry_id, sd.head -> 'sys' ->> 'parent' AS parent FROM {relation} sd
                         WHERE sd.priority > 0 AND sd.site_id = {site} ORDER BY sd.entry_id, sd.priority DESC
                     ) t WHERE t.parent IS NOT NULL GROUP BY t.parent
                 ) e
@@ -450,7 +450,7 @@ internal sealed class QuerySql
             var flag = (bool)c.Values[0]!;
             var present = system switch
             {
-                SystemField.Parent => "(d.doc -> 'sys' ->> 'parent') IS NOT NULL",
+                SystemField.Parent => "(d.head -> 'sys' ->> 'parent') IS NOT NULL",
                 _ => throw new InvalidOperationException($"'{c.Field.Name}' doesn't take exists."),
             };
             return flag ? present : $"NOT ({present})";
@@ -460,7 +460,7 @@ internal sealed class QuerySql
         {
             case SystemField.Type or SystemField.Locale or SystemField.Parent:
             {
-                var e = system switch { SystemField.Type => "d.type", SystemField.Locale => "d.locale", _ => "(d.doc -> 'sys' ->> 'parent')" };
+                var e = system switch { SystemField.Type => "d.type", SystemField.Locale => "d.locale", _ => "(d.head -> 'sys' ->> 'parent')" };
                 return c.Operator switch
                 {
                     "eq" => $"{e} = {Param(Sql.Text(texts[0]))}",
