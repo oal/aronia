@@ -267,6 +267,21 @@ public sealed class ScheduledMoveTests
         await AllPublishAsync(site);
     }
 
+    [Fact]
+    public async Task Validating_names_every_redirect_from_where_the_changeset_brings_a_page()
+    {
+        await using var site = await Site.StartAsync();
+        var changeset = await DraftAsync(site, [.. Changes["category to /cars"], .. Changes["mount to /other"], Redirect("/cars/q"), Redirect("/other/2027/q"), Redirect("/cars/free")]);
+        var report = (await site.Host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        var named = report["problems"]!.AsArray().Select(p => ((string?)p!["problem"]!["reason"], (string?)p["entry"])).ToList();
+        Assert.Equal(2, named.Distinct().Count());
+        Assert.All(named, n => Assert.Equal("routeTaken", n.Item1));
+        foreach (var (_, entry) in named)
+        {
+            Assert.Equal("redirect", await Database.ScalarTextAsync(site.Host, $"SELECT type FROM aronia.entries WHERE id = '{entry}'"));
+        }
+    }
+
     /// <summary>One from everything below a path is for what no page is at, so pages can be there; it still can't lead below itself.</summary>
     [Theory, MemberData(nameof(Moves))]
     public async Task A_prefix_redirect_from_above_where_a_move_brings_a_page(string move, string path, string old)
@@ -558,7 +573,7 @@ public sealed class ScheduledMoveTests
             var changeset = await DraftAsync(site, changes);
             var asked = await DerivedDraftRouteTests.RoundTripsAsync(site.Host, async () => (await site.Host.Authoring.PostJson($"changesets/{changeset}/publish?dryRun=true")).Expect(HttpStatusCode.OK));
             // Or its drafts would cost the next one something.
-            (await site.Host.Authoring.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+            (await site.Host.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
             return asked;
         }
 
