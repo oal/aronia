@@ -547,6 +547,7 @@ function bars(result) {
   const hl = result.hostLog ?? {};
   add('zero 5xx', total5xx + result.warmup5xx.length === 0, `${total5xx} while measuring, ${result.warmup5xx.length} in setup and warm-up`, '0');
   // Nothing the harness sends should be refused: a scenario answered with problems would only measure those.
+  // (Batch and GraphQL answer 200 with a problem inside, which this doesn't see.)
   const refused = Object.entries(sc).flatMap(([name, s]) => Object.entries(s.statuses).filter(([k]) => Number(k) >= 300 && Number(k) < 500).map(([k, v]) => `${name} ${k}: ${v}`));
   add('zero unexpected statuses (3xx, 4xx)', refused.length === 0, refused.join(', ') || '0', '0');
   add('no unhandled errors in the host log', (hl.errors ?? 0) + (hl.crits ?? 0) === 0, `${hl.errors ?? '?'} fail, ${hl.crits ?? '?'} crit`, '0');

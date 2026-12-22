@@ -613,6 +613,9 @@ async function case5() {
     const probe = await get('stack: overlay header', `${Q}/entries/${ids[sampleIdx[0]]}?site=main`, { headers: { authorization: `Bearer ${st.token}` } });
     const limited = probe.headers['aronia-overlay'] ?? '';
     const overlapping = ids.filter((_, i) => st.layers.filter((l) => inLayer(l, i)).length >= 2).length;
+    // Only the pages over the limit may be left out, or a stack that merges nothing would pass.
+    const leftOut = Number(/left-out=(\d+)/.exec(limited)?.[1] ?? 0);
+    const leftOutRight = leftOut === Math.max(0, overlapping - 200);
     for (const i of sampleIdx) {
       const r = await get('stack: view', `${Q}/entries/${ids[i]}?site=main`, { headers: { authorization: `Bearer ${st.token}` } });
       const v = view(r.json);
@@ -625,7 +628,7 @@ async function case5() {
       else { mismatch++; if (examples.length < 3) examples.push({ i, got: v, want: e }); }
     }
     result(`stack ${st.name}: the stack's view equals the layers merged in order (${sampleIdx.length} sampled pages, ${merged} merged)`, `${mismatch} mismatches`,
-      { unit: '', pass: mismatch === 0, note: `${limited ? `Aronia-Overlay: ${limited} (${overlapping} overlapping, limit 200), ${alone} of the sampled pages as their highest layer has them; ` : ''}${examples.length ? JSON.stringify(examples).slice(0, 400) : ''}` });
+      { unit: '', pass: mismatch === 0 && leftOutRight, note: `${leftOutRight ? '' : `${leftOut} pages left out instead of ${Math.max(0, overlapping - 200)}; `}${limited ? `Aronia-Overlay: ${limited} (${overlapping} overlapping, limit 200), ${alone} of the sampled pages as their highest layer has them; ` : ''}${examples.length ? JSON.stringify(examples).slice(0, 400) : ''}` });
   }
   log('case 5: publishing the four layers in order');
   for (const l of layers) {
