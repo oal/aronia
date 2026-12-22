@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
@@ -133,6 +135,60 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// The planner's numbers are from before the pages, as they are until autovacuum comes by after a seed, an import or a sync, and one changeset
+    /// is approved: publishing the mount asks whether it can stale it (#337). What is approved is another page, or all the pages below the mount.
+    /// </summary>
+    [Theory]
+    [InlineData(10_000, true, false)]
+    [InlineData(10_000, false, false)]
+    [InlineData(10_000, true, true)]
+    [InlineData(10_000, false, true)]
+    [InlineData(40_000, true, false)]
+    [InlineData(40_000, true, true)]
+    public async Task Many_pages_below_a_mount_with_a_changeset_approved(int pages, bool before, bool held)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var below = await Routes.PageAsync(host, "below", section);
+        await ApproveAsync(host, root, true);
+        if (!SqliteTestStorage.Selected)
+        {
+            foreach (var table in (string[])["entries", "routes", "placements", "changes"])
+            {
+                await Database.ExecuteAsync(host, $"ALTER TABLE aronia.{table} SET (autovacuum_enabled = off)");
+                await Database.ExecuteAsync(host, $"VACUUM ANALYZE aronia.{table}");
+            }
+        }
+        await SeedAsync(host, told, pages, tree: false, analyze: !before);
+        await SeedAsync(host, below, 2 * pages, tree: true, analyze: !before);
+        if (held)
+        {
+            var q = SqliteTestStorage.Selected ? "" : "aronia.";
+            await using var connection = await TestDb.OpenAsync(host);
+            await using var command = connection.Command($"INSERT INTO {q}changes (changeset_id, entry_id, kind, payload, created_at, created_by) " +
+                $"SELECT c.id, e.id, 'unpublish', '{{}}', c.created_at, c.owner FROM {q}changesets c, {q}entries e WHERE c.state = 'approved' AND e.type = 'story'" +
+                (before || SqliteTestStorage.Selected ? "" : "; ANALYZE aronia.changes"));
+            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        var what = $"{(before ? "statistics from before, " : "")}{(held ? "they are approved" : "another page is approved")}";
+        foreach (var (asked, id) in new[] { ("the mount", news), ("a page", told) })
+        {
+            await MeasureAsync(pages, true, $"{what}, asked for {asked}", async () =>
+            {
+                await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(TestContext.Current.CancellationToken);
+                await session.Content.GetApprovedChangesetIdsAffectedByEntriesAsync([Guid.Parse(id)], TestContext.Current.CancellationToken);
+            });
+        }
+        (await Routes.SlugAsync(host, news, "stories")).Expect(System.Net.HttpStatusCode.OK);
+        await MeasureAsync(pages, true, $"{what}, the mount is published", () => Routes.PublishAsync(host, news));
+    }
+
     /// <summary>Publishing an edit of each of many pages of one parent (#319), where every page keeps its place among the others.</summary>
     [Theory]
     [InlineData(1_000)]
@@ -176,7 +232,7 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
     }
 
     /// <summary>Copies of a published page straight into the tables, with what a publish reads and writes of a page it moves: beside it in the tree, or below its mount.</summary>
-    private static async Task SeedAsync(AroniaTestHost host, string page, int pages, bool tree)
+    private static async Task SeedAsync(AroniaTestHost host, string page, int pages, bool tree, bool analyze = true)
     {
         await using var connection = await TestDb.OpenAsync(host);
         var q = connection.IsSqlite ? "" : "aronia.";
@@ -199,7 +255,7 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
             $"INSERT INTO {q}published_documents (site_id, entry_id, locale, type, schema_hash, doc, etag, published_at, visibility, parent_id, sort_key) " +
             $"SELECT d.site_id, s.id, d.locale, d.type, d.schema_hash, {doc}, d.etag, d.published_at, d.visibility, d.parent_id, {(tree ? "'b' || (100000000 + n) || '1'" : "d.sort_key")} " +
             $"FROM seed s, {q}published_documents d WHERE d.entry_id = '{page}'; DROP TABLE seed; " +
-            (connection.IsSqlite ? "DELETE FROM deferred_checks;" : "ANALYZE aronia.routes; ANALYZE aronia.entries; ANALYZE aronia.placements; ANALYZE aronia.published_documents;");
+            (connection.IsSqlite ? "DELETE FROM deferred_checks;" : !analyze ? "" : "ANALYZE aronia.routes; ANALYZE aronia.entries; ANALYZE aronia.placements; ANALYZE aronia.published_documents;");
         await using var command = connection.Command(connection.Of(sql, sql));
         command.CommandTimeout = 600;
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
