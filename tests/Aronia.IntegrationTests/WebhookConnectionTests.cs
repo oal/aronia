@@ -1,0 +1,285 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestModel;
+using Aronia.Webhooks;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// A receiver, or a proxy before it, that closes a kept-alive connection just as a delivery goes out on it (#316): the message is
+/// sent once more on a new connection, in the same attempt, and only when nothing at all came back.
+/// </summary>
+public sealed class WebhookConnectionTests
+{
+    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string NoContent = "HTTP/1.1 204 No Content\r\n\r\n";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_kept_alive_connection_the_receiver_closes_under_a_delivery_costs_no_attempt(bool reset)
+    {
+        await using var receiver = new RawReceiver(Reply.Send(NoContent), reset ? Reply.Reset : Reply.Close, Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var webhook = await CreateAsync(host, receiver);
+        // The first delivery leaves its connection open; the receiver closes it once it has read the second one.
+        Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
+        var second = await TestAsync(host, webhook.Id);
+
+        Assert.Equal("succeeded", (string?)second["state"]);
+        Assert.Equal(204, (int)second["lastStatus"]!);
+        Assert.Null((string?)second["lastError"]);
+        Assert.Equal(1, (int)second["attempts"]!);
+        var requests = receiver.Requests.ToList();
+        Assert.Equal([1, 1, 2], requests.Select(r => r.Connection));
+        Assert.Equal(requests[1].Body, requests[2].Body);
+        Assert.Equal(requests[1].Headers["webhook-id"], requests[2].Headers["webhook-id"]);
+        Assert.NotEqual(requests[0].Headers["webhook-id"], requests[1].Headers["webhook-id"]);
+        Assert.All(requests, r => Assert.True(WebhookSignature.Verify(webhook.Secret, r.Headers["webhook-id"], r.Headers["webhook-timestamp"],
+            r.Headers["webhook-signature"], r.Body, host.Clock.GetUtcNow(), TimeSpan.FromMinutes(5))));
+        // One delivery each, and no failure on the webhook.
+        Assert.Equal(2, (await host.Authoring.GetJson($"webhooks/{webhook.Id}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count);
+        Assert.Equal(0, (int)(await host.Authoring.GetJson($"webhooks/{webhook.Id}")).Expect(HttpStatusCode.OK).Json["failures"]!);
+    }
+
+    [Fact]
+    public async Task A_connection_closed_before_the_delivery_starts_is_left_for_a_new_one()
+    {
+        await using var receiver = new RawReceiver(Reply.SendAndClose(NoContent), Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var webhook = await CreateAsync(host, receiver);
+        Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
+        await Task.Delay(200, Ct);
+        Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
+        Assert.Equal([1, 2], receiver.Requests.Select(r => r.Connection));
+    }
+
+    [Fact]
+    public async Task A_message_goes_out_twice_at_most_and_that_is_one_failed_attempt_retried_later()
+    {
+        await using var receiver = new RawReceiver(Reply.Close, Reply.Close, Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var webhook = await CreateAsync(host, receiver);
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await DeliverAsync(host, () => receiver.Requests.Count >= 2);
+        var sender = host.Services.GetRequiredService<WebhookSender>();
+        Assert.Equal(0, await sender.RunAsync(Ct));
+
+        var failed = await OnlyDeliveryAsync(host, webhook.Id);
+        Assert.Equal(("pending", 1, null), ((string?)failed["state"], (int)failed["attempts"]!, (int?)failed["lastStatus"]));
+        Assert.NotNull((string?)failed["lastError"]);
+        Assert.Equal([1, 2], receiver.Requests.Select(r => r.Connection));
+        Assert.Equal(1, (int)(await host.Authoring.GetJson($"webhooks/{webhook.Id}")).Expect(HttpStatusCode.OK).Json["failures"]!);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await sender.RunAsync(Ct));
+        var delivered = await OnlyDeliveryAsync(host, webhook.Id);
+        Assert.Equal(("succeeded", 2), ((string?)delivered["state"], (int)delivered["attempts"]!));
+        Assert.Single(receiver.Requests.Select(r => r.Headers["webhook-id"]).Distinct());
+    }
+
+    [Fact]
+    public async Task Any_part_of_an_answer_is_one_and_nothing_is_sent_again()
+    {
+        foreach (var (answer, status) in new (string, int?)[]
+        {
+            ("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 503),
+            ("HTTP/1.1 500 Internal Server Error\r\nContent-", null),
+            ("H", null),
+        })
+        {
+            // On a new connection and on a kept-alive one.
+            await using var receiver = new RawReceiver(Reply.SendAndClose(answer), Reply.Send(NoContent), Reply.SendAndClose(answer));
+            await using var host = await StartAsync();
+            var webhook = await CreateAsync(host, receiver);
+            var first = await TestAsync(host, webhook.Id);
+            Assert.Equal((false, status), ((string?)first["state"] == "succeeded", (int?)first["lastStatus"]));
+            Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
+            var third = await TestAsync(host, webhook.Id);
+            Assert.Equal((false, status), ((string?)third["state"] == "succeeded", (int?)third["lastStatus"]));
+            Assert.Equal([1, 2, 2], receiver.Requests.Select(r => r.Connection));
+        }
+    }
+
+    [Fact]
+    public async Task A_timeout_is_not_sent_again_and_one_timeout_covers_both_sends()
+    {
+        var configuration = new Dictionary<string, string?> { ["Aronia:Webhooks:Timeout"] = "00:00:02" };
+        await using (var silent = new RawReceiver(Reply.Nothing))
+        {
+            await using var host = await StartAsync(configuration);
+            var result = await TestAsync(host, (await CreateAsync(host, silent)).Id);
+            Assert.Equal("No response within 2 seconds.", (string?)result["lastError"]);
+            Assert.Single(silent.Requests);
+        }
+        // Closed after most of the timeout, then silence: what is left of it is all the second send gets.
+        await using (var slow = new RawReceiver(Reply.Close with { After = TimeSpan.FromSeconds(1.5) }, Reply.Nothing))
+        {
+            await using var host = await StartAsync(configuration);
+            var webhook = await CreateAsync(host, slow);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await TestAsync(host, webhook.Id);
+            Assert.Equal("No response within 2 seconds.", (string?)result["lastError"]);
+            Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(3.4));
+            Assert.Equal(2, slow.Requests.Count);
+        }
+    }
+
+    [Fact]
+    public async Task The_second_send_checks_the_address_again()
+    {
+        await using var receiver = new RawReceiver(Reply.Send(NoContent), Reply.Close, Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var webhook = await CreateAsync(host, receiver);
+        var options = new WebhookOptions { AllowPrivateTargets = false };
+        // Private targets are refused on the first send's connection already, and that isn't tried again.
+        using var guarded = new WebhookSender(host.Services.GetRequiredService<IStorage>(), options, host.Clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WebhookSender>.Instance);
+        var delivery = WebhookDispatcher.NewDelivery(webhook, "msg_1", null, "webhook.test", [], host.Clock.GetUtcNow());
+        Assert.Contains("private", (await guarded.SendAsync(webhook, delivery, Ct)).Error, StringComparison.Ordinal);
+        Assert.Empty(receiver.Requests);
+
+        // With the first send's connection let through, the one for the second is refused.
+        using var connected = new SocketsHttpHandler();
+        using var half = new WebhookSender(host.Services.GetRequiredService<IStorage>(), options, host.Clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WebhookSender>.Instance, handler: WebhookExchange.Watch(connected));
+        Assert.True((await half.SendAsync(webhook, delivery, Ct)).Success);
+        var refused = await half.SendAsync(webhook, delivery, Ct);
+        Assert.False(refused.Success);
+        Assert.Contains("private", refused.Error, StringComparison.Ordinal);
+        Assert.Equal(2, receiver.Requests.Count);
+    }
+
+    private static async Task<WebhookRow> CreateAsync(AroniaTestHost host, RawReceiver receiver)
+    {
+        var id = Guid.Parse((string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = receiver.Url, ["events"] = new JsonArray("entry.published"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!);
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
+        return (await session.Platform.GetWebhookAsync(id, Ct))!;
+    }
+
+    private static async Task<JsonNode> TestAsync(AroniaTestHost host, Guid webhook) =>
+        (await host.Authoring.PostJson($"webhooks/{webhook}/test")).Expect(HttpStatusCode.OK).Json;
+
+    private static async Task<JsonNode> OnlyDeliveryAsync(AroniaTestHost host, Guid webhook) =>
+        Assert.Single((await host.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
+
+    /// <summary>Dispatches and sends until <paramref name="done"/>: the event log's horizon is the cluster's, so an event may come a moment later.</summary>
+    private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done)
+    {
+        for (var i = 0; i < 100 && !done(); i++)
+        {
+            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+            await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+            if (!done())
+            {
+                await Task.Delay(50, Ct);
+            }
+        }
+    }
+
+    /// <summary>What the receiver does once it has read a request: writes this, then closes the connection, resets it or keeps it.</summary>
+    private sealed record Reply(string Text, bool Closes, bool Resets = false)
+    {
+        public TimeSpan After { get; init; }
+
+        public static Reply Nothing => new("", false);
+        public static Reply Close => new("", true);
+        public static Reply Reset => new("", true, true);
+        public static Reply Send(string text) => new(text, false);
+        public static Reply SendAndClose(string text) => new(text, true);
+    }
+
+    /// <summary>A receiver on a bare socket, which answers its n-th request (on whatever connection) with the n-th reply, and the ones after with nothing.</summary>
+    private sealed class RawReceiver : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly ConcurrentBag<Task> _connections = [];
+        private readonly Reply[] _replies;
+        private readonly Task _accepting;
+        private int _received;
+
+        public RawReceiver(params Reply[] replies)
+        {
+            _replies = replies;
+            _listener.Start();
+            _accepting = AcceptAsync();
+        }
+
+        public string Url => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/hook";
+
+        public ConcurrentQueue<(int Connection, IReadOnlyDictionary<string, string> Headers, string Body)> Requests { get; } = new();
+
+        private async Task AcceptAsync()
+        {
+            try
+            {
+                for (var number = 1; ; number++)
+                {
+                    _connections.Add(ServeAsync(await _listener.AcceptTcpClientAsync(_stop.Token), number));
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+            {
+            }
+        }
+
+        private async Task ServeAsync(TcpClient client, int number)
+        {
+            using var _ = client;
+            try
+            {
+                var stream = client.GetStream();
+                using var reader = new StreamReader(stream, Encoding.Latin1, leaveOpen: true);
+                while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 })
+                {
+                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 } line)
+                    {
+                        headers[line[..line.IndexOf(':', StringComparison.Ordinal)]] = line[(line.IndexOf(':', StringComparison.Ordinal) + 1)..].Trim();
+                    }
+                    var body = new char[int.Parse(headers["content-length"], System.Globalization.CultureInfo.InvariantCulture)];
+                    await reader.ReadBlockAsync(body, _stop.Token);
+                    Requests.Enqueue((number, headers, Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(body))));
+                    var index = Interlocked.Increment(ref _received) - 1;
+                    var reply = index < _replies.Length ? _replies[index] : Reply.Nothing;
+                    await Task.Delay(reply.After, _stop.Token);
+                    await stream.WriteAsync(Encoding.Latin1.GetBytes(reply.Text), _stop.Token);
+                    if (reply.Closes)
+                    {
+                        if (reply.Resets)
+                        {
+                            client.LingerState = new LingerOption(true, 0);
+                        }
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Dispose();
+            await _accepting;
+            await Task.WhenAll(_connections);
+            _stop.Dispose();
+        }
+    }
+}
