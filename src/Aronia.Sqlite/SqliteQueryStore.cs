@@ -137,39 +137,45 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         """;
 
     public ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(StackSource stack, string siteId, CancellationToken ct) =>
-        stack.Layers.Count < 2 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(
-            // Entries that more than one layer changes, by their drafts and recorded changes (a layer that drafts an entry's
-            // invariant part alone has no document of it while the variants are in another); pages whose parent (as their
-            // highest layer has it) has a canonical route in another; and mounted pages with a route in one layer under a
-            // mount that another moves. What the changesets change is looked up in the shared drafts by entry.
-            $"""
-            SELECT o.entry_id FROM (
-                SELECT entry_id, count(*) AS layers FROM (
-                    SELECT d.entry_id, l.n FROM temp.stack_layers l CROSS JOIN drafts d ON d.changeset_id = l.id
-                    UNION
-                    SELECT c.entry_id, l.n FROM temp.stack_layers l CROSS JOIN changesets s ON s.id = l.id CROSS JOIN changes c ON c.changeset_id = s.id
-                    WHERE s.state NOT IN ('published', 'abandoned')
-                ) GROUP BY entry_id
-            ) o CROSS JOIN entries e ON e.id = o.entry_id
-            WHERE (e.site_id = $1 OR e.site_id IS NULL)
-                AND (o.layers > 1 {(stack.Layers.Contains(StackSource.SharedLayer) ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "")})
-            UNION
-            SELECT t.entry_id FROM (
-                SELECT dd.entry_id, dd.site_id, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
-                       row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
-                FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
-                WHERE dd.site_id = $1
-            ) t
-            WHERE t.rank = 1 AND t.parent IS NOT NULL AND EXISTS (
-                SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
-                WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
-            UNION
-            SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
-            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
-                SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
-                WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
-            ORDER BY 1
-            """, r => r.GetGuid(0), Sql.Text(siteId)), ct);
+        stack.Layers.Count < 2 ? ValueTask.FromResult<IReadOnlyList<Guid>>([])
+            : ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(StackOverlapSql(stack.Layers.Contains(StackSource.SharedLayer)), r => r.GetGuid(0), Sql.Text(siteId)), ct);
+
+    /// <summary>
+    /// Entries that more than one layer changes, by their drafts and recorded changes (a layer that drafts an entry's
+    /// invariant part alone has no document of it while the variants are in another); pages whose parent (as their highest
+    /// layer has it) has a canonical route in another; and mounted pages with a route in one layer under a mount that another
+    /// moves. What the changesets change is looked up in the shared drafts by entry. The <c>+</c> before a document's site
+    /// keeps it a filter: as a key, SQLite would index every layer's documents for each read.
+    /// </summary>
+    internal static string StackOverlapSql(bool shared) =>
+        $"""
+        SELECT o.entry_id FROM (
+            SELECT entry_id, count(*) AS layers FROM (
+                SELECT d.entry_id, l.n FROM temp.stack_layers l CROSS JOIN drafts d ON d.changeset_id = l.id
+                UNION
+                SELECT c.entry_id, l.n FROM temp.stack_layers l CROSS JOIN changesets s ON s.id = l.id CROSS JOIN changes c ON c.changeset_id = s.id
+                WHERE s.state NOT IN ('published', 'abandoned')
+            ) GROUP BY entry_id
+        ) o CROSS JOIN entries e ON e.id = o.entry_id
+        WHERE (e.site_id = $1 OR e.site_id IS NULL)
+            AND (o.layers > 1 {(shared ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "")})
+        UNION
+        SELECT t.entry_id FROM (
+            SELECT dd.entry_id, dd.site_id, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
+                   row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
+            FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
+            WHERE +dd.site_id = $1
+        ) t
+        WHERE t.rank = 1 AND t.parent IS NOT NULL AND EXISTS (
+            SELECT 1 FROM draft_routes r JOIN temp.stack_layers other ON other.id = r.layer_id
+            WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
+        UNION
+        SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
+        WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
+            SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
+            WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
+        ORDER BY 1
+        """;
 
     public ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(StackSource stack, string siteId, string locale, string path, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<Guid>>(stack, db => stack.Overlay?.Stored is not null
