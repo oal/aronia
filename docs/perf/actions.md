@@ -148,7 +148,8 @@ The other searches allocate and query the same; their times moved within the noi
 | 1 000 pages, 16 at once | 8.2 s | 5.9 s |
 | Statements for each of those 1 000 | 79 | 92 |
 
-The statements it adds choose the plan mode and go in the lookup's own round trip. The harness' "Postgres ms" leaves planning out, so it hardly changes. On
+The statements it adds cost no round trip of their own: one chooses the plan mode, and Npgsql resets a connection that holds prepared statements with
+seven small statements instead of one `DISCARD ALL`. The harness' "Postgres ms" leaves planning out, so it hardly changes. On
 100 000 pages, p50 of `LatencyBenchmark` and the blocks a request's statements read, planning included (`pg_stat_statements`):
 
 | | p50 | Blocks |
