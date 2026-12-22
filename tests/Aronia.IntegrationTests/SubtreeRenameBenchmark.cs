@@ -125,6 +125,15 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         var root = await Routes.PageAsync(host, "home");
         var news = await Routes.PageAsync(host, "news", root);
         await Routes.SettingsAsync(host, news);
+        var sections = new List<string>();
+        for (var n = 0; n < Later; n++)
+        {
+            sections.Add(await Routes.PageAsync(host, $"section-{n}", root));
+            for (var i = 0; i < below; i++)
+            {
+                await Routes.PageAsync(host, $"page-{i}", sections[n]);
+            }
+        }
         if (pages > 0)
         {
             await ScheduleAsync(1, async changeset =>
@@ -137,12 +146,7 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         }
         for (var n = 0; n < Later; n++)
         {
-            var section = await Routes.PageAsync(host, $"section-{n}", root);
-            for (var i = 0; i < below; i++)
-            {
-                await Routes.PageAsync(host, $"page-{i}", section);
-            }
-            await ScheduleAsync(2 + n, changeset => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(section), Changeset = changeset, Set = new JsonObject { ["slug"] = $"moved-{n}" } }));
+            await ScheduleAsync(2 + n, changeset => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(sections[n]), Changeset = changeset, Set = new JsonObject { ["slug"] = $"moved-{n}" } }));
         }
         var unrelated = await Entries.CreateAsync(host, Entries.LandingPage("unrelated", "Unrelated", "main", root));
         if (!SqliteTestStorage.Selected)
