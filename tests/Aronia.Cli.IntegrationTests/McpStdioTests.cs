@@ -133,7 +133,7 @@ public sealed class McpStdioTests
         var published = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["confirmToken"] = token }, ct);
         Assert.Equal("published", (string?)published["changeset"]?["state"] ?? (string?)published["state"]);
         var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
-        Assert.Equal("Rewritten by a coding agent.", (string?)live["entry"]!["fields"]!["summary"]);
+        Assert.Equal("Rewritten again by a coding agent.", (string?)live["entry"]!["fields"]!["summary"]);
         Assert.Equal("Updated", (string?)live["entry"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["text"]);
 
         // The developer tools and a module's tool.
