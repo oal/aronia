@@ -53,8 +53,8 @@ internal static class SearchSql
         var after = query.After is { } position ? (position.Values[0] ?? "0", position.EntryId) : ((string, Guid)?)null;
         var documents = PreviewStack.Documents(query.Source);
         var cut = query.Cut;
-        var (snippetCut, sectionTypes) = query.Snippet && cut is not null ? SnippetCuts(query.Fields, cut) : (null, null);
-        return new DocumentPage([.. Best(hits, after).Take(query.Limit + 1).Select(h =>
+        var stamp = query.Snippet ? SearchSections.Stamp(query.Fields) : "";
+        return new DocumentPage([.. Best(hits, after).Take(query.Limit + 1).Select((h, n) =>
         {
             var parameters = new List<SqliteParameter> { Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site) };
             string Next(SqliteParameter p)
@@ -63,47 +63,34 @@ internal static class SearchSql
                 return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
             }
             var document = DocumentCutSql.Expression("d", "d.type", cut, Next);
-            var snippetDocument = snippetCut is null ? null : DocumentCutSql.Expression("d", "d.type", snippetCut, Next, nullForUnlisted: true);
-            var columns = snippetDocument is null ? document : $"{document}, {snippetDocument}";
-            var row = db.List(
+            var hit = db.List(
                 $"""
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {columns} FROM {documents} d
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {documents} d
                 WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3
-                """, r => (Hit: SqliteQueryStore.MapHit(r), SnippetDocument: r.FieldCount > 6 ? r.GetText(6) : null), parameters.ToArray())[0];
-            var snippetSource = row.SnippetDocument ?? row.Hit.DocumentJson;
-            return row.Hit with
+                """, SqliteQueryStore.MapHit, parameters.ToArray())[0] with { SortValues = [RankText(h.Rank)] };
+            // The hit past the page only says there is another: it needs no snippet.
+            if (!query.Snippet || n == query.Limit)
             {
-                SortValues = [RankText(h.Rank)],
-                Snippet = query.Snippet ? terms.Excerpt(SearchText.SnippetSource(JsonNode.Parse(snippetSource)!.AsObject(), query.Fields.GetValueOrDefault(row.Hit.Type, [])), 30, 12) : null,
-                SnippetDocumentJson = query.Snippet && row.SnippetDocument is not null && sectionTypes is not null && sectionTypes.Contains(row.Hit.Type) ? row.SnippetDocument : null,
-            };
+                return hit;
+            }
+            var source = (h.Drafted ? null : Kept(db, h, stamp)) ?? SearchSections.SourceOf(cut is null ? hit.DocumentJson : db.List(
+                $"SELECT d.doc FROM {documents} d WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3", r => r.GetString(0),
+                Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site))[0], query.Fields.GetValueOrDefault(hit.Type, []));
+            return hit with { Snippet = terms.Excerpt(source.Text, 30, 12), SnippetSource = source };
         })], null);
     }
 
     /// <summary>
-    /// The snippet-source cut for the types whose selection cut omits a searchable field (needed here to excerpt the
-    /// text, which SQLite computes in process), and which of those types need it for a rich-text section lookup.
+    /// The text kept with a published hit's search document, when it was made from the document as it is now (<c>snippet_etag</c>) by
+    /// the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The search document
+    /// trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
     /// </summary>
-    private static (DocumentFieldCut? Cut, HashSet<string>? SectionTypes) SnippetCuts(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DocumentFieldCut cut)
-    {
-        Dictionary<string, IReadOnlyList<string>?>? map = null;
-        HashSet<string>? sections = null;
-        foreach (var (type, kept) in cut.Types)
-        {
-            if (kept is null || !fields.TryGetValue(type, out var searchable) || searchable.Count == 0
-                || searchable.All(f => kept.Contains(f.Key, StringComparer.Ordinal)))
-            {
-                continue;
-            }
-            map ??= new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
-            map[type] = [.. searchable.Select(f => f.Key)];
-            if (searchable.Any(f => f.RichText))
-            {
-                (sections ??= new HashSet<string>(StringComparer.Ordinal)).Add(type);
-            }
-        }
-        return (map is null ? null : new DocumentFieldCut(map), sections);
-    }
+    private static SnippetSource? Kept(SqliteDb db, Hit hit, string stamp) => db.List(
+        """
+        SELECT s.snippet_text, s.snippet_outline FROM search_documents s
+        CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale AND d.etag = s.snippet_etag
+        WHERE s.entry_id = $1 AND s.locale = $2 AND coalesce(s.site_id, '') = coalesce($3, '') AND s.snippet_fields = $4
+        """, r => SnippetSource.Stored(r.GetString(0), r.GetString(1)), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site), Sql.Text(stamp)).FirstOrDefault();
 
     /// <summary>The published documents found, with their rank: those the source reads as they are published.</summary>
     private static List<Hit> Published(SqliteDb db, SearchQuery query, SearchTerms terms)
@@ -225,26 +212,32 @@ internal static class SearchSql
         // The best document of each live entry; a snippet only for the page's, from the document matched.
         var best = hits.GroupBy(h => h.Entry).Select(g => g.OrderByDescending(h => h.Rank).ThenByDescending(h => h.Drafted).ThenBy(h => h.Locale, StringComparer.Ordinal).First());
         var rows = new List<EntrySearchRow>();
+        var stamp = SearchSections.Stamp(query.Fields);
         foreach (var hit in Best(best, query.After))
         {
             if (db.List("SELECT 1 FROM entries WHERE id = $1 AND lifecycle = 'active' AND (created_in IS NULL OR created_in = $2)", r => r.GetInt32(0), Sql.Uuid(hit.Entry), Sql.Text(layer)).Count == 0)
             {
                 continue;
             }
-            var (type, document) = (hit.Drafted
-                ? db.List(
-                    """
-                    SELECT type, doc FROM draft_documents WHERE layer_id IN ($1, $2) AND entry_id = $3 AND locale = $4 AND site_id IS $5 AND NOT tombstone
-                    ORDER BY layer_id = $1 DESC LIMIT 1
-                    """, Document, Sql.Text(layer), Sql.Text(shared), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site))
-                : db.List("SELECT type, doc FROM published_documents WHERE entry_id = $1 AND locale = $2 AND site_id IS $3", Document, Sql.Uuid(hit.Entry), Sql.Text(hit.Locale),
-                    Sql.Text(hit.Site))).FirstOrDefault();
-            if (document is null)
+            // The row past the page only says there is another: it needs no snippet.
+            var source = rows.Count == query.Limit ? new SnippetSource("", []) : hit.Drafted ? null : Kept(db, hit, stamp);
+            if (source is null)
             {
-                continue;
+                var (type, document) = (hit.Drafted
+                    ? db.List(
+                        """
+                        SELECT type, doc FROM draft_documents WHERE layer_id IN ($1, $2) AND entry_id = $3 AND locale = $4 AND site_id IS $5 AND NOT tombstone
+                        ORDER BY layer_id = $1 DESC LIMIT 1
+                        """, Document, Sql.Text(layer), Sql.Text(shared), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site))
+                    : db.List("SELECT type, doc FROM published_documents WHERE entry_id = $1 AND locale = $2 AND site_id IS $3", Document, Sql.Uuid(hit.Entry), Sql.Text(hit.Locale),
+                        Sql.Text(hit.Site))).FirstOrDefault();
+                if (document is null)
+                {
+                    continue;
+                }
+                source = SearchSections.SourceOf(document, query.Fields.GetValueOrDefault(type, []));
             }
-            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, RankText(hit.Rank),
-                terms[hit.Locale].Excerpt(SearchText.SnippetSource(document, query.Fields.GetValueOrDefault(type, [])), 24, 10)));
+            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, RankText(hit.Rank), terms[hit.Locale].Excerpt(source.Text, 24, 10)));
             if (rows.Count > query.Limit)
             {
                 break;
@@ -253,7 +246,7 @@ internal static class SearchSql
         return rows;
     }
 
-    private static (string Type, JsonObject Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetObject(1));
+    private static (string Type, string Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetString(1));
 
     // --- What is searched
 
@@ -265,6 +258,7 @@ internal static class SearchSql
     public static void Index(SqliteDb db, IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now)
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
+        var stamp = SearchSections.Stamp(fields);
         (string, string?) Read(string locale, string type, JsonObject document)
         {
             if (!configs.TryGetValue(locale, out var config))
@@ -275,16 +269,20 @@ internal static class SearchSql
         }
         foreach (var id in ids)
         {
-            foreach (var (site, locale, type, visibility, document) in db.List("SELECT site_id, locale, type, visibility, doc FROM published_documents WHERE entry_id = $1",
-                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetObject(4)), Sql.Uuid(id)))
+            foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
+                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), Sql.Uuid(id)))
             {
-                var (vector, words) = Read(locale, type, document);
+                var (vector, words) = Read(locale, type, JsonNode.Parse(document)!.AsObject());
+                var source = SearchSections.SourceOf(document, fields.GetValueOrDefault(type, []));
                 db.Execute(
                     """
-                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, snippet_text, snippet_outline, snippet_etag, snippet_fields)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                     ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, visibility = excluded.visibility, indexed_at = excluded.indexed_at,
-                        tsv = excluded.tsv, words = excluded.words
-                    """, Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Text(visibility), Sql.Time(now), Sql.Text(vector), Sql.Text(words));
+                        tsv = excluded.tsv, words = excluded.words, snippet_text = excluded.snippet_text, snippet_outline = excluded.snippet_outline, snippet_etag = excluded.snippet_etag,
+                        snippet_fields = excluded.snippet_fields
+                    """, Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Text(visibility), Sql.Time(now), Sql.Text(vector), Sql.Text(words),
+                    Sql.Text(source.Text), Sql.Text(source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
             }
             foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
                 r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetObject(4)), Sql.Uuid(id)))

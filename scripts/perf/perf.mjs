@@ -293,6 +293,7 @@ async function roundOf(m, into, memory, index) {
     const search = (i, more) => call('GET', `/api/query/v1/search?site=main&limit=8&prefix=true${more}&q=${encodeURIComponent(typed[i % typed.length])}`).then(r => { if (!r.items.length) throw new Error(`nothing found for "${typed[i % typed.length]}"`); });
     await time('api: search as you type', 20, i => search(i, ''));
     await time('api: search with snippets', 20, i => search(i, '&snippet=true'));
+    await time('api: search with snippets, titles only', 20, i => search(i, '&snippet=true&select=sys'));
   }
   await time('site: 1 000 pages, 16 at once', 1, async () => { let n = 0; await Promise.all(Array.from({ length: 16 }, async () => { while (n < 1000) await page(at(n++).path); })); });
 

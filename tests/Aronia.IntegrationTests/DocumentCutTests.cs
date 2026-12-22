@@ -468,8 +468,9 @@ public sealed class DocumentCutTests
         Assert.DoesNotContain("How searching works", hit.DocumentJson, StringComparison.Ordinal);
         Assert.NotNull(hit.Snippet);
         Assert.Contains("zebralookup", hit.Snippet.Replace(SearchSnippets.Start.ToString(), "", StringComparison.Ordinal).Replace(SearchSnippets.Stop.ToString(), "", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.NotNull(hit.SnippetDocumentJson);
-        Assert.Contains("zebralookup", hit.SnippetDocumentJson, StringComparison.Ordinal);
+        // The text is kept with the search document: no document is read for the snippet.
+        Assert.Null(hit.SnippetDocumentJson);
+        Assert.Contains("zebralookup", hit.SnippetSource!.Text, StringComparison.Ordinal);
 
         async Task<DocumentHit> SearchAsync(string select)
         {
@@ -482,14 +483,15 @@ public sealed class DocumentCutTests
         }
 
         // When the selection keeps every searchable field, the returned document already holds the body and summary,
-        // so no extra snippet document is read.
+        // so no extra snippet document is read, nor for a text that isn't the document's as it is now.
+        await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_etag = ''");
         var allSearchable = await SearchAsync("heading,summary,body");
         Assert.Null(allSearchable.SnippetDocumentJson);
         Assert.Contains("zebralookup", allSearchable.Snippet!);
         Assert.Equal("How searching works.", (string?)Document(allSearchable.DocumentJson)["fields"]!["summary"]);
         // Keeping the body but omitting the summary still needs the searchable-fields document for the snippet source/section.
         var bodyOnly = await SearchAsync("heading,body");
-        Assert.NotNull(bodyOnly.SnippetDocumentJson);
+        Assert.Contains("zebralookup", bodyOnly.SnippetDocumentJson ?? bodyOnly.SnippetSource!.Text, StringComparison.Ordinal);
         Assert.Contains("zebralookup", bodyOnly.Snippet!);
 
         var found = (await host.Query.GetJson("search?site=docs&q=zebralookup&select=heading&snippet=true")).Expect(HttpStatusCode.OK).Json;

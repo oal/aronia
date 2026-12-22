@@ -296,6 +296,16 @@ public sealed class SiteReader
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        return new EntryValuePage<TResult>(Project(result, types, selection, projection), (string?)result.Body!["next"])
+        {
+            Total = (int?)(long?)result.Body["total"],
+        };
+    }
+
+    /// <summary>A projected read's items: each document cut to the selection, with the selector's value.</summary>
+    private List<EntryValue<TResult>> Project<T, TResult>(QueryResult result, IReadOnlyList<ContentTypeSchema> types, Selection selection, TypedProjection<T, TResult> projection)
+        where T : class
+    {
         var items = new List<EntryValue<TResult>>();
         foreach (var item in result.Body!["items"]!.AsArray().OfType<JsonObject>())
         {
@@ -307,10 +317,7 @@ public sealed class SiteReader
             }
             items.Add(new EntryValue<TResult>(item, value));
         }
-        return new EntryValuePage<TResult>(items, (string?)result.Body["next"])
-        {
-            Total = (int?)(long?)result.Body["total"],
-        };
+        return items;
     }
 
     internal async Task<JsonObject> CountsAsync(CountsRequest request, CancellationToken cancellationToken) =>
@@ -322,8 +329,16 @@ public sealed class SiteReader
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
         var result = Track(await _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
-            .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true), item["meta"]?["snippet"] as JsonObject));
+            .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true)));
         return new SearchPage<T>([.. items], (string?)result.Body["next"]);
+    }
+
+    internal async Task<SearchValuePage<TResult>> SearchProjectedAsync<T, TResult>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types,
+        IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
+    {
+        var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
+        var result = Track(await _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"]);
     }
 
     /// <summary>The most values the engine's <c>in</c> takes.</summary>

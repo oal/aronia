@@ -82,8 +82,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Title]
     public required string Heading { get; init; }
 
+    [Searchable(SearchWeight.B)]
     public string? Summary { get; init; }
 
+    [Searchable(SearchWeight.C)]
     public RichText Body { get; init; } = RichText.Empty;
 
     /// <summary>A computed value from two selected-to-be fields: the projection keeps its inputs for the model, then trims its document.</summary>

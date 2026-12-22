@@ -775,6 +775,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   snippets the excerpt (`Snippet`), its matches as `Range`s (`hit.Snippet[match]`) and the `SnippetSection` above the
   first match (field, the heading's position among the field's top-level headings, text and level), for a link to
   that heading's anchor. Its cache tags are the Query API's (`e:` per hit, `l:` per searched type).
+  `Select(p => new { p.Summary })` projects the hits as it does a list's entries, by the same rules, before or after the other
+  options: a `SearchValue<TResult>` has the same snippet, matches and section, and `Entry`, an `EntryValue<TResult>` (title, URL and
+  the selector's `Value`). A result list that shows titles, addresses and snippets selects one short field and leaves the hits' long
+  texts unread; matching, ranking and snippets go by all of an entry's searchable text whatever is selected.
 - **The tree** (M19-B) is `TreeAsync(root, depth, limit, after)`: the Query API's [walk](06-api.md#trees) of a page and the
   pages below it, in the editors' order, as `TreeItem`s (id, type, title, URL, depth and whether there are pages below).
 - **Plain text** (M19-B): `RichText.ToPlainText()` is `toPlainText` of `@aronia-cms/richtext`, for a description or an excerpt.

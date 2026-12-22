@@ -559,6 +559,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
   draft write. `AdminReadsBenchmark` (`ARONIA_PERF=1`) measures `entries.search` and `sites.tree` at size,
   `EntryFindBenchmark` `entries.find` (`editedBy` included); numbers in docs/perf/v2.md.
+  A published document's search document keeps the text its snippets are excerpted from ([10](docs/spec/10-platform.md#search)): `SearchSections.SourceOf`
+  makes it, and `SearchSql.SnippetText` makes the same in SQL where none is kept (`SearchSnippetTests` compare them). A change to that text or its outline raises
+  `SearchSections.Version` and has the index built again (a Postgres migration that deletes `search.fts`; SQLite's `SearchText.Version`). A kept text is read only with the etag and
+  fields it was made by: a new read of it goes through `Kept` (both storages' `SearchSql`), and a write that changes a published document but not its texts carries `snippet_etag` along, as a move does.
 - The tree (`GET /sites/{site}/tree`, [06](docs/spec/06-api.md#trees)) is a paged depth-first walk: one recursive
   statement per page (`TreeSql`, published and stack variants) over `published_documents`' own `parent_id` and
   `sort_key` (the tree index on `published_documents`). Every writer of a published document keeps those two in step with
