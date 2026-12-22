@@ -525,7 +525,7 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
-    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when, then by id: ids are time-ordered).</summary>
+    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when the path stopped being the entry's, then by id).</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -565,6 +565,15 @@ public interface IContentStore
     /// <summary>Inserts a redirect or prefix redirect; one from history replaces any other from history at its path.</summary>
     ValueTask InsertRedirectAsync(RouteRow redirect, CancellationToken cancellationToken);
 
+    /// <summary>The prefix redirects that follow these anchors: each anchor's earlier paths, and when it left them.</summary>
+    ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Inserts redirects of route history (one per path) for paths other pages may have left since: one already there is newer
+    /// and stays, unlike with <see cref="InsertRedirectAsync"/>.
+    /// </summary>
+    ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken cancellationToken);
+
     /// <summary>
     /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
@@ -580,6 +589,12 @@ public interface IContentStore
     /// them). Run after every route of a publish is written: a page that leaves such a path keeps it as a redirect.
     /// </summary>
     ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The same for every canonical route below an anchor that moved to <paramref name="anchor"/>'s path: run after every route
+    /// of the publish is written.
+    /// </summary>
+    ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken cancellationToken);
 
     /// <summary>The full-path canonical routes of a tree page's published descendants in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken cancellationToken);
@@ -1353,6 +1368,9 @@ public sealed record TreePage(IReadOnlyList<TreeItemRow> Items, Query.TreePositi
 
 /// <summary>A canonical route as a sitemap lists it.</summary>
 public sealed record SitemapRow(string Locale, string Path, Guid EntryId, string Type, DateTimeOffset LastModified);
+
+/// <summary>An anchor's prefix redirect: a path the anchor had, when it left it, and when the redirect ends.</summary>
+public sealed record AnchorPrefixRedirect(Guid AnchorId, string Path, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt);
 
 /// <summary>A stored descendant of a moving tree page: its materialised tree path, its new full path, and who holds that path now.</summary>
 public sealed record MovedDescendant(Guid EntryId, string TreePath, string NewPath, Guid? Holder);

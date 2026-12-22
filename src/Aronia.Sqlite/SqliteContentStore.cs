@@ -1016,6 +1016,33 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken ct) =>
+        anchorIds.Count == 0 ? [] :
+        // By the index of prefix redirects, of which there are few: the one of anchored routes has every page below the anchor.
+        await ListAsync(
+            """
+            SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r INDEXED BY routes_prefix_redirect
+            WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id IN (SELECT value FROM json_each($1))
+              AND NOT EXISTS (SELECT 1 FROM routes m
+                              WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.path = r.path AND m.kind = 'prefixRedirect' AND m.source_entry_id IS NOT NULL)
+            """,
+            r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
+
+    public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    {
+        foreach (var redirect in redirects)
+        {
+            await WriteAsync(
+                """
+                INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+                SELECT $1, $2, $3, $4, 'redirect', 301, $5, $6
+                WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+                """,
+                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt))
+                .ConfigureAwait(false);
+        }
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
@@ -1065,6 +1092,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                                               AND c.entry_id IN (SELECT value FROM json_each($1)))
             """,
             ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+
+    public async ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken ct)
+    {
+        // From the redirects below the path (usually none), each looked up among the anchor's routes: there can be many of
+        // those.
+        var prefix = anchor.Path == "/" ? "" : anchor.Path;
+        await WriteAsync(
+            """
+            DELETE FROM routes AS x
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path >= $3 AND x.path < $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
+    }
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(

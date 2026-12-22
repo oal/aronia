@@ -230,6 +230,21 @@ public sealed partial class SchemaPlanComparisonTests
         }
     }
 
+    private static async Task CompareAsync(string[] order)
+    {
+        var together = await RunAsync([order.ToHashSet()]);
+        var apart = await RunAsync(order.Select((_, at) => (IReadOnlySet<string>)order[..(at + 1)].ToHashSet()));
+        var differences = together.Content.Except(apart.Content).Select(l => "together  " + l)
+            .Concat(apart.Content.Except(together.Content).Select(l => "apart     " + l))
+            .Concat(together.Urls.Except(apart.Urls).Select(l => "together  " + l)).Concat(apart.Urls.Except(together.Urls).Select(l => "apart     " + l)).ToList();
+        Assert.True(differences.Count == 0, string.Join("\n", differences.Take(30)));
+    }
+
+    /// <summary>A prefix moves, the rest of the URL below it changes, and the prefix moves again: the first URL still leads to the page (#201).</summary>
+    [Fact]
+    public Task A_url_leads_to_its_page_after_its_prefix_the_rest_below_it_and_the_prefix_again_change() =>
+        CompareAsync(["productRoute", "member", "strategy"]);
+
     [Fact]
     public async Task Changes_in_one_plan_give_what_they_give_one_plan_at_a_time()
     {
@@ -245,12 +260,7 @@ public sealed partial class SchemaPlanComparisonTests
             var description = $"seed {seed}: {string.Join(", ", order)}";
             try
             {
-                var together = await RunAsync([order.ToHashSet()]);
-                var apart = await RunAsync(order.Select((_, at) => (IReadOnlySet<string>)order[..(at + 1)].ToHashSet()));
-                var differences = together.Content.Except(apart.Content).Select(l => "together  " + l)
-                    .Concat(apart.Content.Except(together.Content).Select(l => "apart     " + l))
-                    .Concat(together.Urls.Except(apart.Urls).Select(l => "together  " + l)).Concat(apart.Urls.Except(together.Urls).Select(l => "apart     " + l)).ToList();
-                Assert.True(differences.Count == 0, string.Join("\n", differences.Take(30)));
+                await CompareAsync(order);
             }
             catch (Exception e)
             {

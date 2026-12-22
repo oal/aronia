@@ -1026,7 +1026,12 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   `path`, `entry` and `conflictingEntry`. Uniqueness is also enforced in the database at commit.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
-  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there.
+  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
+  does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
+  reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
+  too, unless another page is there or was there later, or a manual redirect covers that whole prefix (one row per move, dated and expiring as that move's prefix
+  redirect): a prefix redirect only leads below the prefix's present path, where the page's old path is unknown once the
+  prefix moves again. A publish works these out once for all its pages.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a
