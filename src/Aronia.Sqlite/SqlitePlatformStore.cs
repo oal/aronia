@@ -236,8 +236,8 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
 
     public async ValueTask<IReadOnlyList<PublishedImageRow>> ListPublishedImagesAsync(Guid? after, int limit, CancellationToken ct) =>
         await ListAsync("""
-            SELECT entry_id, doc -> 'fields' -> 'blob' FROM published_documents
-            WHERE entry_id > coalesce($1, '') AND doc -> 'fields' -> 'blob' ->> 'mediaType' GLOB 'image/*'
+            SELECT entry_id, head -> 'fields' -> 'blob' FROM published_documents
+            WHERE entry_id > coalesce($1, '') AND head -> 'fields' -> 'blob' ->> 'mediaType' GLOB 'image/*'
             GROUP BY entry_id ORDER BY entry_id LIMIT $2
             """, r => new PublishedImageRow(r.GetGuid(0), r.GetObject(1)), ct, Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
 
@@ -719,7 +719,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     {
         // The strictest document first: a file is never served plainly while any of its entry's documents says otherwise.
         var files = await ListAsync(
-            "SELECT type, doc -> 'fields' -> 'blob', visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
+            "SELECT type, head -> 'fields' -> 'blob', visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
             r => (r.GetString(0), r.IsDBNull(1) ? null : JsonNode.Parse(r.GetString(1)) as JsonObject, r.GetBoolean(2)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
         return files.Count == 0 ? null : files[0];
     }

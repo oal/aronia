@@ -133,7 +133,7 @@ internal static class Publisher
                 var raw = part.RawCurrent;
                 var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
                 var version = new VersionRow(
-                    ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.Schema.Hash,
+                    ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
                     part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now)
                 {
                     Visibility = part.IsInvariant ? entry.Visibility : null,

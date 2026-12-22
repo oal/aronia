@@ -95,12 +95,12 @@ internal static class Referenced
     // others cut to what a stub shows (ReferencedRow.Whole).
     public static string SqlFor(Aronia.Query.ReadSource source, Aronia.Query.DocumentFieldCut? fields = null, Func<NpgsqlParameter, string>? param = null)
     {
-        var whole = fields is not null && param is not null ? DocumentCutSql.Text("d.doc", "e.type", fields, param) : "d.doc::text";
+        var whole = fields is not null && param is not null ? DocumentCutSql.Text("d", "e.type", fields, param) : "d.doc::text";
         return $"""
         SELECT e.id, e.type, d.locale,
                CASE WHEN d.locale IS NULL THEN NULL WHEN $7::uuid[] IS NULL OR e.id = ANY($7::uuid[]) THEN {whole}
-                    ELSE jsonb_build_object('sys', jsonb_build_object('title', d.doc -> 'sys' -> 'title', 'url', d.doc -> 'sys' -> 'url'),
-                                            'fields', jsonb_build_object('blob', d.doc -> 'fields' -> 'blob', 'alt', d.doc -> 'fields' -> 'alt'))::text END,
+                    ELSE jsonb_build_object('sys', jsonb_build_object('title', d.head -> 'sys' -> 'title', 'url', d.head -> 'sys' -> 'url'),
+                                            'fields', d.head -> 'fields')::text END,
                coalesce(l.path, u.path),
                CASE WHEN l.path IS NOT NULL THEN l.anchor_route_id ELSE u.anchor_route_id END,
                d.visibility, d.site_id, e.site_id, CASE WHEN l.path IS NULL THEN d.locale ELSE $4::text END,
@@ -108,7 +108,7 @@ internal static class Referenced
         FROM unnest($1::uuid[]) AS ids(id)
         JOIN entries e ON e.id = ids.id
         LEFT JOIN LATERAL (
-            SELECT pd.locale, pd.doc, pd.site_id, pd.visibility
+            SELECT pd.locale, pd.doc, pd.head, pd.site_id, pd.visibility
             FROM {QuerySql.Relation(source)} pd
             JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
             WHERE pd.entry_id = e.id AND ($2::text IS NULL OR pd.site_id = $2 OR pd.site_id IS NULL)

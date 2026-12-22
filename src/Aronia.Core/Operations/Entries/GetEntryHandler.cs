@@ -63,7 +63,7 @@ internal sealed class GetEntryHandler : IOperationHandler<GetEntry, EntryView>
         {
             var at = partLocale == version.Locale ? version : await ctx.Content.GetVersionAsOfAsync(loaded.Entry.Id, partLocale, version.CreatedAt, ct).ConfigureAwait(false);
             // Old versions are read through the key history (renames by Upgrade, keys added again here).
-            at = at is null ? null : at with { Data = ctx.Schema.History.DropStale(type, at.Data, at.SchemaHash) };
+            at = at is null ? null : at with { Data = ctx.Schema.History.Rekey(type, at.Data, at.SchemaHash) };
             return part is null ? null : part with { Draft = null, Published = at, LastPublished = null, DraftFallback = null };
         }
 

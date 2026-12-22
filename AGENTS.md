@@ -296,7 +296,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
-    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
+    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a document's head
+    (`document_head`; `DocumentHead.Sql`: read `sys` and an asset's `blob` and `alt` from `head`, never from `doc`, [05](docs/spec/05-storage.md#document-heads)), a field's value and comparisons in SQL
     (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
     which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
     functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
@@ -318,6 +319,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
+  with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
+  in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
+  revision, so a plan step that gives a key away rewrites both. `SchemaPlannerTests`' random programs of renames, removals and reuse check every version, draft and document;
+  `ReusedFieldKeyTests` the surfaces. Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
+  what is under a key, since plans rewrite drafts and keep it. `HistoryBefore345` is that version's reading, for the tests' random programs; keep it unchanged.
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.
@@ -399,13 +406,17 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
   (`GetEntryInputsAsync`), validation prefetches routes, holders and anchors (`FutureState.PrefetchRoutesAsync`,
-  `PrefetchHoldersAsync`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
+  `PrefetchHoldersAsync`), a check asked for each entry never goes through the values of every entry the state overlays (index them once in `FutureState`, dropped by `Apply`; `FutureStateCostTests`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
   by `PublishWrites`) and defers its writes (`IContentStore.DeferWrites`: statements whose result nothing reads go as
   one `NpgsqlBatch` before the session's next statement of any store, at `FlushWritesAsync`, or at commit). Keep reads
   out of the per-entry write loop: a read there flushes the batch and costs a round trip per entry (count statements
   with a throwaway counter in `PostgresStoreBase` and `QualityBarBenchmark` when in doubt). Store writes whose result
   isn't read use `WriteAsync`, everything else `CommandAsync`/`ExecuteAsync` (which send held-back writes first);
   draft documents are projected again once, after all writes (`DraftProjection.RefreshAsync(ctx, ids)`).
+  `FutureState` is laid over by several changes in turn (scheduled changesets): what one of them moves without changing it is in the state for the next as
+  a section (`FutureState.Sections`, looked up through `StoredPaths`), and pages planned before follow a later move (`Routing.FollowRoutesAsync`). Whether
+  a change moves a page is asked of the state before it (`WasAtAsync`), never of what is stored alone. A new way a
+  publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
 - GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
   validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
   SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a

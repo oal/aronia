@@ -168,7 +168,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE (e.site_id = $1 OR e.site_id IS NULL) AND (o.layers > 1 {shared})
             UNION
             SELECT t.entry_id FROM (
-                SELECT dd.entry_id, dd.site_id, dd.type, layer.n, dd.doc -> 'sys' ->> 'parent' AS parent,
+                SELECT dd.entry_id, dd.site_id, dd.type, layer.n, dd.head -> 'sys' ->> 'parent' AS parent,
                        row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY layer.n DESC) AS rank
                 FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
                 WHERE dd.site_id = $1
@@ -190,7 +190,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// <summary>The parent the stack's highest document of an entry names, with whether there is one (<c>drafted</c>), else its placement's.</summary>
     private static string StackPlace(StackSource stack, string id) => $"""
         (SELECT v.parent, v.drafted FROM (
-            (SELECT (dd.doc -> 'sys' ->> 'parent')::uuid AS parent, true AS drafted
+            (SELECT (dd.head -> 'sys' ->> 'parent')::uuid AS parent, true AS drafted
              FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
              WHERE dd.entry_id = {id} AND dd.site_id = $2 AND NOT dd.tombstone ORDER BY layer.n DESC LIMIT 1)
             UNION ALL
@@ -218,7 +218,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             $"""
             SELECT c.entry_id, place.parent, true FROM (
                 SELECT DISTINCT dd.entry_id FROM draft_documents dd
-                WHERE dd.doc -> 'sys' ->> 'parent' = ANY($1::text[]) AND dd.layer_id = ANY({QuerySql.Layers(stack)}) AND dd.site_id = $2 AND NOT dd.tombstone
+                WHERE dd.head -> 'sys' ->> 'parent' = ANY($1::text[]) AND dd.layer_id = ANY({QuerySql.Layers(stack)}) AND dd.site_id = $2 AND NOT dd.tombstone
             ) c CROSS JOIN LATERAL {StackPlace(stack, "c.entry_id")} place
             WHERE place.parent = ANY($1)
             UNION ALL
@@ -261,7 +261,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     {
         StackSource => $"""
             (SELECT (array_agg(v.parent ORDER BY v.n))[1] FROM (
-                (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid AS parent, 0 AS n FROM {QuerySql.Relation(source)} sd
+                (SELECT (sd.head -> 'sys' ->> 'parent')::uuid AS parent, 0 AS n FROM {QuerySql.Relation(source)} sd
                  WHERE sd.entry_id = {id} AND sd.site_id = $2 ORDER BY sd.priority DESC LIMIT 1)
                 UNION ALL
                 SELECT p.parent_id, 1 FROM placements p WHERE p.entry_id = {id}) v)
@@ -279,11 +279,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 SELECT {ParentOf(source, "a.id")}, a.depth + 1, a.seen || a.id FROM ancestors a
                 WHERE a.id IS NOT NULL AND a.depth < 64 AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             )
-            SELECT a.id, d.type, d.doc -> 'sys' ->> 'title', coalesce(r.path, f.path), d.visibility
+            SELECT a.id, d.type, d.head -> 'sys' ->> 'title', coalesce(r.path, f.path), d.visibility
             FROM ancestors a
             -- A cycle of moves in a stack's layers (each accepted on its own): every page once. The document is the first
             -- of the locales that has one (with a host per locale, an ancestor served from its fallback's content).
-            JOIN LATERAL (SELECT dv.type, dv.doc, dv.visibility, dv.locale FROM {QuerySql.Relation(source)} dv
+            JOIN LATERAL (SELECT dv.type, dv.head, dv.visibility, dv.locale FROM {QuerySql.Relation(source)} dv
                           JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = dv.locale
                           WHERE dv.entry_id = a.id AND dv.site_id = $2 ORDER BY chain.n LIMIT 1) d ON true
             LEFT JOIN LATERAL (SELECT rv.path FROM {RouteSql.Effective(source)} rv
@@ -480,7 +480,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             return [];
         }
         var parameters = new List<NpgsqlParameter> { Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId) };
-        var document = DocumentCutSql.Text("d.doc", "d.type", fields, p =>
+        var document = DocumentCutSql.Text("d", "d.type", fields, p =>
         {
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -515,7 +515,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         ),
         dd AS (
             SELECT x.entry_id, l.n, bool_or(NOT x.tombstone) AS has_doc,
-                   (array_agg(x.doc -> 'sys' ->> 'parent' ORDER BY x.locale COLLATE "C") FILTER (WHERE NOT x.tombstone))[1] AS parent
+                   (array_agg(x.head -> 'sys' ->> 'parent' ORDER BY x.locale COLLATE "C") FILTER (WHERE NOT x.tombstone))[1] AS parent
             FROM draft_documents x JOIN layer l ON x.layer_id = l.id
             WHERE x.site_id = $1 AND x.type = ANY($2)
             GROUP BY x.entry_id, l.n
@@ -632,7 +632,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 // page's drafted place), under the parent their document names; every page it has a row of is overridden.
                 var storedRows = new NpgsqlBatchCommand(
                     $"""
-                    SELECT o.entry_id, (o.doc -> 'sys' ->> 'parent')::uuid, o.visibility, o.sort_key FROM overlay_documents o
+                    SELECT o.entry_id, (o.head -> 'sys' ->> 'parent')::uuid, o.visibility, o.sort_key FROM overlay_documents o
                     WHERE o.layer_id = {QuerySql.Layer(stored)} AND o.site_id = $1 AND o.locale = $2 AND NOT o.tombstone AND o.type = ANY($3)
                     """);
                 storedRows.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.TextArray(query.TreeTypes)]);
@@ -648,7 +648,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 // where layers overlap), under its drafted parent; their sort keys are placed below.
                 var stackRows = new NpgsqlBatchCommand(
                     $"""
-                    SELECT d.entry_id, (d.doc -> 'sys' ->> 'parent')::uuid, d.visibility
+                    SELECT d.entry_id, (d.head -> 'sys' ->> 'parent')::uuid, d.visibility
                     FROM {QuerySql.Relation(stack)} d
                     WHERE d.site_id = $1 AND d.locale = $2 AND d.priority > 0 AND d.type = ANY($3)
                     """);
@@ -751,7 +751,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
             var docParameters = new List<NpgsqlParameter> { Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.UuidArray(ordered.Select(i => i.EntryId)) };
-            var docText = DocumentCutSql.Text("d.doc", "d.type", query.Fields, p =>
+            var docText = DocumentCutSql.Text("d", "d.type", query.Fields, p =>
             {
                 docParameters.Add(p);
                 return "$" + docParameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -803,7 +803,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         DocumentFieldCut? fields = null)
     {
         var parameters = new List<NpgsqlParameter> { Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain) };
-        var document = DocumentCutSql.Text("d.doc", "d.type", fields, p =>
+        var document = DocumentCutSql.Text("d", "d.type", fields, p =>
         {
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -859,9 +859,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                     ORDER BY r.locale, r.entry_id LIMIT $5)
                     UNION ALL
                     (SELECT r.locale, r.path, r.entry_id, d.type,
-                            CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce((d.doc -> 'sys' ->> 'updatedAt')::timestamptz, d.published_at) END
+                            CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce((d.head -> 'sys' ->> 'updatedAt')::timestamptz, d.published_at) END
                      FROM {RouteSql.StackOwn(stack)} r
-                     JOIN LATERAL (SELECT d.type, d.published_at, d.priority, d.doc FROM {QuerySql.Relation(stack)} d
+                     JOIN LATERAL (SELECT d.type, d.published_at, d.priority, d.head FROM {QuerySql.Relation(stack)} d
                                    WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale AND ($3::text[] IS NULL OR d.visibility = ANY($3) OR visibility_admits(d.visibility, $3)) LIMIT 1) d ON true
                      WHERE r.site_id = $1 AND {range}
                      ORDER BY r.locale, r.entry_id LIMIT $5)

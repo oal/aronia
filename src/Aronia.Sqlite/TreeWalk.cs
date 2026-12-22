@@ -134,7 +134,7 @@ internal sealed class TreeWalk(SqliteDb db, TreeQuery query)
             parameters.Add(p);
             return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         }
-        var document = DocumentCutSql.Expression("d.doc", "d.type", query.Fields, Next);
+        var document = DocumentCutSql.Expression("d", "d.type", query.Fields, Next);
         return db.List(
             $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {PreviewStack.Documents(query.Source)} d " +
             "WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3",

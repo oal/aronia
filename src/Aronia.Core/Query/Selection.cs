@@ -207,7 +207,7 @@ public sealed class Selection
         }
         foreach (var name in own.Fields.Keys)
         {
-            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
+            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.GoesBy(name));
             if (field is not null && (field.Visibility is null || field.Admits(reader)))
             {
                 // A hidden field is never read, even as a pending computed property's fallback input.

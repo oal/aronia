@@ -193,7 +193,7 @@ internal static class VersionOverlayBuilder
     /// <summary>The entry with the part at <paramref name="version"/> (null: not live), its values read through the model's key history.</summary>
     private static LoadedEntry WithVersion(OperationContext ctx, LoadedEntry loaded, PartState part, VersionRow? version)
     {
-        version = version is null ? null : version with { Data = ctx.Schema.History.DropStale(loaded.Type, version.Data, version.SchemaHash) };
+        version = version is null ? null : version with { Data = ctx.Schema.History.Rekey(loaded.Type, version.Data, version.SchemaHash) };
         return loaded.WithPart(part with
         {
             Draft = null,

@@ -715,7 +715,7 @@ internal static class QueryApi
     public static IReadOnlyList<Endpoint> Endpoints { get; } =
     [
         new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status, locale }; a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
-            [SitePath, new("path", "query", "string", "The path, with the locale prefix (none with a host per locale).", Required: true),
+            [SitePath, new("path", "query", "string", "The path, with the locale prefix (none with a host per locale), as the visitor's URL has it: it is matched as given, then percent-decoded, and a decoded one can't say which of its characters were encoded, which a prefix redirect keeps.", Required: true),
              new("locale", "query", "string", "The locale the path is in: required with a host per locale, where the path doesn't say it; otherwise the path's prefix says it (a locale given is the one looked in)."), SelectQuery], "Resolved",
             async context =>
             {
@@ -736,7 +736,7 @@ internal static class QueryApi
                     return;
                 }
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var result = await Engine(context).ResolveAsync(scope, target.Path, target.Locale, Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                var result = await Engine(context).ResolveAsync(scope, target.Path, target.Locale, SelectParser.Parse(Query(context, "select")), now, context.RequestAborted).ConfigureAwait(false);
                 await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
             }),
         new("sites.list", "sites", "The sites this host serves that the request may read: { items }, each with its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}). A private site is listed only with a token for it. Changes only when the host restarts.",

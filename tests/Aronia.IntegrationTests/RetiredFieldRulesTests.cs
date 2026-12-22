@@ -523,9 +523,13 @@ public sealed class RetiredFieldRulesTests
                 },
             };
         }
-        // What entries.whereUsed says of the one published reference to an entry.
-        static async Task<bool> RequiredAsync(AroniaTestHost host, string author) =>
-            (bool)Assert.Single((await host.Authoring.GetJson($"entries/{author}/references?published=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!["required"]!;
+        // What entries.whereUsed says of the one published reference to an entry, or of the two fields that both have it.
+        static async Task<bool> RequiredAsync(AroniaTestHost host, string author, int fields = 1)
+        {
+            var items = (await host.Authoring.GetJson($"entries/{author}/references?published=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            Assert.Equal(fields, items.Count);
+            return items.Any(i => (bool)i!["required"]!);
+        }
 
         ((bool Required, bool Retired) before, (bool Required, bool Retired) after) = change switch
         {
@@ -585,7 +589,7 @@ public sealed class RetiredFieldRulesTests
             (await host.Authoring.PostConfirmed($"entries/{optional}/unpublish")).Expect(HttpStatusCode.OK);
             (await host.Authoring.PostConfirmed($"entries/{demanded}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
         }
-        // Reused after the rename, the key's new field never had the value published before; at once, it is the same field as before.
+        // Reused after the rename, the key's new field never had the value published before; at once, nothing tells, so both have it.
         var free = change == "reusedRequired" || after.Retired;
         if (embedded)
         {
@@ -601,7 +605,7 @@ public sealed class RetiredFieldRulesTests
             var refused = (await host.Authoring.PostConfirmed($"entries/{authors[0]}/{verb}")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
             Assert.Contains(note, (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
         }
-        Assert.Equal(!free, await RequiredAsync(host, authors[0]));
+        Assert.Equal(!free, await RequiredAsync(host, authors[0], fields: atOnce ? 2 : 1));
     }
 
     /// <summary>

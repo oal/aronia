@@ -38,29 +38,29 @@ internal static class PreviewStack
         AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_routes o WHERE o.entry_id = r.entry_id AND o.site_id = r.site_id AND o.locale = r.locale)
         """;
 
-    private const string Columns = "site_id, entry_id, locale, type, visibility, doc, published_at";
+    private const string Columns = "site_id, entry_id, locale, type, visibility, doc, published_at", Read = Columns + ", head";
 
     private static readonly string[] Schema =
     [
         "CREATE TEMP TABLE stack_layers (id TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID",
-        $"CREATE TEMP TABLE stack_overlay_documents ({Columns}, tombstone, priority)",
+        $"CREATE TEMP TABLE stack_overlay_documents ({Columns}, tombstone, priority, head GENERATED ALWAYS AS ({DocumentHead.Sql}) STORED)",
         "CREATE INDEX temp.stack_overlay_documents_entry ON stack_overlay_documents (entry_id)",
         "CREATE TEMP TABLE stack_overlay_routes (site_id, locale, path, entry_id, anchor_key, anchor_entry_id, anchor_path)",
         "CREATE INDEX temp.stack_overlay_routes_entry ON stack_overlay_routes (entry_id)",
         $"""
         CREATE TEMP VIEW stack_own_documents AS
-        SELECT {Columns}, priority FROM temp.stack_overlay_documents WHERE NOT tombstone
+        SELECT {Read}, priority FROM temp.stack_overlay_documents WHERE NOT tombstone
         UNION ALL
-        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, own.n
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, d.head, own.n
         FROM temp.stack_layers own CROSS JOIN main.draft_documents d ON d.layer_id = own.id
         WHERE NOT d.tombstone AND NOT {AnyLayer("draft_documents", "d", " AND l.n > own.n")}
           AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_documents o WHERE o.entry_id = d.entry_id AND o.locale = d.locale AND o.site_id IS d.site_id)
         """,
         $"""
         CREATE TEMP VIEW stack_documents AS
-        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, 0 AS priority FROM main.published_documents d WHERE {Untouched}
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, d.head, 0 AS priority FROM main.published_documents d WHERE {Untouched}
         UNION ALL
-        SELECT {Columns}, priority FROM temp.stack_own_documents
+        SELECT {Read}, priority FROM temp.stack_own_documents
         """,
         // A layer with a document of the page but no route there, or a route without a path (below a mount it has none of), hides
         // it. Within a layer, the page's own route wins over one derived for it (a draft write and a mount move in one layer at
@@ -87,7 +87,7 @@ internal static class PreviewStack
         """,
     ];
 
-    /// <summary>Where a source's documents are read (<see cref="Columns"/>; a stack's with their <c>priority</c>).</summary>
+    /// <summary>Where a source's documents are read (<see cref="Read"/>; a stack's with their <c>priority</c>).</summary>
     public static string Documents(ReadSource source) => source switch
     {
         PublishedSource => "published_documents",
@@ -143,7 +143,7 @@ internal static class PreviewStack
     /// <summary>The parent a stack's documents of an entry in a site name: the highest layer's, in any locale. Not found without a document.</summary>
     public static (bool Found, Guid? Parent) DocumentParent(SqliteDb db, string siteId, Guid entry)
     {
-        var rows = db.List("SELECT d.doc -> 'sys' ->> 'parent' FROM stack_documents d WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY d.priority DESC LIMIT 1",
+        var rows = db.List("SELECT d.head -> 'sys' ->> 'parent' FROM stack_documents d WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY d.priority DESC LIMIT 1",
             r => r.GetUuid(0), Sql.Uuid(entry), Sql.Text(siteId));
         return rows.Count == 0 ? (false, null) : (true, rows[0]);
     }
@@ -172,7 +172,7 @@ internal static class PreviewStack
     /// </summary>
     public static string Descendants(string ancestor, string site) => $"""
         WITH RECURSIVE drafted(entry_id, parent_id, priority) AS MATERIALIZED (
-            SELECT entry_id, doc -> 'sys' ->> 'parent', max(priority) FROM stack_own_documents WHERE site_id = {site} GROUP BY entry_id
+            SELECT entry_id, head -> 'sys' ->> 'parent', max(priority) FROM stack_own_documents WHERE site_id = {site} GROUP BY entry_id
         ),
         down(id) AS (
             SELECT {ancestor}
@@ -195,7 +195,7 @@ internal static class PreviewStack
                 SELECT {entry}
                 UNION
                 SELECT CASE WHEN EXISTS (SELECT 1 FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND x.entry_id = up.id)
-                       THEN (SELECT o.doc -> 'sys' ->> 'parent' FROM stack_own_documents o WHERE o.entry_id = up.id AND o.site_id = {site} ORDER BY o.priority DESC LIMIT 1)
+                       THEN (SELECT o.head -> 'sys' ->> 'parent' FROM stack_own_documents o WHERE o.entry_id = up.id AND o.site_id = {site} ORDER BY o.priority DESC LIMIT 1)
                        ELSE (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id AND p.site_id = {site}) END
                 FROM up WHERE up.id IS NOT NULL
             )
@@ -223,7 +223,7 @@ internal sealed class StackTree
             // A version overlay (ADR 0037): its pages at the places stored with them, under the parent their document names.
             var keyed = db.List(
                 """
-                SELECT o.entry_id, o.doc -> 'sys' ->> 'parent', o.visibility, o.sort_key FROM main.overlay_documents o
+                SELECT o.entry_id, o.head -> 'sys' ->> 'parent', o.visibility, o.sort_key FROM main.overlay_documents o
                 WHERE o.layer_id = $1 AND o.site_id = $2 AND o.locale = $3 AND NOT o.tombstone AND o.type IN (SELECT value FROM json_each($4))
                 """, r => new Row(r.GetGuid(0), r.GetUuid(1), r.GetText(3) ?? "~" + r.GetGuid(0), r.GetString(2)),
                 Sql.Uuid(stored), Sql.Text(query.SiteId), Sql.Text(query.Locale), types);
@@ -247,7 +247,7 @@ internal sealed class StackTree
         var placed = StackPlacements.Place(query.SiteId, published, pages, new Siblings(db, touched));
         var rows = db.List(
             """
-            SELECT d.entry_id, d.doc -> 'sys' ->> 'parent', d.visibility FROM stack_own_documents d
+            SELECT d.entry_id, d.head -> 'sys' ->> 'parent', d.visibility FROM stack_own_documents d
             WHERE d.site_id = $1 AND d.locale = $2 AND d.type IN (SELECT value FROM json_each($3))
             """,
             r =>
@@ -306,7 +306,7 @@ internal sealed class StackTree
         // The first locale's document names the parent; a page with tombstones only has none.
         foreach (var (layer, entry, tombstone, parent, key) in db.List(
             """
-            SELECT l.n, x.entry_id, x.tombstone, x.doc -> 'sys' ->> 'parent', (SELECT dp.sort_key FROM draft_places dp WHERE dp.entry_id = x.entry_id)
+            SELECT l.n, x.entry_id, x.tombstone, x.head -> 'sys' ->> 'parent', (SELECT dp.sort_key FROM draft_places dp WHERE dp.entry_id = x.entry_id)
             FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND coalesce(x.site_id, '') = $1
             WHERE x.type IN (SELECT value FROM json_each($2)) ORDER BY l.n, x.entry_id, x.locale
             """, r => (r.GetInt32(0), r.GetGuid(1), r.GetBoolean(2), r.GetUuid(3), r.GetText(4)), site, types))

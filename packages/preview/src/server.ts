@@ -599,8 +599,7 @@ export async function resolveOfRequest<R extends { kind: string; route?: { site?
   if (named !== null) return { result: await resolvers.byPath(named), locale: named, offOrigin: false };
   if (!options.preview) {
     const requested = new URL(request.url);
-    const url = new URL(options.path, requested.origin);
-    if (url.pathname === requested.pathname) url.search = requested.search;
+    const url = urlOfPath(options.path, requested);
     try {
       const result = await resolvers.byUrl(url.href);
       // A host of another site is as unknown here as a host no site has.
@@ -719,6 +718,23 @@ async function aliasSite(client: SiteSource, url: URL, sites: readonly (SiteOrig
   return site;
 }
 
+/**
+ * The full URL of a request's path as its adapter has it: the request's own, query included, when that is its path (a
+ * router may have decoded some of it: TanStack's has `[` for `%5B` and `å` for `%C3%A5`), else the path on its origin.
+ */
+function urlOfPath(path: string, requested: URL): URL {
+  const url = new URL(requested.origin + (path.startsWith("/") ? path : `/${path}`));
+  return sameForm(url.pathname) === sameForm(requested.pathname) ? new URL(requested.href) : url;
+}
+
+/** A URL's path with one form for each character that means the same encoded or not, as `decodeURI` decides it. */
+function sameForm(pathname: string): string {
+  return pathname.replace(/%[0-9a-f]{2}/gi, (encoded) => {
+    const character = String.fromCharCode(parseInt(encoded.slice(1), 16));
+    return /[!-~]/.test(character) && !/["#$%&+,/:;<=>?@`{}\\]/.test(character) ? character : encoded.toUpperCase();
+  });
+}
+
 /** Hosts that turned out to be no alias of a site (`host\nsite`), until when, so such a host costs a round trip a minute. */
 const notAliases = new Map<string, number>();
 const NOT_ALIAS_MS = 60_000;
@@ -742,8 +758,7 @@ async function aliasRedirect<R extends { kind: string }>(
   const memo = `${requested.host.toLowerCase()}\n${site.id ?? ""}`;
   const now = Date.now();
   if ((notAliases.get(memo) ?? 0) > now) return null;
-  const url = new URL(path, requested.origin);
-  if (url.pathname === requested.pathname) url.search = requested.search;
+  const url = urlOfPath(path, requested);
   try {
     const result = await resolvers.byUrl(url.href);
     const location = (result as { location?: unknown }).location;

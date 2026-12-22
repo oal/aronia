@@ -62,8 +62,8 @@ internal static class SearchSql
                 parameters.Add(p);
                 return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
             }
-            var document = DocumentCutSql.Expression("d.doc", "d.type", cut, Next);
-            var snippetDocument = snippetCut is null ? null : DocumentCutSql.Expression("d.doc", "d.type", snippetCut, Next, nullForUnlisted: true);
+            var document = DocumentCutSql.Expression("d", "d.type", cut, Next);
+            var snippetDocument = snippetCut is null ? null : DocumentCutSql.Expression("d", "d.type", snippetCut, Next, nullForUnlisted: true);
             var columns = snippetDocument is null ? document : $"{document}, {snippetDocument}";
             var row = db.List(
                 $"""
