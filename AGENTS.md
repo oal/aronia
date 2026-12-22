@@ -162,8 +162,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
-  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`. Don't
-  check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
+  keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
+  `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
@@ -1019,6 +1020,30 @@ both. Both front ends pick the site by host name: the TanStack site serves main 
 http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://docs.localhost:5190 (`*.localhost` is loopback in
 browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
 root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
+
+## Pull requests
+
+Every pull request shows its change; prose alone isn't enough. Put both of these in the description:
+
+- **An overview, in every pull request.** Open with the smallest visual that makes the change clear: a `diff` sketch of a
+  call tree, component tree or file layout, pseudocode, or a Mermaid diagram, with a sentence or two beside it. Use
+  the `show-me` skill ([.claude/skills/show-me](.claude/skills/show-me/SKILL.md); read the file if your tool doesn't load skills
+  from there). GitHub doesn't render HTML files, so use its Markdown forms, or attach a screenshot of the HTML.
+- **Screenshots, when anything a person sees changes** (the admin, the host's pages and emails, the preview overlay, the
+  sample sites, the starters, the CLI's output): before and after, of the same state at the same size, or only after for something new.
+  Add dark mode, a phone or Norwegian where the change differs there. Attach a short video when a still can't show it: motion,
+  dragging, a flow over several steps. Take them from the running change, never a mock-up, and look at each one before you attach it.
+
+Good sources for the pictures are Storybook, the admin demonstration's scenes (`?scene=`), and the shots the E2E scripts leave in
+`artifacts/`. Never commit them: upload them with `--attach` (`gh pr create`, `gh pr edit` and `gh pr comment` take it, in recent
+versions of `gh`), which rewrites the body's references to local files:
+
+```sh
+gh pr create --title "…" --body-file body.md --attach before.png --attach after.png   # body.md has ![Before: …](before.png)
+```
+
+The repository is public, so pictures show sample content only: no real sites, names, email addresses or tokens. When a
+later push changes what a picture or the overview shows, replace it.
 
 ## Ground rules
 

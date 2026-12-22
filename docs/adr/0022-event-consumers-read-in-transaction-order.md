@@ -198,8 +198,9 @@ larger operations run beside the writers of other entries.
   thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. So the
   writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections, as
   before this. That can be all of its entries: a changeset publish of up to 1,600 entries that locking its pages' subtrees tips over the
-  number holds every entry of the changeset one by one. A writer in its turn has its share first, so it waits for the entries of that
-  statement for less than half of `deadlock_timeout` in all, and gives up after that.
+  number holds every entry of the changeset one by one. When that transaction ends, Postgres releases its locks some at a time, so such a
+  writer can have its entry a moment before the covering lock is free: it then finds no share and runs again in its turn, like any other.
+  A writer in its turn has its share first, so it waits for the entries of that statement for less than half of `deadlock_timeout` in all, and gives up after that.
 - **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
   out of order, or the draft-routes lock, whose holders don't wait for the covering lock. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
   so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses

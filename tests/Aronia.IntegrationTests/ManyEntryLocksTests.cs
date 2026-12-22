@@ -173,7 +173,19 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
 
         Assert.False(waiting.IsCompleted);
         await many.RollbackAsync(Ct);
-        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        try
+        {
+            await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        }
+        catch (EntriesBusyException ex)
+        {
+            // Postgres releases a transaction's locks some at a time, so the writer can have the page a moment before the covering
+            // lock is free, and then finds no share. It runs again in its turn, as the executor has it do, and gets both.
+            Assert.True(ex.Queue);
+            await one.RollbackAsync(Ct);
+            await using var again = await BeginInTurnAsync(host);
+            await again.Content.LockEntryAsync(page, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        }
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
