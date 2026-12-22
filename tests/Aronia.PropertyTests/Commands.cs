@@ -14,6 +14,12 @@ public sealed record SetMany(int? Slot, int Entry, int Part, string? Tagline, st
     public IReadOnlyList<(int Part, string Field, string? Value)> Values => [(0, "tagline", Tagline), (Part, "heading", Heading), (Part, "summary", Summary)];
 }
 
+/// <summary>
+/// A list operation (<c>ops</c>) on an entry's sections: Key inserted, moved or removed (Op), after or before the item At
+/// (null: at the end). Neither needs to be there: the model predicts the refusal.
+/// </summary>
+public sealed record SectionOp(int? Slot, int Entry, string Op, string Key, string? At, bool Before) : Command;
+
 /// <summary>entries.publish of an entry's shared drafts.</summary>
 public sealed record PublishEntry(int Entry) : Command;
 
@@ -148,8 +154,16 @@ public static class Programs
         Gen.Select(Layer, Entry, Variant, Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], (c, e, p, tagline, heading, summary) =>
             (Command)new SetMany(c, e, p, tagline < Texts.Length ? Texts[tagline] : "Welcome", heading < Texts.Length ? Texts[heading] : null, summary < Texts.Length ? Texts[summary] : null));
 
+    private static readonly string[] SectionKeys = ["f1", "f2", "f3"];
+
+    /// <summary>Mostly an insert, half of the time at the end; the others name an item by its key.</summary>
+    private static Gen<Command> SectionOps(Gen<int?> layer, Gen<int> entry) =>
+        Gen.Select(layer, entry, Gen.Frequency((3, Gen.Const("insert")), (1, Gen.Const("move")), (2, Gen.Const("remove"))), Gen.Int[0, 2], Gen.Int[-3, 2], Gen.Bool, (c, e, op, key, at, before) =>
+            (Command)new SectionOp(c, e, op, SectionKeys[key], op == "remove" || at < 0 ? null : SectionKeys[at], before));
+
     public static readonly Gen<Command> Command = Gen.Frequency(
         (9, SetCommand),
+        (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
@@ -185,9 +199,23 @@ public static class Programs
             .. writes.Select(f => new Set(t.Item1, t.Item2, 2, f.Field, f.Value)),
         ]));
 
+    /// <summary>
+    /// List operations in a changeset on a list the shared draft has and the changeset doesn't show: the entry taken down,
+    /// sections in the shared draft, perhaps a variant written in the changeset, then the operations there.
+    /// </summary>
+    private static readonly Gen<Command[]> UnshownList = Gen.Select(Slot, Entry, Gen.Int[1, Sections.Length - 1], Gen.Bool).SelectMany(t =>
+        SectionOps(Gen.Const((int?)t.Item1), Gen.Const(t.Item2)).Array[1, 3].Select(ops => (Command[])
+        [
+            new Unpublish(t.Item2),
+            new Set(null, t.Item2, 0, "sections", Sections[t.Item3]),
+            .. t.Item4 ? [new Set(t.Item1, t.Item2, 2, "summary", Texts[0])] : Array.Empty<Command>(),
+            .. ops,
+        ]));
+
     public static readonly Gen<Command[]> Program = Gen.Frequency(
-        (3, Command.Array[1, 24]),
-        (1, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
+        (6, Command.Array[1, 24]),
+        (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
+        (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
 
     /// <summary>
     /// A command a round runs on its own: anything but a restore, whose version is read before it runs, the lease
@@ -200,6 +228,7 @@ public static class Programs
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(
         (9, SetCommand),
         (2, SetManyCommand),
+        (2, SectionOps(Layer, Entry)),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),

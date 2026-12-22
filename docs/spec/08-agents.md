@@ -561,7 +561,11 @@ inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that
 a backslash (`\@notes.md`). Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
 plan again finds its entries by id: steps whose values match report `unchanged` and change no content (not even an entry's
-revision), an empty changeset isn't published, and drifted values are written back. The entries a plan names are
+revision), an empty changeset isn't published, and drifted values are written back. A plan's values are compared
+with what its changeset shows ([03](03-content-model.md#as-built-m2-b)), so values that only the shared draft has are
+changes. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
+already have leaves no changeset, and its steps report `unchanged`; with `publish: true` it publishes them, once (a chunked run
+keeps its changeset either way). The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
 the steps before it wrote. Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
 `unpublished`. A plan that publishes needs `content:publish`; where the environment's policy needs a person's

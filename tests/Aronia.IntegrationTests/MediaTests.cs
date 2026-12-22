@@ -467,6 +467,48 @@ public sealed class MediaTests : IDisposable
     }
 
     [Fact]
+    public async Task An_asset_value_of_a_plan_is_compared_with_what_its_changeset_shows()
+    {
+        await using var host = await StartAsync();
+        var sha = (string)(await UploadAsync(host, Jpeg(800, 600), "kari.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        const string Id = "0197a000-0000-7000-8000-00000000a001";
+        JsonObject Plan(string? changeset, string name) => new()
+        {
+            ["plan"] = new JsonObject
+            {
+                ["version"] = 1, ["namespace"] = "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                ["changeset"] = changeset is null ? null : new JsonObject { ["id"] = changeset, ["title"] = "Portraits" },
+                ["steps"] = new JsonArray(new JsonObject
+                {
+                    ["create"] = "author", ["id"] = Id,
+                    ["fields"] = new JsonObject
+                    {
+                        ["name"] = name,
+                        ["portrait"] = new JsonObject { ["$asset"] = new JsonObject { ["sha256"] = sha, ["name"] = "kari.jpg" }, ["alt"] = "Kari by the sea" },
+                    },
+                }),
+            },
+        };
+        var first = (await host.Authoring.PostJson("plans/apply", Plan(null, "Kari"))).Expect(HttpStatusCode.OK).Json;
+        (await host.Authoring.PostJson($"changesets/{first["changeset"]}/publish")).Expect(HttpStatusCode.OK);
+        var portrait = (string)(await Cs.EntryAsync(host, Id))["fields"]!["portrait"]!["id"]!;
+        // Both taken down, with drafts of their own in the shared layer.
+        foreach (var (entry, set) in new[] { (Id, new JsonObject { ["name"] = "Kari N." }), (portrait, new JsonObject { ["alt"] = "Shared" }) })
+        {
+            (await host.Authoring.PostConfirmed($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, entry, null, set)).Expect(HttpStatusCode.OK);
+        }
+
+        // As last published, so a changeset shows the plan's values already.
+        Assert.Null((await host.Authoring.PostJson("plans/apply", Plan(null, "Kari"))).Expect(HttpStatusCode.OK).Json["changeset"]);
+        var changed = (await host.Authoring.PostJson("plans/apply", Plan(null, "Kari M."))).Expect(HttpStatusCode.OK).Json;
+        var changeset = (string)changed["changeset"]!;
+        Assert.Equal("Kari M.", (string?)(await Cs.EntryAsync(host, Id, changeset))["fields"]!["name"]);
+        Assert.Equal("Kari by the sea", (string?)(await Cs.EntryAsync(host, portrait, changeset))["fields"]!["alt"]);
+        Assert.Equal("unchanged", (string?)(await host.Authoring.PostJson("plans/apply", Plan(changeset, "Kari M."))).Expect(HttpStatusCode.OK).Json["steps"]![0]!["outcome"]);
+    }
+
+    [Fact]
     public async Task GraphQL_resolves_references_declared_with_an_interface_as_REST_does()
     {
         await using var host = await StartAsync();

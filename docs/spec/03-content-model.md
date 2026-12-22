@@ -477,14 +477,21 @@ comes due.
 - **Forking.** The first write to a part in a changeset forks it from the published version; a part that was never
   published (or isn't any more) forks from the shared draft, since there is nothing published to start from.
   - **What a changeset shows.** A part it has no draft of shows what is published, else the version it was last published
-    as, else its defaults; never the shared draft, which `entries.get` with `changeset` doesn't lay over it.
-  - **What a write is compared with.** Once the changeset drafts any part of the entry, a write into it is compared with
-    what the changeset shows. A write equal to that is `unchanged` and saves nothing. Any other value is a change, also
-    when the shared draft has the same one: it forks the part, and publishing the changeset publishes it. The fork
-    takes the part's other fields from the shared draft; the fields the write names are as it gives them (a list
-    operation or a nested path starts from what the changeset shows), with `changes` and `undo` relative to that view.
-    A part the write names but leaves as shown isn't forked. While the changeset drafts no part of the entry, a write
-    to a part that isn't published is compared with the shared draft, which it would fork.
+    as, else its defaults. `entries.get` with `changeset` never lays the shared draft over it. The one exception is an
+    entry's summary: in lists, the tree and pickers, an entry that was never published and that the changeset holds no
+    draft of is summarized from its shared draft, marked `layer: "shared"` ([06](06-api.md#finding-entries),
+    [13](13-admin.md)).
+  - **What a write is compared with.** Every write into a changeset, the first included, is compared with what the
+    changeset shows. A write equal to that is `unchanged` and saves nothing. Any other value is a change, also when the
+    shared draft has the same one: it forks the part, and publishing the changeset publishes it. `changes` and `undo` are
+    relative to that view. A part the write names but leaves as shown isn't forked.
+  - **What a fork of the shared draft holds.** The fields the write gives whole (`set` of a top-level field, or `unset`)
+    are as it gives them; where the changeset shows nothing for such a field, items without keys take those of the shared
+    draft's items, and read-only values the write leaves out are kept. A list operation or a nested path starts from the shared draft's field, so an agent that read
+    the shared draft can address its items by key, and is a change when the result differs from what the changeset
+    shows. The other fields are the shared draft's.
+  - **Read-only values.** Retired fields and a keyed singleton's own key are always the shared draft's in such a fork. A
+    write may send them back, as the shared draft or as the changeset has them, without being refused as read-only.
   - The comparison is the core's, so patches, whole-part replacements, `entries.restoreVersion` and plan steps share it.
 
   `changesets.addEntry` forks

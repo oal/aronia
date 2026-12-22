@@ -20,7 +20,7 @@ internal static class Forking
     /// The part with a new changeset draft (not saved yet). <paramref name="viewChanged"/> lists the fields whose value
     /// in the changeset's view changed (from the published version to the shared draft's), which take
     /// <paramref name="revision"/>. The fields in <paramref name="keep"/> stay as the changeset's view shows them, whatever
-    /// the shared draft has: what a write into a changeset that already drafts the entry gives values for.
+    /// the shared draft has: those a write into the changeset gives whole.
     /// </summary>
     public static PartState Fork(OperationContext ctx, PartState part, string? from, long revision, out IReadOnlyList<string> viewChanged, IReadOnlySet<string>? keep = null)
     {
