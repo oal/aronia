@@ -925,7 +925,7 @@ public interface IContentStore
     /// </summary>
     ValueTask DeleteChangesetContentAsync(Guid changesetId, CancellationToken cancellationToken);
 
-    /// <summary>Removes a changeset that holds nothing (created and found empty in the same operation).</summary>
+    /// <summary>Removes a changeset, and any drafts in it: one created in this operation and found to be of no use.</summary>
     ValueTask DeleteChangesetAsync(Guid changesetId, CancellationToken cancellationToken);
 
     // Draft documents (one layer per changeset, plus the shared drafts' layer)

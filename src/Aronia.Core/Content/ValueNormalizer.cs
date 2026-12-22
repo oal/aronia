@@ -487,11 +487,12 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
             // Input (or a stored value read back) may still name a renamed component type by its earlier key.
             typeKey = renamed.Key;
         }
-        if (!field.Components.Contains(typeKey) || Schema.FindType(typeKey) is not { IsComponent: true } type)
+        if (FieldValues.DisallowedComponent(field, typeKey) is { } refused)
         {
-            throw FieldValues.Invalid(field, pointer + "/type", $"doesn't allow the component type '{typeKey}'",
-                $"It allows: {string.Join(", ", field.Components)}.");
+            throw FieldValues.Invalid(field, pointer + "/type", refused, $"It allows: {string.Join(", ", field.Components)}.");
         }
+        // The manifest is refused when a field allows a type that isn't a component type of the model.
+        var type = Schema.FindType(typeKey)!;
 
         string? key = null;
         if (item["key"] is { } keyNode)

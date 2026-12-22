@@ -68,6 +68,8 @@ export interface FormContextValue {
   /** Uploads a file (uploads.create, multipart). */
   services: { upload: (file: File) => Promise<UploadedBlob> };
   warningsAt: (path: string) => readonly Warning[];
+  /** Whether the core has a problem with the value at a path or with anything in it (a folded field says so). */
+  hasProblems: (path: string) => boolean;
   conflictAt: (path: string) => ConflictView | undefined;
   /**
    * The page in the preview pane follows a plain text field as the editor types (`aronia:patch`, M17-B): the value the

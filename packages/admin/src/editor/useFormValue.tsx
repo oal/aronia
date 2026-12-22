@@ -6,7 +6,7 @@ import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useAccess, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
-import { getAt, topOf } from "../model/patch.js";
+import { getAt, isWithin, reachable, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
 import { rightsFor, writesShared } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
@@ -14,7 +14,7 @@ import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
-import type { EditorSession, EditorTarget, Warning } from "./session.js";
+import type { EditorSession, EditorTarget, PlacedProblem, Warning } from "./session.js";
 
 let registry: EditorRegistry | null = null;
 
@@ -22,12 +22,6 @@ let registry: EditorRegistry | null = null;
 export function editorRegistry(): EditorRegistry {
   registry ??= builtInEditors();
   return registry;
-}
-
-/** A problem a check found, placed on a field of this locale's form. */
-export interface PlacedProblem {
-  path: string;
-  warning: Warning;
 }
 
 export function useFormValue({
@@ -89,17 +83,20 @@ export function useFormValue({
   // Problems on fields: the last write's warnings, and what the last check found in this locale.
   const fieldProblems = useMemo(() => {
     const byPath = new Map<string, Warning[]>();
-    const add = (path: string | null, w: Warning) => {
-      if (path === null) return;
+    const add = ({ path, warning: w }: PlacedProblem, said: (x: Warning) => boolean) => {
+      // What was in an item taken out since is gone with it.
+      if (!reachable(values, path, session.buffer.shape)) return;
       const list = byPath.get(path) ?? [];
-      // The write's warning and the check's problem for the same reason say the same thing: show it once.
-      if (!list.some((x) => x.message === w.message || x.code === w.code)) list.push(w);
+      if (!list.some((x) => x.message === w.message || said(x))) list.push(w);
       byPath.set(path, list);
     };
-    for (const w of session.warnings) add(pointerToPath(model, type.fields, values, w.path), w);
-    for (const p of checked) add(p.path, p.warning);
+    // One answer may have several for a place (two references of a list, a list's own and how many more items).
+    for (const p of session.placedWarnings) add(p, () => false);
+    // The write's warning and the check's problem for the same reason say the same thing: show it once.
+    const written = new Set([...byPath.values()].flat());
+    for (const p of checked) add(p, (x) => written.has(x) && x.code === p.warning.code);
     return byPath;
-  }, [session.warnings, checked, model, type, values]);
+  }, [session.placedWarnings, checked, session, values]);
 
   const services = useMemo(
     () => ({
@@ -158,6 +155,7 @@ export function useFormValue({
     slugAuto,
     services,
     warningsAt: (path) => fieldProblems.get(path) ?? [],
+    hasProblems: (path) => [...fieldProblems.keys()].some((at) => isWithin(at, path)),
     conflictAt: (path) => session.conflictAt(path),
     heldAt: (path) => session.heldAt(path),
     renderField,

@@ -683,6 +683,28 @@ internal static partial class EntryLoader
     /// </summary>
     internal static bool IsBlank(string? title) => title is null || title.AsSpan().Trim(" \t\n\r").IsEmpty;
 
-    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields) =>
-        [.. FieldValues.Check(type, fields, ctx.Schema).Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+    /// <summary>
+    /// What publishing a write's values would refuse. In a step of another operation nobody reads them (a plan says it once, of
+    /// its entries' final states), so they aren't looked for.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<WriteWarning>> WarningsAsync(OperationContext ctx, ContentTypeSchema type, JsonObject fields, CancellationToken ct) =>
+        ctx.InStep ? [] : Warnings(ctx, type, fields, await TargetTypesAsync(ctx, FieldValues.DoubtfulTargets(ctx.Schema, type, fields), ct).ConfigureAwait(false));
+
+    /// <param name="targetTypes">The types of the values' doubtful targets (<see cref="TargetTypesAsync"/>).</param>
+    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes) =>
+        [.. FieldValues.Check(type, fields, ctx.Schema, targetType: targetTypes.GetValueOrDefault)
+            .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+
+    /// <summary>
+    /// The types entries have now, under their current keys, for the references whose stored type doesn't settle it
+    /// (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>): one read for all of them, and none when there are none.
+    /// </summary>
+    public static async ValueTask<Dictionary<Guid, string>> TargetTypesAsync(OperationContext ctx, IEnumerable<Guid> targets, CancellationToken ct)
+    {
+        var ids = targets.Distinct().ToList();
+        return ids.Count == 0 ? [] : (await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false)).ToDictionary(h => h.Key, h => CurrentType(ctx.Schema, h.Value.Type));
+    }
+
+    /// <summary>An entry's stored type under the model's key.</summary>
+    public static string CurrentType(ContentSchema schema, string type) => schema.FindTypeOrAlias(type)?.Key ?? type;
 }

@@ -13,6 +13,7 @@ import type { Held } from "../model/patch.js";
 import { useForm } from "./context.js";
 import { JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
+import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import type { Appearance } from "./registry.js";
@@ -216,15 +217,7 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
           {hints.join(" · ")}
         </p>
       ) : null}
-      {warnings.length > 0 ? (
-        <ul className="field-problems" id={warnId ?? undefined}>
-          {warnings.map((w, i) => (
-            <li key={i} className="field-problem" data-code={w.code}>
-              {w.message}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <FieldProblems id={warnId ?? undefined} problems={warnings} />
       {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} /> : null}
       {conflict ? <ConflictBox path={path} field={field} /> : null}
       {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}

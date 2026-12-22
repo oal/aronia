@@ -231,8 +231,15 @@ internal static class PlanExecutor
         }
 
         var published = false;
-        var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false)).Count > 0 ||
-            (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
+        var hasContent = drafts.Count > 0 || (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        if (hasContent && createdHere && !plan.Publish && plan.Changeset?.Id is null && await RepeatsSharedDraftsAsync(ctx, changesetId, drafts, ct).ConfigureAwait(false))
+        {
+            // Each apply would leave another changeset for review that holds only what the shared drafts already have.
+            hasContent = false;
+            results = [.. results.Select(r => r.Outcome == "updated" ? r with { Outcome = "unchanged" } : r)];
+            warnings.Clear();
+        }
         if (!hasContent && createdHere)
         {
             // Nothing drifted: applying the plan again leaves no empty changeset behind.
@@ -259,6 +266,22 @@ internal static class PlanExecutor
             published = true;
         }
         return new PlanApplyResult(changesetId, results, published, ctx.DryRun) { Warnings = CapWarnings(warnings) };
+    }
+
+    /// <summary>
+    /// Whether all a changeset holds is drafts of parts that aren't published, each showing what the part's shared draft does
+    /// (a write into a changeset is compared with what the changeset shows, not with the shared draft).
+    /// </summary>
+    private static async ValueTask<bool> RepeatsSharedDraftsAsync(OperationContext ctx, Guid changesetId, IReadOnlyList<DraftRow> drafts, CancellationToken ct)
+    {
+        if ((await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0)
+        {
+            return false;
+        }
+        var inputs = await ctx.Content.GetEntryInputsAsync([.. drafts.Select(d => d.EntryId).Distinct()], ct).ConfigureAwait(false);
+        return inputs.Values.All(input => EntryLoader.Load(ctx, input, changesetId).AllParts.Where(p => p.Draft is not null).All(part =>
+            part is { Published: null, SharedDraft: { } shared } &&
+            JsonNode.DeepEquals(part.CurrentFields, (part with { Layer = null, Draft = shared, SharedInChangeset = null }).CurrentFields)));
     }
 
     /// <summary>At most 100 warnings fit in a result; a closing warning counts the rest.</summary>
@@ -999,7 +1022,7 @@ internal static class PlanExecutor
             }
             var ids = _last.Keys.Select(k => k.Entry).Distinct().ToList();
             var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-            var result = new List<WriteWarning>();
+            var states = new List<(ContentTypeSchema Type, JsonObject Fields, int Index, PlanStep Step)>();
             foreach (var ((entry, locale), (index, step)) in _last.OrderBy(p => p.Value.Index))
             {
                 if (!inputs.TryGetValue(entry, out var input))
@@ -1011,8 +1034,13 @@ internal static class PlanExecutor
                 {
                     continue;
                 }
-                var fields = loaded.CurrentFields(locale);
-                foreach (var warning in EntryLoader.Warnings(ctx, loaded.Type, fields))
+                states.Add((loaded.Type, loaded.CurrentFields(locale), index, step));
+            }
+            var types = await EntryLoader.TargetTypesAsync(ctx, states.SelectMany(s => FieldValues.DoubtfulTargets(ctx.Schema, s.Type, s.Fields)), ct).ConfigureAwait(false);
+            var result = new List<WriteWarning>();
+            foreach (var (type, fields, index, step) in states)
+            {
+                foreach (var warning in EntryLoader.Warnings(ctx, type, fields, types))
                 {
                     result.Add(warning with
                     {

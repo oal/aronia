@@ -381,10 +381,14 @@ by the text, `spark` among them.
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
-  until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own.
+  until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
+  for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
 - **Edited on the page** (M17-C, `.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
   edits the field in place, and `.field-on-page` beside the label (the preview icon and "Being edited on the page" in
   `--accent`, `--text-xs`, medium); gone when the edit ends.
+- **A list item's own problem** (a component of a type its list doesn't take): the core's words under the card's head
+  (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
+  (`.item-card-invalid`), and the toggle described by it. Over the full-screen preview, where an item's fields have no card, it is above them.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 
 ### Notices
