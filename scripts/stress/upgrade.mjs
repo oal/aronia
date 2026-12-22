@@ -459,8 +459,8 @@ async function untitledUploads(token) {
 
 // ---------- what may differ between the old version's answers and HEAD's ----------
 // A value that changed or went is a failure unless CHANGED names it, with the commit that changed it on purpose: only a
-// version without that commit may differ so. A key an answer gained is allowed: named in ADDED, where a value other than
-// the one given there fails, or else listed in the summary as added since (name it in ADDED when it has a value to hold).
+// version without that commit may differ so. A key an answer gained is a failure unless ADDED names it, with the value it
+// must have: a key can be data (a locale in sys.alternates) or a case (route.canonical), so a new one is looked at first.
 // A field of an entry is content: only one the version's own model didn't have may appear, empty or with its default.
 const CHANGED = [
   { commit: '83d39b0b', url: /^\/changesets\/[^/]+(\/diff)?$/, path: /^\/body\/contentHash$/, is: (d) => /^sha256:/.test(d.before) && /^sha256:/.test(d.after),
@@ -470,7 +470,7 @@ const CHANGED = [
 const localeOrNull = (v) => v === null || v === 'en' || v === 'nb';
 const same = (value) => (v) => JSON.stringify(v) === JSON.stringify(value);
 const ADDED = [
-  { path: /\/sys\/locale$/, is: localeOrNull, why: 'the locale a reference or breadcrumb is read in' },
+  { path: /\/sys\/locale$/, is: (v, sys) => localeOrNull(v) && (v === null) === ((sys?.url ?? null) === null), why: 'the locale a reference or breadcrumb is read in' },
   { path: /\/fields\/(.+\/)?[^/]+\/locale$/, is: localeOrNull, link: true, why: 'the locale an internal link goes to' },
   { path: /\/marks\/\d+\/attrs\/url$/, is: (v, link) => v === (link.ref?.sys?.url ?? null), link: true, why: "a rich-text internal link's address: its target's" },
   { url: /\/resolve\?/, path: /^\/body\/locale$/, is: localeOrNull, why: 'the locale a redirect goes to' },
@@ -496,7 +496,6 @@ function upgradeAllowance(url, d) {
   const parent = at(d.old, d.path.replace(/\/[^/]+$/, ''));
   const named = ADDED.find((a) => (!a.url || a.url.test(url)) && a.path.test(d.path) && (!a.link || parent?.kind === 'internal'));
   if (named) return named.is(d.after, parent) ? `added: ${named.why}` : null;
-  if (!d.path.includes('/fields/') || /\/sys\/[^/]+$/.test(d.path)) return `added since, not named in ADDED: ${JSON.stringify(d.after)?.slice(0, 120)}`;
   // Content: the entry or component holding `fields` says its type.
   const [, holder, key] = d.path.match(/^(.*)\/fields\/([^/]+)$/) ?? [];
   const type = key && at(d.old, holder)?.type;
@@ -564,7 +563,7 @@ async function checkDev() {
     if (card) {
       const c = await send('GET', `${BASE}${card.replace(/\\u0026/g, '&')}`, { raw: true });
       check('a preset of the asset renders', c.status === 200 && /image\//.test(c.headers['content-type'] ?? ''), `${c.status} ${c.headers['content-type']}`);
-    }
+    } else check('a preset of the asset renders', false, `no preset URL in the article's hero: ${JSON.stringify(preset).slice(0, 300)}`);
   } else check('the uploaded asset was recorded', false, 'no hero URL in the old read');
 
   if (state.untitled) await untitledChecks(state);

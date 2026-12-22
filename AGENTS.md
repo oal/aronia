@@ -689,7 +689,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   prune the old field) under a steady read load across restarts. A value that changed or went since the old version
   fails, unless `CHANGED` in `upgrade.mjs` names it with the commit that changed it on purpose (then only versions
   without that commit may differ): add one only for a change the spec describes, never for an upgrade bug. A key an
-  answer gained passes and is listed; name it in `ADDED` with the value it must have. Trees are compared as pre-order
+  answer gained fails too, unless `ADDED` names it with the value it must have. Trees are compared as pre-order
   lists and routes in path order. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
 - `scripts/stress/large.sh` is the large-content harness (`large.mjs`): 100 000 pages in bulk under 10 sections, then
   10 000 children (listings, deep pages, tree pages and the whole site's walk with a 15 ms bar per page, the routes
