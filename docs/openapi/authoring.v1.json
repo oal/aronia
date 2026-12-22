@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:b8540b746be69d71103dedf127f47e75a0f75b155f0747d3474ec9b3ef96cfbb"
+    "x-aronia-catalog-hash": "sha256:3c89a3c8d37d80e3fdd8e5eeaa9f4a4243f968955d7fb20b055e6c2e15f0d7e9"
   },
   "servers": [
     {
@@ -42855,7 +42855,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "language": {
@@ -43847,7 +43848,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -44092,7 +44094,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },

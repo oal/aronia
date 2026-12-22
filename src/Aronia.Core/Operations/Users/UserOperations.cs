@@ -22,7 +22,9 @@ public sealed record UserRoleView(string Role, string Source)
 /// <summary>
 /// A role to grant with limits (docs/spec/09-security.md#grant-limits-m21): a site, a subtree (a page id), content types,
 /// locales, and the holder's own entries. Every limit set applies; leave all of them out to grant the role everywhere.
+/// A property it doesn't have is refused: a misspelt limit left out would grant the role without it.
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GrantInput
 {
     /// <summary>The role.</summary>

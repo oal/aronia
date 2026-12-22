@@ -99,6 +99,55 @@ public sealed class GrantLimitTests
         }
     }
 
+    [Theory]
+    // As users.list shows a grant's limits, the CLI's word for ownOnly, and a misspelt limit.
+    [InlineData("limits", """{ "site": "docs" }""")]
+    [InlineData("own", "true")]
+    [InlineData("subTree", "\"0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90\"")]
+    public async Task A_grant_with_a_property_it_does_not_take_is_refused_and_gives_nothing(string property, string value)
+    {
+        await using var host = await StartAsync();
+        JsonObject Grants() => new()
+        {
+            ["roles"] = new JsonArray(),
+            ["grants"] = new JsonArray(Grant("viewer", site: "main"), new JsonObject { ["role"] = "editor", [property] = JsonNode.Parse(value) }),
+        };
+        void Refused(Reply reply)
+        {
+            var problem = reply.Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            var error = Assert.Single(problem["errors"]!.AsArray())!;
+            Assert.Equal($"/grants/1/{property}", (string?)error["pointer"]);
+            Assert.Equal($"'{property}' isn't a property here (properties: role, site, subtree, types, locales, ownOnly)", (string?)error["message"]);
+            Assert.Contains((string)error["message"]!, (string)problem["detail"]!, StringComparison.Ordinal);
+        }
+
+        var invitation = Grants();
+        invitation["email"] = Blogger;
+        Refused(await host.Authoring.PostJson("users", invitation));
+        (await host.Authoring.GetJson($"users/{Blogger}")).Problem(HttpStatusCode.NotFound, "not_found", "user");
+
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Blogger })).Expect(HttpStatusCode.Created);
+        Refused(await host.Authoring.PutJson($"users/{Blogger}/roles", Grants()));
+        var roles = (await host.Authoring.GetJson($"users/{Blogger}")).Expect(HttpStatusCode.OK).Json["roles"]!.AsArray();
+        Assert.DoesNotContain(roles, r => (string?)r!["source"] == "assigned");
+    }
+
+    [Theory]
+    [InlineData("Limits:Site", "docs", "Aronia:Access:Grants:ops:Limits isn't a setting of a grant. A grant takes User, Roles, Site, Subtree, Types, Locales, OwnOnly.")]
+    [InlineData("Own", "true", "Aronia:Access:Grants:ops:Own isn't a setting of a grant.")]
+    [InlineData("Types", "article", "Aronia:Access:Grants:ops:Types is a list: set Aronia:Access:Grants:ops:Types:0 (as an environment variable, Aronia__Access__Grants__ops__Types__0).")]
+    [InlineData("Site:0", "docs", "Aronia:Access:Grants:ops:Site is one value, not a list or a section.")]
+    public async Task A_configured_grant_with_a_setting_it_does_not_take_stops_the_host(string setting, string value, string message)
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(new()
+        {
+            ["Aronia:Access:Grants:ops:User"] = "ops@example.com",
+            ["Aronia:Access:Grants:ops:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:ops:{setting}"] = value,
+        }));
+        Assert.Contains(message, failure.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_author_limited_to_the_blog_writes_moves_and_publishes_there_and_in_the_collection_mounted_under_it()
     {
