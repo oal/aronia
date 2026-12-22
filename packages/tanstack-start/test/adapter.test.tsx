@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -79,6 +80,9 @@ const cms: typeof fetch = async (input, init) => {
 const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
 const options = { baseUrl: "https://cms.example.com", fetch: cms };
 
+/** The rest of a path as a visitor wrote it, as the router has it, and as resolve keeps it; the CMS's own tests run the same. */
+const rests = (JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as { rests: { sent: string; start: string; kept: string }[] }).rests;
+
 describe("loadPage", () => {
   beforeEach(() => {
     headers.clear();
@@ -105,6 +109,25 @@ describe("loadPage", () => {
     await expect(loadPage(client, "/old", options)).rejects.toMatchObject({ options: { href: "/", statusCode: 301 } });
     await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
     expect(headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+
+  it("asks for the path as the router has it, and redirects to the location as it is", async () => {
+    for (const { sent, start, kept } of rests) {
+      const asked: (string | null)[] = [];
+      const redirecting = createClient<Schema>({
+        baseUrl: "https://cms.example.com", site: "main",
+        fetch: async (input, init) => {
+          const url = new URL(new Request(input, init).url);
+          if (!url.pathname.endsWith("/resolve")) return cms(input, init);
+          asked.push(url.searchParams.get("path"));
+          return Response.json({ kind: "redirect", location: `/new/${kept}`, status: 301, meta: { cacheTags: [] } });
+        },
+      });
+      const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory({ initialEntries: [`/old/${sent}`] }) });
+      const thrown = await loadPage(redirecting, router.latestLocation.pathname, options).catch((error: unknown) => error);
+      expect(asked).toEqual([`/old/${start}`]);
+      expect(router.resolveRedirect(thrown as Parameters<typeof router.resolveRedirect>[0]).headers.get("Location")).toBe(`/new/${kept}`);
+    }
   });
 });
 
