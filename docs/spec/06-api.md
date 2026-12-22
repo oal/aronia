@@ -573,6 +573,14 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   moved on but none of the top-level fields it touches changed since that revision; otherwise it is
   `conflict`/`fieldConflict`, naming the fields and both values. (Patches address components by key, but in v1
   conflicts are detected per top-level field, so a component list counts as one field.) A full replace needs the exact revision (`revisionMismatch`). Responses carry `ETag`.
+- **A revision belongs to the view it was read in.** The shared draft and each changeset have their own for an entry, so
+  `baseRevision` is the `sys.revision` of a read where the write goes: `entries.get` with the same `changeset`, or without
+  one for the shared draft. A revision newer than that view's is refused (`revisionMismatch`), even when the changeset has
+  no draft of the entry: it shows (and forks) what is published, not the shared draft the caller read. A refused
+  `baseRevision` (`revisionMismatch` or `fieldConflict`, on `entries.update`, `entries.replacePart`,
+  `entries.restoreVersion` and `drafts.resolveConflicts`) names that view, and its `fix` is the `entries.get` that reads it.
+  When an agent's untargeted write would have opened its per-client changeset, the refusal rolled that back, so the `fix`
+  is `changesets.create`: read the entry in the new changeset, and name it in the write.
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
   see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,

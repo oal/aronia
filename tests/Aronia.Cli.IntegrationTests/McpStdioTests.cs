@@ -94,6 +94,13 @@ public sealed class McpStdioTests
         Assert.Null(updated["entry"]!["fields"]);
         Assert.Equal(id, (string?)updated["entry"]!["id"]);
         Assert.Equal("heading", (string?)updated["changes"]!.AsArray().Single(c => (string?)c!["path"] == "body")!["after"]!["content"]![0]!["type"]);
+        // The revision read before is the shared draft's: the refusal's fix is get_entry's input in the changeset.
+        JsonObject Again(JsonNode revision) => new() { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Rewritten again by a coding agent." }, ["baseRevision"] = revision.DeepClone() };
+        var stale = (await mcp.CallAsync("update_entry", Again(read["sys"]!["revision"]!), ct, expectError: true))["error"]!;
+        Assert.Equal("entries.get", (string?)stale["fix"]!["operation"]);
+        Assert.Equal(changeset, (string?)stale["fix"]!["input"]!["changeset"]);
+        var there = await mcp.CallAsync("get_entry", stale["fix"]!["input"]!.DeepClone().AsObject(), ct);
+        await mcp.CallAsync("update_entry", Again(there["sys"]!["revision"]!), ct);
         var stillPublished = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
         Assert.Equal("Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.", (string?)stillPublished["entry"]!["fields"]!["summary"]);
 

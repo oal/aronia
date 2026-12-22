@@ -106,10 +106,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
         if (exactRevision && op.BaseRevision != loaded.Revision(locale))
         {
+            var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "send that sys.revision as baseRevision (or If-Match)");
             throw Fail.Conflict(ConflictReason.RevisionMismatch,
-                $"Replacing a part needs the current revision, {loaded.Revision(locale)}, not {op.BaseRevision}.",
-                "Read the entry again and send its sys.revision as baseRevision (or If-Match).",
-                extensions: new JsonObject { ["revision"] = loaded.Revision(locale) });
+                $"Replacing a part needs the entry's current revision in {BaseRevisions.View(target)}, {loaded.Revision(locale)}, not {op.BaseRevision}.",
+                hint, extensions: new JsonObject { ["revision"] = loaded.Revision(locale) }, fix: fix);
         }
 
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
@@ -168,7 +168,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             outcome = await PatchForkAsync(op, ctx, working, current, fork!(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale), locale, kept, stored, ct).ConfigureAwait(false);
         }
-        CheckBaseRevision(op, loaded, locale, current, outcome);
+        CheckBaseRevision(ctx, op, loaded, locale, target, current, outcome);
         if (outcome.ChangedFields.Contains("parent"))
         {
             await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
@@ -382,7 +382,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// A patch applies when the draft moved on since the caller's revision, as long as none of the top-level fields it
     /// changes changed since then. Identical values are never a conflict. A component list counts as one field.
     /// </summary>
-    private static void CheckBaseRevision(UpdateEntry op, LoadedEntry loaded, string? locale, JsonObject current, PatchOutcome outcome)
+    private static void CheckBaseRevision(OperationContext ctx, UpdateEntry op, LoadedEntry loaded, string? locale, ResolvedTarget target, JsonObject current, PatchOutcome outcome)
     {
         if (op.BaseRevision is not { } baseRevision)
         {
@@ -391,9 +391,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var revision = loaded.Revision(locale);
         if (baseRevision > revision)
         {
+            var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "send that sys.revision as baseRevision");
             throw Fail.Conflict(ConflictReason.RevisionMismatch,
-                $"The base revision {baseRevision} is newer than the entry's revision {revision}.",
-                "Read the entry again and send its sys.revision as baseRevision.");
+                $"The base revision {baseRevision} is newer than the entry's revision in {BaseRevisions.View(target)}, {revision}.", hint, fix: fix);
         }
 
         var conflicts = outcome.ChangedFields.Where(f => loaded.FieldRevision(f, locale) > baseRevision).ToList();
@@ -412,11 +412,12 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 ["yours"] = outcome.Snapshot[field]?.DeepClone(),
             });
         }
+        var (reread, read) = BaseRevisions.Reread(ctx, loaded, locale, target, "decide which values to keep, and send the patch with that sys.revision as baseRevision");
         var conflict = Fail.Conflict(ConflictReason.FieldConflict,
-            $"{string.Join(", ", conflicts.Select(c => $"'{c}'"))} changed since revision {baseRevision.ToString(CultureInfo.InvariantCulture)}.",
-            "Read the entry again, decide which values to keep, and send the patch with the new revision.",
+            $"{string.Join(", ", conflicts.Select(c => $"'{c}'"))} changed in {BaseRevisions.View(target)} since revision {baseRevision.ToString(CultureInfo.InvariantCulture)}.",
+            reread,
             [.. conflicts.Select(c => new ProblemError("/set/" + c, "fieldConflict", $"'{c}' changed since revision {baseRevision}"))],
-            new JsonObject { ["fields"] = details, ["revision"] = revision });
+            new JsonObject { ["fields"] = details, ["revision"] = revision }, read);
         throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
     }
 

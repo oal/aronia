@@ -21,8 +21,8 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
         if (op.BaseRevision is { } baseRevision && baseRevision != loaded.Revision(locale))
         {
-            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The draft is at revision {loaded.Revision(locale)}, not {baseRevision}.",
-                "Read the entry again, review its conflicts, and resolve them with the current revision.");
+            var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "review its conflicts, and resolve them with that sys.revision as baseRevision");
+            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The entry is at revision {loaded.Revision(locale)} in {BaseRevisions.View(target)}, not {baseRevision}.", hint, fix: fix);
         }
 
         var set = new JsonObject();

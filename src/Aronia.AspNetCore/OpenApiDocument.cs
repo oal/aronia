@@ -105,7 +105,7 @@ public static partial class OpenApiDocument
         }
         if (properties.ContainsKey("baseRevision") || properties.ContainsKey("version"))
         {
-            parameters.Add((JsonNode)Header("If-Match", "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."));
+            parameters.Add((JsonNode)Header("If-Match", "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."));
         }
         if (write)
         {

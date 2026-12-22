@@ -208,6 +208,37 @@ public sealed class CliCommandTests
         Assert.Equal("entry", (string?)notFound.Problem["reason"]);
     }
 
+    [Theory]
+    [InlineData("never published")]
+    [InlineData("published")]
+    [InlineData("drafted in the changeset")]
+    public async Task An_agents_stale_base_revision_is_refused_with_a_read_that_works(string state)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var person = new CliSession(host);
+        await person.LoginAsync();
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var author = (string)(await person.RunAsync("create", "author", "name=Kari")).Ok().Data!["entry"]!["id"]!;
+        if (state != "never published")
+        {
+            var token = (string)(await person.RunAsync("op", "entries.publish", $"entry={author}", "--dry-run")).Ok().Envelope["meta"]!["confirmToken"]!;
+            (await person.RunAsync("op", "entries.publish", $"entry={author}", "--confirm", token)).Ok();
+        }
+        var other = (string)(await person.RunAsync("create", "author", "name=Per")).Ok().Data!["entry"]!["id"]!;
+        (await agent.RunAsync("set", state == "drafted in the changeset" ? author : other, "name=Drafted")).Ok();
+        (await person.RunAsync("set", author, "name=Shared")).Ok();
+
+        Task<CliRun> UpdateAsync(JsonNode revision) => agent.RunAsync("op", "entries.update", $"entry={author}", """set={"name":"Proposed"}""", $"baseRevision={revision}");
+        var problem = (await UpdateAsync((await agent.RunAsync("get", author)).Ok().Data!["sys"]!["revision"]!)).Problem;
+        Assert.Equal("revisionMismatch", (string?)problem["reason"]);
+        // The fix as aronia op runs it.
+        var fix = problem["fix"]!;
+        var read = (await agent.RunAsync("op", (string)fix["operation"]!, "--input", fix["input"]!.ToJsonString())).Ok();
+        var written = (await UpdateAsync(read.Data!["sys"]!["revision"]!)).Ok();
+        Assert.Equal((string?)fix["input"]!["changeset"], (string?)written.Envelope["meta"]!["changeset"]);
+    }
+
     [Fact]
     public async Task Changesets_take_writes_as_the_current_target_and_preview_them()
     {
