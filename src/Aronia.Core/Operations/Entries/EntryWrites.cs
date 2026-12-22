@@ -25,27 +25,28 @@ internal static class EntryWrites
         HeldValues? held = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown };
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown, KeepsLeftOut = rights.Keeps };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
-        // A whole value written without a retired field it holds keeps that field's value (it is read-only): the shared
-        // draft's in a fork of it, unless the write gives what the changeset shows.
-        if (held is not null)
-        {
-            RetiredFields.Carry(ctx.Schema, held.Shared, prepared.Where(c => !LooseEquals(c.Value, RetiredFields.At(held.Shown, c.Segments))));
-        }
+        // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);
         // And so does a nested field only a newer content model has.
         unknown?.Carry(prepared);
         // And one the actor may not change. In a fork the write is judged as what it gives against what the changeset shows,
         // and what it leaves out is then the shared draft's.
-        rights.Carry(held?.Before ?? current, prepared, normalizer.LeftOut);
+        var carried = rights.Carry(held?.Before ?? current, prepared, normalizer.LeftOut);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         // A patch that changes nothing has current itself as its snapshot: every caller builds current for the write alone.
         var outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
         CheckFieldWrites(ctx, type, current, outcome.Snapshot, held is null ? outcome.ChangedFields : Drafts.ChangedFields(type, outcome.Snapshot, held.Before), held);
-        if (held is not null && rights.Carry(held.Shared, prepared, normalizer.LeftOut))
+        if (held is not null && normalizer.LeftOut.Count > 0)
         {
+            // Where the shared draft has no such value (its object is null, or the item gone), that is the default.
+            foreach (var (fields, field) in carried)
+            {
+                fields[field.Key] = field.CreateDefault();
+            }
+            rights.Carry(held.Shared, prepared, normalizer.LeftOut);
             outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
         }
         // Each part's rich text as written stays within its node limit (06).

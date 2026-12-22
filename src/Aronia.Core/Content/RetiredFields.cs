@@ -98,16 +98,17 @@ public static class RetiredFields
                 Item(written, held);
                 break;
             case FieldKind.Objects or FieldKind.Components when written is JsonArray w && held is JsonArray h:
+                var items = Keyed(h.OfType<JsonObject>());
                 foreach (var entry in w.OfType<JsonObject>())
                 {
-                    Item(entry, Keyed(h.OfType<JsonObject>(), entry));
+                    Item(entry, Find(items, entry));
                 }
                 break;
             case FieldKind.RichText when written is JsonObject w && held is JsonObject h:
-                var before = ValueWalker.RichTextComponents(h, "").Select(c => c.Attrs).ToList();
+                var before = Keyed(ValueWalker.RichTextComponents(h, "").Select(c => c.Attrs));
                 foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(w, ""))
                 {
-                    Item(attrs, Keyed(before, attrs));
+                    Item(attrs, Find(before, attrs));
                 }
                 break;
         }
@@ -130,8 +131,22 @@ public static class RetiredFields
         }
     }
 
-    private static JsonObject? Keyed(IEnumerable<JsonObject> items, JsonObject item) =>
-        (string?)item["key"] is { } key ? items.FirstOrDefault(i => (string?)i["key"] == key) : null;
+    /// <summary>Items by their keys (the first with each), so a long list is matched without a search per item.</summary>
+    private static Dictionary<string, JsonObject> Keyed(IEnumerable<JsonObject> items)
+    {
+        var keyed = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            if ((string?)item["key"] is { } key)
+            {
+                keyed.TryAdd(key, item);
+            }
+        }
+        return keyed;
+    }
+
+    private static JsonObject? Find(Dictionary<string, JsonObject> items, JsonObject item) =>
+        (string?)item["key"] is { } key ? items.GetValueOrDefault(key) : null;
 
     private static void CarryInto(ContentSchema schema, IFieldSet set, JsonObject written, JsonObject held)
     {

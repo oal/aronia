@@ -21,7 +21,7 @@ public sealed class ProtectedNestedValueTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>The test model with a protected text field <c>badge</c> in the hero and FAQ item components and in the links' plain object.</summary>
+    /// <summary>The test model with a protected text field <c>badge</c> in the hero and FAQ item components and in the links' plain object, and a plain object <c>meta</c> like <c>social</c> in the hero.</summary>
     private sealed class Guarded : IContentModel
     {
         public static ContentModel Model { get; } = Make();
@@ -38,6 +38,10 @@ public sealed class ProtectedNestedValueTests
             {
                 fields.Add(badge.DeepClone());
             }
+            var meta = (JsonObject)Field(manifest, "article", "social").DeepClone();
+            meta["key"] = "meta";
+            meta["localized"] = false;
+            Fields(manifest, "hero").Add(meta);
             manifest["hash"] = "sha256:guarded0000000000000000000000";
             var model = TestModel.TestModel.Model;
             return new ContentModel(manifest.ToJsonString(), "sha256:guarded0000000000000000000000", model.Types, model.Sites);
@@ -281,13 +285,19 @@ public sealed class ProtectedNestedValueTests
             return await kari.PutJson($"entries/{article}/parts/en", body);
         }
 
+        var seo = (await FieldsAsync(host, article, changeset))["seo"]!;
         (await PutAsync(new JsonObject { ["heading"] = "Guide 2", ["seo"] = new JsonObject { ["title"] = "Other" } })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
-        // Everything left out takes its default, but for what Kari can't change.
-        (await PutAsync(new JsonObject { ["heading"] = "Guide 2" })).Expect(HttpStatusCode.OK);
+        if (where != "fork")
+        {
+            // A field of the part itself that is left out is set to its default, which is a write of it (a fork shows the defaults).
+            (await PutAsync(new JsonObject { ["heading"] = "Guide 2", ["social"] = Social("T2") })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+            (await PutAsync(new JsonObject { ["heading"] = "Guide 2", ["seo"] = seo.DeepClone() })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        }
+        (await PutAsync(new JsonObject { ["heading"] = "Guide 2", ["seo"] = seo.DeepClone(), ["social"] = Social("T2") })).Expect(HttpStatusCode.OK);
         var fields = await FieldsAsync(host, article, changeset);
         Assert.Equal("Guide 2", (string?)fields["heading"]);
-        Assert.Equal("Search title", (string?)fields["seo"]!["title"]);
-        Assert.Equal((null, true), ((string?)fields["social"]!["title"], (bool)fields["social"]!["noIndex"]!));
+        Assert.Equal((string?)seo["title"], (string?)fields["seo"]!["title"]);
+        Assert.Equal(("T2", true), ((string?)fields["social"]!["title"], (bool)fields["social"]!["noIndex"]!));
         Assert.Empty(fields["sections"]!.AsArray());
 
         // A plan writes into its changeset: this one, or one of its own.
@@ -355,6 +365,145 @@ public sealed class ProtectedNestedValueTests
         (await SetAsync(kari, article, changeset, new JsonObject { ["social"] = Social("Mine") })).Expect(HttpStatusCode.OK);
         var social = (await FieldsAsync(host, article, changeset))["social"]!;
         Assert.Equal(("Mine", true), ((string?)social["title"], (bool)social["noIndex"]!));
+    }
+
+    /// <summary>
+    /// Whatever the changeset shows (the version last published) and the shared draft has, someone who leaves the protected
+    /// values out isn't refused for them, and the fork has the shared draft's: the default where it has none.
+    /// </summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_fork_has_the_shared_drafts_value_whatever_the_changeset_shows(bool replace)
+    {
+        await using var host = await StartAsync();
+        using var kari = await ClientAsync(host, Kari);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        JsonObject? Meta(string state) => state switch { "none" => null, "off" => Social("M", false), _ => Social("M", true) };
+        // The protected values in a plain object, a component, a plain object in a component, and a component in one.
+        JsonObject Values(string state)
+        {
+            var hero = Hero("a", "A", state == "on" ? "Gold" : null);
+            hero["fields"]!["meta"] = Meta(state);
+            var faq = Faq("Q", state == "on" ? "Silver" : null);
+            faq["fields"]!["items"]![0]!["fields"]!["answer"] = new JsonObject { ["$markdown"] = "A" };
+            return new JsonObject { ["social"] = Meta(state), ["sections"] = state == "none" ? new JsonArray() : new JsonArray(hero, faq) };
+        }
+        string[] states = ["none", "off", "on"];
+        foreach (var (shown, shared) in states.SelectMany(a => states.Select(b => (a, b))))
+        {
+            var what = $"shown {shown}, shared {shared}";
+            var article = await Entries.CreateAndPublishAsync(host, Entries.Article($"guide-{shown}-{shared}", "Guide", author, parent: root, extra: Values(shown)));
+            (await host.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
+            (await SetAsync(host.Authoring, article, null, Values(shared))).Expect(HttpStatusCode.OK);
+            var changeset = await Cs.CreateAsync(host);
+
+            // Neither the badge nor 'meta' or anything in it is sent.
+            var set = new JsonObject { ["social"] = Social("Mine"), ["sections"] = new JsonArray(Faq("Mine"), Hero("a", "Mine")) };
+            JsonObject written;
+            if (replace)
+            {
+                var view = await Cs.EntryAsync(host, article, changeset, "en");
+                set["heading"] = "Guide";
+                set["seo"] = view["fields"]!["seo"]!.DeepClone();
+                written = (await kari.PutJson($"entries/{article}/parts/en", new JsonObject { ["fields"] = set, ["changeset"] = changeset, ["baseRevision"] = (long)view["sys"]!["revision"]! })).Expect(HttpStatusCode.OK).Json.AsObject();
+            }
+            else
+            {
+                written = (await SetAsync(kari, article, changeset, set)).Expect(HttpStatusCode.OK).Json.AsObject();
+            }
+            await CheckAsync("Mine");
+
+            // The undo changes none of them either.
+            var undo = (JsonObject)written["undo"]!["input"]!.DeepClone();
+            undo.Remove("entry");
+            (await kari.PatchJson($"entries/{article}", undo)).Expect(HttpStatusCode.OK);
+            if (shown != "none")
+            {
+                await CheckAsync(null);
+            }
+
+            // One field by its path starts from the shared draft's object.
+            if (shared != "none")
+            {
+                var other = await Cs.CreateAsync(host);
+                (await SetAsync(kari, article, other, new JsonObject { ["social.title"] = "Path", ["sections[k:a].headline"] = "Path" })).Expect(HttpStatusCode.OK);
+                Assert.Equal(shared == "on", (bool)(await FieldsAsync(host, article, other))["social"]!["noIndex"]!);
+            }
+
+            async Task CheckAsync(string? title)
+            {
+                var fields = await FieldsAsync(host, article, changeset);
+                var on = shared == "on";
+                Assert.True(on == (bool)fields["social"]!["noIndex"]!, what);
+                var hero = fields["sections"]!.AsArray().Single(s => (string?)s!["key"] == "a")!["fields"]!;
+                Assert.True((on ? "Gold" : null) == (string?)hero["badge"], what);
+                Assert.True(on == ((bool?)hero["meta"]?["noIndex"] ?? false), what);
+                var item = fields["sections"]!.AsArray().Single(s => (string?)s!["key"] == "f")!["fields"]!["items"]![0]!["fields"]!;
+                Assert.True((on ? "Silver" : null) == (string?)item["badge"], what);
+                if (title is not null)
+                {
+                    Assert.Equal((title, title, title), ((string?)fields["social"]!["title"], (string?)hero["headline"], (string?)item["question"]));
+                }
+            }
+        }
+    }
+
+    [Theory, InlineData("shared"), InlineData("fork"), InlineData("drafted")]
+    public async Task A_plain_object_left_out_keeps_only_the_protected_value_in_it(string where)
+    {
+        await using var host = await StartAsync();
+        using var kari = await ClientAsync(host, Kari);
+        var (article, _) = await ArticleAsync(host, "shared");
+        var hero = Hero("a", "A");
+        hero["fields"]!["meta"] = Social("M", true);
+        (await SetAsync(host.Authoring, article, null, new JsonObject { ["sections"] = new JsonArray(hero) })).Expect(HttpStatusCode.OK);
+        var changeset = await TargetAsync(host, article, where);
+
+        (await SetAsync(kari, article, changeset, new JsonObject { ["sections"] = new JsonArray(Hero("a", "A2")) })).Expect(HttpStatusCode.OK);
+        var meta = (await FieldsAsync(host, article, changeset))["sections"]![0]!["fields"]!["meta"]!;
+        Assert.Equal((null, true), ((string?)meta["title"], (bool)meta["noIndex"]!));
+        // Named, it is a write of what is in it.
+        hero = Hero("a", "A2");
+        hero["fields"]!["meta"] = null;
+        (await SetAsync(kari, article, changeset, new JsonObject { ["sections"] = new JsonArray(hero) })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // Someone who may change it clears it by leaving it out.
+        (await SetAsync(host.Authoring, article, changeset, new JsonObject { ["sections"] = new JsonArray(Hero("a", "A3")) })).Expect(HttpStatusCode.OK);
+        Assert.Null((await FieldsAsync(host, article, changeset))["sections"]![0]!["fields"]!["meta"]);
+    }
+
+    [Fact]
+    public async Task Removing_an_item_or_changing_its_type_removes_its_protected_value()
+    {
+        await using var host = await StartAsync();
+        using var kari = await ClientAsync(host, Kari);
+        var (article, _) = await ArticleAsync(host, "shared");
+        var faq = Faq("Other type");
+        faq["key"] = "a";
+        var written = (await SetAsync(kari, article, null, new JsonObject { ["sections"] = new JsonArray(faq) })).Expect(HttpStatusCode.OK).Json;
+        // Its undo would give the value again, which is a write of it.
+        var undo = (JsonObject)written["undo"]!["input"]!.DeepClone();
+        undo.Remove("entry");
+        (await kari.PatchJson($"entries/{article}", undo)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // Back to a hero under the key: the value is gone.
+        (await SetAsync(kari, article, null, new JsonObject { ["sections"] = new JsonArray(Hero("a", "A")) })).Expect(HttpStatusCode.OK);
+        Assert.Null((await FieldsAsync(host, article, null))["sections"]![0]!["fields"]!["badge"]);
+    }
+
+    /// <summary>Replacing a part sets a read-only field of the part that is left out to its default too, whoever writes: refused.</summary>
+    [Fact]
+    public async Task Replacing_a_part_without_a_retired_field_that_has_a_value_is_refused()
+    {
+        await using var host = await StartAsync();
+        var author = await Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Ada" } });
+        await Database.ExecuteAsync(host, TestStorage.TestDb.Either(
+            """UPDATE aronia.drafts SET data = jsonb_set(data, '{nickname}', '"Countess"'), changed_fields = ARRAY['name', 'nickname'] WHERE entry_id = $1::uuid AND locale = ''""",
+            """UPDATE drafts SET data = json_set(data, '$.nickname', 'Countess'), changed_fields = '["name","nickname"]' WHERE entry_id = $1 AND locale = ''"""), author);
+        async Task<Reply> PutAsync(JsonObject fields) => await host.Authoring.PutJson($"entries/{author}/parts/invariant", new JsonObject
+        {
+            ["fields"] = fields,
+            ["baseRevision"] = (long)(await Cs.EntryAsync(host, author))["sys"]!["revision"]!,
+        });
+        (await PutAsync(new JsonObject { ["name"] = "Ada L" })).Problem(HttpStatusCode.BadRequest, "usage", "readOnlyField");
+        (await PutAsync(new JsonObject { ["name"] = "Ada L", ["nickname"] = "Countess" })).Expect(HttpStatusCode.OK);
     }
 
     [Theory, InlineData("shared"), InlineData("fork")]

@@ -489,12 +489,13 @@ comes due.
     relative to that view. A part the write names but leaves as shown isn't forked.
   - **What a fork of the shared draft holds.** The fields the write gives whole (`set` of a top-level field, or `unset`)
     are as it gives them; where the changeset shows nothing for such a field, items without keys take those of the shared
-    draft's items. Nested read-only values the write leaves out are the shared draft's. A list operation or a nested path starts from the shared draft's field, so an agent that read
+    draft's items, and read-only values the write leaves out are kept. A list operation or a nested path starts from the shared draft's field, so an agent that read
     the shared draft can address its items by key, and is a change when the result differs from what the changeset
     shows. The other fields are the shared draft's.
   - **Protected values inside an object.** A nested field with `[RequiresPermission]` that a whole value leaves out, and the
     writer may not change, is the shared draft's too ([09](09-security.md#permissions)), so publishing the changeset doesn't
-    drop it. A writer who may change it resets it by leaving it out. One the write names is compared with what the changeset
+    drop it; where the shared draft has none (its object is null, or the item gone) it is the default, whatever the changeset
+    showed. A writer who may change it resets it by leaving it out. One the write names is compared with what the changeset
     shows, like any field: the shown value needs no permission and is written as given, any other does, the shared draft's
     included.
   - **Read-only values.** Retired fields and a keyed singleton's own key are always the shared draft's in such a fork. A

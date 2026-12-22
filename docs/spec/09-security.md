@@ -503,11 +503,17 @@ write (sending a value back unchanged needs none; in a changeset, unchanged mean
 nested field with it that a whole value around it leaves out, and the actor may not change where the entry is, keeps the value the
 write starts from: what the layer has or, where a changeset forks the shared draft with the write, the shared draft's
 ([03](03-content-model.md#as-built-m2-b)). It is found in the same plain object, or in the list item, component or rich-text component
-with the same key and type; a new one gets the default. A field the actor may change goes to its default when it is left out. This is
-the core's, so patches, `entries.replacePart` (which keeps such fields at the top level too), plan steps, sync, restored versions and
+with the same key and type; a new one gets the default. A plain object left out that holds such a field takes its defaults but for
+it (a host on an older model, which doesn't know the field, refuses that instead). A field the actor may change goes to its default when it is left out. This is
+the core's, so patches, `entries.replacePart` (for the values it is sent; a field of the part itself that is left out is set to its
+default, [06](06-api.md#field-patches)), plan steps, sync, restored versions and
 resolved conflicts share it. Naming the field is a write of it, `null` and its default included, and so is setting or unsetting the
-object that holds it to nothing: refused when that changes its value. A write's `undo` leaves out what its writer can't change
-where the write took it from the shared draft, so they can make it, and that value stays. Read-only (`[Retired]`) fields are kept the same way
+object that holds it to nothing: refused when that changes the value the layer shows (for a write that forks the shared draft, as the
+changeset shows it, also when the shared draft has another; a nested path starts from the shared draft's object). Removing a list item or component is no write of the fields in it, so it
+needs no permission and removes the protected values with it; so does another type of component under the same key. A write's `undo`
+leaves out a value its writer can't change where the write took it from the shared draft, so that value stays and doesn't keep them from
+making the undo. After such a removal the undo gives the item back with its protected value, which is a write of it: someone without
+the permission is refused. Read-only (`[Retired]`) fields are kept the same way
 ([04](04-schema.md#schema-migrations)), for every actor and also when sent empty. Grant limits (site,
 subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will

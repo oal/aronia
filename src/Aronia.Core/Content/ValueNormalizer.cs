@@ -81,7 +81,12 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     public List<PendingReference> References { get; } = [];
 
     /// <summary>
-    /// The nested fields with a <c>[RequiresPermission]</c> that the values left out, by the normalised object they are in
+    /// Which nested fields to note in <see cref="LeftOut"/>: those the writer may not change, or that hold one. Null notes none.
+    /// </summary>
+    internal Func<FieldSchema, bool>? KeepsLeftOut { get; init; }
+
+    /// <summary>
+    /// The nested fields of <see cref="KeepsLeftOut"/> that the values left out, by the normalised object they are in
     /// (the object itself, not one equal to it), which has their defaults: a writer who may not change one keeps its value.
     /// </summary>
     internal Dictionary<JsonObject, HashSet<string>> LeftOut { get; } = new(ReferenceEqualityComparer.Instance);
@@ -468,7 +473,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                 continue;
             }
             result[inner.Key] = inner.CreateDefault();
-            if (inner.RequiredPermissions.Count > 0)
+            if (KeepsLeftOut?.Invoke(inner) == true)
             {
                 (LeftOut.TryGetValue(result, out var left) ? left : LeftOut[result] = new HashSet<string>(StringComparer.Ordinal)).Add(inner.Key);
             }

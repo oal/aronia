@@ -18,6 +18,7 @@ internal sealed class FieldRights
     private readonly EntryPlace? _place;
     private readonly string? _locale;
     private readonly Dictionary<(string Permission, bool Localized), bool> _allowed = [];
+    private readonly Dictionary<FieldSchema, bool> _keeps = new(ReferenceEqualityComparer.Instance);
 
     private FieldRights(OperationContext ctx, ContentTypeSchema type, EntryPlace? place, string? locale)
     {
@@ -46,20 +47,37 @@ internal sealed class FieldRights
     public static FieldRights ForNew(OperationContext ctx, ContentTypeSchema type) => new(ctx, type, null, null);
 
     /// <summary>
+    /// Whether a nested field a whole value leaves out may have to keep its value: the actor may not change it (in some
+    /// part), or it is a plain object that holds one they may not. False for every field of an actor with every permission,
+    /// so nothing is noted, or walked, for them.
+    /// </summary>
+    public bool Keeps(FieldSchema field)
+    {
+        if (_keeps.TryGetValue(field, out var keeps))
+        {
+            return keeps;
+        }
+        _keeps[field] = false; // an object inside itself
+        return _keeps[field] = !MayWrite(field, localized: false) || !MayWrite(field, localized: true)
+            || (field is { Kind: FieldKind.Object, Object: { } obj } && obj.Fields.Any(Keeps));
+    }
+
+    /// <summary>
     /// Gives the nested fields a patch's whole values left out (<see cref="ValueNormalizer.LeftOut"/>), and the actor may not
     /// change, the value <paramref name="held"/> has in the same object, or the item, component or rich-text component with
-    /// the same key and type. Anything new keeps the default. Returns whether it gave any.
+    /// the same key and type. Anything new keeps the default. A plain object left out takes its defaults but for such values
+    /// in it. Returns the fields it gave a value, with the objects they are in.
     /// </summary>
-    public bool Carry(JsonObject held, IEnumerable<PreparedChange> changes, IReadOnlyDictionary<JsonObject, HashSet<string>> leftOut)
+    public IReadOnlyList<(JsonObject Fields, FieldSchema Field)> Carry(JsonObject held, IEnumerable<PreparedChange> changes, IReadOnlyDictionary<JsonObject, HashSet<string>> leftOut)
     {
+        var carried = new List<(JsonObject, FieldSchema)>();
         if (leftOut.Count == 0)
         {
-            return false;
+            return carried;
         }
-        var carried = false;
         foreach (var change in changes)
         {
-            if (!change.Unset && change.Schema is { } field)
+            if (!change.Unset && change.Value is JsonObject or JsonArray && change.Schema is { } field)
             {
                 var localized = Localized(change.Field);
                 RetiredFields.Beside(_ctx.Schema, field, change.Value, RetiredFields.At(held, change.Segments), change.Segments[^1].Key is not null,
@@ -77,14 +95,44 @@ internal sealed class FieldRights
                 {
                     RetiredFields.Beside(_ctx.Schema, field, written[field.Key], from[field.Key], item: false, (inner, w, h) => Into(inner, w, h, localized));
                 }
-                else if (!MayWrite(field, localized) && from.TryGetPropertyValue(field.Key, out var value))
+                else if (from.TryGetPropertyValue(field.Key, out var there) && Kept(field, there, localized, out var value))
                 {
-                    written[field.Key] = value?.DeepClone();
-                    carried = true;
+                    written[field.Key] = value;
+                    carried.Add((written, field));
                 }
             }
         }
     }
+
+    /// <summary>
+    /// What a field left out keeps of the value held, if anything: all of it when the actor may not change it, and for a
+    /// plain object that holds a value they can't clear, its defaults with what they may not change in it as held.
+    /// </summary>
+    private bool Kept(FieldSchema field, JsonNode? held, bool localized, out JsonNode? value)
+    {
+        value = null;
+        if (!MayWrite(field, localized))
+        {
+            value = held?.DeepClone();
+            return true;
+        }
+        if (field is not { Kind: FieldKind.Object, Object: { } obj } || held is not JsonObject fields || !Holds(obj, fields, localized, MayWrite))
+        {
+            return false;
+        }
+        var result = field.CreateDefault() as JsonObject ?? Defaults(obj);
+        foreach (var inner in obj.Fields)
+        {
+            if (fields.TryGetPropertyValue(inner.Key, out var there) && Kept(inner, there, localized, out var kept))
+            {
+                result[inner.Key] = kept;
+            }
+        }
+        value = result;
+        return true;
+    }
+
+    private static JsonObject Defaults(ObjectSchema set) => new(set.Fields.Select(f => KeyValuePair.Create(f.Key, f.CreateDefault())));
 
     /// <summary>
     /// Values for the patch that puts top-level fields to <paramref name="values"/> where the entry holds
@@ -111,9 +159,14 @@ internal sealed class FieldRights
             }
             return;
         }
-        if (values[field.Key] is null && field is { Kind: FieldKind.Object, Object: { } obj } && other is JsonObject there && Holds(obj, there, localized))
+        if (values[field.Key] is null && field is { Kind: FieldKind.Object, Object: { } obj } && other is JsonObject there && Holds(obj, there, localized, Changeable))
         {
-            values[field.Key] = new JsonObject(obj.Fields.Select(f => KeyValuePair.Create(f.Key, f.CreateDefault())));
+            values[field.Key] = Defaults(obj);
+        }
+        if (field.Kind is FieldKind.Object && other is null)
+        {
+            // The object isn't there (a fork whose shared draft has none), so neither is a value in it they can't give.
+            other = new JsonObject();
         }
         RetiredFields.Beside(_ctx.Schema, field, values[field.Key], other, item: false, (set, w, h) =>
         {
@@ -125,8 +178,8 @@ internal sealed class FieldRights
     }
 
     /// <summary>Whether setting the plain object to null would clear a value the actor can't change (an item or component in it is a removal, which is theirs to do).</summary>
-    private bool Holds(ObjectSchema set, JsonObject fields, bool localized) => set.Fields.Any(f =>
-        Changeable(f, localized) ? f is { Kind: FieldKind.Object, Object: { } obj } && fields[f.Key] is JsonObject inner && Holds(obj, inner, localized)
+    private static bool Holds(ObjectSchema set, JsonObject fields, bool localized, Func<FieldSchema, bool, bool> changeable) => set.Fields.Any(f =>
+        changeable(f, localized) ? f is { Kind: FieldKind.Object, Object: { } obj } && fields[f.Key] is JsonObject inner && Holds(obj, inner, localized, changeable)
             : !EntryWrites.Same(f, fields[f.Key], null));
 
     private bool Changeable(FieldSchema field, bool localized) => !EntryWrites.ReadOnly(field) && MayWrite(field, localized);

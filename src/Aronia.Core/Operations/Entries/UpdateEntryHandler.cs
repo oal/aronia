@@ -14,7 +14,6 @@ namespace Aronia.Operations.Entries;
 /// Replaces one part's fields whole: every field of the part takes the given value or its default. It is a patch of
 /// every field of the part, so it follows the same rules (forking, conflicts, references), but needs the exact current
 /// revision. Computed values in the input are ignored, so sending back what <c>entries.get</c> returned changes nothing.
-/// A field left out that the actor can't change, at any depth, keeps its value instead of taking its default.
 /// </summary>
 internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryWriteResult>
 {
@@ -63,8 +62,7 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
             Changeset = op.Changeset,
             Target = op.Target,
         };
-        var leftOut = part.Fields.Select(f => f.Key).Where(k => !op.Fields.ContainsKey(k)).ToList();
-        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: true, leftOut: leftOut).ConfigureAwait(false);
+        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: true).ConfigureAwait(false);
     }
 }
 
@@ -96,10 +94,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// <summary>
     /// Applies a patch. With <paramref name="exactRevision"/> (a full replacement), the base revision must be the
     /// current one. <paramref name="stored"/> is what the values were copied from, when that isn't the entry as it is.
-    /// <paramref name="leftOut"/> are the top-level fields the patch sets to their defaults only because the caller left them out.
     /// </summary>
-    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision, JsonObject? stored = null,
-        IReadOnlyList<string>? leftOut = null)
+    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision, JsonObject? stored = null)
     {
         // The changeset (locked for sharing) before the entry: the lock order every write into a changeset uses.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
@@ -154,7 +150,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 if (touched.Any(ForkChangesView))
                 {
                     shared = fork(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale);
-                    op = WithoutUnchangeable(op, leftOut, rights, shared);
                     kept = WholeFields(type, op);
                     working = fork(loaded.Entry.Revision + 1, touched, kept);
                 }
@@ -170,7 +165,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         PatchOutcome outcome;
         if (kept is null)
         {
-            op = WithoutUnchangeable(op, leftOut, rights, current);
             var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
             outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, rights, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
         }
@@ -428,33 +422,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             [.. conflicts.Select(c => new ProblemError("/set/" + c, "fieldConflict", $"'{c}' changed since revision {baseRevision}"))],
             new JsonObject { ["fields"] = details, ["revision"] = revision });
         throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
-    }
-
-    /// <summary>
-    /// The patch without what its caller left out and can't change (<see cref="FieldRights.LeaveOut"/>), where the entry holds
-    /// <paramref name="held"/>: those values are kept rather than set to their defaults.
-    /// </summary>
-    private static UpdateEntry WithoutUnchangeable(UpdateEntry op, IReadOnlyList<string>? leftOut, FieldRights rights, JsonObject held)
-    {
-        if (leftOut is not { Count: > 0 } || op.Set is not { } given)
-        {
-            return op;
-        }
-        var defaults = new JsonObject(given.Where(p => leftOut.Contains(p.Key)).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
-        rights.LeaveOut(defaults, held);
-        var set = new JsonObject();
-        foreach (var (key, value) in given)
-        {
-            if (!leftOut.Contains(key))
-            {
-                set[key] = value?.DeepClone();
-            }
-            else if (defaults.TryGetPropertyValue(key, out var kept))
-            {
-                set[key] = kept?.DeepClone();
-            }
-        }
-        return op with { Set = set };
     }
 
     /// <summary>
