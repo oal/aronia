@@ -549,6 +549,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Kept plans on Postgres ([02](docs/spec/02-architecture.md#kept-plans)): a published read that finds rows by key goes through `LookupAsync` or
+  `KeptPlans.ReadAsync` (`PostgresQueryStore`), prepared with one plan for all values, if its text is always the same (a prepared statement stays on its connection). Anything with the reader's filter, sort, search or limit, and every
+  preview stack, stays on `ListAsync`: a plan made without the values reads up to 1 500 times as much. `KeptPlansTests` counts the statements and their scans; a new lookup joins it.
 - Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
   missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
   every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.

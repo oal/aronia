@@ -195,3 +195,33 @@ Main (`1ca7400f`) allocates what `abb47f80` does; it was measured earlier, on a 
 other API searches also took 43 and 64 % longer), so its times don't compare.
 The texts are 1.4 MB for the 142 documents of the small site (5.8 MB of JSON), about 6 % of its SQLite file; Postgres keeps them compressed, in 0.6 MB
 against the documents' 2.0 MB.
+
+**Kept plans (#354).** The Query API's lookups by key are prepared, and Postgres plans them once per connection instead of for every read
+([02](../spec/02-architecture.md#kept-plans)). `vps`, three rounds (`ec4a44c5` → `4353255c`, both with
+the document heads above), run twice in opposite order:
+
+| | Before | After | The other pair |
+|---|---|---|---|
+| A page of the site, p50 | 11.8 ms | 7.0 ms | 13.8 → 9.3 ms |
+| The front page, p50 | 13.1 ms | 7.0 ms | 16.1 → 12.1 ms |
+| Resolve a page, p50 | 6.2 ms | 2.2 ms | 6.9 → 3.7 ms |
+| 1 000 pages, 16 at once | 7.1 s | 4.6 s | 8.8 → 5.9 s |
+| Search, p50 | 19.6 ms | 15.3 ms | 19.1 → 27.6 ms |
+
+The machine was busy, so search moved both ways and no difference can be told there. The first page after a start takes 104 statements instead of 35, since its
+connections prepare theirs then, in about the same time.
+
+The statements it adds cost no round trip of their own: one chooses the plan mode, and Npgsql resets a connection that holds prepared statements with
+seven small statements instead of one `DISCARD ALL`. The harness' "Postgres ms" leaves planning out, so it hardly changes. On
+100 000 pages, p50 of `LatencyBenchmark` and the blocks a request's statements read, planning included (`pg_stat_statements`), on an earlier
+version that also kept documents by id and lookups for a selection of fields:
+
+| | p50 | Blocks |
+|---|---|---|
+| Resolve a page | 2.75 → 0.62 ms | 209 → 63 |
+| Resolve a page and list ten | 2.37 → 0.71 ms | |
+| Newest 20 of a type | 1.46 → 1.37 ms | 124 → 104 |
+| Search, a common and a rare word | 6.78 → 6.07 ms | 66 → 46 |
+| Preview, resolve a page | 6.39 → 5.64 ms | 344 → 314 |
+
+Listings, searches and previews are still planned each time: with one plan for all values that search read 101 202 blocks.

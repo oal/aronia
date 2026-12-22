@@ -95,6 +95,31 @@ public sealed partial class PostgresStorageOptions
         }
     }
 
+    /// <summary>
+    /// Whether the Query API's lookups and the tree's walk are prepared, so the server plans the lookups once per connection
+    /// (docs/spec/02-architecture.md#kept-plans). Null: yes, unless the connection string says <c>Max Auto Prepare=0</c> or the connection goes
+    /// through a pooler. True prepares behind a pooler too, which must then follow prepared statements and needs <c>No Reset On Close=true</c>
+    /// in the connection string: without them reads fail, or answer with another statement's rows.
+    /// </summary>
+    public bool? PrepareStatements { get; set; }
+
+    /// <summary>What a pool over <paramref name="pool"/> prepares; a <c>plan_cache_mode</c> among its <c>Options</c> is kept.</summary>
+    internal KeptPlans PlansOf(NpgsqlDataSourceBuilder pool)
+    {
+        var settings = pool.ConnectionStringBuilder;
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        var off = settings.MaxAutoPrepare == 0 && (raw.ContainsKey("Max Auto Prepare") || raw.ContainsKey("MaxAutoPrepare"));
+        // Postgres takes -c plan_cache_mode=… and --plan-cache-mode=….
+        var mode = settings.Options?.Replace('-', '_').Contains("plan_cache_mode", StringComparison.OrdinalIgnoreCase) == true;
+        // Npgsql can't prepare a statement on a multiplexed connection.
+        var plans = new KeptPlans((PrepareStatements ?? !off) && !settings.Multiplexing, choosesMode: !mode);
+        if (plans.Enabled && PrepareStatements is null)
+        {
+            plans.StopBehindPooler(pool);
+        }
+        return plans;
+    }
+
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString))
@@ -161,8 +186,9 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
             reads.ConnectionStringBuilder.Options = (string.IsNullOrWhiteSpace(existing) ? "" : existing + " ") +
                 "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
+        var plans = options.PlansOf(reads);
         _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource);
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans);
         var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;

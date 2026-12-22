@@ -11,7 +11,7 @@ namespace Aronia.Postgres;
 /// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
 /// autocommit.
 /// </summary>
-internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes) : IQueryStore
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans) : IQueryStore
 {
     /// <summary>A read cancelled by the Query API's <c>statement_timeout</c> (not by the caller) as the problem it is.</summary>
     private static ProblemException? Timeout(Exception ex, CancellationToken ct) =>
@@ -34,6 +34,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             AnchorRouteId = r.GetUuid(14),
         };
 
+    private static RouteMatch MapRedirect(NpgsqlDataReader r) => new(MapHolder(r), r.GetText(15), r.GetText(16));
+
     public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -41,51 +43,24 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
         {
             // Only canonical paths are unique: of the pages with one fallback path, the oldest (ids sort by time) is served.
-            await using var command = new NpgsqlCommand(PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", connection);
-            command.Parameters.Add(Sql.Text(siteId));
-            command.Parameters.Add(Sql.Text(locale));
-            command.Parameters.Add(Sql.Text(path));
-            command.Parameters.Add(Sql.Text(kind));
-            command.Parameters.Add(Sql.TextArray(prefixes));
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            var holders = await plans.ReadAsync(connection, PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", MapHolder, ct,
+                Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Text(kind), Sql.TextArray(prefixes)).ConfigureAwait(false);
+            if (holders.Count > 0)
             {
-                return new RouteMatch(MapHolder(reader), null, null);
+                return new RouteMatch(holders[0], null, null);
             }
         }
 
-        await using (var command = new NpgsqlCommand(RedirectSql, connection))
-        {
-            command.Parameters.Add(Sql.Text(siteId));
-            command.Parameters.Add(Sql.Text(locale));
-            command.Parameters.Add(Sql.Text(path));
-            command.Parameters.Add(Sql.Time(now));
-            command.Parameters.Add(Sql.TextArray(prefixes));
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                return new RouteMatch(MapHolder(reader), reader.GetText(15), reader.GetText(16));
-            }
-        }
-        return null;
+        var redirects = await plans.ReadAsync(connection, RedirectSql, MapRedirect, ct,
+            Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).ConfigureAwait(false);
+        return redirects.Count > 0 ? redirects[0] : null;
     }
 
     public async ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(RedirectsSql, connection);
-        command.Parameters.Add(Sql.Text(siteId));
-        command.Parameters.Add(Sql.TextArray([.. locales]));
-        command.Parameters.Add(Sql.Text(path));
-        command.Parameters.Add(Sql.Time(now));
-        command.Parameters.Add(Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path)));
-        var matches = new List<RouteMatch>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            matches.Add(new RouteMatch(MapHolder(reader), reader.GetText(15), reader.GetText(16)));
-        }
-        return matches;
+        return await plans.ReadAsync(connection, RedirectsSql, MapRedirect, ct,
+            Sql.Text(siteId), Sql.TextArray([.. locales]), Sql.Text(path), Sql.Time(now), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path))).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken ct)
@@ -298,7 +273,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return [];
         }
-        return await ListAsync(
+        return await LookupAsync(source,
             $"""
             SELECT r.*, d.visibility
             FROM {RouteSql.Effective(source)} r
@@ -327,7 +302,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     public async ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         CancellationToken ct) =>
-        await ListAsync(
+        await LookupAsync(source,
             $"""
             WITH RECURSIVE ancestors AS (
                 SELECT CASE WHEN $4 THEN $1 ELSE {ParentOf(source, "$1")} END AS id, 0 AS depth, ARRAY[$1]::uuid[] AS seen
@@ -370,7 +345,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        return await ListAsync(sql, Referenced.Map, ct, [.. parameters]).ConfigureAwait(false);
+        return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
@@ -380,7 +355,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return [];
         }
-        return await ListAsync(
+        return await LookupAsync(source,
             $"""
             SELECT ids.id, l.path, l.anchor_route_id, l.visibility
             FROM unnest($1::uuid[]) AS ids(id)
@@ -519,7 +494,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return new Dictionary<Guid, FeedState>();
         }
-        var rows = await ListAsync(
+        var rows = await LookupAsync(source,
             $"""
             SELECT e.id, e.type, e.site_id, d.locale, d.visibility,
                    EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id) AS has_parts,
@@ -549,6 +524,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
+        // Planned each time: without the values, Postgres expects a site's share of the rows and can read a small site by its documents instead of by key.
         return await ListAsync(
             $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {QuerySql.Relation(source)} d " +
             "WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
@@ -788,7 +764,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 Sql.Int(query.Depth), Sql.Int(query.Limit), Sql.Int(query.Budget),
                 after is null ? Sql.NullTextArray() : Sql.TextArray(after.Keys), after is null ? Sql.NullUuidArray() : Sql.UuidArray(after.Ids),
                 Sql.Bool(after?.Inclusive ?? false), Sql.Text(after?.ScanKey), Sql.Uuid(after?.ScanId)]);
-            if (own is null)
+            if (own is null && plans.Enabled)
             {
                 // Prepared: planning it costs about 1.5 ms, more than most pages take to run. (A stack's walk reads its own
                 // temporary tables, made for the request, so it is planned each time anyway.)
@@ -872,8 +848,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        var rows = await ListAsync(
-            $"""
+        var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
             FROM entries e
             JOIN LATERAL (SELECT dv.* FROM {QuerySql.Relation(source)} dv WHERE dv.entry_id = e.id AND dv.site_id = $1) d ON true
@@ -881,7 +856,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE e.type = $2 AND e.site_id = $1 AND e.singleton_key = $3 AND (e.lifecycle = 'active' OR d.priority > 0)
             ORDER BY chain.n
             LIMIT 1
-            """, r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
+            """;
+        var rows = await (fields is null ? LookupAsync(source, sql, r => MapHit(r), ct, [.. parameters]) : ListAsync(sql, r => MapHit(r), ct, [.. parameters])).ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
 
@@ -1178,6 +1154,27 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             {
                 throw new InvalidOperationException($"The system key '{name}' was neither made nor found.");
             }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ListAsync"/> for a statement that finds rows by the keys it is given, and whose text is always the same: over what is published, the server
+    /// keeps its plan (<see cref="KeptPlans"/>, which says what may not be read this way).
+    /// </summary>
+    private async ValueTask<IReadOnlyList<T>> LookupAsync<T>(ReadSource source, string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        if (source is not PublishedSource)
+        {
+            return await ListAsync(sql, map, ct, parameters).ConfigureAwait(false);
+        }
+        try
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            return await plans.ReadAsync(connection, sql, map, ct, parameters).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
         }
     }
 
