@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Problems;
@@ -253,8 +254,14 @@ public sealed record DeliveryView(
 
 public sealed record DeliveryList(IReadOnlyList<DeliveryView> Items);
 
-internal static class WebhookHandlers
+internal static partial class WebhookHandlers
 {
+    [GeneratedRegex(@"^[a-z]+(\.(\*|[a-zA-Z]+))?$")]
+    private static partial Regex EventFilter();
+
+    [GeneratedRegex("^[A-Za-z0-9-]{1,64}$")]
+    private static partial Regex HeaderName();
+
     public static async ValueTask<WebhookRow> FindAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
         await ctx.Platform.GetWebhookAsync(id, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Webhook, $"There is no webhook {id}.", "List the webhooks with webhooks.list.");
@@ -263,7 +270,7 @@ internal static class WebhookHandlers
     {
         foreach (var e in events)
         {
-            if (e != "*" && !System.Text.RegularExpressions.Regex.IsMatch(e, @"^[a-z]+(\.(\*|[a-zA-Z]+))?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+            if (e != "*" && !EventFilter().IsMatch(e))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{e}' isn't an event type (entry.published), a prefix (entry.*) or *.", errors: [new ProblemError("/events", "badInput", e)]);
             }
@@ -276,7 +283,7 @@ internal static class WebhookHandlers
         foreach (var (name, value) in headers ?? new Dictionary<string, string>())
         {
             if (name.StartsWith("webhook-", StringComparison.OrdinalIgnoreCase) || name.Equals("content-type", StringComparison.OrdinalIgnoreCase)
-                || !System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9-]{1,64}$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+                || !HeaderName().IsMatch(name))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
             }

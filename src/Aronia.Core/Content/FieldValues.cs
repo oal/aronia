@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -268,9 +269,9 @@ public static partial class FieldValues
             {
                 issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
             }
-            if (constraints.Pattern is { } pattern && !Matches(pattern, text))
+            if (constraints.Pattern is { } pattern && PatternProblem(pattern, text) is { } mismatch)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' doesn't match the pattern {pattern}"));
+                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
             }
             if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
             {
@@ -534,15 +535,36 @@ public static partial class FieldValues
         }
     }
 
-    private static bool Matches(string pattern, string text)
+    /// <summary>The <c>[Pattern]</c>s of the models this process has, built once each.</summary>
+    private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A model's pattern, matched without backtracking where it can be: linear in the text, so its limit is only for a
+    /// large pattern over a very long text, far above what a busy machine adds. A pattern that needs backtracking (a
+    /// lookaround, a backreference, one that is too large) can take exponential time, and keeps a short limit.
+    /// </summary>
+    internal static Regex PatternOf(string pattern) => Patterns.GetOrAdd(pattern, static p =>
     {
         try
         {
-            return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+            return new Regex(p, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(5));
+        }
+        catch (NotSupportedException)
+        {
+            return new Regex(p, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+        }
+    });
+
+    /// <summary>Why a text doesn't pass a <c>[Pattern]</c>, or null when it does. One that took too long to check says so: the text may well match.</summary>
+    private static string? PatternProblem(string pattern, string text)
+    {
+        try
+        {
+            return PatternOf(pattern).IsMatch(text) ? null : $"doesn't match the pattern {pattern}";
         }
         catch (RegexMatchTimeoutException)
         {
-            return false;
+            return $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening";
         }
     }
 
