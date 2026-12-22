@@ -161,6 +161,33 @@ public sealed class DraftMountTests
         Assert.Equal("/moved/2027/story", await DraftedAtAsync(host, story, at.Changeset));
     }
 
+    /// <summary>
+    /// The layer's settings go from a page to another at the same path in the layer (one drafted where the other is
+    /// published): the layer's mount is at the other page from then on, so it moves when a publish elsewhere moves that page (#273).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_mount_that_goes_to_another_page_at_the_same_path_follows_that_page(bool inChangeset)
+    {
+        await using var host = await Routes.StartAsync();
+        var at = await SetupAsync(host, inChangeset);
+        var draft = await Entries.CreateAsync(host, inChangeset
+            ? Entries.LandingPage("other", "Drafted", site: "main", parent: at.Root).With("changeset", at.Changeset!)
+            : Entries.LandingPage("other", "Drafted", site: "main", parent: at.Root));
+        await PointAsync(host, at, draft);
+        var story = await StoryAsync(host, "story", at.Changeset);
+        Assert.Equal("/other/2027/story", await DraftedAtAsync(host, story, at.Changeset));
+
+        await PointAsync(host, at, at.Other);
+        var elsewhere = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, at.Other, "renamed", elsewhere)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{elsewhere}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("/renamed/2027/story", await DraftedAtAsync(host, story, at.Changeset));
+        Assert.Equal("/renamed/2027/next", await DraftedAtAsync(host, await StoryAsync(host, "next", at.Changeset), at.Changeset));
+    }
+
     [Fact]
     public async Task Abandoning_a_changeset_removes_its_mount()
     {
