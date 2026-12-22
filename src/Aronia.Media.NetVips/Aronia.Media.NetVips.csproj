@@ -12,4 +12,7 @@
     <PackageReference Include="NetVips" />
     <PackageReference Include="NetVips.Native" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
 </Project>

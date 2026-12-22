@@ -97,7 +97,8 @@ public sealed class FailingHandler(HandlerProbe probe) : IEventHandler
     {
         if (probe.FailOn.ContainsKey(e.Event.EntryId ?? Guid.Empty))
         {
-            throw new InvalidOperationException($"cannot handle {e.Event.EntryId}");
+            // With a NUL and half a surrogate pair, which Postgres' text doesn't take as they are.
+            throw new InvalidOperationException($"cannot handle {e.Event.EntryId}: a\0b\uD83D");
         }
         probe.Calls.Enqueue((Definition.Name, e.Event.Id, e.Event.Type));
         return Task.CompletedTask;
@@ -272,7 +273,7 @@ public sealed class EventHandlerTests
         var failure = Assert.Single(failures)!;
         Assert.Equal("retrying", (string?)failure["state"]);
         Assert.Equal(1, (int)failure["attempts"]!);
-        Assert.Contains($"cannot handle {root}", (string?)failure["error"], StringComparison.Ordinal);
+        Assert.Contains($"cannot handle {root}: a\uFFFDb\uFFFD", (string?)failure["error"], StringComparison.Ordinal);
         var view = (await host.Authoring.GetJson("handlers")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Single(h => (string?)h!["name"] == "test.failing")!;
         Assert.Equal("retrying", (string?)view["waitingOn"]!["state"]);
 
