@@ -13,6 +13,7 @@ import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { FormContext, useForm, type FormContextValue } from "../../editor/context.js";
 import { FieldProblems } from "../../editor/FieldProblems.js";
+import { whyReadOnly } from "../../editor/Form.js";
 import { focusTarget } from "../../editor/focusTarget.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
@@ -58,7 +59,7 @@ export interface FieldSurfaceProps {
   type: TypeDef;
   target: EditorTarget;
   channel: PreviewChannel;
-  /** Why nothing can be changed, in words (someone else has the entry, no permission); null when it can. */
+  /** Why nothing in the entry can be changed, in words (someone else has it, no permission); null when it can. */
   why: string | null;
   /** What a list says as it changes (an item moved, added, removed), for screen readers. */
   said: string;
@@ -130,7 +131,9 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const slug = path === type.titleField ? type.fields.find((f) => f.kind === "slug")?.key : undefined;
   useLayoutEffect(() => session.trackUndo(slug === undefined ? [path] : [path, slug]), [session, path, slug]);
   useLayoutEffect(() => () => session.trackUndo(null), [session]);
-  const readOnly = form.readOnly;
+  // Inside a field that can't be written nothing can be, as in the form; what the form says beside that field is said here.
+  const whyInside = placed?.inside.map((r) => whyReadOnly(r.field, r.depth === 0, form.readOnlyFields, t)).find((w) => w !== null) ?? null;
+  const readOnly = form.readOnly || whyInside !== null;
   const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
   const ctx = useMemo((): FormContextValue => {
@@ -138,8 +141,8 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
       typed.current = true;
       write();
     };
-    return { ...form, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
-  }, [form]);
+    return { ...form, readOnly, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
+  }, [form, readOnly]);
   // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
   const [undone, setUndone] = useState(0);
   const undo = () => {
@@ -268,7 +271,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
           key={undone}
           ctx={ctx}
           placed={placed}
-          why={why}
+          why={why ?? whyInside}
           onTouch={() => (typed.current = true)}
           onFocus={() => {
             if (asking) setAsking(null);

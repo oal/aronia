@@ -724,8 +724,13 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 
+    /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
+    private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
+
     private static ReferenceRow MapReference(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+
+    private static ReferenceRow MapTypedReference(NpgsqlDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -770,17 +775,17 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
             "ORDER BY from_entry_id, from_locale COLLATE \"C\", draft, field_path",
-            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+            MapTypedReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0
             ? []
             : await ListAsync(
-                $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = ANY ($1) AND published " +
+                $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = ANY ($1) AND published " +
                 "ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", field_path",
-                MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+                MapTypedReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0
@@ -816,14 +821,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var after = query.After;
         return await ListAsync(
             $"""
-            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, ri.id
+            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
             WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
               AND ($4::uuid IS NULL OR ({key}) > ($4, $5 COLLATE "C", $6, $7, $8 COLLATE "C", $10))
             ORDER BY {key}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapReference(r), r.GetInt64(10)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(11)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
             Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
             Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
     }

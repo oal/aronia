@@ -452,8 +452,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 
+    /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
+    private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
+
     private static ReferenceRow MapReference(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+
+    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -483,9 +488,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            $"SELECT {TypedReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
             "ORDER BY from_entry_id, from_locale, draft, field_path",
-            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+            MapTypedReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
     public async ValueTask SetCreatedInAsync(Guid entryId, Guid? changesetId, CancellationToken ct)
     {
