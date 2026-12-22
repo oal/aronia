@@ -888,11 +888,11 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             """
-            SELECT entry_id, position, type, changeset_id, payload FROM events
+            SELECT entry_id, position, type, changeset_id, payload, at FROM events
             WHERE entry_id IN (SELECT value FROM json_each($1)) AND type IN ('entry.published', 'entry.unpublished', 'entry.deleted', 'entry.restored')
             ORDER BY entry_id, position
             """,
-            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4), r.GetTime(5)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
         CancellationToken ct)

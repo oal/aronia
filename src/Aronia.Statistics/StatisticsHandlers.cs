@@ -1,4 +1,7 @@
+using System.Text.Json.Nodes;
 using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Problems;
 using Aronia.Storage;
 
 namespace Aronia.Statistics;
@@ -22,6 +25,163 @@ internal sealed class GetSiteStatisticsHandler(StatisticsReads reads) : IOperati
             viewSeries.Sum(), views.Where(v => v.Day >= period.From).Sum(v => v.Entrances),
             StatisticsReads.Change(viewSeries, views.Where(v => v.Day < period.From).Sum(v => v.Views), collected.PeopleSince, before), viewSeries,
             fetchSeries.Sum(), StatisticsReads.Change(fetchSeries, fetches.Where(f => f.Day < period.From).Sum(f => f.Fetches), collected.BotsSince, before), fetchSeries);
+    }
+}
+
+internal sealed class GetEntryStatisticsHandler(StatisticsReads reads) : IOperationHandler<GetEntryStatistics, EntryStatistics>
+{
+    /// <summary>The days a bot must have fetched the site in to be expected at the entry.</summary>
+    private const int BotDays = 28;
+
+    private const int TermsShown = 10;
+
+    public async ValueTask<EntryStatistics> Handle(GetEntryStatistics op, OperationContext ctx, CancellationToken ct)
+    {
+        // A deleted entry is still there, and keeps its numbers.
+        var row = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
+        if (row is null || row.CreatedIn is not null || (row.SiteId is not null && (!ctx.Actor.ReadsSite(row.SiteId) || (op.Site ?? row.SiteId) != row.SiteId)))
+        {
+            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{op.Entry.Id}'{(op.Site is null ? "" : $" on the site '{op.Site}'")}.", "statistics.pages lists a site's published pages.");
+        }
+        var site = StatisticsReads.SiteOf(ctx, op.Site ?? row.SiteId);
+        var locale = op.Locale ?? op.Entry.Locale;
+        StatisticsReads.CheckLocale(site, locale);
+        IReadOnlyList<string> asked = locale is null ? site.Locales : [locale];
+        var reach = await EntryReach.WhereAsync(ctx, Permissions.StatisticsRead, [.. asked.Select(l => new EntryVariant(row.Id, l))], ct).ConfigureAwait(false);
+        var locales = asked.Where(l => reach.Contains(new EntryVariant(row.Id, l))).ToList();
+        if (locales.Count == 0)
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, $"You don't have '{Permissions.StatisticsRead}' where the entry '{row.Id}' is.",
+                "Ask for a role that has it there. Don't try to reach the same result through another operation.");
+        }
+
+        var period = StatisticsReads.Period(ctx, op.Days ?? 28);
+        var before = StatisticsReads.Before(period);
+        var store = ctx.Session.Statistics;
+        var collected = await store.GetCollectedAsync(site.Id, ct).ConfigureAwait(false);
+        var times = await store.GetPublishTimesAsync(site.Id, row.Id, ct).ConfigureAwait(false);
+        var published = locales.Where(times.ContainsKey).ToDictionary(l => l, l => times[l], StringComparer.Ordinal);
+        var shown = published.ContainsKey(site.DefaultLocale) || published.Count == 0 && locales.Contains(site.DefaultLocale) ? site.DefaultLocale : published.Keys.FirstOrDefault() ?? locales[0];
+        var entries = await StatisticsReads.EntriesAsync(ctx, site, [(row.Id, shown)], ct).ConfigureAwait(false);
+
+        var views = (await store.GetEntryViewsAsync(site.Id, [row.Id], new StatisticsPeriod(before.From, period.To), ct).ConfigureAwait(false)).Where(v => locales.Contains(v.Locale)).ToList();
+        var viewSeries = StatisticsReads.Series(period, views.Select(v => (v.Day, v.Views)));
+        var fetches = (await store.GetEntryFetchesAsync(site.Id, row.Id, period, ct).ConfigureAwait(false))
+            .Where(f => locales.Contains(f.Locale) && BotKinds.Ai.Contains(reads.Bots.KindOf(f.Bot))).ToList();
+        var fetchSeries = StatisticsReads.Series(period, fetches.Select(f => (f.Day, f.Fetches)));
+        var ofKind = fetches.ToLookup(f => reads.Bots.KindOf(f.Bot), f => f.Fetches);
+        var publishes = (await ctx.Content.GetPublicationEventsAsync([row.Id], ct).ConfigureAwait(false))
+            .Where(e => e.Type == "entry.published" && e.At >= new DateTimeOffset(period.From.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) && Publishes(e, locales))
+            .Select(e => e.At).Distinct().Order().Select(at => new StatisticsPublish(at));
+        var searches = await store.GetEntryTermsAsync(site.Id, row.Id, locales, period, reads.Options.MinTermSearches, TermsShown, ct).ConfigureAwait(false);
+        return new EntryStatistics(site.Id, period.From, period.To, entries.GetValueOrDefault((row.Id, shown)) ?? new StatisticsEntry(row.Id, row.Type, shown, null, null),
+            published.Count == 0 ? null : published.Values.Max(), viewSeries.Sum(), views.Where(v => v.Day >= period.From).Sum(v => v.Entrances),
+            StatisticsReads.Change(viewSeries, views.Where(v => v.Day < period.From).Sum(v => v.Views), collected.PeopleSince, before), viewSeries, [.. publishes],
+            fetchSeries.Sum(), fetchSeries, new FetchesByKind(ofKind[BotKinds.Person].Sum(), ofKind[BotKinds.AiSearch].Sum(), ofKind[BotKinds.Training].Sum()),
+            await BotsAsync(ctx, site.Id, row.Id, locales, published, fetches, ct).ConfigureAwait(false), [.. searches.Select(s => new EntrySearch(s.Term, s.Clicks))]);
+    }
+
+    private async ValueTask<IReadOnlyList<EntryBot>> BotsAsync(OperationContext ctx, string site, Guid entry, List<string> locales, Dictionary<string, DateTimeOffset> published,
+        List<StatisticsEntryFetches> fetches, CancellationToken ct)
+    {
+        var store = ctx.Session.Statistics;
+        var latest = (await store.GetLatestFetchesAsync(site, [entry], locales, ct).ConfigureAwait(false)).ToLookup(l => l.Bot, StringComparer.Ordinal);
+        var ofSite = await store.GetBotDaysAsync(site, StatisticsReads.Period(ctx, BotDays), ct).ConfigureAwait(false);
+        var counts = fetches.ToLookup(f => f.Bot, f => f.Fetches, StringComparer.Ordinal);
+        string? Since(string bot)
+        {
+            if (published.Count == 0)
+            {
+                return null;
+            }
+            var last = latest[bot].ToDictionary(l => l.Locale, l => l.At, StringComparer.Ordinal);
+            return last.Count == 0 ? "never" : published.Any(p => last.TryGetValue(p.Key, out var at) && at < p.Value) ? "before" : "after";
+        }
+        return [.. ofSite.Select(b => b.Bot).Where(b => reads.Bots.KindOf(b) == BotKinds.AiSearch).Concat(latest.Select(l => l.Key)).Distinct(StringComparer.Ordinal)
+            .Select(b => new EntryBot(b, reads.Bots.KindOf(b), counts[b].Sum(), latest[b].Select(l => (DateTimeOffset?)l.At).Max(), Since(b)))
+            .Where(b => BotKinds.Ai.Contains(b.Kind))
+            .OrderByDescending(b => b.Kind == BotKinds.AiSearch).ThenByDescending(b => b.Fetches).ThenByDescending(b => b.LastFetched).ThenBy(b => b.Bot, StringComparer.Ordinal)];
+    }
+
+    /// <summary>Whether a publish changed one of these locales' pages: what they share does too.</summary>
+    private static bool Publishes(PublicationEventRow published, List<string> locales) =>
+        (published.Payload["parts"] as JsonArray ?? []).Any(p => (string?)p?["locale"] is not { Length: > 0 } locale || locales.Contains(locale));
+}
+
+internal sealed class GetPageStatisticsHandler(StatisticsReads reads) : IOperationHandler<GetPageStatistics, PageStatistics>
+{
+    public async ValueTask<PageStatistics> Handle(GetPageStatistics op, OperationContext ctx, CancellationToken ct)
+    {
+        var site = StatisticsReads.SiteOf(ctx, op.Site);
+        StatisticsReads.CheckLocale(site, op.Locale);
+        var period = StatisticsReads.Period(ctx, op.Days ?? 28);
+        var before = StatisticsReads.Before(period);
+        var list = $"statistics.pages|{site.Id}|{op.Locale}|{op.Filter ?? "all"}|{op.Sort ?? "views"}";
+        var after = StatisticsReads.Cursor.Read(op.Cursor, list, period);
+        var limit = op.Limit ?? 50;
+        var whole = StatisticsReads.WholeSite(ctx, site);
+        var store = ctx.Session.Statistics;
+        var collected = await store.GetCollectedAsync(site.Id, ct).ConfigureAwait(false);
+        var most = whole ? limit : reads.MostPagesRead;
+        var search = reads.Bots.Of(BotKinds.AiSearch);
+        var query = new StatisticsPageListQuery(site.Id, ctx.Schema.Types.Where(t => t.IsPage).ToDictionary(t => t.Key, t => t.HasVariants, StringComparer.Ordinal), period, ctx.Now,
+            reads.Bots.Of(BotKinds.Ai), search, most + 1)
+        {
+            Locale = op.Locale, ByFetches = op.Sort == "fetches", Counts = whole, After = after,
+            ViewsCompare = StatisticsReads.Compares(collected.PeopleSince, before),
+            // A bot's fetches of a page aren't kept long enough to compare 90 days.
+            FetchesCompare = period.To.DayNumber - before.From.DayNumber < reads.Options.BotPageDays && StatisticsReads.Compares(collected.BotsSince, before),
+            Filter = op.Filter switch
+            {
+                "rising" => StatisticsPageFilter.Rising,
+                "falling" => StatisticsPageFilter.Falling,
+                "changedSinceAiSearch" => StatisticsPageFilter.ChangedSinceAiSearch,
+                "neverFetchedByAiSearch" => StatisticsPageFilter.NeverFetchedByAiSearch,
+                "notUpdated" => StatisticsPageFilter.NotUpdated,
+                "readLess" => StatisticsPageFilter.ReadLess,
+                _ => StatisticsPageFilter.All,
+            },
+        };
+        var found = await store.ListPagesAsync(query, ct).ConfigureAwait(false);
+        var kept = new List<StatisticsPageListRow>();
+        var last = -1;
+        foreach (var chunk in found.Rows.Take(most).Chunk(500))
+        {
+            var reach = await EntryReach.WhereAsync(ctx, Permissions.StatisticsRead, [.. chunk.Select(r => new EntryVariant(r.Entry, r.Locale))], ct).ConfigureAwait(false);
+            foreach (var row in chunk)
+            {
+                if (kept.Count == limit)
+                {
+                    break;
+                }
+                last++;
+                if (reach.Contains(new EntryVariant(row.Entry, row.Locale)))
+                {
+                    kept.Add(row);
+                }
+            }
+            if (kept.Count == limit)
+            {
+                break;
+            }
+        }
+
+        var ids = kept.Select(r => r.Entry).Distinct().ToList();
+        var entries = await StatisticsReads.EntriesAsync(ctx, site, kept.Select(r => (r.Entry, r.Locale)), ct).ConfigureAwait(false);
+        var views = (await store.GetEntryViewsAsync(site.Id, ids, period, ct).ConfigureAwait(false)).ToLookup(v => (v.Entry, v.Locale));
+        var searched = search.ToHashSet(StringComparer.Ordinal);
+        var latest = (await store.GetLatestFetchesAsync(site.Id, ids, [.. kept.Select(r => r.Locale).Distinct()], ct).ConfigureAwait(false)).Where(l => searched.Contains(l.Bot)).ToLookup(l => (l.Entry, l.Locale));
+        PageStatisticsRow Row(StatisticsPageListRow r)
+        {
+            var bot = latest[(r.Entry, r.Locale)].OrderByDescending(l => l.At).ThenBy(l => l.Bot, StringComparer.Ordinal).FirstOrDefault();
+            return new PageStatisticsRow(entries[(r.Entry, r.Locale)], r.Views, StatisticsReads.Change(r.ViewsWhole, query.Days, r.ViewsBefore, query.ViewsCompare),
+                StatisticsReads.Series(period, views[(r.Entry, r.Locale)].Select(v => (v.Day, v.Views))), r.Fetches, r.Published, bot is null ? null : new StatisticsBotFetch(bot.Bot, bot.At));
+        }
+        var at = last < 0 ? null : found.Rows[last];
+        return new PageStatistics(site.Id, period.From, period.To, [.. kept.Where(r => entries.ContainsKey((r.Entry, r.Locale))).Select(Row)],
+            found.Counts is { } c ? new PageStatisticsCounts(c[StatisticsPageFilter.All], c[StatisticsPageFilter.Rising], c[StatisticsPageFilter.Falling], c[StatisticsPageFilter.ChangedSinceAiSearch],
+                c[StatisticsPageFilter.NeverFetchedByAiSearch], c[StatisticsPageFilter.NotUpdated], op.Days == 90 ? null : c[StatisticsPageFilter.ReadLess]) : null,
+            at is not null && last + 1 < found.Rows.Count ? StatisticsReads.Cursor.Write(list, period, new StatisticsAfter(query.ByFetches ? at.Fetches : at.Views, $"{at.Locale}:{at.Entry}")) : null);
     }
 }
 

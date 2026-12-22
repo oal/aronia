@@ -229,7 +229,7 @@ public sealed class StatisticsReadTests
     public async Task What_is_asked_for_is_checked()
     {
         await using var host = await StartAsync();
-        foreach (var operation in new[] { "site", "searches", "missing", "referrers", "bots", "findings" })
+        foreach (var operation in new[] { "site", "searches", "missing", "referrers", "bots", "findings", "pages" })
         {
             (await host.Authoring.GetJson($"statistics/{operation}")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
             (await host.Authoring.GetJson($"statistics/{operation}?site=nowhere")).Problem(HttpStatusCode.NotFound, "not_found", "site");

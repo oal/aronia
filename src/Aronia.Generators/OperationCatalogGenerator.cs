@@ -46,7 +46,7 @@ internal sealed record OperationModel(
 
 internal sealed record HandlerModel(string HandlerType, string OperationType, string ResultType, LocationInfo? Location);
 
-internal sealed record CatalogModel(string? Namespace, string ClassName, LocationInfo? Location);
+internal sealed record CatalogModel(string? Namespace, string ClassName, string? Module, LocationInfo? Location);
 
 /// <summary>
 /// Builds the operation catalog: every <c>[Operation]</c> record in the assembly, bound to its handler, with its
@@ -85,6 +85,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 return new CatalogModel(
                     symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
                     symbol.Name,
+                    ctx.Attributes[0].NamedArguments.FirstOrDefault(a => a.Key == "Module").Value.Value as string,
                     LocationInfo.From(symbol.Locations.FirstOrDefault()));
             });
 
@@ -234,6 +235,10 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 }
                 sb.Append("],\n");
                 sb.Append("                Reasons = [").Append(string.Join(", ", op.Reasons.Select(r => $"global::Aronia.Problems.ReasonRef.From({r})"))).Append("],\n");
+                if (catalog.Module is not null)
+                {
+                    sb.Append("                Module = ").Append(Literal(catalog.Module)).Append(",\n");
+                }
                 if (op.McpToolName is not null)
                 {
                     sb.Append("                McpTool = new global::Aronia.Operations.McpToolMetadata(").Append(Literal(op.McpToolName)).Append(", ")

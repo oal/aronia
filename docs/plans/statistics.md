@@ -8,9 +8,8 @@ in [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.m
 (`packages/client`, `tanstack-start`, `astro`, `razor`, `src/Aronia.Razor`, samples and starters) and **the admin** (`packages/admin`). A change to
 a name, a limit or a rule here is a change for the others: change this page in the same commit.
 
-**Status.** The core's first part is built (`Aronia.Statistics` with both stores): collecting, the forwarder, the prune job and every operation but
-`statistics.entry` and `statistics.pages`. Not built: those two, the MCP and assistant tools, the module in the committed OpenAPI document and the typed
-client, Razor's endpoint and script, `AddStatistics()` in the samples and starters, the JavaScript front ends and the admin.
+**Status.** The core and the front ends are built: `Aronia.Statistics` with both stores, every operation with its MCP and assistant tool, the module in
+the committed OpenAPI document and the typed client, the three front ends, the samples and the starters. Not built: the admin.
 
 ## What it is
 
@@ -177,6 +176,11 @@ export interface SearchCounter {
 - **Settled**: `results` with another term (trimmed, lower case) restarts the wait. After `settleMs`, on `settled`, on `clicked`, or on `pagehide`,
   the search is sent, once per term until the term changes. So "ar" and "aro" are never sent on the way to "aronia". A click before that goes in the
   same event; the first one after goes as `searchClick`; later ones aren't sent. An empty term sends nothing.
+- **Coming back** to a page of results isn't another search, or going back from a result would lower every term's click rate. A `settled` search
+  isn't counted when the page load that shows it was a reload or came by the back or forward button (`performance`'s navigation entry, as an entrance
+  is decided), at the address it loaded; nor, with a router in the browser, when the history entry had the same search before (the Navigation API's
+  `currentEntry.key`, where a browser has it). A result opened after a reload counts as the search's click; after going back it doesn't, since one was
+  opened already. A page restored from the back/forward cache runs nothing again.
 - Everything is `try`/caught and silent: statistics never break or slow a page.
 
 The elements, for pages the server renders (Astro and Razor use the same file):
@@ -252,8 +256,8 @@ A test holds that no response to a client ever carries `ENTRY_HEADER`, cached, u
   runs loaders, not effects, and counts nothing. A search uses `countSearches()`.
 - **Astro**: `AroniaStatistics.astro` (reads `Astro.locals.aronia.page`; `missing` in `404.astro`) and `SearchStatistics.astro` (`term`, `locale`,
   `results`, a slot). With view transitions the new page's element connects and counts. Renders nothing in a preview.
-- **Razor**: `<SiteStatistics />` in `App.razor`, which knows from the cascading `SiteRequest` whether this is a page, the not-found page (then
-  `missing`), or neither (nothing); and `<SearchStatistics Term Locale Results>` around the results, with `data-aronia-entry` on each. Their script
+- **Razor**: `<SiteStatistics />` in `App.razor`, which knows from the `SiteRequest` whether this is a page, a response with status 404 (then
+  `missing`), or neither (nothing: a page endpoint and an app's own page aren't an entry's page, for people or bots); and `<SearchStatistics Term Locale Results>` around the results, with `data-aronia-entry` on each. Their script
   is a second entry of `packages/razor` (`statistics.js`), embedded and served at `/__aronia/statistics.js?v={hash}` exactly as the overlay is, as
   `<script type="module" src>`: no inline script. All render nothing when the host has no collector.
 - **Samples and starters**: the components are in both of the sample's front ends and in every starter. The sample has no search page: add a small
@@ -275,8 +279,9 @@ public static class KnownBots { public static bool LooksAutomated(string? userAg
 `AddStatistics()` registers the buffer of [item 7](#7-counting-in-the-cms) on a host with the CMS. With `Aronia:Roles=site` it registers a
 **forwarder**, which has the collector's limits above and posts item 2's body to `{Forward:Url}/api/authoring/v1/statistics/collect` with
 `Forward:Token`; it makes no tables, runs no job and writes nothing to the database. Without both settings it counts nothing and says so once at
-startup. `SiteEndpoints` maps `/__aronia/collect` and `/__aronia/statistics.js` when a collector is registered, with the `statistics` policy;
-`ReservedAddresses` already keeps `/__aronia`.
+startup. `SiteEndpoints` maps `/__aronia/collect` (with the `statistics` policy) and `/__aronia/statistics.js` when a collector is registered;
+`ReservedAddresses` already keeps `/__aronia`. `Forward:Url` is an address the CMS answers at: where the site and the CMS have a host name each, the
+CMS's. A request at a host no site has is sent without a `site`, and the CMS goes by `host`.
 
 ## 5. Bots and hosts
 
@@ -517,10 +522,16 @@ viewSeries, publishes: [{ at }], fetches, fetchSeries, fetchesByKind: { person, 
 since: "before" | "after" | "never" }], searches: [{ term, clicks }] }`. `site` defaults to the entry's own. `publishes`: the publishes of this
 variant in the period (`GetPublicationEventsAsync`). `bots`: every AI search bot that has fetched the site in the last 28 days, and other AI bots
 that have fetched the page; `since` compares `lastFetched` with `published`. `searches`: at most 10, terms that pass `MinTermSearches`. An
-unpublished or deleted entry: `published: null`, `since` null. One that never existed: `not_found`/`entry`. A type without pages answers with zeros.
+unpublished or deleted entry: `published: null`, `since` null, `title` and `url` null. One that never existed, isn't on the site or is only in a
+changeset: `not_found`/`entry`. A type without pages answers with zeros. A shared entry needs `site` where there are several. Without a `locale`
+(a ref's `:locale` is one) every locale in reach is counted together: `entry` is then in the default locale, else the first published one, `published`
+the latest, and `since` is `before` when it is for any of them.
+
+**`published`**, everywhere here, is the page's `sys.publishedAt` (`published_documents.published_at`): the later of its variant's publish and its
+shared part's, since both change the page.
 
 **`statistics.pages`** `{ site, days, locale, filter, sort, limit (50, ≤ 100), cursor }` → `{ …, items: [{ entry: EntryRef, views, change,
-viewSeries, fetches, published, lastAiSearchFetch }], counts, cursor }`. A row per published page and locale, also those with no views. `sort`:
+viewSeries, fetches, published, lastAiSearchFetch: { bot, at } | null }], counts, cursor }`. A row per published page and locale, also those with no views. `sort`:
 `views` (default) or `fetches`, descending, then title order as `entries.find`, id, locale. `filter`:
 
 | `filter` | |
@@ -532,9 +543,9 @@ viewSeries, fetches, published, lastAiSearchFetch }], counts, cursor }`. A row p
 | `notUpdated` | published over 365 days ago |
 | `readLess` | views down 20 % or more while AI's fetches are down by no more than 5 % (both with at least 20 before). At 90 days the fetches before aren't kept, so it is refused (`usage`/`badInput`) |
 
-`counts` is each filter's number, or null for an actor with a limited grant. For such an actor the walk goes through rows in order and keeps those
+`counts` is each filter's number (`readLess` null at 90 days), or null for an actor with a limited grant. For such an actor the walk goes through rows in order and keeps those
 in reach, at most 2 000 rows a call: a page can be short, or empty, with a `cursor`. Bar: 300 ms at 100 000 pages on Postgres with a day's views on
-a tenth of them (`StatisticsBenchmark`, `ARONIA_PERF=1`).
+a tenth of them (`StatisticsBenchmark`, `ARONIA_PERF=1`; [measured](../perf/statistics.md#statistics-operations)).
 
 **`statistics.searches`** `{ site, days, locale, filter: all | withoutResults | fewClicks, limit, cursor }` → `{ …, items: [{ term, locale,
 searches, results, withoutResults, clicks, clickRate, entries: [{ entry: EntryRef, clicks }] (≤ 3) }], hidden: { searches }, other: { searches },
@@ -582,7 +593,7 @@ are left out where the kind has none; `locale` is null for an address whose path
 | `missingForAi` | `{locale}:{path}` | AI bots asked, it doesn't resolve now, and it isn't a `missingPage` | 3 requests | 0.5 | AI may be out of date | **Create redirect** |
 | `notUpdated` | `{locale}:{entry id}` | published over 365 days ago | 50 views | 0.25 | Popular, but not updated in a year | **Open page** |
 
-- `published` is the variant's `parts.published_at`. An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
+- `published` is as in [item 10](#10-the-operations). An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
 - **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Home takes the first 4.
 - **Dismissed** findings are left out until the count has doubled since, or 90 days have passed.
 - `suggestion` (missing addresses): the published page of the site (and locale) whose address ends in the same last segment, when there is exactly

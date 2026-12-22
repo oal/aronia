@@ -121,7 +121,11 @@ public sealed class McpToolAttribute(string name) : Attribute
 
 /// <summary>Marks the partial static class the generator fills with an assembly's operation descriptors.</summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-public sealed class OperationCatalogAttribute : Attribute;
+public sealed class OperationCatalogAttribute : Attribute
+{
+    /// <summary>The module the operations come with (<c>statistics</c>): a host has them only when it adds it, and OpenAPI says so.</summary>
+    public string? Module { get; set; }
+}
 
 /// <summary>The OAuth scopes (docs/spec/09-security.md#effective-rights): coarse, picked on the consent page and carried by tokens.</summary>
 public static class Scopes

@@ -19,6 +19,9 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
 
     public StatisticsBots Bots => bots;
 
+    /// <summary>The most pages a call goes through for a reader whose grant doesn't reach them all; a test makes it smaller.</summary>
+    public int MostPagesRead { get; set; } = 2000;
+
     /// <summary>The site asked for, or the only one served.</summary>
     public static SiteDefinition SiteOf(OperationContext ctx, string? named)
     {
@@ -88,13 +91,15 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
     /// </summary>
     public static double? Change(IReadOnlyList<long> series, long before, DateOnly? since, StatisticsPeriod previous)
     {
-        if (before == 0 || since is null || since > previous.From)
-        {
-            return null;
-        }
-        var now = series.Take(series.Count - 1).Sum() / (double)(series.Count - 1);
-        return Math.Round((now / (before / (double)series.Count)) - 1, 4);
+        return Change(series.Take(series.Count - 1).Sum(), series.Count, before, Compares(since, previous));
     }
+
+    /// <summary>The same from a period's count without today's.</summary>
+    public static double? Change(long whole, int days, long before, bool compares) =>
+        before == 0 || !compares ? null : Math.Round((whole / (double)(days - 1) / (before / (double)days)) - 1, 4);
+
+    /// <summary>Whether counting had begun when the period before did.</summary>
+    public static bool Compares(DateOnly? since, StatisticsPeriod previous) => since <= previous.From;
 
     public static StatisticsPeriod Before(StatisticsPeriod period)
     {

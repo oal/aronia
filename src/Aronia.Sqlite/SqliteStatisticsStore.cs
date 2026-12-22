@@ -80,10 +80,6 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
 
     private static readonly string[] ByEntry = ["statistics_views", "statistics_search_clicks", "statistics_bot_pages"];
 
-    /// <summary>When a page's variant was last published: a type without variants has its shared part's time.</summary>
-    private const string PublishedAt =
-        "(SELECT p.published_at FROM parts p WHERE p.entry_id = c.entry_id AND p.locale IN (c.locale, '') AND p.published_at IS NOT NULL ORDER BY p.locale DESC LIMIT 1)";
-
     public async ValueTask EnsureAsync(CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
@@ -344,8 +340,8 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
                 WHERE site_id = $1 AND day BETWEEN $2 AND $3 AND ($4 IS NULL OR locale = $4) AND ($5 IS NULL OR entry_id = $5) AND {bots}
                 GROUP BY locale, entry_id HAVING sum({count}) >= $6
             ), p AS (
-                SELECT c.locale, c.entry_id, c.n, {PublishedAt} AS published_at, {Latest("b.bot")} AS bot, {Latest("b.last_fetched")} AS last_fetched FROM c
-                WHERE EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = c.entry_id AND d.locale = c.locale AND (d.site_id = $1 OR d.site_id IS NULL))
+                SELECT c.locale, c.entry_id, c.n, (SELECT max(d.published_at) FROM published_documents d WHERE d.entry_id = c.entry_id AND d.locale = c.locale AND (d.site_id = $1 OR d.site_id IS NULL)) AS published_at,
+                       {Latest("b.bot")} AS bot, {Latest("b.last_fetched")} AS last_fetched FROM c
             )
             SELECT entry_id, locale, n, published_at, bot, last_fetched FROM p
             WHERE published_at < $12 AND {(query.FetchedBy is null ? "TRUE" : "last_fetched < published_at")} AND {After("n", "locale || ':' || entry_id", 7)}
@@ -355,6 +351,101 @@ internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStore
             [Sql.Text(query.Site), Date(query.Period.From), Date(query.Period.To), Sql.Text(query.Page?.Locale), Sql.Uuid(query.Page?.Entry), Sql.Long(query.AtLeast),
                 .. Rank(query.CountedTo, query.After), Sql.Int(query.Limit), query.FetchedBy is { } by ? Sql.TextArray(by) : Sql.NullTextArray(), Sql.Time(query.PublishedBefore),
                 Sql.TextArray(query.Since)]).ConfigureAwait(false);
+    }
+
+    public async ValueTask<StatisticsPageList> ListPagesAsync(StatisticsPageListQuery query, CancellationToken ct)
+    {
+        var filters = Enum.GetValues<StatisticsPageFilter>();
+        var counts = query.Counts ? string.Join(", ", filters.Select(f => $"count(*) FILTER (WHERE {query.Condition(f, "$10", "$11")})")) + " FROM p" : string.Join(", ", filters.Select(_ => "0"));
+        var rank = query.ByFetches ? "fetches" : "views";
+        var searched = query.Counts || query.Filter is StatisticsPageFilter.ChangedSinceAiSearch or StatisticsPageFilter.NeverFetchedByAiSearch;
+        // Titles are looked up only for the rows the answer can have: those with as high a count as the last of it, and those with the cursor row's.
+        // A type without variants has its title with what its locales share. The row a cursor names is found again by its key, so the cursor tells nobody its title.
+        static string Title(string entry, string locale, string type) =>
+            $"SELECT t.title_key FROM entry_find_keys t WHERE t.entry_id = {entry} AND NOT t.shared AND t.locale = CASE WHEN {type} IN (SELECT value FROM json_each($3)) THEN {locale} ELSE '' END";
+        var rows = await ListAsync(
+            $"""
+            WITH v AS MATERIALIZED (
+                SELECT entry_id, locale, coalesce(sum(views) FILTER (WHERE day >= $6), 0) AS views, coalesce(sum(views) FILTER (WHERE day >= $6 AND day < $7), 0) AS views_whole,
+                       coalesce(sum(views) FILTER (WHERE day < $6), 0) AS views_before
+                FROM statistics_views WHERE site_id = $1 AND day BETWEEN $5 AND $7 AND ($4 IS NULL OR locale = $4) GROUP BY entry_id, locale
+            ), f AS MATERIALIZED (
+                SELECT entry_id, locale, coalesce(sum(fetches) FILTER (WHERE day >= $6), 0) AS fetches, coalesce(sum(fetches) FILTER (WHERE day >= $6 AND day < $7), 0) AS fetches_whole,
+                       coalesce(sum(fetches) FILTER (WHERE day < $6), 0) AS fetches_before
+                FROM statistics_bot_pages WHERE site_id = $1 AND day BETWEEN {(query.FetchesCompare ? "$5" : "$6")} AND $7 AND ($4 IS NULL OR locale = $4) AND bot IN (SELECT value FROM json_each($8)) GROUP BY entry_id, locale
+            ), l AS MATERIALIZED (
+                SELECT entry_id, locale, max(last_fetched) AS last_fetched FROM statistics_bot_latest WHERE site_id = $1 AND ($4 IS NULL OR locale = $4) AND bot IN (SELECT value FROM json_each($9)) GROUP BY entry_id, locale {(searched ? "" : "LIMIT 0")}
+            ), p AS MATERIALIZED (
+                SELECT d.entry_id, d.locale, d.type, d.published_at, coalesce(v.views, 0) AS views, coalesce(v.views_whole, 0) AS views_whole, coalesce(v.views_before, 0) AS views_before,
+                       coalesce(f.fetches, 0) AS fetches, coalesce(f.fetches_whole, 0) AS fetches_whole, coalesce(f.fetches_before, 0) AS fetches_before, l.last_fetched
+                FROM published_documents d
+                LEFT JOIN v ON v.entry_id = d.entry_id AND v.locale = d.locale LEFT JOIN f ON f.entry_id = d.entry_id AND f.locale = d.locale LEFT JOIN l ON l.entry_id = d.entry_id AND l.locale = d.locale
+                WHERE d.site_id = $1 AND d.type IN (SELECT value FROM json_each($2)) AND ($4 IS NULL OR d.locale = $4)
+            ), c AS (SELECT {counts}),
+            a AS MATERIALIZED (
+                SELECT ({Title("e.id", "$13", "e.type")}) AS title_key FROM (SELECT 1) one LEFT JOIN entries e ON e.id = $14
+            ), t AS MATERIALIZED (
+                SELECT coalesce(min(n), 0) AS least FROM (
+                    SELECT {rank} AS n FROM p WHERE {query.Condition(query.Filter, "$10", "$11")} AND ($14 IS NULL OR {rank} < $12) ORDER BY {rank} DESC LIMIT $15) n
+            ), r AS (
+                SELECT p.*, k.title_key FROM p LEFT JOIN entry_find_keys k ON k.entry_id = p.entry_id AND NOT k.shared AND k.locale = CASE WHEN p.type IN (SELECT value FROM json_each($3)) THEN p.locale ELSE '' END
+                WHERE {query.Condition(query.Filter, "$10", "$11")} AND ((p.{rank} >= (SELECT least FROM t) AND ($14 IS NULL OR p.{rank} < $12)) OR ($14 IS NOT NULL AND p.{rank} = $12))
+            ), s AS (
+                SELECT r.*, row_number() OVER (ORDER BY {rank} DESC, title_key IS NULL, title_key, entry_id, locale) AS i FROM r
+                WHERE $14 IS NULL OR {rank} < $12 OR (title_key IS NULL, coalesce(title_key, ''), entry_id, locale) > (SELECT a.title_key IS NULL, coalesce(a.title_key, ''), $14, $13 FROM a)
+                ORDER BY i LIMIT $15
+            )
+            SELECT c.*, s.entry_id, s.locale, s.views, s.views_whole, s.views_before, s.fetches, s.published_at FROM c LEFT JOIN s ON TRUE ORDER BY s.i
+            """,
+            r => (Counts: filters.ToDictionary(f => f, f => r.GetInt64((int)f)), Row: r.IsDBNull(7) ? null
+                : new StatisticsPageListRow(r.GetGuid(7), r.GetString(8), r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12), r.GetTime(13))), ct,
+            [Sql.Text(query.Site), Sql.TextArray(query.Types.Keys), Sql.TextArray(query.Types.Where(t => t.Value).Select(t => t.Key)), Sql.Text(query.Locale),
+                Date(query.Before.From), Date(query.Period.From), Date(query.Period.To), Sql.TextArray(query.Ai), Sql.TextArray(query.AiSearch),
+                Sql.Time(query.AiSearchBefore), Sql.Time(query.UpdatedBefore), .. At(query.After), Sql.Int(query.Limit)]).ConfigureAwait(false);
+        return new StatisticsPageList([.. rows.Where(r => r.Row is not null).Select(r => r.Row!)], query.Counts ? rows[0].Counts : null);
+    }
+
+    public async ValueTask<IReadOnlyDictionary<string, DateTimeOffset>> GetPublishTimesAsync(string site, Guid entry, CancellationToken ct) =>
+        (await ListAsync("SELECT locale, max(published_at) FROM published_documents WHERE entry_id = $2 AND (site_id = $1 OR site_id IS NULL) GROUP BY locale",
+            r => (Locale: r.GetString(0), At: r.GetTime(1)), ct, Sql.Text(site), Sql.Uuid(entry)).ConfigureAwait(false)).ToDictionary(r => r.Locale, r => r.At, StringComparer.Ordinal);
+
+    public async ValueTask<IReadOnlyList<StatisticsEntryViews>> GetEntryViewsAsync(string site, IReadOnlyCollection<Guid> entries, StatisticsPeriod period, CancellationToken ct) =>
+        entries.Count == 0 ? [] : await ListAsync(
+            "SELECT entry_id, locale, day, views, entrances FROM statistics_views WHERE entry_id IN (SELECT value FROM json_each($2)) AND day BETWEEN $3 AND $4 AND site_id = $1",
+            r => new StatisticsEntryViews(r.GetGuid(0), r.GetString(1), DayOf(r, 2), r.GetInt64(3), r.GetInt64(4)), ct,
+            Sql.Text(site), Sql.UuidArray(entries), Date(period.From), Date(period.To)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<StatisticsEntryFetches>> GetEntryFetchesAsync(string site, Guid entry, StatisticsPeriod period, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT locale, day, bot, fetches FROM statistics_bot_pages WHERE entry_id = $2 AND day BETWEEN $3 AND $4 AND site_id = $1",
+            r => new StatisticsEntryFetches(r.GetString(0), DayOf(r, 1), r.GetString(2), r.GetInt64(3)), ct,
+            Sql.Text(site), Sql.Uuid(entry), Date(period.From), Date(period.To)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<StatisticsLatestFetch>> GetLatestFetchesAsync(string site, IReadOnlyCollection<Guid> entries, IReadOnlyCollection<string> locales, CancellationToken ct) =>
+        entries.Count == 0 ? [] : await ListAsync(
+            "SELECT entry_id, locale, bot, last_fetched FROM statistics_bot_latest WHERE site_id = $1 AND locale IN (SELECT value FROM json_each($3)) AND entry_id IN (SELECT value FROM json_each($2))",
+            r => new StatisticsLatestFetch(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3)), ct, Sql.Text(site), Sql.UuidArray(entries), Sql.TextArray(locales)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<StatisticsClickTotal>> GetEntryTermsAsync(string site, Guid entry, IReadOnlyCollection<string> locales, StatisticsPeriod period, int atLeast, int limit,
+        CancellationToken ct) =>
+        await ListAsync(
+            """
+            WITH c AS (
+                SELECT locale, term, sum(clicks) AS n FROM statistics_search_clicks
+                WHERE entry_id = $2 AND day BETWEEN $4 AND $5 AND site_id = $1 AND locale IN (SELECT value FROM json_each($3)) GROUP BY locale, term
+            )
+            SELECT c.locale, c.term, c.n FROM c
+            WHERE (SELECT sum(s.searches) FROM statistics_searches s WHERE s.site_id = $1 AND s.day BETWEEN $4 AND $5 AND s.locale = c.locale AND s.term = c.term) >= $6
+            ORDER BY c.n DESC, c.locale || ':' || c.term LIMIT $7
+            """,
+            r => new StatisticsClickTotal(r.GetString(0), r.GetString(1), entry, r.GetInt64(2)), ct, Sql.Text(site), Sql.Uuid(entry), Sql.TextArray(locales), Date(period.From), Date(period.To),
+            Sql.Long(atLeast), Sql.Int(limit)).ConfigureAwait(false);
+
+    /// <summary>The row a page of <see cref="ListPagesAsync"/> starts after: its count, locale and entry.</summary>
+    private static SqliteParameter[] At(StatisticsAfter? after)
+    {
+        var key = after?.Key.Split(':', 2);
+        return [Sql.Long(after?.Count ?? 0), Sql.Text(key?[0]), Sql.Uuid(key is null ? null : Guid.ParseExact(key[1], "D"))];
     }
 
     public async ValueTask<IReadOnlyList<StatisticsAddress>> FindAddressesAsync(string site, IReadOnlyCollection<string> segments, IReadOnlyCollection<string> parents, int perParent,

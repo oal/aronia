@@ -150,6 +150,9 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
         {
             Locale = one?.Locale, Path = one?.Value, CountedTo = (long)minimum * FindingRules.CountsTo,
         };
+        // What people ask for most, read once: the addresses crawlers ask for are mostly among them.
+        var people = !forAi || one is not null ? [] : (await ctx.Session.Statistics.GetMissingAsync(
+            new StatisticsMissingQuery(site.Id, period, null, FindingRules.MissingPage.Minimum, MostRead), ct).ConfigureAwait(false)).Select(m => (m.Locale, m.Path)).ToHashSet();
         // The query's locale is the row's own, empty where the path says it.
         return await WalkAsync(query.Limit, after => ctx.Session.Statistics.GetMissingAsync(query with { After = after }, ct),
             m => new StatisticsAfter(Math.Min(m.Requests, query.CountedTo), $"{m.Locale}:{m.Path}"),
@@ -159,7 +162,7 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
                 foreach (var row in rows)
                 {
                     var finding = new Finding(Id(rule, row.Locale, row.Path), rule.Kind, row.Requests, rule.Unit, row.Locale.Length == 0 ? null : row.Locale) { Path = row.Path };
-                    if (found.Count == MostOfAKind || !shown(finding) || await reads.ResolvesAsync(ctx, site, row.Locale, row.Path, ct).ConfigureAwait(false))
+                    if (found.Count == MostOfAKind || people.Contains((row.Locale, row.Path)) || !shown(finding) || await reads.ResolvesAsync(ctx, site, row.Locale, row.Path, ct).ConfigureAwait(false))
                     {
                         continue;
                     }
