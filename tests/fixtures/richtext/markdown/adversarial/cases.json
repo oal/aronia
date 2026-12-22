@@ -2702,6 +2702,57 @@
    "unsupported": []
   },
   {
+   "name": "emailLabels",
+   "description": "one e-mail-like start with 100 000 domain labels and no end",
+   "parts": [
+    [
+     "<a@",
+     1
+    ],
+    [
+     "a.",
+     99998
+    ]
+   ],
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": []
+  },
+  {
+   "name": "emailLongLabels",
+   "description": "one e-mail-like start with domain labels of 63 letters and no end",
+   "parts": [
+    [
+     "<a@",
+     1
+    ],
+    [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+     3124
+    ]
+   ],
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": []
+  },
+  {
+   "name": "tagSlashes",
+   "description": "one tag-like start with 200 000 slashes and no end",
+   "parts": [
+    [
+     "<a ",
+     1
+    ],
+    [
+     "/",
+     199996
+    ]
+   ],
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": []
+  },
+  {
    "name": "destinationsUnclosed",
    "description": "link destinations that never close",
    "parts": [

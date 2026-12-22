@@ -473,6 +473,8 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "user-{hash}@example.invalid"), MaxLength(10)] public string? Email { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "Not A Slug")] public required Slug Handle { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "0")] public int? Age { get; init; } }""")]
+    // A $ is the end of the text here too, as publishing has it: not before a final newline.
+    [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "nobody\n"), Pattern("^[a-z]+$")] public required string Handle { get; init; } }""")]
     // {hash} is any 8 hex characters: a pattern only mixed hex meets, or only letters, or only digits, is refused (M10-C1).
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "u-{hash}"), Pattern("^u-[0-9]*[a-f][0-9a-f]*$")] public required string Handle { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "u-{hash}"), Pattern("^u-[a-f]*[0-9][0-9a-f]*$")] public required string Handle { get; init; } }""")]
@@ -773,6 +775,16 @@ public sealed class CompleteModelGeneratorTests
         Assert.Empty(run.GeneratorDiagnostics);
         var manifest = run.Source("aronia.schema.g.cs");
         Assert.Contains("\"personalData\": true,\n          \"personalDataPlaceholder\": \"user-{hash}@example.invalid\"", manifest, StringComparison.Ordinal);
+    }
+
+    /// <summary>The pattern is left for publishing to check, and the placeholder's other rules still hold.</summary>
+    [Fact]
+    public void A_placeholder_whose_pattern_takes_too_long_to_check_is_left_unchecked()
+    {
+        var slow = new string('a', 60) + "!";
+        var run = Run($$"""[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "{{slow}}"), Pattern("^(?=a)(a+)+$")] public required string Handle { get; init; } }""");
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Contains("\"personalDataPlaceholder\": \"" + slow, run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
     }
 
     [Fact]

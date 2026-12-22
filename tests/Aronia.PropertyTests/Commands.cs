@@ -15,6 +15,12 @@ public sealed record SetMany(int? Slot, int Entry, int Part, string? Tagline, st
 }
 
 /// <summary>
+/// A write of one field with a <c>baseRevision</c>: one of the revisions read of the entry so far (Read, newest first), in whatever view,
+/// closed changesets' included.
+/// </summary>
+public sealed record BasedSet(Set Write, int Read) : Command;
+
+/// <summary>
 /// A list operation (<c>ops</c>) on an entry's sections: Key inserted, moved or removed (Op), after or before the item At
 /// (null: at the end). Neither needs to be there: the model predicts the refusal.
 /// </summary>
@@ -149,6 +155,8 @@ public static class Programs
     private static readonly Gen<Command> SetCommand =
         Gen.Select(Layer, Entry, Part).SelectMany(t => FieldValue(t.Item3).Select(fv => (Command)new Set(t.Item1, t.Item2, t.Item3, fv.Field, fv.Value)));
 
+    private static readonly Gen<Command> BasedSetCommand = Gen.Select(SetCommand, Gen.Int[0, 15], (s, read) => (Command)new BasedSet((Set)s, read));
+
     /// <summary>The defaults are among the values: a changeset shows them for a part never published that it doesn't draft.</summary>
     private static readonly Gen<Command> SetManyCommand =
         Gen.Select(Layer, Entry, Variant, Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], (c, e, p, tagline, heading, summary) =>
@@ -163,6 +171,7 @@ public static class Programs
 
     public static readonly Gen<Command> Command = Gen.Frequency(
         (9, SetCommand),
+        (6, BasedSetCommand),
         (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
@@ -218,11 +227,12 @@ public static class Programs
         (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
 
     /// <summary>
-    /// A command a round runs on its own: anything but a restore, whose version is read before it runs, the lease
+    /// A command a round runs on its own: anything but a restore, whose version is read before it runs, a write with a base
+    /// revision (rounds don't follow what each view has shown), the lease
     /// commands (the sequential programs cover leases; rounds run as the writer only) and the shared-draft-only notes
     /// (the sequential programs check their summaries).
     /// </summary>
-    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
+    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
 
     /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(

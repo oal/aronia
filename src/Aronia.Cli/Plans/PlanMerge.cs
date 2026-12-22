@@ -436,7 +436,7 @@ internal static class PlanMerge
         {
             markdown = MarkdownWriter.Write(doc, new MarkdownWriteOptions { InternalLinksAsRefs = true, KeyOf = links?.KeyOf });
         }
-        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (MarkdownTooLargeException)
         {
             return null;
         }
@@ -530,7 +530,7 @@ internal static class PlanMerge
         {
             parsed = Markdown.ToRichText(markdown, keys: links is null ? null : key => links.IdOf(key));
         }
-        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (MarkdownTooLargeException)
         {
             return false;
         }

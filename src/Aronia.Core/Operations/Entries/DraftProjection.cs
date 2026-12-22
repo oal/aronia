@@ -181,7 +181,7 @@ internal static class DraftProjection
             var live = loaded.IsLive(locale);
             var changed = loaded.PartsFor(locale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
             var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : (JsonObject)fields.DeepClone();
-            ComputedValues.Add(ctx.Registry, type, documentFields, strict: false);
+            ComputedValues.AddDraft(ctx.Registry, type, documentFields);
             var document = new PublishedEntry
             {
                 Id = entry.Id,
