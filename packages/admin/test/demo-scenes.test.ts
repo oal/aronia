@@ -168,6 +168,33 @@ describe("the demonstration's scenes", () => {
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
   });
+
+  it("shows the seeded media as the starter blog's real photos", async () => {
+    const items = (await ask(libraryWorld(), "GET", "/entries?type=image"))["items"] as Body[];
+    expect(items.find((i) => i["id"] === assetIds.blossom)).toMatchObject({ title: "Snow on a mountain ridge under moving clouds", asset: { name: "lake.jpg" } });
+    expect(items.find((i) => i["id"] === assetIds.readingRoom)).toMatchObject({ title: "Flour-dusted loaves in a basket", asset: { name: "loaf.jpg" } });
+    // uploads.file answers with the photo's bytes, not the drawn test thumbnail.
+    const host = fakeHost(libraryWorld());
+    const response = await host.fetch(`${BASE}/uploads/${"a1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+  });
+
+  it("serves the journal's images as the same photos", async () => {
+    const host = demoHost().handler;
+    const images = (await ask(host, "GET", "/entries?type=image"))["items"] as Body[];
+    expect(images.find((i) => i["id"] === "0195f3b0-0000-7000-8000-00000000a1a1")).toMatchObject({
+      title: "Snow on a mountain ridge under moving clouds",
+      asset: { name: "lake.jpg", width: 1400, height: 934 },
+    });
+    const response = await fakeHost(host).fetch(`${BASE}/uploads/${"b1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+  });
 });
 
 describe("the demonstration's unsupported features", () => {

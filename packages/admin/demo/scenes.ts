@@ -37,8 +37,21 @@ import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
 import { scriptTurn } from "../testing/assistantScript.js";
+import chiselPhoto from "./public/photos/chisel.jpg?inline";
+import garlicPhoto from "./public/photos/garlic.jpg?inline";
+import lakePhoto from "./public/photos/lake.jpg?inline";
+import loafPhoto from "./public/photos/loaf.jpg?inline";
 
 export const assistantWorldConfig = assistantConfig;
+
+/** The library's seeded photos, as data URLs from the starter blog's CC0 set (public/photos/CREDITS.md). uploads.file
+ * serves them in place of the drawn test thumbnails. */
+const demoPhotos: { [sha: string]: string } = {
+  ["a1".repeat(32)]: lakePhoto,
+  ["a2".repeat(32)]: loafPhoto,
+  ["a3".repeat(32)]: garlicPhoto,
+  ["a4".repeat(32)]: chiselPhoto,
+};
 
 const BASE = "/api/authoring/v1";
 
@@ -360,7 +373,7 @@ function fieldsForEntry(row: ListedRow): { [key: string]: Json } {
   const slug = slugOf(title);
   const base: { [key: string]: Json } = (() => {
     if (type?.assetKind !== null && type?.assetKind !== undefined) {
-      const blob = row.asset ?? { sha256: "a1".repeat(32), name: `${slug}.jpg`, mediaType: "image/jpeg", size: 245_760, width: 1600, height: 1067, focalPoint: null };
+      const blob = row.asset ?? { sha256: "a1".repeat(32), name: `${slug}.jpg`, mediaType: "image/jpeg", size: 81_711, width: 1400, height: 934, focalPoint: null };
       if (type.assetKind === "image") return { alt: title, blob };
       return { title, blob };
     }
@@ -608,8 +621,6 @@ export function libraryWorld(): Handler {
     }
     return out;
   };
-  const uploadPicture = (sha: string): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1067" viewBox="0 0 640 427"><rect width="640" height="427" fill="#e6e3f0"/><rect x="150" y="120" width="340" height="200" rx="16" fill="#7260c4"/><circle cx="320" cy="210" r="46" fill="#f6d98b"/><text x="320" y="360" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#4e4456">${sha.slice(0, 8)}</text></svg>`;
   const newId = (): string => `0195f3b0-0000-7000-8000-${(0xe100 + ++newEntries).toString(16).padStart(12, "0")}`;
   const createEntry = (call: Call): Answer => {
     const url = new URL(call.path, "https://library.example.com");
@@ -876,17 +887,19 @@ export function libraryWorld(): Handler {
       const lower = name.toLowerCase();
       const mediaType = lower.endsWith(".pdf") ? "application/pdf" : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".svg") ? "image/svg+xml" : "image/jpeg";
       const sha = hashOf(`${name}|${++uploadsSeq}|${Date.now()}`);
-      const blob: Row = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1600 : null, height: mediaType.startsWith("image/") ? 1067 : null, duration: null, createdAt: new Date().toISOString() };
+      const blob: Row = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1400 : null, height: mediaType.startsWith("image/") ? 934 : null, duration: null, createdAt: new Date().toISOString() };
       uploads.set(sha, blob);
       return { status: 201, body: { blob, created: true } };
     }
     const uploadFile = /^\/uploads\/([^/]+)\/file$/.exec(path);
     if (uploadFile && call.method === "GET") {
       const sha = decodeURIComponent(uploadFile[1] ?? "");
+      const photo = demoPhotos[sha];
+      if (photo !== undefined) return { status: 200, body: photo as Json, headers: { "content-type": "image/jpeg" } };
       const info = uploads.get(sha);
       if (info === undefined) return assets(call);
       if (info["mediaType"] === "application/pdf") return { status: 200, body: "<html><body>Demonstration file</body></html>" as Json, headers: { "content-type": "text/html" } };
-      return { status: 200, body: uploadPicture(sha) as Json, headers: { "content-type": "image/svg+xml" } };
+      return { status: 200, body: lakePhoto as Json, headers: { "content-type": "image/jpeg" } };
     }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);
     if (uploadGet && call.method === "GET") {
