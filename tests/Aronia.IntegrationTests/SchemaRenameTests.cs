@@ -589,6 +589,66 @@ public sealed class SchemaRenameTests
     }
 
     /// <summary>
+    /// A field removed after the one that holds it, or it itself, was renamed: published versions still have the values under the earlier
+    /// keys, so the removal waits for a confirmation, also when the attribute that named those keys is gone.
+    /// </summary>
+    [Theory]
+    [InlineData("holder")]
+    [InlineData("nested")]
+    [InlineData("own")]
+    public async Task A_removed_field_with_values_under_earlier_keys_only_is_destructive(string renamed)
+    {
+        void Before(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        }
+        EditedModel.Use(Before);
+        await using var older = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("plain", "Plain", "main", null, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = LinkValue("Only published") }),
+        }));
+
+        void Renamed(JsonObject m)
+        {
+            Before(m);
+            if (renamed == "nested")
+            {
+                RenameObjectField(m, "LinkItem", "label", "caption");
+            }
+            else
+            {
+                EditedModel.RenameField(m, "landingPage", "links", "menu");
+            }
+        }
+        EditedModel.Use(Renamed);
+        await using var between = await older.RestartAsync();
+
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            if (renamed == "own")
+            {
+                SchemaPlanTests.Type(m, "landingPage")["fields"]!.AsArray().Remove(EditedModel.Field(m, "landingPage", "menu"));
+                return;
+            }
+            if (renamed == "holder")
+            {
+                EditedModel.Field(m, "landingPage", "menu").Remove("renamedFrom");
+            }
+            Object(m, "LinkItem")["fields"]!.AsArray().Remove(ObjectField(m, "LinkItem", renamed == "nested" ? "caption" : "status"));
+        });
+        await using var host = await between.RestartAsync();
+
+        var step = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "prune")!;
+        Assert.True((bool)step["destructive"]!, step.ToJsonString());
+        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+        (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>
     /// A plain object's class renamed in the deploy that renames a field of it and removes another, in one held by several types and in
     /// one inside it (#274): the documents hold the new key, the removed field's values go only once that is confirmed, and what is
     /// stored under the earlier keys is still read when the class is renamed again.

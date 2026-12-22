@@ -174,7 +174,7 @@ internal static class SchemaAnalysis
         if (step.Object is not null)
         {
             // A plain object type's field: stored wherever the object is, in every type that holds it.
-            var anyNested = await HasNestedAsync(ctx, applied, null, step.StoredObject, step.Field!, ct).ConfigureAwait(false);
+            var anyNested = await HasNestedAsync(ctx, applied, null, step.StoredObject, applied.Objects.First(o => o.Name == step.StoredObject).FindField(step.Field!)!.ReadKeys, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
         }
         if (step.Check == SchemaCheck.GroupInUse)
@@ -244,8 +244,14 @@ internal static class SchemaAnalysis
             }
             case SchemaCheck.PruneData when step.Field is { } fieldKey:
             {
-                var any = await ctx.Content.HasStoredFieldAsync(stored, fieldKey, ct).ConfigureAwait(false) ||
-                    (applied.FindType(stored) is { IsComponent: true } && await HasNestedAsync(ctx, applied, stored, null, fieldKey, ct).ConfigureAwait(false));
+                // Versions keep a value under the key the field had when they were written.
+                var owner = applied.FindType(stored)!;
+                var keys = owner.FindField(fieldKey)!.ReadKeys.ToList();
+                var any = owner.IsComponent && await HasNestedAsync(ctx, applied, stored, null, keys, ct).ConfigureAwait(false);
+                foreach (var key in keys)
+                {
+                    any = any || await ctx.Content.HasStoredFieldAsync(stored, key, ct).ConfigureAwait(false);
+                }
                 return any ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
             }
             case SchemaCheck.PruneData:
@@ -361,14 +367,17 @@ internal static class SchemaAnalysis
 
     public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
 
-    /// <summary>Whether a field of a component type or a plain object type has a value in any stored instance (in any version or draft).</summary>
-    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, string field, CancellationToken ct)
+    /// <summary>Whether any stored instance of a component type or a plain object type (in any version or draft) has a value under one of the keys.</summary>
+    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, IEnumerable<string> keys, CancellationToken ct)
     {
         foreach (var (type, path) in SchemaPlanner.InstancePaths(applied, component, obj))
         {
-            if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{field}\"))", ct).ConfigureAwait(false))
+            foreach (var key in keys)
             {
-                return true;
+                if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{key}\"))", ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
             }
         }
         return false;

@@ -924,7 +924,8 @@ public static class SchemaPlanner
     /// plain object type (the object), in the parts' stored values. Components nest in each other and in rich text, so one is
     /// found by its type wherever it is: <c>$.** ? (@."type" == "hero" || @."componentType" == "hero")."fields"</c> (a rich-text
     /// node names it in <c>componentType</c>), under the type's earlier keys too. A plain object has no type of its own: it
-    /// is found by the fields that hold it, from the entry or a component. A value of a <c>JsonElement</c> field that looks like
+    /// is found by the fields that hold it, from the entry or a component, under each key their values may be stored under
+    /// (<see cref="FieldSchema.ReadKeys"/>: versions are never rewritten when a field is renamed). A value of a <c>JsonElement</c> field that looks like
     /// a component counts as one.
     /// </summary>
     internal static List<(string Type, string Path)> InstancePaths(ContentSchema schema, string? component, string? obj)
@@ -951,9 +952,13 @@ public static class SchemaPlanner
             {
                 foreach (var field in set.Fields)
                 {
-                    if (field.Object is { } held)
+                    if (field.Object is not { } held)
                     {
-                        var at = $"{prefix}.\"{field.Key}\"" + (field.Kind == FieldKind.Objects ? "[*].\"fields\"" : "");
+                        continue;
+                    }
+                    foreach (var key in field.ReadKeys)
+                    {
+                        var at = $"{prefix}.\"{key}\"" + (field.Kind == FieldKind.Objects ? "[*].\"fields\"" : "");
                         if (held.Name == obj)
                         {
                             result.Add((type.Key, at));
