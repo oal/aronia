@@ -319,7 +319,7 @@ internal static class ChangesetCommands
         var problems = data?["problems"]?.AsArray();
         if (problems is null && data?["problem"] is JsonObject single)
         {
-            problems = [new JsonObject { ["entry"] = single["errors"]?.AsArray().FirstOrDefault()?["entry"]?.DeepClone(), ["problem"] = single.DeepClone() }];
+            problems = new JsonArray(new JsonObject { ["entry"] = single["errors"]?.AsArray().FirstOrDefault()?["entry"]?.DeepClone(), ["problem"] = single.DeepClone() });
         }
         if (problems is null || problems.Count == 0)
         {
