@@ -173,7 +173,21 @@ public static class Programs
         (1, ReleaseCommand),
         (1, Gen.Const((Command)new LapseLeases())));
 
-    public static readonly Gen<Command[]> Program = Command.Array[1, 24];
+    /// <summary>
+    /// How a changeset comes to show the defaults of a part the shared draft has values for: a variant never published in the
+    /// shared draft, another part written in the changeset, then writes to the variant there. Random programs seldom get there.
+    /// </summary>
+    private static readonly Gen<Command[]> UnwrittenPart = Gen.Select(Slot, Entry, Gen.Int[0, Texts.Length - 1]).SelectMany(t =>
+        FieldValue(2).Array[1, 3].Select(FieldValue(2).Array[1, 2], (shared, writes) => (Command[])
+        [
+            .. shared.Select(f => new Set(null, t.Item2, 2, f.Field, f.Value)),
+            new Set(t.Item1, t.Item2, 0, "tagline", Texts[t.Item3]),
+            .. writes.Select(f => new Set(t.Item1, t.Item2, 2, f.Field, f.Value)),
+        ]));
+
+    public static readonly Gen<Command[]> Program = Gen.Frequency(
+        (3, Command.Array[1, 24]),
+        (1, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
 
     /// <summary>
     /// A command a round runs on its own: anything but a restore, whose version is read before it runs, the lease
