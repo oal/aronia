@@ -12,11 +12,12 @@
 //   expand-load           judges the load file
 //   summary               prints summary.md
 // Every check prints PASS/FAIL and is appended to <work>/checks.jsonl; the exit code is 1 when one failed.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const args = {};
@@ -100,18 +101,6 @@ function psql(sql) {
   });
 }
 
-// ---------- ids ----------
-// The seed's ids are UUIDv5(namespace, key) (samples/seed/plan.yaml).
-const SEED_NS = '3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6';
-function uuidv5(ns, name) {
-  const h = createHash('sha1').update(Buffer.from(ns.replace(/-/g, ''), 'hex')).update(name, 'utf8').digest();
-  h[6] = (h[6] & 0x0f) | 0x50;
-  h[8] = (h[8] & 0x3f) | 0x80;
-  const x = h.subarray(0, 16).toString('hex');
-  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
-}
-const seed = (key) => uuidv5(SEED_NS, key);
-
 // ---------- snapshots ----------
 async function getJson(url, token) {
   const r = await send('GET', url, { headers: bearer(token) });
@@ -194,12 +183,20 @@ async function authoringSnapshot(state, token) {
 }
 
 // ---------- diff ----------
+// `added` marks a key an object didn't have: the one difference a newer version may make without being named here. An
+// extra list item isn't one.
 function diff(a, b, path = '', out = []) {
   if (out.length > 5000) return out;
   if (a === b) return out;
   const ta = Array.isArray(a) ? 'array' : a === null ? 'null' : typeof a;
   const tb = Array.isArray(b) ? 'array' : b === null ? 'null' : typeof b;
   if (ta !== tb || (ta !== 'object' && ta !== 'array')) { out.push({ path, before: a, after: b }); return out; }
+  if (/\/cacheTags$/.test(path) && ta === 'array') {
+    // A set: a tag that went is a change at its place, one that came is at `+`.
+    a.forEach((tag, i) => { if (!b.includes(tag)) out.push({ path: `${path}/${i}`, before: tag, after: undefined }); });
+    for (const tag of b) if (!a.includes(tag)) out.push({ path: `${path}/+`, before: undefined, after: tag });
+    return out;
+  }
   if (ta === 'array') {
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
       if (i >= a.length) out.push({ path: `${path}/${i}`, before: undefined, after: b[i] });
@@ -209,7 +206,7 @@ function diff(a, b, path = '', out = []) {
     return out;
   }
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (!(k in a)) out.push({ path: `${path}/${k}`, before: undefined, after: b[k] });
+    if (!(k in a)) out.push({ path: `${path}/${k}`, before: undefined, after: b[k], added: true });
     else if (!(k in b)) out.push({ path: `${path}/${k}`, before: a[k], after: undefined });
     else diff(a[k], b[k], `${path}/${k}`, out);
   }
@@ -218,24 +215,17 @@ function diff(a, b, path = '', out = []) {
 const shape = (p) => p.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '{id}').replace(/\/\d+(?=\/|$)/g, '/{n}');
 const urlShape = (u) => shape(u.replace(/path=[^&]*/, 'path={p}'));
 
-// Compares two snapshots; `allow(url, d)` returns a reason for an expected difference or null. Returns the unexplained.
-// Differences every comparison expects: a problem's traceId is per request; changesets.get and changesets.diff gained
-// the review view and the state in M8-B2 (06, approvals).
-function always(url, d) {
-  if (/\/traceId$/.test(d.path)) return 'traceId is per request';
-  if (/^\/changesets\/[^/]+(\/diff)?$/.test(url) && /^\/body\/review$/.test(d.path) && d.before === undefined) return 'review view added to changesets.get/diff (M8-B2)';
-  if (/^\/changesets\/[^/]+\/diff$/.test(url) && d.path === '/body/state' && d.before === undefined) return 'state added to changesets.diff (M8-B2)';
-  return null;
-}
+// Compares two snapshots; `allow(url, d)` returns a reason for an expected difference or null (a read only one of them has
+// is a difference at the path ''). Returns the unexplained.
+const always = (d) => (/\/traceId$/.test(d.path) ? 'traceId is per request' : null);
 function compare(label, before, after, allowOwn) {
-  const allow = (url, d) => always(url, d) ?? allowOwn(url, d);
+  const allow = (url, d) => always(d) ?? allowOwn(url, d);
   const unexplained = [];
   const explained = new Map();
   for (const url of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const a = before[url], b = after[url];
-    if (!a || !b) { unexplained.push({ url, path: '', before: a ? 'present' : 'missing', after: b ? 'present' : 'missing' }); continue; }
-    for (const d of diff(a, b)) {
-      const reason = allow(url, d);
+    for (const d of a && b ? diff(a, b) : [{ path: '', before: a, after: b }]) {
+      const reason = allow(url, { ...d, old: a });
       if (reason) {
         const key = `${reason} [${urlShape(url)} ${shape(d.path)}]`;
         explained.set(key, (explained.get(key) ?? 0) + 1);
@@ -325,46 +315,48 @@ async function fill() {
   state.tokens.personal = pat;
   const ops = (await api('GET', '/operations', pat)).json;
   const opNames = new Set((ops?.operations ?? ops?.items ?? ops ?? []).map?.((o) => o.name ?? o.id) ?? []);
-  const ids = { home: seed('home'), about: seed('about'), news: seed('news'), hello: seed('hello-world'), plans: seed('plans-guide'), kari: seed('kari') };
-  state.ids = ids;
-  for (const [k, id] of Object.entries(ids)) await api('GET', `/entries/${id}`, pat, undefined, { expect: 200 }).catch((e) => { throw new Error(`seed entry ${k}: ${e.message}`); });
+  // What the version's own model says, to tell a field the model gained since from one an answer gained.
+  save('before-schema', (await getJson(`${Q}/schema`)).body);
 
-  log('fill: published versions of the hello-world article');
+  log('fill: content of its own, beside whatever the version seeds');
+  const ids = state.ids = await ownContent(pat);
+
+  log('fill: published versions of an article');
   for (let k = 1; k <= 3; k++) {
-    await api('PATCH', `/entries/${ids.hello}`, pat, { locale: 'en', set: { summary: `A first article, version ${k} before the upgrade.` } }, { expect: 200 });
-    await api('POST', `/entries/${ids.hello}/publish`, pat, {}, { expect: 200 });
+    await api('PATCH', `/entries/${ids.article}`, pat, { locale: 'en', set: { summary: `A first article, version ${k} before the upgrade.` } }, { expect: 200 });
+    await api('POST', `/entries/${ids.article}/publish`, pat, {}, { expect: 200 });
   }
-  state.versioned = ids.hello;
+  state.versioned = ids.article;
 
   log('fill: a page that moves (its old path redirects)');
-  const moving = (await api('POST', '/entries', pat, { type: 'landingPage', site: 'main', locale: 'en', parent: ids.home, fields: { slug: 'moving', heading: 'A page that moves', summary: 'Made under the front page, then moved under About.' } }, { expect: 201 })).json.entry.id;
+  const moving = (await api('POST', '/entries', pat, { type: 'landingPage', site: 'main', locale: 'en', parent: ids.home, fields: { slug: 'moving', heading: 'A page that moves', summary: 'Made under the front page, then moved under a section.' } }, { expect: 201 })).json.entry.id;
   await api('POST', `/entries/${moving}/publish`, pat, {}, { expect: 200 });
-  await confirmed('POST', `/entries/${moving}/move`, pat, { parent: ids.about }, { expect: 200 });
+  await confirmed('POST', `/entries/${moving}/move`, pat, { parent: ids.section }, { expect: 200 });
   await api('POST', `/entries/${moving}/publish`, pat, {}, { expect: 200 });
   state.ids.moving = moving;
   state.paths.redirectFrom = '/moving';
-  state.paths.redirectTo = '/about/moving';
+  state.paths.redirectTo = '/upgrade-section/moving';
 
   log('fill: shared drafts and a checkpoint');
   await api('PATCH', `/entries/${ids.home}`, pat, { locale: 'en', set: { summary: 'A shared draft written before the upgrade.' } }, { expect: 200 });
   await api('POST', `/entries/${ids.home}/checkpoints`, pat, { locale: 'en', note: 'Saved before the upgrade' }, { expect: [200, 201] });
   await api('PATCH', `/entries/${ids.home}`, pat, { locale: 'en', set: { heading: 'Home (draft)' } }, { expect: 200 });
-  await api('PATCH', `/entries/${ids.kari}`, pat, { locale: 'nb', set: { bio: 'Et delt utkast skrevet før oppgraderingen.' } }, { expect: 200 });
+  await api('PATCH', `/entries/${ids.author}`, pat, { locale: 'nb', set: { bio: 'Et delt utkast skrevet før oppgraderingen.' } }, { expect: 200 });
   state.drafted[ids.home] = ['en', 'nb'];
-  state.drafted[ids.kari] = ['en', 'nb'];
+  state.drafted[ids.author] = ['en', 'nb'];
 
   log('fill: an open changeset with edits and a created page');
   const open = (await api('POST', '/changesets', pat, { title: 'Open before the upgrade' }, { expect: 201 })).json;
   state.open = open.changeset?.id ?? open.id;
-  await api('PATCH', `/entries/${ids.plans}`, pat, { locale: 'en', changeset: state.open, set: { heading: 'A guide to plans (open changeset)' } }, { expect: 200 });
+  await api('PATCH', `/entries/${ids.guide}`, pat, { locale: 'en', changeset: state.open, set: { heading: 'A guide (open changeset)' } }, { expect: 200 });
   const fresh = (await api('POST', '/entries', pat, { type: 'landingPage', site: 'main', locale: 'en', parent: ids.home, changeset: state.open, fields: { slug: 'fresh', heading: 'Made in an open changeset', summary: 'Published only after the upgrade.' } }, { expect: 201 })).json.entry.id;
   state.ids.fresh = fresh;
-  state.changesetEntries[state.open] = [ids.plans, fresh];
+  state.changesetEntries[state.open] = [ids.guide, fresh];
 
   log('fill: a changeset scheduled soon, and one scheduled far ahead');
   const soon = (await api('POST', '/changesets', pat, { title: 'Scheduled soon, before the upgrade' }, { expect: 201 })).json;
   state.soon = soon.changeset?.id ?? soon.id;
-  await api('PATCH', `/entries/${ids.about}`, pat, { locale: 'en', changeset: state.soon, set: { summary: 'Published by the schedule after the upgrade.' } }, { expect: 200 });
+  await api('PATCH', `/entries/${ids.section}`, pat, { locale: 'en', changeset: state.soon, set: { summary: 'Published by the schedule after the upgrade.' } }, { expect: 200 });
   state.soonAt = new Date(Date.now() + Number(args['schedule-delay'] ?? 150) * 1000).toISOString();
   await api('POST', `/changesets/${state.soon}/schedule`, pat, { publishAt: state.soonAt }, { expect: 200 });
   const far = (await api('POST', '/changesets', pat, { title: 'Scheduled far ahead, before the upgrade' }, { expect: 201 })).json;
@@ -372,7 +364,7 @@ async function fill() {
   await api('PATCH', `/entries/${ids.news}`, pat, { locale: 'en', changeset: state.far, set: { intro: 'Published by the far schedule.' } }, { expect: 200 });
   state.farAt = '2030-01-01T00:00:00.000Z';
   await api('POST', `/changesets/${state.far}/schedule`, pat, { publishAt: state.farAt }, { expect: 200 });
-  state.changesetEntries[state.soon] = [ids.about];
+  state.changesetEntries[state.soon] = [ids.section];
   state.changesetEntries[state.far] = [ids.news];
 
   log('fill: tokens (personal, service, read, preview) and the CLI\'s saved token');
@@ -392,8 +384,8 @@ async function fill() {
     state.invited = { status: inv.status, body: inv.json };
   }
 
-  log('fill: the hero asset');
-  const article = await getJson(`${Q}/entries/${ids.hello}?site=main&select=hero`);
+  log('fill: the article\'s image');
+  const article = await getJson(`${Q}/entries/${ids.article}?site=main&select=hero`);
   const heroUrl = article.body?.fields?.hero?.url ?? article.body?.hero?.url;
   if (heroUrl) {
     const r = await send('GET', heroUrl.startsWith('http') ? heroUrl : `${BASE}${heroUrl}`, { raw: true });
@@ -417,9 +409,36 @@ async function fill() {
   log(`fill: done (${Object.keys(load('before-published')).length} published reads recorded)`);
 }
 
+// The entries the harness changes, so that it runs whatever the version's sample seeds. It makes its own (published in both
+// locales where that matters) and only finds what a site has one of: the front page, the page articles are mounted under
+// and an image big enough for a preset.
+async function ownContent(token) {
+  const found = async (what, url, pick) => {
+    const r = await getJson(url);
+    const id = r.status === 200 ? pick(r.body) : undefined;
+    if (!id) throw new Error(`the old site has no ${what}: ${r.status} ${JSON.stringify(r.body).slice(0, 500)}`);
+    return id;
+  };
+  const home = await found('front page', `${Q}/sites/main/resolve?path=/`, (b) => b.entry?.id);
+  const news = await found('page its articles are mounted under', `${Q}/sites/main/singletons/siteSettings?locale=en`, (b) => (b.entry ?? b).fields?.newsPage?.id);
+  const image = await found('published image', `${Q}/entries?site=main&type=image&locale=en&limit=1`, (b) => b.items?.[0]?.id);
+  const make = async (body, nb) => {
+    const id = (await api('POST', '/entries', token, body, { expect: 201 })).json.entry.id;
+    if (nb) await api('PATCH', `/entries/${id}`, token, { locale: 'nb', set: nb }, { expect: 200 });
+    await api('POST', `/entries/${id}/publish`, token, {}, { expect: 200 });
+    return id;
+  };
+  const author = await make({ type: 'author', locale: 'en', fields: { name: 'Upgrade Author', bio: 'Writes before the upgrade.' } }, { bio: 'Skriver før oppgraderingen.' });
+  const section = await make({ type: 'landingPage', site: 'main', locale: 'en', parent: home, fields: { slug: 'upgrade-section', heading: 'A section', summary: 'A page with a page under it.' } },
+    { slug: 'oppgradering', heading: 'En seksjon' });
+  const article = await make({ type: 'article', site: 'main', locale: 'en', fields: { slug: 'upgrade-article', heading: 'An article', summary: 'With an image and an author.', publishedOn: '2026-03-02', author, hero: image } },
+    { slug: 'oppgraderingsartikkel', heading: 'En artikkel' });
+  const guide = await make({ type: 'article', site: 'main', locale: 'en', fields: { slug: 'upgrade-guide', heading: 'A guide', publishedOn: '2026-04-02', author } });
+  return { home, news, author, section, article, guide };
+}
+
 // Uploads a small PNG and makes two image entries of it with no alt text (the title field): one published, one left as
-// a shared draft. Since M14-B2 an asset without a title goes by its file's name (0048, finished by 0049 for blank
-// titles and the draft search documents), whatever version wrote them.
+// a shared draft. An asset without a title goes by its file's name.
 const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 async function untitledUploads(token) {
   const boundary = `----upgrade${randomUUID().replace(/-/g, '')}`;
@@ -438,31 +457,54 @@ async function untitledUploads(token) {
   return { published, draft, names: { [published]: 'untitled-upload.png', [draft]: 'untitled-draft.png' } };
 }
 
-// The differences HEAD's reads may show against an older version's, each with why it is expected.
+// ---------- what may differ between the old version's answers and HEAD's ----------
+// A value that changed or went is a failure unless CHANGED names it, with the commit that changed it on purpose: only a
+// version without that commit may differ so. A key an answer gained is allowed: named in ADDED, where a value other than
+// the one given there fails, or else listed in the summary as added since (name it in ADDED when it has a value to hold).
+// A field of an entry is content: only one the version's own model didn't have may appear, empty or with its default.
+const CHANGED = [
+  { commit: '83d39b0b', url: /^\/changesets\/[^/]+(\/diff)?$/, path: /^\/body\/contentHash$/, is: (d) => /^sha256:/.test(d.before) && /^sha256:/.test(d.after),
+    why: 'the content hash also covers the shared state a publish reads (03: an approval from before must be given again)' },
+  { commit: 'f8e24be8', url: /\/singletons\//, path: /\/cacheTags\/\+$/, is: (d) => /^l:main:siteSettings:(en|nb)$/.test(d.after), why: "a singleton's read also carries its type's listing tag" },
+];
+const localeOrNull = (v) => v === null || v === 'en' || v === 'nb';
+const same = (value) => (v) => JSON.stringify(v) === JSON.stringify(value);
+const ADDED = [
+  { path: /\/sys\/locale$/, is: localeOrNull, why: 'the locale a reference or breadcrumb is read in' },
+  { path: /\/fields\/(.+\/)?[^/]+\/locale$/, is: localeOrNull, link: true, why: 'the locale an internal link goes to' },
+  { path: /\/marks\/\d+\/attrs\/url$/, is: (v, link) => v === (link.ref?.sys?.url ?? null), link: true, why: "a rich-text internal link's address: its target's" },
+  { url: /\/resolve\?/, path: /^\/body\/locale$/, is: localeOrNull, why: 'the locale a redirect goes to' },
+  { url: /^\/entries\//, path: /^\/body\/sys\/visibility$/, is: same(['public']), why: "an entry's own visibility" },
+  { url: /^\/entries\//, path: /^\/body\/sys\/effectiveVisibility$/, is: same([]), why: 'the visibility an entry gets from the tree: nothing asked' },
+  { url: /^\/entries\//, path: /^\/body\/sys\/visibilityChanged$/, is: same(false), why: 'whether a draft changes the visibility' },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/visibility$/, is: same(null), why: "the change to an entry's visibility" },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
+];
+let models = null; // { from, before, after }: the version compared with, and both versions' manifests (check-dev reads them)
+
+const hasCommit = (from, commit) => {
+  const r = spawnSync('git', ['-C', dirname(fileURLToPath(import.meta.url)), 'merge-base', '--is-ancestor', commit, from], { encoding: 'utf8' });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`git merge-base ${commit} ${from}: ${r.stderr}`);
+  return r.status === 0;
+};
+const at = (root, path) => path.split('/').slice(1).reduce((o, k) => o?.[k], root);
+
 function upgradeAllowance(url, d) {
-  const added = d.before === undefined;
-  const emptyList = Array.isArray(d.after) && d.after.length === 0;
-  // HEAD's sample model adds Author.email ([PersonalData], an optional field: addField, null for existing entries).
-  if (/\/fields\/email$|\/email$/.test(d.path) && added && d.after === null) return 'Author.email added by the model (addField, null)';
-  // M12-A2's sample model adds Article.factBox (an optional component: null for existing entries).
-  if (/\/fields\/factBox$/.test(d.path) && added && d.after === null) return 'Article.factBox added by the model (M12-A2, addField, null)';
-  // entries.get gained the edit leases (M11-D) and the drafts' conflict markers (M12-B), both empty here.
-  if (/^\/entries\/[^/?]+\?/.test(url) && /^\/body\/sys\/leases$/.test(d.path) && added && emptyList) return 'sys.leases added to entries.get (M11-D)';
-  if (/^\/entries\/[^/?]+\?/.test(url) && /^\/body\/sys\/conflicts$/.test(d.path) && added && emptyList) return 'sys.conflicts added to entries.get (M12-B)';
-  // Changeset reads name their owner (M11-A) and carry write warnings (M11-D, empty on a read).
-  if (/^\/changesets\/[^/]+$/.test(url) && d.path === '/body/owner/name' && added && typeof d.after === 'string') return "the changeset owner's display name (M11-A)";
-  if (/^\/changesets\/[^/]+$/.test(url) && d.path === '/body/warnings' && added && emptyList) return 'warnings added to changeset results (M11-D)';
-  // A changeset's review names its authors (M11-A), on the changeset and its diff.
-  if (/^\/changesets\/[^/]+(\/diff)?$/.test(url) && /^\/body\/review\/authors\/\d+\/name$/.test(d.path) && added && typeof d.after === 'string') return "a review author's display name (M11-A)";
-  // changesets.diff pages its entries (M10-D: total, next) and names a change's component (M12-A).
-  if (/^\/changesets\/[^/]+\/diff$/.test(url) && d.path === '/body/total' && added && typeof d.after === 'number') return 'changesets.diff paging: total (M10-D)';
-  if (/^\/changesets\/[^/]+\/diff$/.test(url) && d.path === '/body/next' && added && d.after === null) return 'changesets.diff paging: next (M10-D)';
-  if (/^\/changesets\/[^/]+\/diff$/.test(url) && /\/changes\/\d+\/component$/.test(d.path) && added && d.after === null) return "a field change's component (M12-A)";
-  // An asset nobody titled goes by its file's name since M14-B2 (0048, 0049): versions before named it nothing.
-  if (/\/sys\/title$/.test(d.path) && (d.before === null || d.before === undefined || d.before === '') && /^untitled-(upload|draft)\.png$/.test(String(d.after))) return "an untitled asset's title is its file's name (M14-B2)";
-  // entries.versions names each version's actor (M12-B).
-  if (/^\/entries\/[^/]+\/versions/.test(url) && /^\/body\/items\/\d+\/actor\/name$/.test(d.path) && added && typeof d.after === 'string') return "a version's actor display name (M12-B)";
-  return null;
+  const changed = CHANGED.find((c) => c.url.test(url) && c.path.test(d.path));
+  if (changed) return !hasCommit(models.from, changed.commit) && changed.is(d) ? `${changed.why} (${changed.commit})` : null;
+  if (!d.added) return null;
+  const parent = at(d.old, d.path.replace(/\/[^/]+$/, ''));
+  const named = ADDED.find((a) => (!a.url || a.url.test(url)) && a.path.test(d.path) && (!a.link || parent?.kind === 'internal'));
+  if (named) return named.is(d.after, parent) ? `added: ${named.why}` : null;
+  if (!d.path.includes('/fields/') || /\/sys\/[^/]+$/.test(d.path)) return `added since, not named in ADDED: ${JSON.stringify(d.after)?.slice(0, 120)}`;
+  // Content: the entry or component holding `fields` says its type.
+  const [, holder, key] = d.path.match(/^(.*)\/fields\/([^/]+)$/) ?? [];
+  const type = key && at(d.old, holder)?.type;
+  const field = (model) => model.types.find((t) => t.key === type)?.fields.find((f) => f.key === key);
+  const now = type && !field(models.before) && field(models.after);
+  if (!now) return null;
+  const empty = d.after === null || same([])(d.after) || same(now.default ?? null)(d.after);
+  return empty ? `${type}.${key} added by the sample's model, empty here` : null;
 }
 
 // The untitled uploads read by their file's name everywhere HEAD names entries: the published document's sys.title,
@@ -487,7 +529,7 @@ async function untitledChecks(state) {
 async function checkDev() {
   const state = loadState();
   const before = load('before-published');
-  const errsAtStart = logErrors(args['host-log']);
+  models = { from: state.from, before: load('before-schema'), after: (await getJson(`${Q}/schema`)).body };
   log('check-dev: the published reads');
   const after = await publishedSnapshot([state.paths.redirectFrom, '/no-such-page'], before);
   save('after-dev-published', after);
@@ -497,10 +539,7 @@ async function checkDev() {
   const authBefore = load('before-authoring');
   const authAfter = await authoringSnapshot(state, DEV_TOKEN);
   save('after-dev-authoring', authAfter);
-  const una = compare('drafts and changesets (old → HEAD dev)', authBefore, authAfter, (url, d) => {
-    if (upgradeAllowance(url, d)) return upgradeAllowance(url, d);
-    return null;
-  });
+  const una = compare('drafts and changesets (old → HEAD dev)', authBefore, authAfter, upgradeAllowance);
   check('drafts, changesets and history read the same (expected additions aside)', una.length === 0, `${una.length} unexplained difference(s)`);
   const home = (await api('GET', `/entries/${state.ids.home}?locale=en`, DEV_TOKEN)).json;
   const homeFields = home?.fields ?? home?.entry?.fields ?? {};
@@ -509,11 +548,9 @@ async function checkDev() {
   const tokens = await tokenBodies(state);
   note('old tokens on HEAD (Development)', tokens);
   check('old tokens work in development (personal, service, read, preview: 200)', ['personal', 'service', 'read', 'preview'].every((k) => tokens[k]?.status === 200), JSON.stringify(tokens));
-  const pv = await getJson(`${Q}/sites/main/resolve?path=/fresh`, state.tokens.preview);
-  // HEAD's start applies the model's plan, which projects draft documents again; since b49c04f a draft document's
-  // updatedAt is when its drafts last changed, where older versions stamped the projection's time (later, never earlier).
-  const draftTime = (d) => d.path.endsWith('/sys/updatedAt') && Date.parse(d.after) <= Date.parse(d.before);
-  const pd = diff(state.previewView, pv).filter((d) => !upgradeAllowance('', d) && !always('', d) && !draftTime(d));
+  const previewUrl = '/api/query/v1/sites/main/resolve?path=/fresh';
+  const pv = await getJson(`${BASE}${previewUrl}`, state.tokens.preview);
+  const pd = compare('the old preview (old → HEAD dev)', { [previewUrl]: state.previewView }, { [previewUrl]: pv }, upgradeAllowance);
   check('the old preview token shows the open changeset as before', pv.status === 200 && pd.length === 0, pd.slice(0, 3));
 
   const redirect = await getJson(`${Q}/sites/main/resolve?path=${encodeURIComponent(state.paths.redirectFrom)}`);
@@ -522,7 +559,7 @@ async function checkDev() {
   if (state.asset) {
     const r = await send('GET', state.asset.url.startsWith('http') ? state.asset.url : `${BASE}${state.asset.url}`, { raw: true });
     check('the uploaded asset still serves the same bytes', r.status === 200 && sha256(r.buf) === state.asset.sha256, `${r.status} ${r.headers['content-type']}`);
-    const preset = await getJson(`${Q}/entries/${state.ids.hello}?site=main&select=hero:card`);
+    const preset = await getJson(`${Q}/entries/${state.ids.article}?site=main&select=hero:card`);
     const card = JSON.stringify(preset.body).match(/"(\/api\/query\/v1\/assets\/[^"]+)"/)?.[1];
     if (card) {
       const c = await send('GET', `${BASE}${card.replace(/\\u0026/g, '&')}`, { raw: true });
@@ -541,8 +578,8 @@ async function checkDev() {
   check('the open changeset publishes', pub.status === 200, `${pub.status} ${pub.text.slice(0, 300)}`);
   const fresh = await getJson(`${Q}/sites/main/resolve?path=/fresh`);
   check('its created page is live', fresh.status === 200, String(fresh.status));
-  const plans = await getJson(`${Q}/entries/${state.ids.plans}?site=main&locale=en`);
-  check('its edit is published', JSON.stringify(plans.body).includes('A guide to plans (open changeset)'));
+  const guide = await getJson(`${Q}/entries/${state.ids.guide}?site=main&locale=en`);
+  check('its edit is published', JSON.stringify(guide.body).includes('A guide (open changeset)'));
 
   const due = Date.parse(state.soonAt);
   log(`check-dev: waiting for the changeset scheduled at ${state.soonAt} (${Math.max(0, Math.round((due - Date.now()) / 1000))} s)`);
@@ -555,8 +592,8 @@ async function checkDev() {
     if (soonState?.state !== 'scheduled') break;
     await sleep(2000);
   }
-  const about = await getJson(`${Q}/entries/${state.ids.about}?site=main&locale=en`);
-  check('HEAD\'s worker publishes the scheduled changeset when due', soonState?.state === 'published' && JSON.stringify(about.body).includes('Published by the schedule after the upgrade.'),
+  const section = await getJson(`${Q}/entries/${state.ids.section}?site=main&locale=en`);
+  check('HEAD\'s worker publishes the scheduled changeset when due', soonState?.state === 'published' && JSON.stringify(section.body).includes('Published by the schedule after the upgrade.'),
     `${soonState?.state} ${Math.round((Date.now() - due) / 1000)} s after due`);
 
   const errs = logErrors(args['host-log']);
@@ -567,7 +604,6 @@ async function checkDev() {
     note('users after the upgrade (Development)', `${users.status} ${users.text.slice(0, 600)}`);
   }
   save('after-dev-final', await publishedSnapshot([state.paths.redirectFrom, '/no-such-page']));
-  void errsAtStart;
 }
 
 async function checkProd() {
@@ -660,7 +696,7 @@ function expandAllowance(v) {
     if (v === 4 && /\/fields\/bio$|\/bio$/.test(d.path) && d.after === undefined) return 'Author.bio pruned';
     // Author's only localized field went: it reads as one invariant part (its version is the invariant part's, and a
     // read in nb answers in nb instead of falling back to en).
-    if (v === 4 && /type=author|\/entries\/[0-9a-f-]{36}\?locale/.test(url) && /\/sys\/version$|\/locale$/.test(d.path) && JSON.stringify(after4(url)).includes('"type":"author"')) return 'author is no longer localized after the prune (one invariant part)';
+    if (v === 4 && (/type=author&/.test(url) || after4(url)?.type === 'author') && /^\/body(\/items\/\d+)?\/(sys\/version|locale)$/.test(d.path)) return 'author is no longer localized after the prune (one invariant part)';
     // A schema action that projects documents again (rebuildDocuments, pruneField) writes them now: their JSON changed.
     // v2's rename projects LandingPage's documents again under the new key.
     if (v >= 2 && /\/sys\/updatedAt$|\/lastModified$/.test(d.path)) return 'documents projected again by the schema action (sys.updatedAt, routes lastModified)';
@@ -681,7 +717,7 @@ async function expand() {
     const pendingReads = await publishedSnapshot(['/no-such-page'], prev);
     const unp = compare('v4 pending: reads against v3', prev, pendingReads, () => null);
     check('v4: while the schema is pending, reads are unchanged', unp.length === 0, `${unp.length} difference(s)`);
-    const write = await api('PATCH', `/entries/${seed('home')}`, DEV_TOKEN, { locale: 'en', set: { heading: 'Home (draft, pending)' } });
+    const write = await api('PATCH', `/entries/${loadState().ids.home}`, DEV_TOKEN, { locale: 'en', set: { heading: 'Home (draft, pending)' } });
     check('v4: while the schema is pending, writes are refused (schemaPending)', write.status === 503 && /schemaPending/.test(write.text), `${write.status} ${write.text.slice(0, 200)}`);
     const expectedHash = plan.json?.to ?? plan.json?.codeHash ?? plan.json?.hash;
     const no = await api('POST', '/schema/apply', DEV_TOKEN, { expectedHash });
@@ -705,7 +741,7 @@ async function expand() {
   const un = compare(`v${v}: published reads against v${v - 1}`, prev, now, expandAllowance(v));
   check(`v${v}: published values unchanged where the change doesn't touch them`, un.length === 0, `${un.length} unexplained difference(s)`);
   if (v === 2) {
-    const lp = await getJson(`${Q}/entries/${seed('about')}?site=main&locale=en`);
+    const lp = await getJson(`${Q}/entries/${loadState().ids.section}?site=main&locale=en`);
     const f = lp.body?.fields ?? {};
     check('v2: the renamed field is served under its new key and its alias', f.teaser !== undefined && f.teaser === f.summary, JSON.stringify({ teaser: f.teaser, summary: f.summary }));
   }

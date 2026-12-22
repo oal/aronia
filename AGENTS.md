@@ -678,15 +678,19 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
-  compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
-  host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
+  compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last
+  release's commit too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+  host and CLI (the seed, then content `upgrade.mjs` makes itself, since the seed's keys change between versions:
+  `ownContent`; shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
   in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'
-  titles (published, `entries.find`, `entries.search`) and the scheduled publishes (`upgrade.mjs`, with
-  every allowed difference named there; trees are compared as pre-order lists and routes in path order, since both
-  changed shape with the paged tree), and last runs expand/contract on scratch copies of the sample model
-  (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`, prune the old field) under a steady
-  read load across restarts. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
+  titles (published, `entries.find`, `entries.search`) and the scheduled publishes, and last runs expand/contract on
+  scratch copies of the sample model (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`,
+  prune the old field) under a steady read load across restarts. A value that changed or went since the old version
+  fails, unless `CHANGED` in `upgrade.mjs` names it with the commit that changed it on purpose (then only versions
+  without that commit may differ): add one only for a change the spec describes, never for an upgrade bug. A key an
+  answer gained passes and is listed; name it in `ADDED` with the value it must have. Trees are compared as pre-order
+  lists and routes in path order. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
 - `scripts/stress/large.sh` is the large-content harness (`large.mjs`): 100 000 pages in bulk under 10 sections, then
   10 000 children (listings, deep pages, tree pages and the whole site's walk with a 15 ms bar per page, the routes
   listing, moves), a 5 000-change changeset (get, validate, diff, dry run,
