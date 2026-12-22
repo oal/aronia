@@ -395,6 +395,10 @@ publish: true
           fields: { label: Documentation }
         - fields: { label: Contact }      # a key is generated
   ```
+- **Unknown keys are refused.** A key the plan, its `changeset`, a step or a step's target (`{ $key }`, `{ id }`; a
+  `parent` also `{ path, locale? }`) doesn't take is `usage`/`badInput` before anything is written, naming it and the
+  ones it takes: `unpublish: { $key: home, locale: nb }` is a `locale` in the wrong place, not an unpublish of every
+  locale.
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's

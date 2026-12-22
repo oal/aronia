@@ -74,7 +74,10 @@ any other value is `usage`/`badInput`, so a mistyped dry run never writes; both 
 `{}`. A string or property name holding U+0000 anywhere in the input is `usage`/`badInput` (with its pointer) before
 anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (every error reported, each with a
 JSON Pointer; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
-deserializing it, for every surface. Responses carry the result's `ETag` and, for a create (not its dry run), a
+deserializing it, for every surface. An unknown property is refused at every depth (an op of `entries.update`, a grant,
+a plan and its steps), naming it and the ones the object takes, except in the page `sync.push` receives, which a host
+of a newer version may send ([11](11-dx-testing.md#environment-sync)); field values, a job's input and a webhook's
+`where` are checked against the content model and the job's schema instead. Responses carry the result's `ETag` and, for a create (not its dry run), a
 `Location`, through two small result interfaces (`IVersionedResult`, `ICreatedResult`).
 
 **As built (M3), the metadata of each operation** is declared next to it and published by `GET /operations`, the
@@ -863,7 +866,9 @@ System.Text.Json's default depth with any envelope around it. `PUT …/parts/{lo
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,
-`fields` holds the part's fields (missing ones go back to their defaults; a field of the other part is
+`fields` holds the part's fields (missing ones go back to their defaults, which is a write of them: refused for a field
+the actor may not change that has another value, so send it back; a field missing inside an object that is sent follows
+[09](09-security.md#permissions); a field of the other part is
 `unknownField`), and `baseRevision` (or `If-Match`) must be the current revision of the read in that locale
 (`revisionMismatch` otherwise). It is a patch of every field of the part, so forking, references and conflict
 markers follow the same rules. Computed values in input are ignored, in `PATCH` too: everything returned is accepted
