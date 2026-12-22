@@ -285,6 +285,13 @@ public sealed class SchemaHistory
     })?.GetValueOrDefault(field);
 
     /// <summary>
+    /// The keys a stored value of an enum field may have that reads as a former member: its own, and those that were an earlier key of it and another member's since. After
+    /// a rename versions keep the key they were written with, so the member itself can be in no version, only in the documents.
+    /// </summary>
+    internal IReadOnlyList<string> KeysReadAs(IFieldSet set, string field, string member) =>
+        [member, .. (MembersTakenIn(set, field) ?? new Dictionary<string, List<KeyReading>>()).Where(t => t.Key != member && t.Value.Any(r => r.Fields.Contains(member))).Select(t => t.Key)];
+
+    /// <summary>
     /// The earlier member keys an enum field reads, by the member they read as: those its enum had while the field was of it. One the enum renamed before the field moved to it
     /// is of no member there (#402), though the field may have held the same key as a member of the enum it had.
     /// </summary>

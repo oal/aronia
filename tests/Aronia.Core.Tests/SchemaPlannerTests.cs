@@ -1214,10 +1214,11 @@ public sealed class SchemaPlannerTests
     public void Every_version_is_read_as_the_member_it_was_written_as_whatever_enums_its_field_has_had()
     {
         string[] keys = ["p", "q", "r", "s", "t"], names = ["Mood", "Pace", "Feel"];
-        var (moved, merged, reused, gone) = (0, 0, 0, 0);
-        for (var seed = 0; seed < 600; seed++)
+        var (moved, merged, reused, gone, unstored) = (0, 0, 0, 0, 0);
+        for (var seed = 0; seed < 1200; seed++)
         {
-            var random = new Random(seed);
+            // In every other program little is stored, so the plan's analysis finds nothing for some steps.
+            var (random, stores) = (new Random(seed), new Random(~seed));
             // Each field has an enum of its own to begin with. The first is also in an object.
             string[] fields = ["own", "other"], of = ["Mood", "Pace"];
             var enums = new Dictionary<string, List<(string Key, string[] From)>> { ["Mood"] = [("p", []), ("q", [])], ["Pace"] = [("p", []), ("q", [])] };
@@ -1302,7 +1303,17 @@ public sealed class SchemaPlannerTests
                     reused++;
                     drafts = [.. drafts.Select(d => d with { Key = Read(d.Field, code.History.Rekey(article, Values(d.Field, d.Key), revision - 1)) })];
                 }
-                if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
+                // As the analysis: a step about a former member isn't in the plan when nothing stored reads as it.
+                var steps = plan.Steps.Where(s => s.Check != SchemaCheck.FormerMember || Stored(s)).ToList();
+                unstored += plan.Steps.Count - steps.Count;
+                bool Stored(SchemaStep step)
+                {
+                    var set = step.Object is null ? applied!.FindType("article")! : (IFieldSet)applied!.Objects.Single(o => o.Name == step.Object);
+                    var its = applied.History.KeysReadAs(set, step.Field!, step.StoredMember!);
+                    var field = step.Field is "own" or "mood" ? 0 : 1;
+                    return versions.Any(v => v.Field == field && its.Contains(v.Key));
+                }
+                if (steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.RebuildDocuments)))
                 {
                     documents = [.. versions.Select((v, i) => (i, Read(v.Field, code.History.Rekey(article, Values(v.Field, v.Key), v.Hash))))];
                 }
@@ -1310,6 +1321,10 @@ public sealed class SchemaPlannerTests
                 {
                     foreach (var (key, _) in enums[of[field]])
                     {
+                        if (seed % 2 == 1 && stores.Next(5) != 0)
+                        {
+                            continue;
+                        }
                         documents.Add((versions.Count, key));
                         versions.Add((code.Hash, field, key, key, null));
                         drafts.Add((field, key, key));
@@ -1347,7 +1362,7 @@ public sealed class SchemaPlannerTests
                 applied = code;
             }
         }
-        Assert.True(moved > 100 && merged > 100 && reused > 100 && gone > 100, $"{moved} moves, {merged} merges, {gone} values of no member, {reused} plans rewrote drafts");
+        Assert.True(moved > 100 && merged > 100 && reused > 100 && gone > 100 && unstored > 100, $"{moved} moves, {merged} merges, {gone} values of no member, {reused} plans rewrote drafts, {unstored} steps of nothing stored");
     }
 
     /// <summary>An enum's next members: some renamed, removed or added, with the attributes kept or not.</summary>

@@ -592,6 +592,76 @@ public sealed class ReusedEnumMemberTests
         }
     }
 
+    /// <summary>
+    /// The member a late attribute names had been renamed itself, so versions have only its earlier key, which is a member again, and the documents alone have the one the attribute names (#406).
+    /// They are projected again all the same, and stay the renamed member's when the key goes to another one after that.
+    /// </summary>
+    [Theory]
+    // The renamed member goes, and the attribute comes with a new one.
+    [InlineData("calm loud; quiet<calm loud; quiet loud calm; loud calm; still<quiet loud calm")]
+    // The attribute comes a deploy after the new one.
+    [InlineData("calm loud; quiet<calm loud; quiet loud calm; still loud calm; still<quiet loud calm")]
+    // The member that took the first key is gone too.
+    [InlineData("calm loud; quiet<calm loud; quiet loud calm; loud calm; loud; still<quiet loud")]
+    // The first rename was a late one itself.
+    [InlineData("calm loud; quiet loud; quiet<calm loud; quiet loud calm; loud calm; still<quiet loud calm")]
+    [InlineData("calm loud; quiet loud; quiet<calm loud; quiet loud calm; still loud calm; still<quiet loud calm")]
+    public async Task An_attribute_added_late_finds_what_only_the_documents_have_under_the_key(string deploys)
+    {
+        var hosts = new List<AroniaTestHost>();
+        var version = 1;
+        async Task<AroniaTestHost> DeployAsync(string members)
+        {
+            var specs = members.Split(' ').Select(m => m.Split('<')).ToList();
+            var model = Model(version++, [.. specs.Select(m => m[0])]);
+            EditedModel.Use(m =>
+            {
+                model(m);
+                m["enums"]!.AsArray().Single(e => (string?)e!["name"] == "Mood")!["renamedFrom"] =
+                    new JsonObject(specs.Where(s => s.Length > 1).Select(s => KeyValuePair.Create(s[0], (JsonNode?)new JsonArray(s[1])))) is { Count: > 0 } renamed ? renamed : null;
+            });
+            hosts.Add(hosts.Count == 0 ? await EditedModel.StartAsync() : await hosts[^1].RestartAsync());
+            return hosts[^1];
+        }
+        try
+        {
+            var all = deploys.Split("; ");
+            var note = await NoteAsync(await DeployAsync(all[0]), "calm");
+            foreach (var members in all[1..^1])
+            {
+                await DeployAsync(members);
+            }
+            await AssertServedAsync(hosts[^1], note, "quiet");
+
+            await CheckAsync(await DeployAsync(all[^1]));
+            Assert.Equal(["SeoMeta.mood quiet", "hero.mood quiet", "note.mood quiet", "note.moods quiet"],
+                (await StepsAsync(hosts[^1])).Where(s => (string?)s["kind"] == "rename").Select(s => $"{s["type"] ?? s["object"]}.{s["field"]} {s["from"]}").Order(StringComparer.Ordinal));
+            await CheckAsync(await DeployAsync(all[^1]));
+            Assert.Empty(await StepsAsync(hosts[^1]));
+
+            var host = await DeployAsync("still loud calm quiet");
+            await CheckAsync(host);
+            var since = await NoteAsync(host, "quiet");
+            Assert.Equal((note, since), (await FoundAsync(host, "still"), await FoundAsync(host, "quiet")));
+            await EditAsync(host, note);
+            await AssertServedAsync(host, note, "still");
+
+            async Task CheckAsync(AroniaTestHost now)
+            {
+                await AssertServedAsync(now, note, "still");
+                Assert.Equal((note, "still:1"), (await FoundAsync(now, "still"), await CountsAsync(now)));
+                Assert.Equal(0, await Database.ScalarAsync(now, "SELECT count(*) FROM aronia.published_documents WHERE type = 'note' AND CAST(doc AS text) LIKE '%\"quiet\"%'"));
+            }
+        }
+        finally
+        {
+            foreach (var started in Enumerable.Reverse(hosts))
+            {
+                await started.DisposeAsync();
+            }
+        }
+    }
+
     /// <summary>The attribute is added where nothing holds the key any more, or ever did: the plan has nothing to do.</summary>
     [Fact]
     public async Task An_attribute_that_names_a_key_nothing_is_stored_under_plans_nothing()
