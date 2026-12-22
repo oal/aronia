@@ -552,9 +552,17 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                     continue;
                 }
                 var width = (int?)image.File["width"];
+                var height = (int?)image.File["height"];
                 foreach (var preset in presets)
                 {
-                    IEnumerable<int?> buckets = [null, .. options.Widths.Where(w => w <= (preset.Width ?? int.MaxValue) && w <= (width ?? int.MaxValue)).Select(w => (int?)w)];
+                    // With only a height, as wide as the image's shape makes it.
+                    var widest = preset.Width ?? (preset.Height is { } ph && width is > 0 and { } iw && height is > 0 and { } ih ? (int)Math.Round(iw * (ph / (double)ih)) : int.MaxValue);
+                    List<int?> buckets = [null, .. options.Widths.Where(w => w <= widest && w <= (width ?? int.MaxValue)).Select(w => (int?)w)];
+                    if (buckets.Count == 1 && options.Widths.Count > 0)
+                    {
+                        // Narrower than every bucket: <Image> asks for the smallest one.
+                        buckets.Add(options.Widths.Min());
+                    }
                     foreach (var bucket in buckets)
                     {
                         try

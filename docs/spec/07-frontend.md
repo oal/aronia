@@ -2004,7 +2004,8 @@ against it. TipTap's own export format is not the contract.
   renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
   it has fewer; since M10-A an AVIF source first, `ImageFormat` being `"avif" | "webp" | "jpeg"`, and with a preset only
   when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (and the preset's), the rendered size (a preset's
-  box, shrunk to fit the file like the server does), the focal point as `object-position`, `alt` from the asset
+  box, shrunk to fit the file like the server does; a side the preset doesn't set follows from the file's shape, for a
+  height-only preset's widest bucket too), the focal point as `object-position`, `alt` from the asset
   (empty when it has none), `loading="lazy"` (`priority` loads eagerly with high fetch priority) and `decoding="async"`.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`

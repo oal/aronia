@@ -71,14 +71,14 @@ function withTransform(url: string, params: readonly [string, string][]): string
 
 /**
  * The widths a `srcset` offers for an image: the buckets up to the image's own width (the server never enlarges an
- * unsigned transform, so a larger bucket would only repeat the largest file), and up to the preset's width with one.
+ * unsigned transform, so a larger bucket would only repeat the largest file), and up to the preset's width with one (with
+ * only a height, the width the image's shape gives it).
  */
 export function srcSetWidths(asset: ImageSource, options: { widths?: readonly number[]; preset?: PresetInfo } = {}): number[] {
   const buckets = [...(options.widths ?? DEFAULT_WIDTHS)].sort((a, b) => a - b);
   let limit = asset.width ?? Number.POSITIVE_INFINITY;
-  if (options.preset?.width != null) {
-    limit = Math.min(limit, options.preset.width);
-  }
+  const widest = options.preset?.width ?? imageSize(asset, options.preset).width;
+  if (widest !== null) limit = Math.min(limit, widest);
   const widths = buckets.filter((w) => w <= limit);
   return widths.length > 0 ? widths : buckets.slice(0, 1);
 }
@@ -102,16 +102,27 @@ export function imageSrcSet(
     .join(", ");
 }
 
-/** The rendered size of an image: a preset's box scaled to the image (never larger), or the image's own size. */
+/** Whole pixels, at least one, a half to the even one: how the host rounds a render's size. */
+function pixels(value: number): number {
+  const rounded = Math.round(value);
+  return Math.max(1, rounded - value === 0.5 && rounded % 2 !== 0 ? rounded - 1 : rounded);
+}
+
+/**
+ * The rendered size of an image: a preset's box scaled to the image (never larger; a side the preset doesn't set follows
+ * from the image's shape), or the image's own size. The arithmetic and rounding are the host's, so it is the file's
+ * size (within a pixel or so when a preset with both sides is larger than the image).
+ */
 export function imageSize(asset: ImageSource, preset?: PresetInfo): { width: number | null; height: number | null } {
   const width = asset.width ?? null;
   const height = asset.height ?? null;
-  if (!preset || preset.width == null) return { width, height };
-  const presetHeight = preset.height ?? (width && height ? Math.round((preset.width * height) / width) : null);
-  if (width === null || height === null || presetHeight === null) return { width: preset.width, height: presetHeight };
+  if (!preset || (preset.width == null && preset.height == null)) return { width, height };
+  if (!width || !height) return { width: preset.width ?? null, height: preset.height ?? null };
+  const boxWidth = preset.width ?? pixels(width * (preset.height! / height));
+  const boxHeight = preset.height ?? pixels(height * (boxWidth / width));
   // Unsigned presets never enlarge: the box shrinks by one factor until it fits inside the source.
-  const factor = Math.min(1, width / preset.width, height / presetHeight);
-  return { width: Math.round(preset.width * factor), height: Math.round(presetHeight * factor) };
+  const factor = Math.min(1, width / boxWidth, height / boxHeight);
+  return { width: pixels(boxWidth * factor), height: pixels(boxHeight * factor) };
 }
 
 /** `object-position` for a focal point (fractions from the top left), so a CSS crop keeps the subject in view. */

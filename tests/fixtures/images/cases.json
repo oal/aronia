@@ -287,6 +287,213 @@
       }
     },
     {
+      "name": "a preset without a width (as wide as the image's shape makes it, and no wider in the srcset)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A jar of \"jam\""
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "strip",
+          "width": null,
+          "height": 360,
+          "fit": "cover",
+          "formats": [
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=webp 384w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A jar of \"jam\"",
+          "width": 540,
+          "height": 360,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=jpeg 384w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a preset without a width, taller than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 400,
+        "height": 300,
+        "alt": "A jar of \"jam\""
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "strip",
+          "width": null,
+          "height": 360,
+          "fit": "cover",
+          "formats": [
+            "webp"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [],
+        "img": {
+          "alt": "A jar of \"jam\"",
+          "width": 400,
+          "height": 300,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=webp",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=webp 384w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a preset without a width and a file of unknown size",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/webp"
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "strip",
+          "width": null,
+          "height": 360,
+          "fit": "cover",
+          "formats": [
+            "webp"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [],
+        "img": {
+          "alt": "",
+          "height": 360,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=1080&fmt=webp",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=640&fmt=webp 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=750&fmt=webp 750w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=828&fmt=webp 828w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=1080&fmt=webp 1080w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=1200&fmt=webp 1200w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=1600&fmt=webp 1600w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=1920&fmt=webp 1920w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=2048&fmt=webp 2048w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=2560&fmt=webp 2560w, /api/query/v1/assets/hero.jpg?v=ab12&preset=strip&w=3840&fmt=webp 3840w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
+      "name": "a preset with neither width nor height",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 600,
+        "alt": "A jar of \"jam\""
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "plain",
+          "width": null,
+          "height": null,
+          "fit": "cover",
+          "formats": [
+            "webp"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [],
+        "img": {
+          "alt": "A jar of \"jam\"",
+          "width": 800,
+          "height": 600,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=750&fmt=webp",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=640&fmt=webp 640w, /api/query/v1/assets/hero.jpg?v=ab12&preset=plain&w=750&fmt=webp 750w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
       "name": "a preset larger than the file",
       "file": {
         "url": "/api/query/v1/assets/hero.jpg?v=ab12",
@@ -886,7 +1093,7 @@
         "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=750&fmt=jpeg",
         "alt": "A lake at dawn",
         "width": 750,
-        "height": 563
+        "height": 562
       }
     },
     {
@@ -1134,6 +1341,163 @@
       },
       "image": {
         "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 540,
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset without a width, half a pixel wide of a whole one (rounded to the even one, as the host does)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 363,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 544,
+        "height": 363
+      }
+    },
+    {
+      "name": "a preset without a height, half a pixel high of a whole one",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 1600,
+        "height": 2400,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "narrow",
+        "width": 363,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=narrow&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 363,
+        "height": 544
+      }
+    },
+    {
+      "name": "a preset without a width, taller than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 1000,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 800,
+        "height": 600
+      }
+    },
+    {
+      "name": "a preset without a width, a little taller than a narrow file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 100,
+        "height": 4000,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 4030,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 100,
+        "height": 3990
+      }
+    },
+    {
+      "name": "a preset without a width for a file far higher than wide (at least a pixel)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 10,
+        "height": 4000,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 100,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1,
+        "height": 100
+      }
+    },
+    {
+      "name": "a preset without a width and a file of unknown size",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 360,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset with neither width nor height",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "plain",
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=plain&fmt=jpeg",
         "alt": "A lake at dawn",
         "width": 2400,
         "height": 1600

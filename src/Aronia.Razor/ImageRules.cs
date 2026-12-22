@@ -111,7 +111,7 @@ internal static class ImageRules
         {
             formats = allowed is { Count: > 0 } ? allowed : ["webp"];
         }
-        var widths = Widths(file, options.Widths, preset?.Width);
+        var widths = Widths(file, options.Widths, preset?.Width ?? width);
         string Url(string format, int w) => url + Separator(url) + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
             string.Create(CultureInfo.InvariantCulture, $"w={w}&fmt={format}");
         string Set(string format) => string.Join(", ", widths.Select(w => string.Create(CultureInfo.InvariantCulture, $"{Url(format, w)} {w}w")));
@@ -136,20 +136,25 @@ internal static class ImageRules
         return widths.Count > 0 ? widths : [.. sorted.Take(1)];
     }
 
-    /// <summary>The size shown: the preset's box shrunk until it fits inside the image, or the image's own.</summary>
+    /// <summary>
+    /// The size shown: the preset's box (a side it doesn't set follows from the image's shape) shrunk until it fits inside the
+    /// image, or the image's own. The arithmetic and rounding are the host's (<c>NetVipsImageProcessor.Plan</c>), so it is the file's size
+    /// (within a pixel or so when a preset with both sides is larger than the image).
+    /// </summary>
     private static (int? Width, int? Height) Size(AssetFile file, Preset? preset)
     {
-        if (preset?.Width is not { } boxWidth)
+        if (preset is null or { Width: null, Height: null })
         {
             return (file.Width, file.Height);
         }
-        var boxHeight = preset.Height ?? (file is { Width: > 0 and { } w, Height: > 0 and { } h } ? Round((double)boxWidth * h / w) : null);
-        if (file.Width is not { } width || file.Height is not { } height || boxHeight is not { } box)
+        if (file is not { Width: > 0 and { } width, Height: > 0 and { } height })
         {
-            return (boxWidth, boxHeight);
+            return (preset.Width, preset.Height);
         }
-        var factor = Math.Min(1, Math.Min((double)width / boxWidth, (double)height / box));
-        return (Round(boxWidth * factor), Round(box * factor));
+        var boxWidth = preset.Width ?? Pixels(width * (preset.Height!.Value / (double)height));
+        var boxHeight = preset.Height ?? Pixels(height * (boxWidth / (double)width));
+        var factor = Math.Min(1, Math.Min(width / (double)boxWidth, height / (double)boxHeight));
+        return (Pixels(boxWidth * factor), Pixels(boxHeight * factor));
     }
 
     /// <summary><c>object-position</c> for a focal point, so a crop in CSS keeps the subject in view.</summary>
@@ -163,5 +168,6 @@ internal static class ImageRules
         return $"{Percent((double)point.Value.X)} {Percent((double)point.Value.Y)}";
     }
 
-    private static int Round(double value) => (int)Math.Floor(value + 0.5);
+    /// <summary>Whole pixels, at least one, a half to the even one.</summary>
+    private static int Pixels(double value) => Math.Max(1, (int)Math.Round(value));
 }
