@@ -394,6 +394,45 @@ public sealed class BlobCollectTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_blob_whose_file_sync_fetchFiles_finds_outlives_another_hosts_fetch_of_it()
+    {
+        var jpeg = MediaTests.Jpeg(300, 200);
+        await using var host = await StartAsync(atSource: jpeg);
+        var (sha, _) = await UploadAsync(host, jpeg);
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        var asset = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough}', $1::jsonb) WHERE sha256 = $2",
+            new JsonObject { ["source"] = "prod", ["asset"] = asset, ["name"] = "lake.jpg" }.ToJsonString(), sha);
+        var key = (await KeyAsync(host, sha))!;
+        File.Delete(Assert.Single(Files("blobs")));
+
+        // While one host is about to put the file, another has put it, and sync.fetchFiles finds it: the blob no longer falls through.
+        _store.BeforePut = async _ =>
+        {
+            _store.BeforePut = null;
+            await _store.PutAsync(key, new MemoryStream(jpeg), Ct);
+            var page = (await ApartAsync(() => host.Authoring.PostJson("sync/files", new JsonObject()))).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("present", (string?)Assert.Single(page["files"]!.AsArray())!["outcome"]);
+            (await ApartAsync(() => host.Authoring.PatchJson($"entries/{asset}", new JsonObject { ["set"] = new JsonObject { ["blob"] = null } }))).Expect(HttpStatusCode.OK);
+            await CollectAsync(host);
+        };
+        using (var served = await host.Authoring.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        }
+        Assert.Null(_store.BeforePut);
+        Assert.Equal(key, await KeyAsync(host, sha));
+
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        await CollectAsync(host);
+        Assert.Null(await KeyAsync(host, sha));
+        Assert.False(await _store.ExistsAsync(key, Ct));
+    }
+
     private const string Render = "?w=64&fmt=webp";
 
     private static async Task<byte[]> RenderAsync(AroniaTestHost host, string sha)
