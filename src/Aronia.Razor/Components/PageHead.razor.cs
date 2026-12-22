@@ -38,7 +38,14 @@ public sealed partial class PageHead : ComponentBase
     [Parameter]
     public string? XDefault { get; set; }
 
-    /// <summary>More tags for the head: Open Graph and Twitter cards, a feed, JSON-LD.</summary>
+    /// <summary>
+    /// The image a link to the page shows (<c>ShareImageOf(Entry.Hero, "card")</c>): <c>og:image</c> with its text alternative and
+    /// size, and a large Twitter card. Its URL is made absolute on the site's origin; without an origin there are no tags.
+    /// </summary>
+    [Parameter]
+    public ShareImage? Image { get; set; }
+
+    /// <summary>More tags for the head: the rest of Open Graph, a feed, JSON-LD.</summary>
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 

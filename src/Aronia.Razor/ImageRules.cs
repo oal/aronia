@@ -1,4 +1,6 @@
 using System.Globalization;
+using Aronia.Media;
+using Aronia.Schema;
 
 namespace Aronia.Razor;
 
@@ -47,7 +49,44 @@ internal static class ImageRules
     /// <summary>The widest image a browser without <c>srcset</c> gets.</summary>
     private const int FallbackWidth = 1080;
 
+    /// <summary>The widest share image without a preset: what a link's card shows.</summary>
+    private const int ShareWidth = 1200;
+
     public static bool Transformable(string? mediaType) => mediaType is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/avif";
+
+    /// <summary>The model's preset of that name, null for no name; a name the model doesn't have throws and lists those it has.</summary>
+    public static Preset? Named(ContentSchema schema, string? name)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+        var presets = schema.Manifest.Presets ?? [];
+        return presets.FirstOrDefault(p => p.Name == name) is { } preset ? new Preset(preset.Name, preset.Width, preset.Height, ImageTransform.Formats(preset))
+            : throw new InvalidOperationException($"The model has no image preset '{name}'{(presets.Count == 0 ? "" : $" (it has {string.Join(", ", presets.Select(p => p.Name))})")}. Add it to the model's presets, or name none.");
+    }
+
+    /// <summary>
+    /// A page's share image: a JPEG (a PNG when the preset has no JPEG), since not every reader of Open Graph tags takes AVIF or
+    /// WebP, in the preset or else the widest bucket up to <see cref="ShareWidth"/> that the file fills. Null for a file the host
+    /// doesn't transform and for a preset with neither format. <c>shareImageOf</c> in <c>media.ts</c>.
+    /// </summary>
+    public static ShareImage? Share(AssetFile? file, Preset? preset, IReadOnlyList<int> widths)
+    {
+        if (file?.Url is not { Length: > 0 } url || !Transformable(file.MediaType))
+        {
+            return null;
+        }
+        var format = preset is null || preset.Formats.Contains("jpeg") ? "jpeg" : preset.Formats.Contains("png") ? "png" : null;
+        if (format is null)
+        {
+            return null;
+        }
+        var bucket = preset is null ? Widths(file is { Width: > 0 } ? file : file with { Width = null }, widths, ShareWidth)[^1] : 0;
+        var (width, height) = Size(file, preset ?? new Preset("", bucket, null, []));
+        var transform = preset is null ? string.Create(CultureInfo.InvariantCulture, $"w={bucket}") : $"preset={Uri.EscapeDataString(preset.Name)}";
+        return new ShareImage($"{url}{Separator(url)}{transform}&fmt={format}", string.IsNullOrEmpty(file.Alt) ? null : file.Alt, width, height);
+    }
 
     public static Picture? Of(AssetFile? file, Options options)
     {
@@ -72,8 +111,8 @@ internal static class ImageRules
         {
             formats = allowed is { Count: > 0 } ? allowed : ["webp"];
         }
-        var widths = Widths(file, options.Widths, preset);
-        string Url(string format, int w) => url + (url.Contains('?', StringComparison.Ordinal) ? '&' : '?') + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
+        var widths = Widths(file, options.Widths, preset?.Width);
+        string Url(string format, int w) => url + Separator(url) + (preset is null ? "" : $"preset={Uri.EscapeDataString(preset.Name)}&") +
             string.Create(CultureInfo.InvariantCulture, $"w={w}&fmt={format}");
         string Set(string format) => string.Join(", ", widths.Select(w => string.Create(CultureInfo.InvariantCulture, $"{Url(format, w)} {w}w")));
         var fallback = formats[^1];
@@ -86,10 +125,12 @@ internal static class ImageRules
         };
     }
 
-    /// <summary>The buckets up to the image's own width and the preset's: a wider one would only repeat the largest file.</summary>
-    private static List<int> Widths(AssetFile file, IReadOnlyList<int> buckets, Preset? preset)
+    private static char Separator(string url) => url.Contains('?', StringComparison.Ordinal) ? '&' : '?';
+
+    /// <summary>The buckets up to the image's own width and the widest it is shown (a preset's): a wider one would only repeat the largest file.</summary>
+    private static List<int> Widths(AssetFile file, IReadOnlyList<int> buckets, int? widest)
     {
-        var limit = Math.Min(file.Width ?? int.MaxValue, preset?.Width ?? int.MaxValue);
+        var limit = Math.Min(file.Width ?? int.MaxValue, widest ?? int.MaxValue);
         var sorted = buckets.Order().ToList();
         var widths = sorted.Where(w => w <= limit).ToList();
         return widths.Count > 0 ? widths : [.. sorted.Take(1)];

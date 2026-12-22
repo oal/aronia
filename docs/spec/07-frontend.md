@@ -552,11 +552,11 @@ change, and Razor can do nothing the Query API can't.
   `PageTemplate`, which is `Aronia.Razor`'s base class, so its template is `StandardPage.razor`. For the same reason,
   don't give model types the names of `Aronia.Razor`'s public types, for example its components (`PageHead`, `SiteHead`,
   `PageView`, `Picture`, `RichTextView`, `ComponentList`) or `PageTemplate`, `ComponentView`, `SiteComponent`,
-  `SiteRequest` and `RichTextNode`; or write the model type with its namespace where both are imported. Templates and
-  views also have members, such as `Entry`, `Value`, `Key`, `Page`, `Site`, `Request`, `UrlOf`, `Edit` and `JsonLd`,
+  `SiteRequest`, `ShareImage` and `RichTextNode`; or write the model type with its namespace where both are imported. Templates and
+  views also have members, such as `Entry`, `Value`, `Key`, `Page`, `Site`, `Request`, `UrlOf`, `ShareImageOf`, `Edit` and `JsonLd`,
   which a model type of the same name gives way to in expressions.
 - **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
-  description, canonical URL, `hreflang`, `noindex`, [structured data](#structured-data)), `Picture`,
+  description, canonical URL, `hreflang`, `noindex`, share image, [structured data](#structured-data)), `Picture`,
   `RichTextView`, `ComponentList` and the preview scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
 - **Structured data** is the same graph as the other front ends', from the same cases (`tests/fixtures/jsonld`). A template
   overrides `JsonLd` to say what its page is about, as `JsonObject`s, with the page's ids and a way to make a path absolute;
@@ -628,9 +628,16 @@ app.Run();
   URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
   `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
   locale it makes a link to another locale absolute.
-- **The head.** `PageHead` takes a title, a description, `Canonical` ([a paged list's](#the-canonical-url-of-a-paged-list)), `NoIndex`, `XDefault` and, as its content, any other tags (Open
-  Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
+- **The head.** `PageHead` takes a title, a description, `Canonical` ([a paged list's](#the-canonical-url-of-a-paged-list)), `NoIndex`, `XDefault`, `Image` and, as its content, any other tags (the
+  rest of Open Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
   page has one with the entry's title; the last one rendered counts, whole.
+- **The share image** is `PageHead`'s `Image`, a `ShareImage` (`Url`, `Alt`, `Width`, `Height`) or null:
+  `<PageHead Image="@ShareImageOf(Entry.Hero, "card")" />`. `ShareImageOf(source, preset)` is a member of templates and views (and
+  of `SiteRequest`) and makes what [`shareImageOf`](#images) makes, from the same cases (`shareImages` in
+  `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
+  widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
+  A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
+  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site

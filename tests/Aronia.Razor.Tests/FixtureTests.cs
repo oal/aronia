@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Net;
 using Aronia.Content;
+using Aronia.Media;
 using Aronia.Reading;
 
 namespace Aronia.Razor.Tests;
@@ -116,15 +117,10 @@ public sealed class FixtureTests
         foreach (var c in Fixture("images/cases.json")["cases"]!.AsArray())
         {
             var (file, options) = (c!["file"]!, c["options"]!);
-            var preset = options["preset"] as JsonObject;
-            var picture = ImageRules.Of(new AssetFile
-            {
-                Url = (string?)file["url"], MediaType = (string?)file["mediaType"], Width = (int?)file["width"], Height = (int?)file["height"], Alt = (string?)file["alt"],
-                FocalPoint = file["focalPoint"] is JsonObject point ? new FocalPoint((double)point["x"]!, (double)point["y"]!) : null,
-            }, new ImageRules.Options
+            var picture = ImageRules.Of(AssetFile(file), new ImageRules.Options
             {
                 Sizes = (string?)options["sizes"] ?? "100vw", Widths = [.. options["widths"]!.AsArray().Select(w => (int)w!)], Alt = (string?)options["alt"], Priority = (bool?)options["priority"] ?? false,
-                Preset = preset is null ? null : new ImageRules.Preset((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], Strings(preset["formats"])),
+                Preset = Preset(options["preset"]),
             });
             Assert.True(JsonNode.DeepEquals(c["picture"], picture is null ? null : Json(picture)), $"{c["name"]}:\n{c["picture"]}\n\nC#:\n{(picture is null ? null : Json(picture))}");
         }
@@ -153,6 +149,32 @@ public sealed class FixtureTests
             }
         }
     }
+
+    [Fact]
+    public void Share_images()
+    {
+        var cases = Fixture("images/cases.json")["shareImages"]!.AsArray();
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
+        {
+            // The client's cases are of the host's default widths, which it knows by heart.
+            var image = ImageRules.Share(AssetFile(c!["file"]!), Preset(c["preset"]), new MediaOptions().Widths);
+            var expected = c["image"] is { } i ? new ShareImage((string)i["url"]!, (string?)i["alt"], (int?)i["width"], (int?)i["height"]) : null;
+            Assert.True(expected == image, $"{c["name"]}:\n{expected}\n\nC#:\n{image}");
+        }
+        // The host's own widths, as Picture asks for them.
+        Assert.Equal(new ShareImage("/a.jpg?w=900&fmt=jpeg", null, 900, 600), ImageRules.Share(new AssetFile { Url = "/a.jpg", MediaType = "image/jpeg", Width = 2400, Height = 1600 }, null, [900, 1600, 320]));
+    }
+
+    private static AssetFile AssetFile(JsonNode file) => new()
+    {
+        Url = (string?)file["url"], MediaType = (string?)file["mediaType"], Width = (int?)file["width"], Height = (int?)file["height"], Alt = (string?)file["alt"],
+        FocalPoint = file["focalPoint"] is JsonObject point ? new FocalPoint((double)point["x"]!, (double)point["y"]!) : null,
+    };
+
+    /// <summary>A case's preset; one without formats has the model's default ones, as <see cref="ImageRules.Named"/> gives them.</summary>
+    private static ImageRules.Preset? Preset(JsonNode? preset) => preset is null ? null
+        : new((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], preset["formats"] is { } formats ? Strings(formats) : ["webp", "jpeg"]);
 
     [Fact]
     public void The_head_and_the_sitemap()
