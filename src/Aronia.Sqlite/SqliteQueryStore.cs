@@ -175,7 +175,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             AND (o.layers > 1 {(shared ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "")})
         UNION
         SELECT t.entry_id FROM (
-            SELECT dd.entry_id, dd.site_id, dd.type, l.n, dd.doc -> 'sys' ->> 'parent' AS parent,
+            SELECT dd.entry_id, dd.site_id, dd.type, l.n, dd.head -> 'sys' ->> 'parent' AS parent,
                    row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY l.n DESC) AS rank
             FROM temp.stack_layers l CROSS JOIN draft_documents dd ON dd.layer_id = l.id
             WHERE +dd.site_id = $1
@@ -206,14 +206,14 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     /// <summary>The parent the stack's highest document of an entry (<c>$1</c>) in a site (<c>$2</c>) names, if a layer has one.</summary>
     internal const string StackParentSql = """
-        SELECT dd.doc -> 'sys' ->> 'parent' FROM draft_documents dd JOIN temp.stack_layers l ON l.id = dd.layer_id
+        SELECT dd.head -> 'sys' ->> 'parent' FROM draft_documents dd JOIN temp.stack_layers l ON l.id = dd.layer_id
         WHERE dd.entry_id = $1 AND dd.site_id = $2 AND NOT dd.tombstone ORDER BY l.n DESC LIMIT 1
         """;
 
     /// <summary>The pages the stack's layers draft under a page (<c>$1</c>) of a site (<c>$2</c>), whichever layer does.</summary>
     internal const string StackDraftedChildrenSql = """
         SELECT DISTINCT dd.entry_id FROM draft_documents dd
-        WHERE dd.doc -> 'sys' ->> 'parent' = $1 AND +dd.site_id = $2 AND NOT dd.tombstone AND EXISTS (SELECT 1 FROM temp.stack_layers l WHERE l.id = dd.layer_id)
+        WHERE dd.head -> 'sys' ->> 'parent' = $1 AND +dd.site_id = $2 AND NOT dd.tombstone AND EXISTS (SELECT 1 FROM temp.stack_layers l WHERE l.id = dd.layer_id)
         """;
 
     private static StackPageRow StackPlace(SqliteDb db, string siteId, Guid id)
@@ -282,7 +282,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 seen.Add(page);
                 var rows = db.List(
                     $"""
-                    SELECT d.type, d.doc -> 'sys' ->> 'title', d.visibility, d.locale FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+                    SELECT d.type, d.head -> 'sys' ->> 'title', d.visibility, d.locale FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
                     WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY chain.key LIMIT 1
                     """, r => (Type: r.GetString(0), Title: r.GetText(1), Visibility: r.GetString(2), Locale: r.GetString(3)),
                     Sql.Uuid(page), Sql.Text(siteId), Sql.TextArray(locales));
@@ -318,7 +318,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                         parameters.Add(p);
                         return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
                     }
-                    var document = DocumentCutSql.Expression("d.doc", "d.type", fields, Next);
+                    var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
                     result.AddRange(db.List(
                         $"""
                         SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {PreviewStack.Documents(source)} d
@@ -368,7 +368,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 parameters.Add(p);
                 return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
             }
-            var document = DocumentCutSql.Expression("d.doc", "d.type", fields, Next);
+            var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
             return db.List(
                 $"""
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
@@ -431,7 +431,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             {
                 var found = db.List(
                     """
-                    SELECT d.type, CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce(time_text(d.doc -> 'sys' ->> 'updatedAt'), d.published_at) END
+                    SELECT d.type, CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce(time_text(d.head -> 'sys' ->> 'updatedAt'), d.published_at) END
                     FROM stack_documents d WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3 AND ($4 IS NULL OR visibility_admits(d.visibility, $4))
                     """, r => new SitemapRow(route.Locale, route.Path, route.Entry, r.GetString(0), r.GetTime(1)),
                     Sql.Uuid(route.Entry), Sql.Text(siteId), Sql.Text(route.Locale), Seen(visibility));

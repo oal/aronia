@@ -561,6 +561,8 @@ applied manifest and the code's manifest.
 | Add required field | `addField` + default | Needs a default (applied when reading old versions) or a content migration that backfills it | Safe |
 | Make an optional field required | `require` | Publishing validates it from then on. Existing published values may still be null until a migration backfills them: the plan lists the entries, apart from those where the value is only missing inside a retired field. For a reference, asset or link field it also lists those whose reference points to an entry that won't be live, once the plan is applied, where the entry that holds it is ([03](03-content-model.md#references)): exactly those publishing then refuses with `requiredRefNotLive`. A target that is live but has fewer readers isn't listed (`referenceRestricted`). What published entries point to in a reference, asset or link field can't be unpublished or deleted from then on, without anything being published again; the step's description says so. A plain object's field has the step too, naming the `object`. | Breaking |
 | Rename a field (`[RenamedFrom]`) | `rename` | The type's published and draft documents are projected again under the new key, so filters, sorts and the field's index (which read the current key) see documents published before; for a component type's field, so are the documents of every type that embeds it, at any depth, and for a plain object's field those of every type that holds the object, in objects, lists, components and rich text, so stored documents are what a fresh database would hold. Drafts and versions are read through the key history. | Safe while `[RenamedFrom]` stays: the old key is served as a deprecated alias (nested fields of objects and components too, in rich text as well). Removing the attribute is breaking; that `alterField` step rewrites drafts and documents under the new key (a plain object's field has the step too, naming the `object`), and versions stay readable through the history. An older host reads a renamed field of a type or component beside a newer one, but not a plain object's (below). A plain object has no key of its own: a plan matches its class to the applied one through the fields that hold it ([below](#reading-old-versions)), so renaming the class in the same deploy as its field changes nothing here. |
+| Use a renamed field's earlier key for a new field, in a deploy after the rename (or rename another field to it) | `addField`, `rename` | What is stored under the key from before is the renamed field's, wherever it is read ([below](#reading-old-versions)); the new field starts empty. Drafts are rewritten and documents projected again, so nothing of the old field is left under the key. The step says whose the older values are. A plain object's or component's field, and a component type's key, go the same way. | Breaking for a consumer that still reads the alias: the key is the new field's. An older host goes on beside it, except one from before the rename, which has the key for the renamed field |
+| Rename a field and use its key for a new one in **one** deploy | `addField` | Nothing stored tells whose the values are, nor this from a new field that names a kept one with `[RenamedFrom]`. So the kept key keeps its values, and the field with the attribute starts with a copy of them, in documents, drafts and versions; from then on they are two fields. The step says so, and to deploy the rename first when it was one. When the attribute's field is of another kind it starts empty, which the step says too; a new kind for the kept key is a kind change, which is refused. | Safe, unless the copy widens who gets the values: when the source has a visibility, `[PersonalData]` or `[RequiresPermission]` that a field with the values afterwards doesn't keep (a field inside a plain object included), the step is destructive, names what is widened, and is applied only with `allowDestructive` |
 | Rename an enum member (`[RenamedFrom]`) | `rename` | The documents of each type with a field, a list or a computed value of the enum are projected again, once per type, so filters, sorts and counts find entries published before under the new key; drafts and versions are read through the key history. For a member inside a component or a plain object, the documents of every type that embeds the component or holds the object are projected again too, so they hold the new member as a fresh database would. A type whose route pattern has a segment from the field gets its routes recomputed as well, as for a changed route pattern: its pages' URLs take the new member when the plan is applied, the old paths redirect, and a path another page holds refuses the plan (`routeTaken`, or `breaksScheduled` for one a scheduled changeset takes). The step's description says that the URLs move. | Breaking: responses carry the new member, with no alias for the old one, and a filter on the old one is refused. Input may still name it while `[RenamedFrom]` stays. URLs that move are safe: the old ones redirect. An older host can't run beside it. |
 | Rename a type (`[RenamedFrom]`) | `rename` | Entries, documents and anchor keys move to the new key, and its field indexes are recreated. A component type's embedded instances are rewritten in drafts and documents, and read through the history in versions, whichever of the component, the components around it and the embedding type the same plan renames. | Breaking: documents, reference stubs and embedded components carry the type key. Input may name the old key while `[RenamedFrom]` stays. |
 | Any kind change (`string → richText`, `Ref → Refs`, split, merge) | Add a new field, a `ContentMigration`, then `retire` the old one | New drafts in a migration changeset. Changing the field itself is an `unsupported` step, in a plain object as in a type or component (the step names the `object`), also when the class or the field is renamed in the same plan. Lossless kind changes may become automatic read-time conversions after v1. | Safe, if done as expand/contract |
@@ -667,12 +669,54 @@ Versions are never rewritten. Each version records the schema hash it was writte
 
 The rename map is the **key history**: each schema revision records it (`schema_revisions.history`), cumulatively,
 with every earlier key of a type, a field (of a type or a plain object) and an enum member, the field keys that were
-pruned, and keys added again after a prune (with the revision that added them). It is the one record that reads,
+pruned, and the keys that went from one field to another (with the revision of each change, and whose the values from before
+it are). It is the one record that reads,
 writes, alias serving and the planner use, so removing a `[RenamedFrom]` never hides a value stored under the old key,
 a pruned value never comes back on the next publish, and a field added under a pruned key never inherits the old
 values (a version written before the revision that added it doesn't count for it). Pruning a field prunes its
 earlier keys with it (they no longer read as anything), and the same holds inside plain objects and components, whose
-types keep their own pruned keys and re-added keys (as built, M3). A plain object's class has no `[RenamedFrom]`: the
+types keep their own pruned keys and re-added keys (as built, M3).
+
+A key can **change hands**: a field is renamed, and a later deploy gives the key to a new field, or renames another field to it. A version
+written before that has the renamed field's value under the key, and is read so: the version's schema hash says which revision it is from, and the history whose
+the key was then. The value follows the field through its later renames, and is dropped once the field is pruned; a key can change hands any number of times. It is the
+same in components, plain objects, lists and rich text, and for a component type's key that goes to another type. Drafts and documents say nothing of the
+model they are from, so the plan that gives the key away rewrites them. `[RenamedFrom]` may stay on the renamed field or go: once the
+key is another field's (or was one's that is pruned) the attribute doesn't claim it. An enum member's key is the exception
+(a value under it reads as the member that has the key now): don't use a renamed member's key again.
+
+A history recorded by a version of Aronia before this (#345) doesn't say whose such values are. The first CMS host that starts on the database works it out from
+the applied manifests, once, puts right what the earlier version misread, and records it. A version says which model it is from, so what is published is certain: the documents and
+references of the entries concerned are written again, and values that are still stored come back. One a publish has since written as empty is in the older version, to be restored from there.
+Entries with nothing to put right are only read.
+
+A draft doesn't say which model it is from, and the earlier version could move another field's value under the key without a trace (a plan that rewrites drafts keeps the time of their last
+edit). So a value in a draft goes to the renamed field only when it can't be anything else and that field holds nothing:
+
+- in the entry's own fields, when the draft has nothing of the renamed field at all, not even an empty value: no edit and no plan has written it since the rename;
+- in a draft last edited before the key was used again (by five minutes or more, since two hosts' clocks can differ), when no field that has had the key since was renamed to it, names another key with
+  `[RenamedFrom]` or has a default;
+- inside a component or a plain object, when the version the draft is based on has the same text, reference or content there, from before the key was used again, and the renamed field isn't there at all.
+
+The first two also need that the key, and the renamed field's other keys, had been no other field's. Every other draft is left as the earlier version read it: the value stays in the field that has the key now, and the
+renamed field stays empty, or repeats that value where the earlier version showed it in both. Nothing marks these drafts, so after the upgrade look through the open drafts and changesets of the types the plan step names, for a renamed field that is empty or repeats the new field's value: move the value by hand, or take it from
+the entry's history (restore the field's version, or discard the draft to go back to what is published).
+
+A draft shows its changed fields over what is published. Where the earlier version showed the draft's value in a renamed field because it read that field from another's key, the field keeps the value and is marked as changed. A field the draft
+doesn't mark as changed shows what is published, so one emptied while the earlier version showed the published value as missing shows that value again.
+
+One kind of stored version is read wrong. The earlier version sometimes stored a value from before the key was used again as a version of the newer model (a checkpoint, or a publish of a draft), so the version says the value is the new field's, and
+nothing tells it from one that was written there. It is read as that field's wherever the version is: in the history, and when it is the published one, in what is served and in the drafts over it. So the new field, or the one it was renamed to since,
+can show the older field's value where the earlier version showed nothing, and once the new field is pruned the value is dropped with it, though the earlier version could then read it as the renamed field's again. It is still in the stored version:
+set the field right and publish.
+
+The host logs how many entries it writes before it starts. It holds the publish lock meanwhile, so publishing waits, and so does another host that starts, for the schema lock (it logs that it does). On Postgres, 100,000 entries of which
+1,000 were affected took 6 seconds, and 20,000 that all were took 33. A changeset whose drafts are rewritten loses its approval and has to be approved again. A database where no key was used again has nothing to do.
+
+This is done once. An earlier version of Aronia started on the database again afterwards, on the same model, misreads such values as before, and what it writes meanwhile isn't put right later: don't go back to one with a key
+that was used again. Environment sync isn't told of what was put right: another environment that pulled an empty value keeps it until the entry is published again.
+
+A plain object's class has no `[RenamedFrom]`: the
 plan, the history and a host on an older model all match classes through the fields that hold them (a type's, a
 component's or another object's, themselves matched by key or `[RenamedFrom]`), and never by what their fields look like. A
 renamed class keeps its history, one class split in two gives it to both, and a field that takes another class

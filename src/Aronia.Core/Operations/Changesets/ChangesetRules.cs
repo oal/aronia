@@ -291,7 +291,7 @@ internal static class ChangesetRules
         anchors = anchors.Where(a => a.AnchorKey == key);
         if (route.Reference is { Field: { } field })
         {
-            var targets = ReferenceTargets(changesetId, input, type, field);
+            var targets = ReferenceTargets(changesetId, input, snapshot.Schema.History, type, field);
             if (targets.Count > 0)
             {
                 anchors = anchors.Where(a => a.AnchorEntryId is { } target && targets.Contains(target));
@@ -301,7 +301,7 @@ internal static class ChangesetRules
     }
 
     /// <summary>The referenced entries a reference-prefix route's field names in this layer, when it can be read.</summary>
-    private static HashSet<Guid> ReferenceTargets(Guid changesetId, EntryInputs input, ContentTypeSchema type, string field)
+    private static HashSet<Guid> ReferenceTargets(Guid changesetId, EntryInputs input, SchemaHistory history, ContentTypeSchema type, string field)
     {
         var targets = new HashSet<Guid>();
         foreach (var part in input.Parts)
@@ -310,9 +310,9 @@ internal static class ChangesetRules
             var value = draft is not null && draft.ChangedFields.Contains(field)
                 ? draft.Data[field]
                 : (part.PublishedVersionId is { } published
-                    ? input.Versions.FirstOrDefault(v => v.Id == published)?.Data[field]
+                    ? Stored(input.Versions.FirstOrDefault(v => v.Id == published))
                     : part.FirstPublishedAt is not null
-                        ? input.LastVersions.FirstOrDefault(v => v.Locale == part.Locale)?.Data[field]
+                        ? Stored(input.LastVersions.FirstOrDefault(v => v.Locale == part.Locale))
                         : null);
             if (value is JsonObject reference && Guid.TryParse((string?)reference["id"], out var target))
             {
@@ -320,6 +320,8 @@ internal static class ChangesetRules
             }
         }
         return targets;
+
+        JsonNode? Stored(VersionRow? version) => version is null ? null : history.Rekey(type, version.Data, version.SchemaHash)[field];
     }
 
     internal static IReadOnlyList<ContentState> EntryStates(Guid changesetId, IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes,

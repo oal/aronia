@@ -4,7 +4,10 @@ namespace Aronia.Postgres;
 /// The read model's field expressions: how a content field of a projected document (<c>published_documents.doc</c>,
 /// <c>draft_documents.doc</c>) is read in SQL. Schema plans build the per-field indexes on exactly these expressions
 /// (btree for scalars, GIN for references and lists, partial on the type), and every query that wants those indexes
-/// must use them verbatim: the Query API's listings do, and so does <c>Aronia.EntityFrameworkCore</c>.
+/// must use them verbatim: the Query API's listings do, and so does <c>Aronia.EntityFrameworkCore</c>. What isn't a content
+/// field (titles, URLs, dates, a parent: <c>sys</c>) and an asset's <c>blob</c> and <c>alt</c> are read from <c>head</c>, the
+/// document without its other fields, which the database derives from <c>doc</c> (<c>document_head</c>, migration 0019):
+/// reading them from <c>doc</c> unpacks the whole document each time.
 /// </summary>
 public static class DocumentSql
 {

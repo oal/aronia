@@ -261,6 +261,63 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Migration_0008_gives_the_documents_there_a_head()
+    {
+        using (var storage = new SqliteStorage(new SqliteStorageOptions
+        {
+            Path = Database,
+            LockTimeout = TimeSpan.Zero,
+            Migrations = [.. Migration.All.Where(m => m.Version < 8)],
+        }))
+        {
+            await storage.MigrateAsync(Ct);
+        }
+        // 1: an asset. 2: no text or file. 3: no fields object. 4: nulls. From 5, long: on pages of their own.
+        Tool(Database, """
+            INSERT INTO sites (id, config_hash, updated_at) VALUES ('main', 'x', '2027-01-01T00:00:00.000000Z');
+            CREATE TABLE made AS WITH RECURSIVE s(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM s WHERE n < 40)
+                SELECT n, printf('00000000-0000-7000-8000-%012d', n) AS id FROM s;
+            INSERT INTO entries (id, type, created_at, created_by) SELECT id, 'article', '2027-01-01T00:00:00.000000Z', '{}' FROM made;
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_key)
+            SELECT 'main', id, 'en', 'article',
+                   CASE n WHEN 3 THEN '{"id":"3","sys":{"title":"None"}}'
+                   ELSE json_object('id', id, 'type', 'article', 'sys', json_object('title', 'Title ' || n, 'url', '/' || n, 'parent', iif(n > 5, 'p', NULL)), 'fields',
+                        json(CASE n WHEN 1 THEN '{"alt":"A lake","blob":{"mediaType":"image/png","width":null},"n":1}' WHEN 2 THEN '{"n":2}' WHEN 4 THEN '{"alt":null,"blob":null}'
+                             ELSE json_object('n', n, 'body', replace(hex(zeroblob(8000)), '00', 'word ')) END)) END,
+                   'x', '2027-01-01T00:00:00.000000Z', 'tag ' || n, 'k' || n
+            FROM made;
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', site_id, entry_id, locale, type, doc, schema_hash, etag FROM published_documents;
+            CREATE INDEX "aronia_f_article_n" ON published_documents (site_id, locale, (doc -> 'fields' ->> 'n'), entry_id, visibility) WHERE type = 'article';
+            CREATE TABLE before AS SELECT entry_id, doc, etag, sort_key FROM published_documents;
+            """);
+
+        await MigrateAsync();
+
+        const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END";
+        Assert.Equal(expected, DocumentHead.Sql);
+        foreach (var table in new[] { "published_documents", "draft_documents", "overlay_documents" })
+        {
+            Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM {table} WHERE head IS NOT ({expected})"));
+            Assert.Contains($"({DocumentHead.Sql}) STORED", (string)Tool(Database, $"SELECT sql FROM sqlite_schema WHERE name = '{table}'")!, StringComparison.Ordinal);
+        }
+        Assert.Equal(40L, Tool(Database, "SELECT count(*) FROM before b JOIN published_documents p USING (entry_id, doc, etag, sort_key)"));
+        Assert.Equal("""{"alt":"A lake","blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
+        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM published_documents WHERE length(head) > 250"));
+        Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
+        // The content model's indexes came along, and every index has the planner's numbers.
+        Assert.Contains("doc -> 'fields' ->> 'n'", (string)Tool(Database, "SELECT sql FROM sqlite_schema WHERE name = 'aronia_f_article_n'")!, StringComparison.Ordinal);
+        Assert.Equal(0L, Tool(Database, """
+            SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND tbl_name IN ('published_documents', 'draft_documents', 'overlay_documents')
+            AND name NOT IN (SELECT idx FROM sqlite_stat1)
+            """));
+
+        // A write that leaves the document alone and one that changes it both leave the head right.
+        Tool(Database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = json_set(doc, '$.sys.title', 'New')");
+        Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM published_documents WHERE head IS NOT ({expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
+    }
+
+    [Fact]
     public async Task The_planners_statistics_are_this_versions_whatever_was_done_to_the_file()
     {
         // A field index of the content model's, with numbers of its own, beside the schema's.

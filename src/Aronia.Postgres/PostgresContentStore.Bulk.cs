@@ -29,7 +29,7 @@ internal sealed partial class PostgresContentStore
             [
                 ("SELECT id, revision FROM entries WHERE id = ANY($1)", [entries]),
                 ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Sql.UuidArray(ids)]),
-                ("SELECT entry_id, site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
+                ("SELECT entry_id, site_id, locale, head -> 'sys'->>'title', head -> 'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
                 ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Sql.UuidArray(ids)]),
                 ($"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
                     "WHERE ri.to_entry_id = ANY($1) AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale COLLATE \"C\", ri.draft, ri.field_path",
