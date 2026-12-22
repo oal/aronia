@@ -1144,7 +1144,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     public async ValueTask<byte[]?> FindSystemKeyAsync(string name, CancellationToken ct)
     {
-        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        // An operation can ask while it holds its own connection: from the reads' pool, which nothing holds while it waits for that one.
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = new NpgsqlCommand("SELECT value FROM system_keys WHERE name = $1", connection);
         command.Parameters.Add(Sql.Text(name));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as byte[];
