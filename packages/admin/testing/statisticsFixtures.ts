@@ -149,9 +149,9 @@ export function createStatisticsHost(seed: StatisticsSeed, options: StatisticsOp
   const collecting: Collecting = {
     on: options.off === undefined,
     off: options.off ?? null,
-    people: { on: !options.partsOff?.includes("people"), since, last: since === null ? null : dayOf(now - DAY) },
-    search: { on: !options.partsOff?.includes("search"), since, last: since === null ? null : dayOf(now - DAY) },
-    bots: { on: !options.partsOff?.includes("bots"), since, last: since === null ? null : dayOf(now - DAY) },
+    people: { on: !options.partsOff?.includes("people"), since, last: since === null ? null : dayOf(now) },
+    search: { on: !options.partsOff?.includes("search"), since, last: since === null ? null : dayOf(now) },
+    bots: { on: !options.partsOff?.includes("bots"), since, last: since === null ? null : dayOf(now) },
   };
   const findings = (): Finding[] => {
     if (none) return [];
@@ -167,8 +167,8 @@ export function createStatisticsHost(seed: StatisticsSeed, options: StatisticsOp
     const q = url.searchParams;
     const site = q.get("site") ?? seed.site;
     const days = Number(q.get("days") ?? 28);
-    const to = dayOf(now - DAY);
-    const from = dayOf(now - days * DAY);
+    const to = dayOf(now);
+    const from = dayOf(now - (days - 1) * DAY);
     const scale = none ? 0 : days / 28;
     const period = { site, from, to };
     // Days before counting began hold nothing.
@@ -178,7 +178,7 @@ export function createStatisticsHost(seed: StatisticsSeed, options: StatisticsOp
     const fetchesOf = (p: (typeof pages)[number], i: number) => series(p.fetches, -0.2, i + 31);
     const changeOf = (change: number | null) => (none || uncounted > 0 || days === 90 ? null : change);
 
-    if (path === "/statistics/findings") return ok({ ...period, from: dayOf(now - 28 * DAY), items: findings(), limited: options.limited === true, collecting });
+    if (path === "/statistics/findings") return ok({ ...period, from: dayOf(now - 27 * DAY), items: findings(), limited: options.limited === true, collecting });
     if (path === "/statistics/findings/dismiss") {
       const body = (call.body ?? {}) as { finding?: string; undo?: boolean };
       const id = body.finding ?? "";
