@@ -330,11 +330,12 @@ public sealed class PlatformTests
         var stored = await StoredAsync();
         Assert.True(JsonNode.DeepEquals(answered, stored), $"answered {answered}\nstored {stored}");
 
-        // An actor that withholds personal data learns the status, never the receiver's words.
+        // An actor that withholds personal data learns the status, never the receiver's words (an exception's may quote them).
         var shown = Assert.Single((await host.Executor.ExecuteAsync(new ListDeliveries { Webhook = Guid.Parse(webhook) },
             new ExecutionOptions(Actor.LocalDeveloper("test") with { WithholdsPersonalData = true }), Ct)).Items);
         Assert.Equal(status, shown.LastStatus);
         Assert.Equal(status is null ? null : EntryLoader.WithheldText, shown.LastResponse);
+        Assert.Equal(status is null ? EntryLoader.WithheldText : error, shown.LastError);
 
         // Sent again, it is the same message, and the new attempt's outcome replaces the test's.
         (await host.Authoring.PatchJson($"webhooks/{webhook}", new JsonObject { ["url"] = receiver.Url() })).Expect(HttpStatusCode.OK);

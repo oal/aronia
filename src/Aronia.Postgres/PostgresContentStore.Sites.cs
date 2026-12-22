@@ -1,3 +1,4 @@
+using Npgsql;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -147,36 +148,74 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<bool> AnyApprovedChangesetAsync(CancellationToken ct) =>
         (await ListAsync("SELECT EXISTS (SELECT 1 FROM changesets WHERE state = 'approved')", r => r.GetBoolean(0), ct).ConfigureAwait(false))[0];
 
-    public async ValueTask<IReadOnlyList<Guid>> GetApprovedChangesetIdsAffectedByEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
-        entryIds.Count == 0 ? [] : await ListAsync(
-            """
-            WITH RECURSIVE affected(id) AS (
-                SELECT unnest($1::uuid[])
-                UNION
-                SELECT e.child FROM (
-                    SELECT p.entry_id AS child, p.parent_id AS parent FROM placements p WHERE p.parent_id IS NOT NULL
-                    UNION ALL SELECT dp.entry_id, dp.parent_id FROM draft_places dp WHERE dp.parent_id IS NOT NULL
-                    UNION ALL SELECT d.entry_id, d.parent_id FROM drafts d JOIN changesets c ON c.id = d.changeset_id
-                        WHERE c.state = 'approved' AND d.parent_id IS NOT NULL
-                    UNION ALL SELECT ch.entry_id, (ch.payload ->> 'parent')::uuid FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
-                        WHERE c.state = 'approved' AND ch.kind IN ('create', 'move') AND ch.payload ->> 'parent' IS NOT NULL
-                    UNION ALL SELECT r.entry_id, a.entry_id FROM routes r JOIN routes a ON a.id = r.anchor_route_id WHERE a.entry_id IS NOT NULL
-                    UNION ALL SELECT dr.entry_id, dr.anchor_entry_id FROM draft_routes dr JOIN changesets c ON c.id = dr.layer_id
-                        WHERE c.state = 'approved' AND dr.anchor_entry_id IS NOT NULL
-                    UNION ALL SELECT dr.entry_id, e.id FROM entries e JOIN draft_routes dr ON dr.kind = 'mount' AND dr.anchor_key LIKE 'mount:' || e.type || '.%'
-                        JOIN changesets c ON c.id = dr.layer_id AND c.state = 'approved'
-                    UNION ALL SELECT r.entry_id, e.id FROM entries e JOIN routes a ON a.kind = 'mount' AND a.anchor_key LIKE 'mount:' || e.type || '.%'
-                        JOIN routes r ON r.anchor_route_id = a.id
-                ) e JOIN affected a ON e.parent = a.id
-            )
-            SELECT c.id FROM changesets c
-            WHERE c.state = 'approved'
-              AND (
-                  EXISTS (SELECT 1 FROM drafts d WHERE d.changeset_id = c.id AND d.entry_id IN (SELECT id FROM affected))
-                  OR EXISTS (SELECT 1 FROM changes ch WHERE ch.changeset_id = c.id AND ch.entry_id IN (SELECT id FROM affected))
-              )
-            ORDER BY c.id
-            """, r => r.GetGuid(0), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+    /// <summary>
+    /// The approved changesets that hold one of the entries ($1), or something below one. It walks up, from what each approved changeset
+    /// holds, since every kind of edge has an index by the entry it leads up from: the work follows what is approved, not the pages below
+    /// the entries asked about. Each step looks up one entry in one table (OFFSET 0 keeps the other conditions out of the choice of an
+    /// index) and what that row names by its primary key, so there is no join the planner could turn round. A mount leads to its
+    /// settings' type, a step of its own, and that to the entries of the type: once for each changeset, not for each page below the mount.
+    /// Run with <see cref="IndexLookupsOnly"/>.
+    /// </summary>
+    internal const string ApprovedChangesetsAffectedSql =
+        """
+        WITH RECURSIVE above(changeset_id, entry_id, type) AS (
+            SELECT c.id, h.entry_id, NULL::text FROM changesets c CROSS JOIN LATERAL (
+                SELECT d.entry_id FROM drafts d WHERE d.changeset_id = c.id
+                UNION ALL SELECT ch.entry_id FROM changes ch WHERE ch.changeset_id = c.id
+            ) h WHERE c.state = 'approved'
+            UNION
+            SELECT a.changeset_id, up.entry_id, up.type FROM above a CROSS JOIN LATERAL (
+                SELECT p.parent_id AS entry_id, NULL::text AS type FROM placements p WHERE p.entry_id = a.entry_id
+                UNION ALL SELECT dp.parent_id, NULL FROM draft_places dp WHERE dp.entry_id = a.entry_id
+                UNION ALL SELECT d.parent_id, NULL FROM (SELECT changeset_id, parent_id FROM drafts WHERE entry_id = a.entry_id OFFSET 0) d
+                    WHERE (SELECT state FROM changesets WHERE id = d.changeset_id) = 'approved'
+                UNION ALL SELECT (ch.payload ->> 'parent')::uuid, NULL FROM (SELECT changeset_id, kind, payload FROM changes WHERE entry_id = a.entry_id OFFSET 0) ch
+                    WHERE ch.kind IN ('create', 'move') AND (SELECT state FROM changesets WHERE id = ch.changeset_id) = 'approved'
+                UNION ALL SELECT m.entry_id, CASE m.kind WHEN 'mount' THEN split_part(substr(m.anchor_key, 7), '.', 1) END
+                    FROM (SELECT anchor_route_id FROM routes WHERE entry_id = a.entry_id OFFSET 0) r
+                    CROSS JOIN LATERAL (SELECT entry_id, kind, anchor_key FROM routes WHERE id = r.anchor_route_id OFFSET 0) m
+                UNION ALL SELECT dr.anchor_entry_id, CASE dr.kind WHEN 'mount' THEN split_part(substr(dr.anchor_key, 7), '.', 1) END
+                    FROM (SELECT layer_id, kind, anchor_key, anchor_entry_id FROM draft_routes WHERE entry_id = a.entry_id OFFSET 0) dr
+                    WHERE (SELECT state FROM changesets WHERE id = dr.layer_id) = 'approved'
+                UNION ALL SELECT e.id, NULL FROM entries e WHERE e.type = a.type
+            ) up WHERE up.entry_id IS NOT NULL OR up.type IS NOT NULL
+        )
+        SELECT DISTINCT changeset_id FROM above WHERE entry_id = ANY ($1) ORDER BY changeset_id
+        """;
+
+    /// <summary>
+    /// For a statement that looks up many entries one by one: statistics from when a table held next to nothing can say that an entry has
+    /// most of its rows, and then each lookup reads the whole table. Without JIT, which such a statement's estimate calls for and its work doesn't.
+    /// </summary>
+    internal const string IndexLookupsOnly = "SET LOCAL enable_seqscan = off; SET LOCAL jit = off";
+
+    public async ValueTask<IReadOnlyList<Guid>> GetApprovedChangesetIdsAffectedByEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
+    {
+        if (entryIds.Count == 0)
+        {
+            return [];
+        }
+        // One round trip. The settings are for this statement alone: going back to the savepoint, which nothing was written after, restores them.
+        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
+        foreach (var before in (string[])["SAVEPOINT index_lookups", .. IndexLookupsOnly.Split("; ")])
+        {
+            batch.BatchCommands.Add(new NpgsqlBatchCommand(before));
+        }
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(ApprovedChangesetsAffectedSql) { Parameters = { Sql.UuidArray(entryIds) } });
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("ROLLBACK TO SAVEPOINT index_lookups"));
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("RELEASE SAVEPOINT index_lookups"));
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var changesets = new List<Guid>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            changesets.Add(reader.GetGuid(0));
+        }
+        // To the end, so that what follows the statement has run, and an error there is seen.
+        while (await reader.NextResultAsync(ct).ConfigureAwait(false))
+        {
+        }
+        return changesets;
+    }
 
     public async ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         changesetIds.Count == 0 ? [] : await ListAsync(

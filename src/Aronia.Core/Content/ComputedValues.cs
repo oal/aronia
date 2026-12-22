@@ -13,6 +13,9 @@ namespace Aronia.Content;
 /// </summary>
 public static class ComputedValues
 {
+    /// <summary>The message on each computed field of a type whose code threw; the problem's detail has the exception's.</summary>
+    internal const string NotComputed = "Couldn't be computed";
+
     /// <summary>
     /// Adds the type's computed values to <paramref name="fields"/> (the entry's fields in the type's shape). With
     /// <paramref name="strict"/>, a value that can't be computed fails with a problem; otherwise it is null.
@@ -48,7 +51,7 @@ public static class ComputedValues
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
                     $"'{type.Key}' couldn't compute {string.Join(", ", type.Computed.Select(c => $"'{c.Key}'"))}: {ex.Message}",
                     "Check the fields it is computed from, or the computed property in the model (a value missing from a retired field reads as null there).",
-                    [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", "Couldn't be computed"))]);
+                    [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", NotComputed))]);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
