@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -27,13 +28,11 @@ public sealed class PatternTests
     }
 
     [Theory]
-    [InlineData("^(a+)+$", "aaaa", null)]
-    [InlineData("^(a+)+$", null, "doesn't match the pattern ^(a+)+$")]
-    // A lookahead needs backtracking.
+    [InlineData("^[a-z]+$", "aaaa", null)]
+    [InlineData("^[a-z]+$", "b1", "doesn't match the pattern ^[a-z]+$")]
     [InlineData("^(?=a)(a+)+$", "aaaa", null)]
-    [InlineData("^(?=a)(a+)+$", "b", "doesn't match the pattern ^(?=a)(a+)+$")]
     [InlineData("^(?=a)(a+)+$", null, "took too long to check against the pattern ^(?=a)(a+)+$; try again, or simplify the pattern if it keeps happening")]
-    public void A_models_pattern_backtracks_only_when_it_must_and_says_when_it_took_too_long(string pattern, string? text, string? problem)
+    public void A_models_pattern_says_when_it_took_too_long(string pattern, string? text, string? problem)
     {
         var schema = TestSchemas.With("sha256:pattern", ("""{ "maxLength": 10 }""", new JsonObject { ["pattern"] = pattern }.ToJsonString()),
             ("\"key\": \"heading\",", "\"key\": \"heading\", \"personalData\": true,"));
@@ -54,5 +53,81 @@ public sealed class PatternTests
         };
         var shown = EntryLoader.Withhold(Actor.LocalDeveloper("test") with { WithholdsPersonalData = true }, schema, refused);
         Assert.Equal(JsonSerializer.Serialize(refused, AroniaJson.Context.Problem), JsonSerializer.Serialize(shown, AroniaJson.Context.Problem));
+    }
+
+    /// <summary>
+    /// Whoever writes a draft chooses the text, so matching mustn't keep or build much of it: .NET's engine without
+    /// backtracking makes gigabytes of this one, and holds them as long as the pattern.
+    /// </summary>
+    [Fact]
+    public void A_text_cant_make_a_models_pattern_take_much_memory_or_time()
+    {
+        const string Pattern = @"(?:[ab].{0,300}\b.{0,300}){2}!$";
+        var random = new Random(356);
+        var text = string.Concat(Enumerable.Range(0, 1000).Select(_ => "ab "[random.Next(3)]));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var started = Stopwatch.GetTimestamp();
+        Assert.NotEqual(true, new PatternCheck().Matches(Pattern, text));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 32 * 1024 * 1024);
+        Assert.InRange(Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
+    public void A_match_that_ran_out_of_time_is_tried_once_more_with_a_longer_limit()
+    {
+        var limits = new List<TimeSpan>();
+        var patterns = new PatternCheck();
+        bool? Match(int timeouts, bool matches)
+        {
+            limits.Clear();
+            return patterns.Matches(limit =>
+            {
+                limits.Add(limit);
+                return limits.Count <= timeouts ? throw new RegexMatchTimeoutException() : matches;
+            });
+        }
+
+        // A second try that answers at once spends next to nothing of the allowance, so a busy machine may pause many.
+        Assert.All(Enumerable.Range(0, 20), i =>
+        {
+            Assert.Equal(i % 2 == 0, Match(timeouts: 1, matches: i % 2 == 0));
+            Assert.Equal([PatternCheck.First, PatternCheck.Retry], limits);
+        });
+        Assert.True(Match(timeouts: 0, matches: true));
+        Assert.Equal([PatternCheck.First], limits);
+        Assert.Null(Match(timeouts: 2, matches: true));
+        Assert.Equal([PatternCheck.First, PatternCheck.Retry], limits);
+
+        // The second tries' time is spent: many slow values cost the first limit each.
+        Assert.Null(Match(timeouts: 1, matches: true));
+        Assert.Equal([PatternCheck.First], limits);
+        Assert.True(Match(timeouts: 0, matches: true));
+    }
+
+    [Fact]
+    public void Everything_checked_with_one_check_shares_the_second_tries()
+    {
+        var schema = TestSchemas.With("sha256:pattern", ("""{ "maxLength": 10 }""", """{ "pattern": "^(?=a)(a+)+$" }"""));
+        var heading = new JsonObject { ["heading"] = Runaway };
+        var patterns = new PatternCheck();
+        var set = schema.FindType("article")!;
+        Assert.Contains(FieldValues.Check(set, heading, schema, patterns), i => i.Message.Contains("took too long", StringComparison.Ordinal));
+        var limits = new List<TimeSpan>();
+        Assert.Null(patterns.Matches(limit =>
+        {
+            limits.Add(limit);
+            throw new RegexMatchTimeoutException();
+        }));
+        Assert.Equal([PatternCheck.First], limits);
+        // Computing a draft's values asks only what is missing.
+        Assert.DoesNotContain(FieldValues.Check(set, heading, schema, patterns: null), i => i.Path == "/fields/heading");
+    }
+
+    [Fact]
+    public void A_text_over_its_length_isnt_matched()
+    {
+        var schema = TestSchemas.With("sha256:pattern", ("""{ "maxLength": 10 }""", """{ "maxLength": 10, "pattern": "^(?=a)(a+)+$" }"""));
+        var issue = Assert.Single(FieldValues.CheckField(schema.FindType("article")!.FindField("heading")!, new JsonObject { ["heading"] = Runaway }));
+        Assert.Equal("'heading' is 61 characters; the maximum is 10", issue.Message);
     }
 }

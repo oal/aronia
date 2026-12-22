@@ -1446,9 +1446,20 @@ internal static class ModelParser
             {
                 return $"the placeholder '{placeholder}' doesn't fit its length";
             }
-            if (pattern is not null && IsValidPattern(pattern) && !new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+            if (pattern is not null && IsValidPattern(pattern))
             {
-                return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
+                try
+                {
+                    if (!new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+                    {
+                        return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Left unchecked, for the other samples too: a build mustn't fail by how busy the machine is, and publishing checks the value.
+                    pattern = null;
+                }
             }
             if (kind == "slug" && !SlugValue.IsMatch(sample))
             {

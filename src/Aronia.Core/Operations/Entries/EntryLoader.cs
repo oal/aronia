@@ -694,7 +694,7 @@ internal static partial class EntryLoader
 
     /// <param name="targetTypes">The types of the values' doubtful targets (<see cref="TargetTypesAsync"/>).</param>
     public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes) =>
-        [.. FieldValues.Check(type, fields, ctx.Schema, targetType: targetTypes.GetValueOrDefault)
+        [.. FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
             .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
 
     /// <summary>

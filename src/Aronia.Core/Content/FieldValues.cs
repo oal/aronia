@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -184,13 +183,17 @@ public static partial class FieldValues
     /// exist, which isn't of a wrong type (a required reference to it is refused as one that isn't live). Without it the type stored
     /// with the reference decides.
     /// </param>
-    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields", Func<Guid, string?>? targetType = null)
+    public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields", Func<Guid, string?>? targetType = null) =>
+        Check(set, fields, schema, new PatternCheck(), pointer, targetType);
+
+    /// <summary><see cref="Check(IFieldSet, JsonObject, ContentSchema?, string, Func{Guid, string?}?)"/> with what the operation matches patterns with, or null to leave patterns out.</summary>
+    internal static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema, PatternCheck? patterns, string pointer = "/fields", Func<Guid, string?>? targetType = null)
     {
         var issues = new List<FieldIssue>();
         foreach (var field in set.Fields)
         {
             var allowed = new AllowedCheck(issues, targetType);
-            Check(field, fields, schema, pointer, issues, allowed);
+            Check(field, fields, schema, pointer, issues, allowed, patterns);
             allowed.Finish(pointer + "/" + field.Key);
         }
         return issues;
@@ -227,15 +230,15 @@ public static partial class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
-    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         foreach (var field in set.Fields)
         {
-            Check(field, fields, schema, pointer, issues, allowed);
+            Check(field, fields, schema, pointer, issues, allowed, patterns);
         }
     }
 
-    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         if (field.Retired)
         {
@@ -269,7 +272,8 @@ public static partial class FieldValues
             {
                 issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
             }
-            if (constraints.Pattern is { } pattern && PatternProblem(pattern, text) is { } mismatch)
+            // Not a text that is too long as it is: what a pattern costs goes by the length, and the value is refused anyway.
+            if (patterns is not null && constraints.Pattern is { } pattern && !(length > constraints.MaxLength) && PatternProblem(patterns, pattern, text) is { } mismatch)
             {
                 issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
             }
@@ -321,7 +325,7 @@ public static partial class FieldValues
             for (var i = 0; i < values.Count; i++)
             {
                 var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
-                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, path + "/" + i))
+                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, patterns, path + "/" + i))
                 {
                     issues.Add(issue with { Path = path + "/" + i });
                 }
@@ -337,26 +341,26 @@ public static partial class FieldValues
         switch (field.Kind)
         {
             case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                Check(objectSchema, obj, schema, path, issues, allowed);
+                Check(objectSchema, obj, schema, path, issues, allowed, patterns);
                 break;
             case FieldKind.Objects when value is JsonArray objects && field.Object is { } objectItems:
                 for (var i = 0; i < objects.Count; i++)
                 {
                     if (objects[i]?["fields"] is JsonObject itemFields)
                     {
-                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed);
+                        Check(objectItems, itemFields, schema, $"{path}/{i}/fields", issues, allowed, patterns);
                     }
                 }
                 break;
             case FieldKind.Component when value is JsonObject item:
-                CheckComponent(item, schema, path, issues, allowed);
+                CheckComponent(item, schema, path, issues, allowed, patterns);
                 break;
             case FieldKind.Components when value is JsonArray items:
                 for (var i = 0; i < items.Count; i++)
                 {
                     if (items[i] is JsonObject component)
                     {
-                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed);
+                        CheckComponent(component, schema, $"{path}/{i}", issues, allowed, patterns);
                     }
                 }
                 break;
@@ -365,7 +369,7 @@ public static partial class FieldValues
                 {
                     if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
                     {
-                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed);
+                        CheckComponent(attrs, schema, $"{path}/content/{i}/attrs", issues, allowed, patterns);
                     }
                 }
                 break;
@@ -475,11 +479,11 @@ public static partial class FieldValues
         $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
 
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
-    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed)
+    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
-            Check(type, fields, schema, pointer + "/fields", issues, allowed);
+            Check(type, fields, schema, pointer + "/fields", issues, allowed, patterns);
         }
     }
 
@@ -487,17 +491,17 @@ public static partial class FieldValues
     /// Checks one field's own rules (required, length, pattern, format, range, list items, and the types, nodes and targets it allows) against <paramref name="fields"/>,
     /// without the other fields of its set (none for a retired field): a keyed singleton's key is checked this way when it is created.
     /// </summary>
-    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, null);
+    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields") => CheckField(field, fields, pointer, null, new PatternCheck());
 
     /// <summary><see cref="CheckField(FieldSchema, JsonObject, string)"/> for a field found in a value: none for one inside a retired field too.</summary>
-    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType) =>
-        site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType);
+    internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType, PatternCheck patterns) =>
+        site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType, patterns);
 
-    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType)
+    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType, PatternCheck patterns)
     {
         var issues = new List<FieldIssue>();
         var allowed = new AllowedCheck(issues, targetType);
-        Check(field, fields, null, pointer, issues, allowed);
+        Check(field, fields, null, pointer, issues, allowed, patterns);
         allowed.Finish(pointer + "/" + field.Key);
         return issues;
     }
@@ -535,38 +539,13 @@ public static partial class FieldValues
         }
     }
 
-    /// <summary>The <c>[Pattern]</c>s of the models this process has, built once each.</summary>
-    private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// A model's pattern, matched without backtracking where it can be: linear in the text, so its limit is only for a
-    /// large pattern over a very long text, far above what a busy machine adds. A pattern that needs backtracking (a
-    /// lookaround, a backreference, one that is too large) can take exponential time, and keeps a short limit.
-    /// </summary>
-    internal static Regex PatternOf(string pattern) => Patterns.GetOrAdd(pattern, static p =>
-    {
-        try
-        {
-            return new Regex(p, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(5));
-        }
-        catch (NotSupportedException)
-        {
-            return new Regex(p, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-        }
-    });
-
     /// <summary>Why a text doesn't pass a <c>[Pattern]</c>, or null when it does. One that took too long to check says so: the text may well match.</summary>
-    private static string? PatternProblem(string pattern, string text)
+    private static string? PatternProblem(PatternCheck patterns, string pattern, string text) => patterns.Matches(pattern, text) switch
     {
-        try
-        {
-            return PatternOf(pattern).IsMatch(text) ? null : $"doesn't match the pattern {pattern}";
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening";
-        }
-    }
+        true => null,
+        false => $"doesn't match the pattern {pattern}",
+        null => $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening",
+    };
 
     /// <summary>Whether a value counts as missing for a required field: null, an empty string, or an empty document.</summary>
     public static bool IsEmpty(FieldSchema field, JsonNode? value) => value switch
