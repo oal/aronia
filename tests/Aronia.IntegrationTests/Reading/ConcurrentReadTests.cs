@@ -1,0 +1,210 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+using Aronia.Media;
+using Aronia.Postgres;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Reading;
+using Aronia.Schema;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestModel;
+using Aronia.TestStorage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Aronia.IntegrationTests.Reading;
+
+/// <summary>Reads that don't wait for each other: in one round trip inside a read, and at once on a <see cref="SiteReader"/> (docs/spec/07-frontend.md#reading).</summary>
+public sealed class ConcurrentReadTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static async Task<AroniaTestHost> StartAsync()
+    {
+        var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari Nordmann", "Writes."));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        for (var i = 0; i < 4; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.Article($"page-{i}", $"Page {i}", author, parent: root));
+        }
+        return host;
+    }
+
+    /// <summary>What a page and its layout read: the page, then two lists, a tree and an entry at once.</summary>
+    private static async Task<(string Answer, IReadOnlyList<string> Tags)> PageAsync(SiteReaders readers, int page, bool atOnce)
+    {
+        var site = await readers.OpenAsync(new ReadRequest { Site = "docs", Locale = "en" }, cancellationToken: Ct);
+        var resolved = Assert.IsType<ResolvedPage>(await site.ResolveAsync($"/en/page-{page}", Ct));
+        var reads = new Func<Task<JsonNode>>[]
+        {
+            async () => new JsonArray([.. (await site.Query<Article>().OrderBy("title").Take(3).ToListAsync(Ct)).Select(a => a.Document.DeepClone())]),
+            async () => new JsonArray([.. (await site.TreeAsync(cancellationToken: Ct)).Items.Select(t => (JsonNode)$"{t.Title} {t.Url}")]),
+            async () => (await site.EntryAsync<Article>(resolved.Page.Id, cancellationToken: Ct))!.Document.DeepClone(),
+            async () => new JsonArray([.. (await site.Query<Article>().OrderByDescending("title").Take(2).ToListAsync(Ct)).Select(a => a.Document.DeepClone())]),
+        };
+        var answers = new List<JsonNode>();
+        if (atOnce)
+        {
+            answers.AddRange(await Task.WhenAll(reads.Select(r => r())));
+        }
+        else
+        {
+            foreach (var read in reads)
+            {
+                answers.Add(await read());
+            }
+        }
+        var crumbs = string.Join(">", resolved.Breadcrumbs.Select(b => $"{b.Title} {b.Url}"));
+        return (resolved.Page.Document.ToJsonString() + crumbs + new JsonArray([.. answers]).ToJsonString(), site.CacheTags);
+    }
+
+    [Fact]
+    public async Task Many_readers_on_one_connection_all_get_the_answers_one_gets()
+    {
+        await using var host = await StartAsync();
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        PostgresStorage? small = null;
+        if (!SqliteTestStorage.Selected)
+        {
+            // The smallest budget there is: one connection for every read of the host.
+            Assert.Equal((2, 1), PostgresStorageOptions.ConnectionSplit(3));
+            small = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 3 });
+            var registry = host.Services.GetRequiredService<SchemaRegistry>();
+            var engine = new QueryEngine(small, registry, host.Services.GetRequiredService<QueryOptions>(), assets: host.Services.GetService<IAssetUrls>());
+            readers = new SiteReaders(engine, registry, host.Services.GetRequiredService<ReadScopes>(), TimeProvider.System);
+        }
+        try
+        {
+            var expected = new List<(string Answer, IReadOnlyList<string> Tags)>();
+            for (var i = 0; i < 4; i++)
+            {
+                expected.Add(await PageAsync(readers, i, atOnce: false));
+            }
+            // A read that held the connection while it waited for another would end in the pool's timeout.
+            var answers = await Task.WhenAll(Enumerable.Range(0, 100).Select(i => Task.Run(() => PageAsync(readers, i % 4, atOnce: true), Ct))).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+            for (var i = 0; i < answers.Length; i++)
+            {
+                Assert.Equal(expected[i % 4].Answer, answers[i].Answer);
+                // In the order the reads were started, whichever ended first.
+                Assert.Equal(expected[i % 4].Tags, answers[i].Tags);
+            }
+        }
+        finally
+        {
+            await (small?.DisposeAsync() ?? ValueTask.CompletedTask);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_takes_three_round_trips_and_a_path_without_one_two()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; SQLite has none.");
+        await using var host = await StartAsync();
+        var site = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "docs", Locale = "en" }, cancellationToken: Ct);
+        Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/page-0", Ct));
+        // The first list makes the key cursors are signed with.
+        await site.Query<Article>().ToListAsync(Ct);
+
+        // Its route; the document with its URLs; what it references with its breadcrumbs.
+        Assert.Equal(3, await DerivedDraftRouteTests.RoundTripsAsync(host, () => site.ResolveAsync("/en/page-1", Ct)));
+        // A list, and what its entries reference with their URLs.
+        Assert.Equal(2, await DerivedDraftRouteTests.RoundTripsAsync(host, () => site.Query<Article>().ToListAsync(Ct)));
+        // No page: its path among the canonical routes; among the fallback routes and redirects, as one.
+        Assert.Equal(2, await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+            await host.Services.GetRequiredService<IStorage>().Query.FindRouteAsync("docs", "en", "/en/nothing-here", DateTimeOffset.UtcNow, Ct)));
+    }
+
+    [Fact]
+    public async Task When_one_of_the_reads_made_together_fails_the_others_have_ended_and_nothing_is_left_unobserved()
+    {
+        await using var host = await StartAsync();
+        var marker = "test-" + Guid.NewGuid();
+        var unobserved = new ConcurrentQueue<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            if (e.Exception.ToString().Contains(marker, StringComparison.Ordinal))
+            {
+                unobserved.Enqueue(e.Exception);
+            }
+        }
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        PostgresStorage? small = SqliteTestStorage.Selected ? null
+            : new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 3 });
+        var store = (small ?? host.Services.GetRequiredService<IStorage>()).Query;
+        try
+        {
+            Task<RouteMatch?> Route(IQueryStore s, string path, CancellationToken ct) => s.FindRouteAsync("docs", "en", path, DateTimeOffset.UtcNow, ct).AsTask();
+            for (var i = 0; i < 5; i++)
+            {
+                var running = 0;
+                async Task Counted(Func<Task> read)
+                {
+                    Interlocked.Increment(ref running);
+                    try
+                    {
+                        await read();
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref running);
+                    }
+                }
+
+                // One that throws before it asks anything.
+                var thrown = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.TogetherAsync(
+                    [s => Counted(() => Route(s, "/en/page-0", Ct)), _ => throw new InvalidOperationException(marker), s => Counted(() => Route(s, "/en/page-1", Ct))], Ct));
+                Assert.Equal(marker, thrown.Message);
+                Assert.Equal(0, running);
+
+                if (small is not null)
+                {
+                    // A statement Postgres refuses fails the ones beside it too.
+                    await Assert.ThrowsAsync<Npgsql.PostgresException>(async () => await store.TogetherAsync(
+                        [s => Counted(() => Route(s, "/en/page-0", Ct)), s => Counted(() => Route(s, "/en/\0" + marker, Ct)), s => Counted(() => Route(s, "/en/page-1", Ct))], Ct));
+                    Assert.Equal(0, running);
+                }
+
+                using var stopped = new CancellationTokenSource();
+                await stopped.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await store.TogetherAsync(
+                    [s => Counted(() => Route(s, "/en/page-0", stopped.Token)), s => Counted(() => Route(s, "/en/page-1", stopped.Token))], stopped.Token));
+                Assert.Equal(0, running);
+            }
+
+            // The only connection is free again, and a miss (whose later statements each read makes by itself) needs no second one.
+            RouteMatch? found = null, missed = null;
+            await store.TogetherAsync([async s => missed = await Route(s, "/en/nothing", Ct), async s => found = await Route(s, "/en/page-0", Ct)], Ct);
+            Assert.Null(missed);
+            Assert.Equal("/en/page-0", found!.Route.Path);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+            await (small?.DisposeAsync() ?? ValueTask.CompletedTask);
+        }
+    }
+
+    [Fact]
+    public async Task A_cancelled_read_does_not_take_the_overlay_of_the_requests_other_reads_with_it()
+    {
+        var cache = new QueryCache();
+        var stack = new StackSource([Guid.NewGuid(), Guid.NewGuid()]);
+        var overlay = StackOverlay.StoredAt(Guid.NewGuid());
+        using var stopped = new CancellationTokenSource();
+        var building = new TaskCompletionSource<StackOverlay>();
+        var first = cache.OverlayAsync("docs", stack, () => new(building.Task), stopped.Token).AsTask();
+        var second = cache.OverlayAsync("docs", stack, () => new(overlay), Ct).AsTask();
+        Assert.False(second.IsCompleted);
+
+        await stopped.CancelAsync();
+        building.SetCanceled(stopped.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.Same(overlay, await second);
+    }
+}

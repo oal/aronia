@@ -57,14 +57,21 @@ public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, Rea
 /// request's <see cref="Scope"/>, so it sees what the Query API would return to the same visitor or preview, and the cache
 /// tags of everything read collect in <see cref="CacheTags"/>.
 /// </summary>
+/// <remarks>
+/// Reads may run at once: start those that don't need each other's answers and await them together
+/// (<c>Task.WhenAll</c>), as a layout does with its settings and menus. <see cref="ResolveAsync"/> decides the locale of
+/// the reads after it, so await it before starting others. <c>Task.WhenAll</c> also waits for the other reads when one fails;
+/// a read that was started must be awaited, or it may run on after the request.
+/// </remarks>
 public sealed class SiteReader
 {
     private readonly QueryEngine _engine;
     private readonly TimeProvider _clock;
     private readonly ReadIncludes _includes;
     private readonly string? _requested;
-    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-    private readonly List<string> _tags = [];
+
+    /// <summary>The tags of each read, in the order the reads were started: the same whichever ends first.</summary>
+    private readonly List<IReadOnlyList<string>> _tags = [];
     private readonly Lock _lock = new();
     private bool _restricted;
 
@@ -100,7 +107,7 @@ public sealed class SiteReader
         {
             lock (_lock)
             {
-                return [.. _tags];
+                return [.. _tags.SelectMany(t => t).Distinct(StringComparer.Ordinal)];
             }
         }
     }
@@ -134,7 +141,7 @@ public sealed class SiteReader
         Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
         var types = Model.EntryTypes(typeof(IPage), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(IPage), types, _includes, template: true, own: []);
-        var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken)).ConfigureAwait(false);
         if (result.Problem is { } problem)
         {
             return problem.Reason == "restricted" ? new ResolvedRestricted(problem) : new ResolvedNothing(problem);
@@ -171,7 +178,7 @@ public sealed class SiteReader
     {
         var types = Model.EntryTypes(typeof(T), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
-        var result = Track(await _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.EntryAsync(Scope, id, Locale, selection, cancellationToken)).ConfigureAwait(false);
         if (result.Problem is { Reason: "restricted" } restricted)
         {
             // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility).
@@ -243,7 +250,7 @@ public sealed class SiteReader
             return null;
         }
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
-        var result = Track(await _engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken)).ConfigureAwait(false);
         return result.Body is { } body ? Read<T>(body, selection, query: false) : null;
     }
 
@@ -275,7 +282,7 @@ public sealed class SiteReader
     public async Task<TreePage> TreeAsync(Guid? root = null, int? depth = null, int? limit = null, string? after = null, CancellationToken cancellationToken = default)
     {
         var request = new TreeRequest { Root = root, Depth = depth, Limit = limit, Locale = Locale, Cursor = string.IsNullOrEmpty(after) ? null : after, Selection = s_sysOnly };
-        var result = Track(await _engine.TreeAsync(Scope, request, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.TreeAsync(Scope, request, cancellationToken)).ConfigureAwait(false);
         return result.Body is not { } body ? new TreePage([], null)
             : new TreePage([.. body["items"]!.AsArray().OfType<JsonObject>().Select(item => new TreeItem(item))], (string?)body["next"]);
     }
@@ -284,7 +291,7 @@ public sealed class SiteReader
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
-        var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"])
         {
             Total = (int?)(long?)result.Body["total"],
@@ -295,7 +302,7 @@ public sealed class SiteReader
         IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
-        var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         var items = new List<EntryValue<TResult>>();
         foreach (var item in result.Body!["items"]!.AsArray().OfType<JsonObject>())
         {
@@ -314,13 +321,13 @@ public sealed class SiteReader
     }
 
     internal async Task<JsonObject> CountsAsync(CountsRequest request, CancellationToken cancellationToken) =>
-        Track(await _engine.CountsAsync(Scope, request with { Locale = Locale }, cancellationToken).ConfigureAwait(false)).Body!;
+        (await Track(_engine.CountsAsync(Scope, request with { Locale = Locale }, cancellationToken)).ConfigureAwait(false)).Body!;
 
     internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
-        var result = Track(await _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true), item["meta"]?["snippet"] as JsonObject));
         return new SearchPage<T>([.. items], (string?)result.Body["next"]);
@@ -348,21 +355,23 @@ public sealed class SiteReader
     {
         lock (_lock)
         {
-            foreach (var tag in tags)
-            {
-                if (_seen.Add(tag))
-                {
-                    _tags.Add(tag);
-                }
-            }
+            _tags.Add([.. tags]);
         }
     }
 
-    private QueryResult Track(QueryResult result)
+    /// <summary>A read's answer, once its tags are kept: at the place of the read among those started, which this takes at once.</summary>
+    private async Task<QueryResult> Track(ValueTask<QueryResult> read)
     {
-        Track(result.CacheTags);
+        int place;
         lock (_lock)
         {
+            place = _tags.Count;
+            _tags.Add([]);
+        }
+        var result = await read.ConfigureAwait(false);
+        lock (_lock)
+        {
+            _tags[place] = result.CacheTags;
             _restricted |= result.Restricted;
         }
         return result;

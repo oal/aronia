@@ -714,6 +714,30 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   (`where[id][in]`) per 100 and up to a page of the tree (500), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,
   is of another type or that the reader isn't admitted to is left out, as a list leaves it out, and each id's `e:` tag is kept. After a path is resolved, later reads are in its locale unless the
   request named one.
+- **Reads at once.** A `SiteReader` may be used by several reads at the same time, so those that don't need each other's
+  answers needn't wait for each other. A layout that shows the settings and two menus:
+
+  ```razor
+  @code {
+      private SiteSettings? _settings;
+      private Menu? _main, _footer;
+
+      protected override async Task OnInitializedAsync()
+      {
+          var settings = Request.Site.SingletonAsync<SiteSettings>();
+          var main = Request.Site.SingletonAsync<Menu>("main");
+          var footer = Request.Site.SingletonAsync<Menu>("footer");
+          await Task.WhenAll(settings, main, footer);
+          (_settings, _main, _footer) = ((await settings)?.Entry, (await main)?.Entry, (await footer)?.Entry);
+      }
+  }
+  ```
+
+  Await every read that was started: `Task.WhenAll` also waits for the others when one fails. `ResolveAsync` sets the locale of the
+  reads after it, so it is awaited before any other starts (a template's and a layout's reads always come after it). Cache tags
+  are in the order the reads were started, whichever ends first. Components beside each other already read at once, as Blazor
+  doesn't wait for one before it starts the next. Each read takes one connection at a time and never waits for a second while it holds one, so a small
+  pool makes reads wait their turn, not stop.
 - **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale
   and times, which no model type has a property for. A list is `IReadOnlyList<EntryRead<T>>`, not a list of `T`. Its `Document`
   is the entry as the Query API returns it; the model's rich text renders from it without a copy, so it is read-only.

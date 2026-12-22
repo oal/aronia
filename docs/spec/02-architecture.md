@@ -77,7 +77,8 @@ app.Run();
   of 100 for the wake-up listener, maintenance and backups. Each busy connection keeps 10 to 20 MB of the database server's
   memory until it closes, and more connections than the processors serve make nothing faster: with the earlier default of
   65, a small Postgres ran out of memory under a burst of reads that 10 connections served as fast (#184). A burst then
-  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. An idle
+  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. No read holds
+  a connection while it waits for another ([06](06-api.md#query-api)), so waiting is all it does. An idle
   pooled connection closes after a minute, in every pool Aronia opens (`Connection Idle Lifetime` in the connection string overrides it, and a longer `Connection Pruning Interval` lengthens it), so a burst's
   memory goes back soon after. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.

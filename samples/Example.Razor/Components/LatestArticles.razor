@@ -30,7 +30,11 @@
         {
             return;
         }
-        _articles = await Site.Query<Article>().OrderByDescending(a => a.PublishedOn).Take(3).ToListAsync();
-        _journal = UrlOf((await Site.SingletonAsync<SiteSettings>())?.Entry.NewsPage);
+        // Neither needs the other's answer, so they don't wait for each other.
+        var articles = Site.Query<Article>().OrderByDescending(a => a.PublishedOn).Take(3).ToListAsync();
+        var settings = Site.SingletonAsync<SiteSettings>();
+        await Task.WhenAll(articles, settings);
+        _articles = await articles;
+        _journal = UrlOf((await settings)?.Entry.NewsPage);
     }
 }

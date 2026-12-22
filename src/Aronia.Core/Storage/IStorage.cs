@@ -1244,6 +1244,19 @@ public static class HandlerFailureStates
 public interface IQueryStore
 {
     /// <summary>
+    /// Makes reads that don't depend on each other, each with the store it is given, and ends when all have ended (or throws
+    /// what one failed with, once none is running). Storage with a round trip per statement sends them as one, on one
+    /// connection: a request never holds a connection while it waits for another. The others make them in order.
+    /// </summary>
+    async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken cancellationToken)
+    {
+        foreach (var read in reads)
+        {
+            await read(this).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// What a full path in a site and locale matches among the published routes, in order: a canonical route (a full
     /// path, or the longest anchor prefix and the rest below it), a fallback route, a manual redirect, a redirect from
     /// route history, then the longest prefix redirect. Expired redirects don't match. A preview stack's own routes come
