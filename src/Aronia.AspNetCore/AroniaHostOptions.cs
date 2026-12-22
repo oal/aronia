@@ -111,7 +111,7 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
                 failures.Add("Aronia:Authoring:DevelopmentToken must be at least 16 characters.");
             }
         }
-        if (options.EnvironmentName is { } environmentName && !System.Text.RegularExpressions.Regex.IsMatch(environmentName, "^[a-z0-9][a-z0-9-]{0,62}$"))
+        if (options.EnvironmentName is { } environmentName && !System.Text.RegularExpressions.Regex.IsMatch(environmentName, @"^[a-z0-9][a-z0-9-]{0,62}\z"))
         {
             failures.Add($"Aronia:EnvironmentName is '{environmentName}'; use lower-case letters, digits and dashes (prod, staging-eu).");
         }
@@ -134,6 +134,7 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         }
         if (configuration is not null)
         {
+            failures.AddRange(GrantConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Access:Grants")));
             failures.AddRange(SiteOrigins.ConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Sites")));
             // One preview address for every site became one per site (docs/adr/0029-site-host-names-in-configuration.md).
             foreach (var removed in new[] { "Aronia:Admin:PreviewUrl", "Aronia:Mcp:PreviewUrl" })
@@ -148,6 +149,50 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         }
         failures.AddRange(SiteOrigins.Problems(options.Sites));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    /// <summary>The keys a grant's section takes with one value, and those with a list (<see cref="Aronia.Operations.Access.AccessGrant"/>).</summary>
+    private static readonly string[] GrantKeys = ["User", "Roles", "Site", "Subtree", "Types", "Locales", "OwnOnly"], GrantLists = ["Roles", "Types", "Locales"];
+
+    /// <summary>
+    /// The problems of <c>Aronia:Access:Grants</c> that only the raw configuration shows: a key no grant takes, a list
+    /// given as one value, one value given as a list, and an empty limit. Binding leaves each of them out, so a misspelt
+    /// limit would give the role without it.
+    /// </summary>
+    private static IEnumerable<string> GrantConfigurationProblems(Microsoft.Extensions.Configuration.IConfiguration grants)
+    {
+        foreach (var grant in grants.GetChildren())
+        {
+            var settings = grant.GetChildren().ToList();
+            if (settings.All(s => int.TryParse(s.Key, out _)))
+            {
+                // Grants:{user}:0 = role, the form before v1: GrantProblems names the form a grant has now.
+                continue;
+            }
+            foreach (var setting in settings)
+            {
+                var path = $"{AroniaHostOptions.Section}:Access:Grants:{grant.Key}:{setting.Key}";
+                if (!GrantKeys.Contains(setting.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    yield return $"{path} isn't a setting of a grant. A grant takes {string.Join(", ", GrantKeys)}.";
+                }
+                else if (GrantLists.Contains(setting.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (setting.Value is { Length: > 0 })
+                    {
+                        yield return $"{path} is a list: set {path}:0 (as an environment variable, {path.Replace(":", "__", StringComparison.Ordinal)}__0).";
+                    }
+                }
+                else if (setting.GetChildren().Any())
+                {
+                    yield return $"{path} is one value, not a list or a section.";
+                }
+                else if (setting.Value is { } value && string.IsNullOrWhiteSpace(value) && !setting.Key.Equals("User", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return $"{path} is empty, which would give the role without that limit. Set it, or leave it out.";
+                }
+            }
+        }
     }
 }
 

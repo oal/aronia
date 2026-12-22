@@ -298,7 +298,8 @@ class Host {
 
   commit(fields: JsonObject, changed: readonly string[]): void {
     if (changed.length === 0) return;
-    this.revision++;
+    // The number between was taken by a write in another layer (a changeset's): this view never shows it.
+    this.revision += 2;
     for (const f of changed) this.fieldRevision.set(f, this.revision);
     this.fields = fields;
     this.history.push({ revision: this.revision, fields: clone(fields) });
@@ -429,6 +430,8 @@ class Host {
       throw problem(400, "validation", "fieldInvalid", bad.map((p) => ({ pointer: `/fields${p}`, code: "fieldInvalid", message: BAD_MESSAGE })));
     }
     const changed = Object.keys(TYPES["article"]!).filter((f) => !same(view[f], this.fields[f]));
+    // A revision this view never showed was read in another one: the core refuses it, and the form must never send one.
+    if (own && !this.history.some((h) => h.revision === baseRevision)) this.violations.push({ kind: "otherView", detail: `base revision ${baseRevision}, never shown here` });
     if (baseRevision > this.revision) throw problem(409, "conflict", "revisionMismatch");
     const conflicts = changed.filter((f) => (this.fieldRevision.get(f) ?? 0) > baseRevision);
     if (conflicts.length > 0) {

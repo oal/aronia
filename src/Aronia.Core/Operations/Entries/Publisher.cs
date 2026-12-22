@@ -70,6 +70,9 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
     /// <summary>A manual redirect entry's redirect routes, planned during validation.</summary>
     public IReadOnlyList<RouteRow> Redirects { get; set; } = [];
 
+    /// <summary>The computed values of the documents the entry will have, computed during validation (<see cref="Publishing.CheckComputed"/>).</summary>
+    public IReadOnlyDictionary<DocumentKey, JsonObject?>? Computed { get; set; }
+
     /// <summary>The canonical routes the entry will have.</summary>
     public IReadOnlyList<RouteRow> CanonicalRoutes => [.. Routes.Where(r => r.Kind == RouteRow.Canonical)];
 
@@ -273,7 +276,7 @@ internal static class Publisher
             .SelectMany(p =>
             {
                 var fields = p.CurrentFields;
-                return FieldValues.Check(p.Schema, fields, ctx.Schema, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
+                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
         if (issues.Count > 0)
@@ -302,6 +305,9 @@ internal static class Publisher
             await Publishing.CheckReferrersAsync(ctx, state, after, ct).ConfigureAwait(false);
             await Publishing.CheckChildrenAsync(ctx, state, before, after, ct).ConfigureAwait(false);
         }
+
+        // Last: a field that breaks a rule says more than the model's code failing on it.
+        outcome.Computed = Publishing.CheckComputed(ctx, state, after);
     }
 
     /// <summary>
@@ -1035,7 +1041,7 @@ internal static class Publisher
             };
         }
         // The routes just written are the planned ones (when the entry has documents).
-        var stubsAfter = await Publishing.ProjectAsync(ctx, after, ct, type.IsPage ? outcome.CanonicalRoutes : []).ConfigureAwait(false);
+        var stubsAfter = await Publishing.ProjectAsync(ctx, after, ct, type.IsPage ? outcome.CanonicalRoutes : [], outcome.Computed).ConfigureAwait(false);
 
         var cacheTags = new List<string> { $"e:{entry.Id}" };
         cacheTags.AddRange(routeChanges.CacheTags);

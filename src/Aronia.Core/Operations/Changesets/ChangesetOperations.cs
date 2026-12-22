@@ -306,7 +306,7 @@ public sealed record ValidateChangeset : IOperation<ChangesetValidation>
     Summary = "Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since.")]
 [HttpEndpoint("POST", "changesets/{changeset}/publish")]
 [OperationExample("Publish what was reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "version": 4 }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
     RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
@@ -323,7 +323,7 @@ public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
     Summary = "Schedule a changeset to publish at publishAt. It is validated against the future published state at that time (including earlier scheduled changesets), and refused if it would break a later one.")]
 [HttpEndpoint("POST", "changesets/{changeset}/schedule")]
 [OperationExample("Publish on Monday morning", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "publishAt": "2027-03-08T07:00:00Z" }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ValidationReason.BreaksScheduled, ValidationReason.RequiredMissing, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ValidationReason.BreaksScheduled, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
 {

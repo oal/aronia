@@ -10,10 +10,10 @@ namespace Aronia.Query;
 /// host names, the path and (with a host per locale) the locale to resolve, or on an alias the redirect to the origin.
 /// </summary>
 /// <param name="Site">The site the host names.</param>
-/// <param name="Path">The URL's path, decoded as a URL path (a <c>+</c> stays a <c>+</c>).</param>
+/// <param name="Path">The URL's path, matched decoded as a URL path (a <c>+</c> stays a <c>+</c>).</param>
 /// <param name="Locale">The locale the host names (a host per locale), or null.</param>
 /// <param name="Redirect">On an alias, the answer: <c>{ kind: "redirect", location, status: 308 }</c> to the same path and query on the origin.</param>
-public sealed record UrlTarget(SiteDefinition Site, string Path, string? Locale, JsonObject? Redirect);
+public sealed record UrlTarget(SiteDefinition Site, RequestedPath Path, string? Locale, JsonObject? Redirect);
 
 /// <summary>Finds a <see cref="UrlTarget"/>: the one rule <c>resolve.url</c> and a batch's <c>resolveUrl</c> share.</summary>
 public static class UrlTargets
@@ -47,12 +47,12 @@ public static class UrlTargets
         {
             // An alias answers with the origin (its locale's, with a host per locale): the same path and query there,
             // permanently (the method kept).
-            redirect = new JsonObject { ["kind"] = "redirect", ["location"] = origin + url.PathAndQuery, ["status"] = 308 };
+            redirect = new JsonObject { ["kind"] = "redirect", ["location"] = origin + RequestedPath.PathAndQuery(url), ["status"] = 308 };
             if (match.Locale is not null)
             {
                 redirect["locale"] = match.Locale;
             }
         }
-        return new UrlTarget(match.Site, Uri.UnescapeDataString(url.AbsolutePath), match.Locale, redirect);
+        return new UrlTarget(match.Site, RequestedPath.OfUrl(url), match.Locale, redirect);
     }
 }

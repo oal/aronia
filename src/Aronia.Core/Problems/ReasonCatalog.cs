@@ -151,8 +151,8 @@ public static class ReasonCatalog
         Info(NotFoundReason.TrustedDocument, "No trusted GraphQL document is registered with the id (the SHA-256 of its text).", "Register the front end's documents (aronia graphql register, graphql.registerDocuments) before deploying it."),
         Info(NotFoundReason.Host, "No site served here is configured for the URL's host.", "Use the host of a site's origin or one of its aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with /sites/{site}/resolve."),
 
-        Info(ConflictReason.RevisionMismatch, "The draft or changeset moved on since the revision or version sent.", "Read it again and retry with the current revision (sys.revision, or the ETag)."),
-        Info(ConflictReason.FieldConflict, "A field the patch changes was changed since the base revision.", "fields[] has both values: merge them and patch again with the current revision."),
+        Info(ConflictReason.RevisionMismatch, "The draft or changeset moved on since the revision or version sent, or the revision was read in another view.", "Read it again where the write goes (an entry with the same changeset, or without one for the shared draft) and retry with that revision (sys.revision, or the ETag)."),
+        Info(ConflictReason.FieldConflict, "A field the patch changes was changed since the base revision.", "fields[] has both values: merge them and patch again with the revision of the entry read where the write goes (the same changeset, or the shared draft)."),
         Info(ConflictReason.RouteTaken, "Another live page has the route.", "Choose another slug or parent."),
         Info(ConflictReason.NoRoomBetween, "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').", "Move one of the neighbours (it gets a new key), then try again."),
         Info(ConflictReason.EntryExists, "An entry with the id exists already.", "Update it instead, or use another key."),

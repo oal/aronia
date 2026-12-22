@@ -100,6 +100,35 @@ internal sealed partial class PostgresContentStore
             """,
             r => (r.GetGuid(0), r.GetText(1), r.GetText(2), r.GetText(3)), ct, Sql.Text(type), Sql.TextArray(keys), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        // Without JIT: with statistics from before a large import the lookups are estimated far above what they cost, and compiling
+        // the statement took longer than running it. One batch, one round trip.
+        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(PublishedPartsSql) { Parameters = { Sql.UuidArray(ids) } });
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var parts = new List<(Guid, string, string?, string)>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            parts.Add((reader.GetGuid(0), reader.GetString(1), reader.GetText(2), reader.GetString(3)));
+        }
+        return parts;
+    }
+
+    /// <summary>Asked a page at a time, so each entry is looked up (OFFSET 0 keeps the lateral queries apart): a join reads both tables whole each time.</summary>
+    private const string PublishedPartsSql =
+        """
+        SELECT i.id, e.type, e.site_id, p.locale FROM unnest($1) AS i(id)
+        CROSS JOIN LATERAL (SELECT type, site_id, lifecycle, created_in FROM entries WHERE id = i.id OFFSET 0) e
+        CROSS JOIN LATERAL (SELECT locale, published_version_id FROM parts WHERE entry_id = i.id OFFSET 0) p
+        WHERE e.lifecycle = 'active' AND e.created_in IS NULL AND p.published_version_id IS NOT NULL
+        """;
+
     public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
         await ListAsync(
             """

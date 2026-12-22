@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:b8540b746be69d71103dedf127f47e75a0f75b155f0747d3474ec9b3ef96cfbb"
+    "x-aronia-catalog-hash": "sha256:dee56fbe3c64d203cf610d72bec794b4e92878d88c639662c6c9489cb2d2f394"
   },
   "servers": [
     {
@@ -477,7 +477,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -588,7 +588,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -778,6 +778,7 @@
           "refused/stepUpRequired",
           "refused/authorCannotApprove",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/breaksScheduled"
         ]
       }
@@ -1230,7 +1231,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1319,6 +1320,7 @@
           "conflict/routeTaken",
           "validation/addressReserved",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
           "validation/parentNotLive",
@@ -1457,7 +1459,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1542,6 +1544,7 @@
           "conflict/revisionMismatch",
           "conflict/fieldConflict",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "validation/requiredRefNotLive",
           "validation/invariantNotPublished",
           "validation/breaksScheduled"
@@ -1572,7 +1575,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1658,6 +1661,7 @@
           "conflict/changesetNotOpen",
           "validation/breaksScheduled",
           "validation/requiredMissing",
+          "validation/fieldInvalid",
           "usage/badInput"
         ]
       }
@@ -1686,7 +1690,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -3110,7 +3114,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -3620,7 +3624,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -4878,7 +4882,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -5658,15 +5662,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
           }
         ],
         "responses": {
@@ -5755,7 +5750,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -23358,14 +23353,16 @@
               "required": [
                 "field",
                 "take"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "baseRevision": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           }
         },
         "required": [
@@ -24100,14 +24097,16 @@
               "required": [
                 "field",
                 "take"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "baseRevision": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           }
         },
         "additionalProperties": false,
@@ -29932,7 +29931,8 @@
             "type": "object"
           },
           "baseRevision": {
-            "type": "integer"
+            "type": "integer",
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -30655,7 +30655,8 @@
             "type": "object"
           },
           "baseRevision": {
-            "type": "integer"
+            "type": "integer",
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -31452,7 +31453,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -32182,7 +32184,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -34558,7 +34561,8 @@
               "required": [
                 "op",
                 "path"
-              ]
+              ],
+              "additionalProperties": false
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
           },
@@ -34566,7 +34570,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -35357,7 +35362,8 @@
               "required": [
                 "op",
                 "path"
-              ]
+              ],
+              "additionalProperties": false
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
           },
@@ -35365,7 +35371,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
           },
           "changeset": {
             "type": [
@@ -38146,7 +38153,8 @@
                 },
                 "required": [
                   "title"
-                ]
+                ],
+                "additionalProperties": false
               },
               "steps": {
                 "type": "array",
@@ -38219,13 +38227,15 @@
                       ],
                       "format": "date-time"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 }
               },
               "publish": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -42855,7 +42865,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           },
           "language": {
@@ -43847,7 +43858,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -44092,7 +44104,8 @@
               },
               "required": [
                 "role"
-              ]
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -46196,14 +46209,14 @@
           {
             "code": "conflict",
             "reason": "revisionMismatch",
-            "description": "The draft or changeset moved on since the revision or version sent.",
-            "hint": "Read it again and retry with the current revision (sys.revision, or the ETag)."
+            "description": "The draft or changeset moved on since the revision or version sent, or the revision was read in another view.",
+            "hint": "Read it again where the write goes (an entry with the same changeset, or without one for the shared draft) and retry with that revision (sys.revision, or the ETag)."
           },
           {
             "code": "conflict",
             "reason": "fieldConflict",
             "description": "A field the patch changes was changed since the base revision.",
-            "hint": "fields[] has both values: merge them and patch again with the current revision."
+            "hint": "fields[] has both values: merge them and patch again with the revision of the entry read where the write goes (the same changeset, or the shared draft)."
           },
           {
             "code": "conflict",

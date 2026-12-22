@@ -16,7 +16,7 @@ namespace Aronia.Plans;
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
 [OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions
+public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {
     public required PlanDocument Plan { get; init; }
 
@@ -29,6 +29,32 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
         [.. Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : Array.Empty<string>(),
             .. Plan.Steps.Any(s => s.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>(),
             .. Plan.Steps.Any(s => s.PublishedAt is not null) ? [Operations.Access.Permissions.ContentBackdate] : Array.Empty<string>()];
+
+    private static readonly string[] TargetKeys = ["$key", "id"], ParentKeys = ["$key", "id", "path", "locale"];
+
+    /// <summary>
+    /// A step's targets are free JSON in the input's schema, so what they hold is checked here: a property a target doesn't
+    /// take (a <c>locale</c> in <c>unpublish</c>, which goes beside it) would otherwise be left out.
+    /// </summary>
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var (step, index) in Plan.Steps.Select((s, i) => (s, i)))
+        {
+            foreach (var (name, target) in new[]
+            {
+                ("set", step.Set), ("move", step.Move), ("delete", step.Delete), ("unpublish", step.Unpublish), ("parent", step.Parent), ("after", step.After), ("before", step.Before),
+            })
+            {
+                var keys = name == "parent" ? ParentKeys : TargetKeys;
+                foreach (var unknown in (target as JsonObject)?.Select(p => p.Key).Where(k => !keys.Contains(k, StringComparer.Ordinal)) ?? [])
+                {
+                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Escape(unknown)}", "badInput",
+                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
+                        (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
+                }
+            }
+        }
+    }
 }
 
 [Operation("migrations.run", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
@@ -1212,7 +1238,7 @@ internal sealed class PlanNames
         {
             parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
         }
-        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        catch (MarkdownTooLargeException)
         {
             // The write refuses it, with the field named.
             return [];
