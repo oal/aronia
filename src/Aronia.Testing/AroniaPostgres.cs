@@ -136,18 +136,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
         string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300", .. (changed ?? new Dictionary<string, string>()).SelectMany(c => new[] { "-c", $"{c.Key}={c.Value}" })];
         if (ContainerRuntime.UseHostNetwork)
         {
-            // On the host's network Postgres listens on a free port of 127.0.0.1 itself; the wait is pg_isready over TCP
-            // (the image's init phase listens on its Unix socket only).
-            var port = FreePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var hosted = new ContainerBuilder(image)
-                .WithEnvironment("POSTGRES_PASSWORD", "postgres")
-                .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
-                .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
-                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("pg_isready", "-h", "127.0.0.1", "-p", port, "-U", "postgres"))
-                .Build();
-            await hosted.StartAsync().ConfigureAwait(false);
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => hosted.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            return new AroniaPostgres($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=postgres", hosted);
+            return await StartOnHostNetworkAsync(image, settings, FreePort).ConfigureAwait(false);
         }
         var container = new PostgreSqlBuilder(image)
             .WithCommand(settings)
@@ -156,6 +145,42 @@ public sealed class AroniaPostgres : IAsyncDisposable
         AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
         var builder = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = "postgres" };
         return new AroniaPostgres(builder.ConnectionString, container);
+    }
+
+    /// <summary>
+    /// On the host's network Postgres listens on a free port of 127.0.0.1 itself. It binds the port only a second or more after
+    /// <paramref name="freePort"/> found it, so another process can take it meanwhile: then it starts again on another one.
+    /// Any other failure is thrown at once, with the server's log.
+    /// </summary>
+    internal static async Task<AroniaPostgres> StartOnHostNetworkAsync(string image, IReadOnlyList<string> settings, Func<int> freePort)
+    {
+        const int Attempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = freePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // Ready is pg_isready over TCP (the image's init phase listens on its Unix socket only), and the address in this
+            // server's own postmaster.pid, written once it has the port: another server that took it answers pg_isready too. (The
+            // images set PGDATA; one that doesn't is only asked pg_isready.)
+            var container = new ContainerBuilder(image)
+                .WithEnvironment("POSTGRES_PASSWORD", "postgres")
+                .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
+                .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("sh", "-c",
+                    $"{{ [ -z \"$PGDATA\" ] || grep -qx 127.0.0.1 \"$PGDATA/postmaster.pid\"; }} && pg_isready -h 127.0.0.1 -p {port} -U postgres"))
+                .Build();
+            try
+            {
+                await container.StartAsync().ConfigureAwait(false);
+            }
+            catch (ContainerNotRunningException e) when (attempt < Attempts && e.Message.Contains("could not bind", StringComparison.Ordinal)
+                && e.Message.Contains("Address already in use", StringComparison.Ordinal))
+            {
+                await container.DisposeAsync().ConfigureAwait(false);
+                continue;
+            }
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            return new AroniaPostgres($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=postgres", container);
+        }
     }
 
     private static int FreePort()
