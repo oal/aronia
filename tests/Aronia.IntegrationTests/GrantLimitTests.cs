@@ -133,6 +133,30 @@ public sealed class GrantLimitTests
     }
 
     [Theory]
+    [InlineData("users", "POST")]
+    [InlineData("users/{user}/roles", "PUT")]
+    public async Task A_grant_with_an_empty_site_is_refused_rather_than_given_everywhere(string path, string method)
+    {
+        await using var host = await StartAsync();
+        var input = new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(new JsonObject { ["role"] = "editor", ["site"] = "" }) };
+        if (method == "POST")
+        {
+            input["email"] = Blogger;
+        }
+        else
+        {
+            (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Blogger })).Expect(HttpStatusCode.Created);
+        }
+        var problem = (await host.Authoring.SendJsonAsync(new HttpMethod(method), path.Replace("{user}", Blogger, StringComparison.Ordinal), input))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/grants/0/site", (string?)problem["errors"]![0]!["pointer"]);
+        Assert.Contains("leave site out", (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Site", "", "Aronia:Access:Grants:ops:Site is empty, which would give the role without that limit. Set it, or leave it out.")]
+    [InlineData("Subtree", "", "Aronia:Access:Grants:ops:Subtree is empty")]
+    [InlineData("OwnOnly", "", "Aronia:Access:Grants:ops:OwnOnly is empty")]
     [InlineData("Limits:Site", "docs", "Aronia:Access:Grants:ops:Limits isn't a setting of a grant. A grant takes User, Roles, Site, Subtree, Types, Locales, OwnOnly.")]
     [InlineData("Own", "true", "Aronia:Access:Grants:ops:Own isn't a setting of a grant.")]
     [InlineData("Types", "article", "Aronia:Access:Grants:ops:Types is a list: set Aronia:Access:Grants:ops:Types:0 (as an environment variable, Aronia__Access__Grants__ops__Types__0).")]

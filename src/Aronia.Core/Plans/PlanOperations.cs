@@ -49,7 +49,8 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                 foreach (var unknown in (target as JsonObject)?.Select(p => p.Key).Where(k => !keys.Contains(k, StringComparer.Ordinal)) ?? [])
                 {
                     yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Escape(unknown)}", "badInput",
-                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})");
+                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
+                        (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
                 }
             }
         }

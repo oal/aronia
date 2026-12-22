@@ -156,8 +156,8 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
 
     /// <summary>
     /// The problems of <c>Aronia:Access:Grants</c> that only the raw configuration shows: a key no grant takes, a list
-    /// given as one value, and one value given as a list. Binding leaves each of them out, so a misspelt limit would give
-    /// the role without it.
+    /// given as one value, one value given as a list, and an empty limit. Binding leaves each of them out, so a misspelt
+    /// limit would give the role without it.
     /// </summary>
     private static IEnumerable<string> GrantConfigurationProblems(Microsoft.Extensions.Configuration.IConfiguration grants)
     {
@@ -186,6 +186,10 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
                 else if (setting.GetChildren().Any())
                 {
                     yield return $"{path} is one value, not a list or a section.";
+                }
+                else if (setting.Value is { } value && string.IsNullOrWhiteSpace(value) && !setting.Key.Equals("User", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return $"{path} is empty, which would give the role without that limit. Set it, or leave it out.";
                 }
             }
         }

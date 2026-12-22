@@ -507,6 +507,11 @@ internal static class UserViews
             ProblemException Bad(string field, string message) =>
                 Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' {message}.", "Name what the model and the served sites have (aronia schema, aronia sites).",
                     [new ProblemError($"{pointer}/{field}", "badInput", message)]);
+            // An empty site would be stored as none: the role everywhere.
+            if (input.Site is { Length: 0 })
+            {
+                throw Bad("site", "names an empty site; leave site out to grant the role in every site");
+            }
             if (limits.Site is { } site && ctx.Registry.FindServedSite(site) is null)
             {
                 throw Bad("site", $"names the site '{site}', which this host doesn't serve");

@@ -117,9 +117,16 @@ public sealed class NestedInputTests
                     Walk(root, property.Value, $"{path}/{property.Name}", followed);
                 }
             }
-            if (types.Contains("array") && schema.TryGetProperty("items", out var items))
+            if (types.Contains("array"))
             {
-                Walk(root, items, path + "/*", followed);
+                if (schema.TryGetProperty("items", out var items))
+                {
+                    Walk(root, items, path + "/*", followed);
+                }
+                else
+                {
+                    open.Add(path);
+                }
             }
         }
     }
@@ -136,7 +143,7 @@ public sealed class NestedInputTests
     [InlineData("plans.apply", """{ "plan": { "steps": [ { "create": "author", "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "field": { "name": "Kari" } } ] } }""",
         "/plan/steps/0/field", "'field' isn't a property here (properties: create, set, move, delete, unpublish, key, id, site, parent, after, before, locale, fields, mode, visibility, publishedAt)")]
     [InlineData("plans.apply", """{ "plan": { "steps": [ { "unpublish": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "nb" } } ] } }""",
-        "/plan/steps/0/unpublish/locale", "'locale' isn't a property of step 0's unpublish (properties: $key, id)")]
+        "/plan/steps/0/unpublish/locale", "'locale' isn't a property of step 0's unpublish (properties: $key, id); locale goes beside unpublish, in the step")]
     [InlineData("plans.apply", """{ "plan": { "steps": [ { "move": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": { "path": "/news", "site": "docs" } } ] } }""",
         "/plan/steps/0/parent/site", "'site' isn't a property of step 0's parent (properties: $key, id, path, locale)")]
     public async Task An_unknown_property_in_a_nested_object_is_refused_with_its_name_and_the_ones_it_takes(string operation, string input, string pointer, string message)
