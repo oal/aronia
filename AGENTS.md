@@ -288,7 +288,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
   - A change to the system schema is a new file in both `Migrations` folders, after which older versions refuse to start on the database
-    (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. A change to an invariant
+    (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
+    is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s

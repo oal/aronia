@@ -24,8 +24,6 @@ public sealed class EarlierPathBenchmark(ITestOutputHelper output)
     public async Task Many_pages_leave_their_paths_below_a_large_mount(bool withSection)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the earlier-path benchmark (docs/perf/v1.md).");
-        Assert.SkipWhen(withSection && SqliteTestStorage.Selected,
-            "On SQLite a section's move costs quadratic time in its pages before this is reached, and its planner reads no statistics that could be stale.");
         await using var host = await Routes.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         var news = await Routes.PageAsync(host, "news", root);
