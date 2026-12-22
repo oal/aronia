@@ -588,7 +588,7 @@ internal static class DraftProjection
         }
         else if (route.Mount is not null)
         {
-            anchorPath = await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, route.AnchorKey!, ct).ConfigureAwait(false) is { } own
+            anchorPath = await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, route.AnchorKey!, ct).ConfigureAwait(false) is { Path: var own }
                 ? (own == NoPath ? null : own)
                 : (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == route.AnchorKey && a.Locale == locale)?.Path;
         }
@@ -680,7 +680,7 @@ internal static class DraftProjection
 
     /// <summary>
     /// A layer's own mount paths: where each mount is in the layer (the singleton's page reference as drafted there, and
-    /// that page's path in the layer), recorded when it differs from the published mount, so preview resolves pages
+    /// that page's path in the layer), recorded with that page when it differs from the published mount, so preview resolves pages
     /// below a mount the layer moves. Drafted pages below a mount that changed are projected again.
     /// </summary>
     private static async ValueTask SyncLayerMountsAsync(OperationContext ctx, Guid layerId, SiteDefinition site, CancellationToken ct, bool rederive = false)
@@ -721,9 +721,15 @@ internal static class DraftProjection
                 {
                     changedMounts.Add((group.Key, settingsOf));
                 }
-                if (layerPath != before)
+                // The row names its page as well: a publish that moves that page finds the layer by it (GetMountLayersAsync). Two
+                // pages can share a path here, a drafted one where another is published, so the same path can be at another page (#273).
+                var at = page ?? settingsId;
+                if (layerPath != before?.Path || (before is not null && before.EntryId != at))
                 {
-                    await ctx.Content.SetLayerMountAsync(layerId, site.Id, locale, group.Key, page ?? settingsId, layerPath, ctx.Now, ct).ConfigureAwait(false);
+                    await ctx.Content.SetLayerMountAsync(layerId, site.Id, locale, group.Key, at, layerPath, ctx.Now, ct).ConfigureAwait(false);
+                }
+                if (layerPath != before?.Path)
+                {
                     changedTypes.AddRange(group.Select(t => t.Key));
                     if (settingsId is { } changedSettings)
                     {
@@ -757,7 +763,7 @@ internal static class DraftProjection
         var mounts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var locale in site.Locales)
         {
-            if (await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, key, ct).ConfigureAwait(false) is { } path)
+            if (await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, key, ct).ConfigureAwait(false) is { Path: var path })
             {
                 mounts[locale] = path;
             }

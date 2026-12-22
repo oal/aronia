@@ -327,7 +327,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             string? path = null;
             for (var i = stack.Layers.Count - 1; i >= 0 && path is null; i--)
             {
-                path = await ctx.Content.GetLayerMountAsync(stack.Layers[i], site.Id, locale, key, ct).ConfigureAwait(false);
+                path = (await ctx.Content.GetLayerMountAsync(stack.Layers[i], site.Id, locale, key, ct).ConfigureAwait(false))?.Path;
             }
             if (path is null)
             {
