@@ -26,6 +26,10 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-18 `e060e752` Search snippets, after | 8.0 s | 643 ms | 186 MB | 77.0 | – | – | – | – | 2 077 ms | 73.4 MB | 177 MB | 170 MB |
 | 2026-12-22 `cecb775a` Document head, after | 3.9 s | 435 ms | 187 MB | 72.4 | 19.8 ms | 34.4 ms | 481 ms | 12.9 ms | 861 ms | 74.2 MB | 213 MB | 195 MB |
 | 2026-12-22 `651945c1` Document head, before | 3.7 s | 674 ms | 188 MB | 74.0 | 26.7 ms | 37.0 ms | 489 ms | 17.3 ms | 882 ms | 75.1 MB | 217 MB | 199 MB |
+| 2026-12-22 `b3efe5af` Independent reads one by one | 3.7 s | 559 ms | 188 MB | 72.8 | 25.7 ms | 44.4 ms | 598 ms | 23.8 ms | 1 096 ms | 75.8 MB | 215 MB | 201 MB |
+| 2026-12-22 `91106c63` Independent reads together (#354) | 5.6 s | 598 ms | 189 MB | 73.6 | 34.3 ms | 55.8 ms | 783 ms | 22.6 ms | 1 062 ms | 73.3 MB | 208 MB | 193 MB |
+| 2026-12-22 `b3efe5af` Independent reads one by one | 5.5 s | 695 ms | 189 MB | 77.0 | 46.9 ms | 64.3 ms | 835 ms | 26.7 ms | 1 150 ms | 75.5 MB | 220 MB | 196 MB |
+| 2026-12-22 `91106c63` Independent reads together (#354) | 3.8 s | 582 ms | 188 MB | 70.6 | 26.4 ms | 46.8 ms | 594 ms | 17.3 ms | 995 ms | 74.7 MB | 218 MB | 196 MB |
 
 ## small, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 

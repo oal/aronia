@@ -155,3 +155,22 @@ noise), as the work saved is in the database. Its time in the statements, `vps`,
 The machine wasn't quiet, so the large differences count and the small ones don't. Snippets are made from whole documents, which the head doesn't change; whether that row
 is more than noise isn't measured. On `small` (SQLite) nothing moved beyond the noise of six runs: the sample's documents are short. The saved `small` "before" ran on another
 disk than its "after", so don't compare their times for what writes (autosave, publishing).
+
+**Independent reads together (#354).** A page's document goes with its canonical routes and mount, and its breadcrumbs and URLs with what it
+references, each as one batch on one connection; a listing without a count takes no transaction. `vps`, two pairs of runs in turn (`b3efe5af` →
+`91106c63`):
+
+| | First pair | Second pair |
+|---|---|---|
+| `api: resolve a page`, statements | 46.5 → 22.6 | 46.7 → 22.4 |
+| `site: the front page`, statements | 115 → 76.5 | 115 → 75.2 |
+| `api: search`, statements | 26.2 → 14.0 | 26.0 → 14.0 |
+| 1 000 pages, 16 at once, statements | 79 305 → 59 913 | 78 872 → 60 299 |
+| 1 000 pages, 16 at once | 13.2 → 12.1 s | 15.6 → 10.3 s |
+
+The reads are the same (Postgres spends 1.7 ms on a resolve before and after): fewer times a connection is taken means fewer statements that reset
+one, begin and commit. The machine was busy, and actions that didn't change moved as much as the
+times here. So the two versions were also asked in turn, in 60 short bursts of 32 readers, with a second copy of the old one as a control: with 1 ms
+to the database the new one was faster in 58 of them (a median of 2.2 → 1.9 and 1.9 → 1.7 ms a request), with the database beside it in 41 (1.65 → 1.50
+and 1.43 → 1.33 ms). One reader at a time, 1 ms away: the front page 20.2 → 13.8 ms, an article 17.6 → 13.7 ms, a resolve 13.3 → 9.2 ms. SQLite has no
+round trips to save, and stayed the same.
