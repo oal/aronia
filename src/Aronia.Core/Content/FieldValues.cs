@@ -169,8 +169,9 @@ public static partial class FieldValues
     }
 
     /// <summary>
-    /// Checks a full set of field values for publishing: required fields have values and constraints hold, inside
-    /// components and plain objects too. The same checks produce the warnings a draft write returns. Pointers start at
+    /// Checks a full set of field values for publishing: required fields have values, constraints hold, and components,
+    /// rich text and references are ones the field allows, inside components and plain objects too. The same checks
+    /// produce the warnings a draft write returns, and find what a schema plan's new rules refuse. Pointers start at
     /// <paramref name="pointer"/> (<c>/fields</c> for an entry's own fields).
     /// </summary>
     public static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema = null, string pointer = "/fields")
@@ -271,6 +272,8 @@ public static partial class FieldValues
                 }
             }
 
+            CheckAllowed(field, value!, path, issues);
+
             if (schema is null)
             {
                 continue;
@@ -314,6 +317,74 @@ public static partial class FieldValues
         }
     }
 
+    /// <summary>
+    /// What a field takes, on a value that was stored under earlier rules: its component types (in rich text too), its rich
+    /// text's nodes and marks, and the types it points to. A write is refused by the same rules as it is normalised
+    /// (<see cref="ValueNormalizer"/>, <see cref="ReferenceResolver"/>).
+    /// </summary>
+    private static void CheckAllowed(FieldSchema field, JsonNode value, string path, List<FieldIssue> issues)
+    {
+        switch (field.Kind)
+        {
+            case FieldKind.Component when value is JsonObject item:
+                Component(Text(item["type"]), path + "/type");
+                break;
+            case FieldKind.Components when value is JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    Component(Text(items[i]?["type"]), $"{path}/{i}/type");
+                }
+                break;
+            case FieldKind.RichText when value is JsonObject doc:
+                foreach (var (attrs, at, _) in ValueWalker.RichTextComponents(doc, path))
+                {
+                    Component(Text(attrs["componentType"]), at + "/componentType");
+                }
+                if (RichTextValidator.FindDisallowed(field, doc, path) is { } found)
+                {
+                    issues.Add(new FieldIssue(found.Path, "fieldInvalid", $"'{field.Key}' {found.Message}"));
+                }
+                break;
+            case FieldKind.Ref or FieldKind.Asset:
+                Reference(value, path);
+                break;
+            case FieldKind.Refs when value is JsonArray references:
+                for (var i = 0; i < references.Count; i++)
+                {
+                    Reference(references[i], $"{path}/{i}");
+                }
+                break;
+        }
+
+        void Component(string? type, string at)
+        {
+            if (type is not null && DisallowedComponent(field, type) is { } message)
+            {
+                issues.Add(new FieldIssue(at, "fieldInvalid", $"'{field.Key}' {message}"));
+            }
+        }
+
+        void Reference(JsonNode? reference, string at)
+        {
+            // The target's type as it was when the reference was written: a type renamed since is read under its current key.
+            if (reference is JsonObject stored && Text(stored["type"]) is { } type &&
+                (field.Schema?.FindTypeOrAlias(type)?.Key ?? type) is var current && !field.Targets.Contains(current))
+            {
+                issues.Add(new FieldIssue(at, "fieldInvalid", $"'{field.Key}' {WrongTarget(field.Targets, Text(stored["id"]), current)}"));
+            }
+        }
+
+        static string? Text(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
+    }
+
+    /// <summary>What is wrong with a component of <paramref name="type"/> in a field (a component, a list of them, or rich text), or null when the field allows it.</summary>
+    internal static string? DisallowedComponent(FieldSchema field, string type) =>
+        field.Components.Contains(type) ? null : $"doesn't allow the component type '{type}'";
+
+    /// <summary>What is wrong with a reference to an entry of <paramref name="type"/>, which isn't one of the <paramref name="allowed"/> types.</summary>
+    internal static string WrongTarget(IReadOnlyList<string> allowed, object? id, string type) =>
+        $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
+
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
     private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues)
     {
@@ -324,7 +395,7 @@ public static partial class FieldValues
     }
 
     /// <summary>
-    /// Checks one field's own rules (required, length, pattern, format, range and list items) against <paramref name="fields"/>,
+    /// Checks one field's own rules (required, length, pattern, format, range, list items, and the types, nodes and targets it allows) against <paramref name="fields"/>,
     /// without the other fields of its set: a keyed singleton's key is checked this way when it is created.
     /// </summary>
     public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields")
