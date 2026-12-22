@@ -80,7 +80,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
             .. PublishedAt is null ? Array.Empty<string>() : [Access.Permissions.ContentBackdate]];
 }
 
-[McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]
+[McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
@@ -114,6 +114,7 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     public IReadOnlyList<FieldOp>? Ops { get; init; }
 
     /// <summary>The draft revision the caller last saw.</summary>
+    [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }
 
     /// <summary>The changeset to write to; the entry's parts are forked into it on first write.</summary>
@@ -159,6 +160,7 @@ public sealed record ReplacePart : IOperation<EntryWriteResult>, IValidatableOpe
     public required JsonObject Fields { get; init; }
 
     /// <summary>The current revision of the entry as read in the locale (<c>sys.revision</c>, or <c>If-Match</c>).</summary>
+    [Description(BaseRevisions.Description)]
     public required long BaseRevision { get; init; }
 
     /// <summary>The changeset to write to; the part is forked into it on first write.</summary>
@@ -170,7 +172,7 @@ public sealed record ReplacePart : IOperation<EntryWriteResult>, IValidatableOpe
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 }
 
-[McpTool("get_entry", Assistant = true, Title = "Get an entry", Description = "Read an entry by id in a locale: its fields and system data, as the shared draft (or a changeset) has it. Long rich text comes back shortened unless full is true.")]
+[McpTool("get_entry", Assistant = true, Title = "Get an entry", Description = "Read an entry by id in a locale: its fields and system data, as the shared draft has it, or as a changeset has it when you name one: read there before writing there with a baseRevision. Long rich text comes back shortened unless full is true.")]
 [Operation("entries.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs.")]
 [HttpEndpoint("GET", "entries/{entry}")]
@@ -381,6 +383,7 @@ public sealed record ResolveConflicts : IOperation<EntryWriteResult>, IValidatab
 
     public required IReadOnlyList<ConflictResolution> Resolutions { get; init; }
 
+    [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }
 
     public IEnumerable<ProblemError> Validate()
@@ -405,6 +408,7 @@ public sealed record ResolveConflicts : IOperation<EntryWriteResult>, IValidatab
 }
 
 /// <summary>How to resolve one field's conflict: <c>mine</c>, <c>theirs</c>, or <c>value</c> with a new value.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConflictResolution(string Field, string Take, JsonNode? Value = null);
 
 /// <summary>
@@ -412,6 +416,7 @@ public sealed record ConflictResolution(string Field, string Take, JsonNode? Val
 /// or at the end), <c>move</c> the item with a key (after or before another, or to the end), <c>remove</c> the item
 /// with a key. The path names a component list or a list of plain objects, nested by key like a set path.
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FieldOp(
     [property: Description("insert, move or remove."), AllowedValues("insert", "move", "remove")] string Op,
     [property: Description("The list, written as in set: a field (sections) or a list in a component by its key (sections[k:faq].items).")] string Path,

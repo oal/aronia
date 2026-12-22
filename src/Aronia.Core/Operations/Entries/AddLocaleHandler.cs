@@ -61,7 +61,8 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             view[key] = value?.DeepClone();
         }
-        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, ct, stored).ConfigureAwait(false);
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, rights, ct, stored).ConfigureAwait(false);
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();

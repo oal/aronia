@@ -103,9 +103,14 @@ public static partial class OpenApiDocument
                 });
             }
         }
-        if (properties.ContainsKey("baseRevision") || properties.ContainsKey("version"))
+        // What AuthoringEndpoints fills from If-Match. A read's version (entries.getVersion) is an entry's version in the path, not a changeset's.
+        if (properties.ContainsKey("baseRevision"))
         {
-            parameters.Add((JsonNode)Header("If-Match", "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."));
+            parameters.Add((JsonNode)Header("If-Match", "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."));
+        }
+        else if (write && properties.ContainsKey("version"))
+        {
+            parameters.Add((JsonNode)Header("If-Match", "The changeset version the change is based on; fills version."));
         }
         if (write)
         {

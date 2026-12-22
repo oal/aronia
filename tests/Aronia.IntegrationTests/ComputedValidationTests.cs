@@ -187,14 +187,12 @@ public sealed class ComputedValidationTests
         await host.ExecuteAsync(new RequestChangesetReview { Changeset = changeset });
 
         CardModel.Refuses = Unlucky;
-        await using (var later = await host.RestartAsync())
-        {
-            var hash = (await later.ExecuteAsync(new GetChangeset { Changeset = changeset })).ContentHash!;
-            IsUncomputed(await RefusedAsync(later, new ApproveChangeset { Changeset = changeset, ContentHash = hash }, actor: await SchemaPlanTests.SteppedUpPersonAsync(later)), kari, "en");
-        }
+        await using var later = await host.RestartAsync();
+        var hash = (await later.ExecuteAsync(new GetChangeset { Changeset = changeset })).ContentHash!;
+        IsUncomputed(await RefusedAsync(later, new ApproveChangeset { Changeset = changeset, ContentHash = hash }, actor: await SchemaPlanTests.SteppedUpPersonAsync(later)), kari, "en");
 
         CardModel.Refuses = author => Unlucky(author) ? throw new OperationCanceledException("No card for you") : false;
-        await using var last = await host.RestartAsync();
+        await using var last = await later.RestartAsync();
         IsUncomputed(await RefusedAsync(last, new PublishChangeset { Changeset = changeset }), kari, "en");
     }
 
