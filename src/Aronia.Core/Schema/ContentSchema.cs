@@ -246,6 +246,9 @@ public sealed class FieldSchema
     /// </summary>
     public IReadOnlyDictionary<string, string> EnumRenames { get; internal set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
+    /// <summary>The enum an enum field (or a list's item) is of, as the manifest declares it.</summary>
+    internal ManifestEnum DeclaredEnum => Schema!.Manifest.Enums!.First(e => e.Name == Manifest.Enum);
+
     /// <summary>The member renames the manifest itself declares; <see cref="EnumRenames"/> adds the key history's.</summary>
     internal IReadOnlyDictionary<string, string> DeclaredEnumRenames { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -911,14 +914,7 @@ public sealed class ContentSchema
                 var declared = enums.GetValueOrDefault(withEnum!.Manifest.Enum!);
                 withEnum.EnumValues = declared?.Values
                     ?? throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' names the enum '{withEnum.Manifest.Enum}', which the manifest doesn't declare.");
-                var renames = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var (current, earlier) in declared.RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
-                {
-                    foreach (var old in earlier.Where(o => !declared.Values.Contains(o)))
-                    {
-                        renames[old] = current;
-                    }
-                }
+                var renames = declared.Renames();
                 withEnum.EnumRenames = renames;
                 withEnum.DeclaredEnumRenames = renames;
                 HasEnumRenames |= renames.Count > 0;
@@ -1072,14 +1068,7 @@ public sealed class ContentSchema
         {
             foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
             {
-                var merged = new Dictionary<string, string>(withEnum!.DeclaredEnumRenames, StringComparer.Ordinal);
-                foreach (var (old, current) in history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!) ?? [])
-                {
-                    if (!withEnum.EnumValues.Contains(old) && withEnum.EnumValues.Contains(current))
-                    {
-                        merged.TryAdd(old, current);
-                    }
-                }
+                var merged = withEnum!.DeclaredEnum.Reads(history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!));
                 withEnum.EnumRenames = merged;
                 HasEnumRenames |= merged.Count > 0;
             }
