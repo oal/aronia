@@ -1141,8 +1141,10 @@ locale's `r:{site}:{locale}`.
 
 A page takes three round trips to Postgres and one connection at a time: its route; its document with its routes (and the route of the
 page it is mounted on); then what it references with its breadcrumbs. Each deeper `select` of a reference adds one, and a preview
-stack a few to match the path. A listing takes two: its documents, then what they reference with their routes. Reads that need nothing
-of each other are sent together (`IQueryStore.TogetherAsync`) rather than on several connections, so a small pool can't run dry.
+stack a few to match the path. A listing takes two: its documents, then what they reference with their routes. With `count=exact` it takes
+a third, the end of the transaction that gives the documents and the count one snapshot, and so does a search with snippets or by
+vectors, whose settings need one. Preparing a lookup takes one too, once per connection ([02](02-architecture.md#kept-plans)). Reads that
+need nothing of each other are sent together (`IQueryStore.TogetherAsync`) rather than on several connections, so a small pool can't run dry.
 SQLite has no round trips and makes them in order.
 
 ### As built (M4-A): the query engine and the REST endpoints

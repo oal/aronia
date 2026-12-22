@@ -23,6 +23,9 @@ internal sealed class KeptPlans(bool enabled, bool choosesMode)
     /// </summary>
     internal const string Generic = "SELECT set_config('plan_cache_mode', 'force_generic_plan', true), set_config('enable_seqscan', 'off', true)";
 
+    /// <summary>Prepares nothing.</summary>
+    public static readonly KeptPlans None = new(enabled: false, choosesMode: false);
+
     private readonly ConcurrentDictionary<string, long> _lastRead = new(StringComparer.Ordinal);
     private volatile bool _pooler;
 

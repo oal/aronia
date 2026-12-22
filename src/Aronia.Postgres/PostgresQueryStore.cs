@@ -1142,7 +1142,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     public async ValueTask<byte[]?> FindSystemKeyAsync(string name, CancellationToken ct)
     {
-        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        // An operation can ask while it holds its own connection: from the reads' pool, which nothing holds while it waits for that one.
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = new NpgsqlCommand("SELECT value FROM system_keys WHERE name = $1", connection);
         command.Parameters.Add(Sql.Text(name));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as byte[];
@@ -1242,6 +1243,12 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     /// <summary>The connection lists and lookups run on, one after another; null: each takes one of its own.</summary>
     private NpgsqlConnection? _connection;
+
+    /// <summary>
+    /// A stack's reads on a session's connection, in its transaction. Nothing is prepared there: the settings a kept plan is made with
+    /// would last as long as the transaction.
+    /// </summary>
+    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None) { _connection = session };
 
     public async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken ct)
     {

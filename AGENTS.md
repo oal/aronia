@@ -551,7 +551,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `QueryProperties` (stack versus publishing in order) are the checks.
 - Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on
   SQLite), or `DocumentShaper.Alongside` for one that can go with the shaper's next read. Don't start tasks for them inside the engine: a read never
-  holds a connection while it waits for another, and nothing it started may outlive it. `ConcurrentReadTests`
+  holds a connection while it waits for another, and nothing it started may outlive it. What a session of `BeginQueryReadAsync` needs of the query store it
+  asks its own `StackReads`, never `IStorage.Query` (#420). An operation may ask `Query` for what takes a read's connection, never for one of its own pool. `ConcurrentReadTests`
   hold this on pools of one and two connections, and count a page's and a list's round trips.
 - Kept plans on Postgres ([02](docs/spec/02-architecture.md#kept-plans)): a published read that finds rows by key goes through `LookupAsync` or
   `KeptPlans.ReadAsync` (`PostgresQueryStore`), prepared with one plan for all values, if its text is always the same (a prepared statement stays on its connection). Anything with the reader's filter, sort, search or limit, and every

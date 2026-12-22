@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Media;
+using Aronia.Operations.Entries;
 using Aronia.Postgres;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
 using Aronia.Schema;
+using Aronia.Statistics;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -59,21 +62,88 @@ public sealed class ConcurrentReadTests
         return (resolved.Page.Document.ToJsonString() + crumbs + new JsonArray([.. answers]).ToJsonString(), site.CacheTags);
     }
 
+    /// <summary>The host's reads on the smallest budget there is: one connection for all of them. (On SQLite, as the host has them.)</summary>
+    private static (SiteReaders Readers, PostgresStorage? Small) OnOneConnection(AroniaTestHost host)
+    {
+        if (SqliteTestStorage.Selected)
+        {
+            return (host.Services.GetRequiredService<SiteReaders>(), null);
+        }
+        Assert.Equal((2, 1), PostgresStorageOptions.ConnectionSplit(3));
+        var small = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 3 });
+        var registry = host.Services.GetRequiredService<SchemaRegistry>();
+        var overlays = ActivatorUtilities.CreateInstance<StackOverlayBuilder>(host.Services, (IStorage)small);
+        var engine = new QueryEngine(small, registry, host.Services.GetRequiredService<QueryOptions>(), overlays, host.Services.GetService<IAssetUrls>());
+        return (new SiteReaders(engine, registry, host.Services.GetRequiredService<ReadScopes>(), TimeProvider.System), small);
+    }
+
+    /// <summary>
+    /// The overlay reads all it needs on the connection it has (#420): pages above and below a renamed one that both layers change,
+    /// and those below the mount that moves with it.
+    /// </summary>
+    [Fact]
+    public async Task Many_previews_of_overlapping_layers_get_their_answers_on_one_connection()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.PageAsync(host, "about", news);
+        await Routes.SettingsAsync(host, news);
+        await Entries.CreateAndPublishAsync(host, Routes.Story("tale"));
+        var lower = await Cs.CreateAsync(host, "Lower");
+        var upper = await Cs.CreateAsync(host, "Upper");
+        (await Routes.SlugAsync(host, news, "blog", lower)).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, news, upper, new JsonObject { ["summary"] = "From upper" })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, lower, upper);
+        async Task<string> PreviewAsync(SiteReaders from)
+        {
+            var answers = new List<string>();
+            foreach (var path in new[] { "/blog", "/blog/about", "/blog/2027/tale" })
+            {
+                // Each with a reader of its own, so an overlay of its own.
+                var site = await from.OpenAsync(new ReadRequest { Site = "main", PreviewToken = token }, cancellationToken: Ct);
+                var page = Assert.IsType<ResolvedPage>(await site.ResolveAsync(path, Ct));
+                answers.Add(page.Page.Document.ToJsonString() + string.Join(">", page.Breadcrumbs.Select(b => $"{b.Title} {b.Url}")));
+            }
+            return string.Join('\n', answers);
+        }
+
+        var expected = await PreviewAsync(host.Services.GetRequiredService<SiteReaders>());
+        Assert.Contains("From upper", expected, StringComparison.Ordinal);
+        var (readers, small) = OnOneConnection(host);
+        try
+        {
+            Assert.Equal(expected, await PreviewAsync(readers));
+            var answers = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => Task.Run(() => PreviewAsync(readers), Ct))).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+            Assert.All(answers, a => Assert.Equal(expected, a));
+        }
+        finally
+        {
+            await (small?.DisposeAsync() ?? ValueTask.CompletedTask);
+        }
+    }
+
+    [Theory]
+    [InlineData("query.cursor")]
+    [InlineData("authoring.cursor")]
+    [InlineData("statistics.cursor")]
+    public async Task Operations_that_have_every_connection_of_theirs_can_still_read_a_key(string key)
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics());
+        var (_, small) = OnOneConnection(host);
+        await using var _ = small;
+        var storage = small ?? host.Services.GetRequiredService<IStorage>();
+        await using var first = await storage.BeginAsync(Ct);
+        await using var second = await storage.BeginAsync(Ct);
+        // Made at startup: only making one takes an operations connection.
+        Assert.Equal(32, (await storage.Query.GetSystemKeyAsync(key, Ct)).Length);
+    }
+
     [Fact]
     public async Task Many_readers_on_one_connection_all_get_the_answers_one_gets()
     {
         await using var host = await StartAsync();
-        var readers = host.Services.GetRequiredService<SiteReaders>();
-        PostgresStorage? small = null;
-        if (!SqliteTestStorage.Selected)
-        {
-            // The smallest budget there is: one connection for every read of the host.
-            Assert.Equal((2, 1), PostgresStorageOptions.ConnectionSplit(3));
-            small = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 3 });
-            var registry = host.Services.GetRequiredService<SchemaRegistry>();
-            var engine = new QueryEngine(small, registry, host.Services.GetRequiredService<QueryOptions>(), assets: host.Services.GetService<IAssetUrls>());
-            readers = new SiteReaders(engine, registry, host.Services.GetRequiredService<ReadScopes>(), TimeProvider.System);
-        }
+        var (readers, small) = OnOneConnection(host);
         try
         {
             var expected = new List<(string Answer, IReadOnlyList<string> Tags)>();
@@ -102,8 +172,13 @@ public sealed class ConcurrentReadTests
         Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; SQLite has none.");
         await using var host = await StartAsync();
         var site = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "docs", Locale = "en" }, cancellationToken: Ct);
-        Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/page-0", Ct));
-        // The first list makes the key cursors are signed with.
+        // Until the lookups are kept: preparing them takes a round trip once per connection, and none after that.
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/page-0", Ct));
+            Assert.IsType<ResolvedNothing>(await site.ResolveAsync("/en/nothing", Ct));
+        }
+        // The first list reads the key cursors are signed with.
         await site.Query<Article>().ToListAsync(Ct);
 
         // Its route; the document with its URLs; what it references with its breadcrumbs.

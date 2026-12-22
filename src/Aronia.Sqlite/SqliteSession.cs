@@ -52,9 +52,11 @@ internal sealed class SqliteSession : IStorageSession
 
     /// <param name="timeLimit">For a read session: how long each of its statements may run.</param>
     /// <param name="committedOnly">For a read session of the Query API: it sees what is committed, as the rest of the Query API does, wherever it is begun.</param>
-    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly, TimeSpan? timeLimit = null, bool committedOnly = false)
+    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly, TimeSpan? timeLimit = null, bool committedOnly = false,
+        IStackReads? stackReads = null)
     {
         (_connections, _ambient, _readOnly, _timeLimit, _committedOnly) = (connections, ambient, readOnly, timeLimit, committedOnly);
+        _stackReads = stackReads;
         _outer = ambient.Value;
         ambient.Value = this;
         _content = new(() => new SqliteContentStore(this));
@@ -87,6 +89,11 @@ internal sealed class SqliteSession : IStorageSession
     public IIdentityStore Identity => _identity.Value;
 
     IStatisticsStore IStorageSession.Statistics => _statistics.Value;
+
+    private readonly IStackReads? _stackReads;
+
+    /// <summary>On connections of their own, which a session never keeps from them (<see cref="SqliteConnections.Sessions"/> has a limit of its own).</summary>
+    public IStackReads StackReads => _stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 
     /// <summary>The connection this session's statements run on. The stores reach it through <see cref="Read"/> and <see cref="Write"/>, which hold the gate.</summary>
     public SqliteDb Db => Root._own ?? throw new ObjectDisposedException(nameof(SqliteSession));
