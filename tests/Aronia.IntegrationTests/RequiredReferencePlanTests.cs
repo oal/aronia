@@ -233,6 +233,7 @@ public sealed class RequiredReferencePlanTests(ITestOutputHelper output)
             Assert.Equal(expected, Affected(steps, "alterField", "type", "note", holder));
         }
     }
+
     /// <summary>
     /// A plan is judged by the model it applies: a new site with a locale no site had makes an entry without variants live there too, where
     /// what it refers to isn't, a shared component among it. An entry is live wherever it refers to itself.
@@ -299,6 +300,7 @@ public sealed class RequiredReferencePlanTests(ITestOutputHelper output)
             Assert.Equal(expected, await RefusedAsync(host, entry, new JsonObject { ["handle"] = "again" }));
         }
     }
+
     /// <summary>What fewer readers may read is live: publishing refuses it as something else (<c>referenceRestricted</c>), which the step doesn't list.</summary>
     [Fact]
     public async Task A_live_target_with_fewer_readers_is_not_listed()
