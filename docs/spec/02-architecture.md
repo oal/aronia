@@ -97,6 +97,38 @@ app.Run();
 - The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
   and added with `AddSite<MainSite>()`.
 
+### Kept plans
+
+Postgres plans a statement again each time it runs, and for a page of the site that took longer than reading it. The Query API's lookups
+over what is published are therefore prepared, and each connection keeps one plan for each: the page at a path, redirects,
+breadcrumbs, routes, singletons and referenced entries. `KeptPlans` (`Aronia.Postgres`) reads them.
+
+- **Only lookups by key.** A listing, a search, the tree's walk and anything else with the reader's own filter or limit is planned
+  with its values, as before. A plan made without them read up to 1 500 times as much on 100 000 pages (a search: 66 blocks became 101 000), and
+  Postgres picks that plan by itself once such a statement is prepared, so they aren't. Nor is a preview's: its statements
+  name its layers and can carry its documents.
+- **Only statements whose text is always the same.** A prepared statement stays on its connection until that closes, so a referenced entry or a
+  singleton read for a request that selects fields, whose text is written after them, is planned each time, and so are documents by id.
+- **Lookups sent with other reads** (a page's document with its routes) are kept as they are alone. They come last in their batch, as the
+  settings they are planned with hold until its end, and only they are prepared.
+- **What a connection holds:** a statement is prepared on a connection when it was also read within the last minute, so a page asked for now and then costs no
+  extra round trip. There are about ten in all, some 2 MB of the server's memory per connection. Operations, the worker and event consumers prepare nothing.
+- **When a site grows**, a plan stays as it was made until Postgres next analyzes the tables, which autovacuum does about a minute after many rows
+  changed. After an import into an almost empty database, some lookups read a whole index until then (up to 23 000 blocks instead of 44 on 20 000 pages);
+  their answers are right. Planning each time has the same window, with other lookups. `ANALYZE` ends it at once.
+- **When tables change** (a migration, a schema plan, another host's), Postgres plans again by itself. If a returned column changed its
+  type, a prepared statement fails once on each connection; the lookup is then read again without it, and its answer is the same.
+- **The connection string wins:** a `plan_cache_mode` in its `Options` is kept, and statements are planned as it says. `Max Auto Prepare` turns on
+  Npgsql's own automatic preparation, which Aronia leaves off, since it would prepare the listings and searches too.
+- **To turn it off**, put `Max Auto Prepare=0` in the connection string, or `UsePostgres(…, o => o.PrepareStatements = false)`. Npgsql's
+  multiplexing turns it off too.
+- **Behind a pooler nothing is prepared**, the tree's walk included. One that hands each transaction to any server can run a prepared statement on a
+  server that has another under its name. The host asks each new connection once for the server's process id: PgBouncer gives its clients
+  ids of its own, and the first difference turns preparing off. For a pooler that passes the server's id on, set `PrepareStatements = false`.
+- **To prepare behind PgBouncer anyway**, set `PrepareStatements = true`, `max_prepared_statements` above 0 in PgBouncer and `No Reset On Close=true` in the
+  connection string. Without `max_prepared_statements`, reads fail or **answer with another statement's rows**; without `No Reset On Close`, Npgsql's reset between
+  requests drops statements PgBouncer counts on, and reads fail now and then.
+
 ### One process, two host names (M19)
 
 A host with a [Razor front end](07-frontend.md#the-razor-front-end-m19) serves the site and the CMS. They share a host name, or have one

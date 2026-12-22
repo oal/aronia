@@ -11,7 +11,7 @@ namespace Aronia.Postgres;
 /// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
 /// autocommit.
 /// </summary>
-internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes) : IQueryStore
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans) : IQueryStore
 {
     /// <summary>A read cancelled by the Query API's <c>statement_timeout</c> (not by the caller) as the problem it is.</summary>
     private static ProblemException? Timeout(Exception ex, CancellationToken ct) =>
@@ -34,46 +34,37 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             AnchorRouteId = r.GetUuid(14),
         };
 
+    private static RouteMatch MapRedirect(NpgsqlDataReader r) => new(MapHolder(r), r.GetText(15), r.GetText(16));
+
     public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct)
     {
         var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
-        if (await HolderAsync(this, RouteRow.Canonical).ConfigureAwait(false) is { } canonical)
+        // One connection for both steps, unless the first goes with other reads' statements.
+        await using var connection = _together is { Sent: false } ? null : await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans) { _connection = connection };
+        if (await HolderAsync(here, RouteRow.Canonical).ConfigureAwait(false) is { } canonical)
         {
             return canonical;
         }
         // Most paths end above. One that doesn't is often no page's at all, which takes both of these to say.
         RouteMatch? fallback = null, redirect = null;
-        await TogetherAsync(
+        await here.TogetherAsync(
         [
             async store => fallback = await HolderAsync((PostgresQueryStore)store, RouteRow.Fallback).ConfigureAwait(false),
-            async store => redirect = (await ((PostgresQueryStore)store).ListAsync(RedirectSql, r => new RouteMatch(MapHolder(r), r.GetText(15), r.GetText(16)), ct,
+            async store => redirect = (await ((PostgresQueryStore)store).LookupAsync(ReadSource.Published, RedirectSql, MapRedirect, ct,
                 Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).ConfigureAwait(false)).FirstOrDefault(),
         ], ct).ConfigureAwait(false);
         return fallback ?? redirect;
 
         // Only canonical paths are unique: of the pages with one fallback path, the oldest (ids sort by time) is served.
         async ValueTask<RouteMatch?> HolderAsync(PostgresQueryStore store, string kind) =>
-            (await store.ListAsync(PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", r => new RouteMatch(MapHolder(r), null, null), ct,
+            (await store.LookupAsync(ReadSource.Published, PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", r => new RouteMatch(MapHolder(r), null, null), ct,
                 Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Text(kind), Sql.TextArray(prefixes)).ConfigureAwait(false)).FirstOrDefault();
     }
 
-    public async ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(RedirectsSql, connection);
-        command.Parameters.Add(Sql.Text(siteId));
-        command.Parameters.Add(Sql.TextArray([.. locales]));
-        command.Parameters.Add(Sql.Text(path));
-        command.Parameters.Add(Sql.Time(now));
-        command.Parameters.Add(Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path)));
-        var matches = new List<RouteMatch>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            matches.Add(new RouteMatch(MapHolder(reader), reader.GetText(15), reader.GetText(16)));
-        }
-        return matches;
-    }
+    public ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct) =>
+        LookupAsync(ReadSource.Published, RedirectsSql, MapRedirect, ct,
+            Sql.Text(siteId), Sql.TextArray([.. locales]), Sql.Text(path), Sql.Time(now), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path)));
 
     public async ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken ct)
     {
@@ -285,7 +276,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return [];
         }
-        return await ListAsync(
+        return await LookupAsync(source,
             $"""
             SELECT r.*, d.visibility
             FROM {RouteSql.Effective(source)} r
@@ -314,7 +305,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     public async ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         CancellationToken ct) =>
-        await ListAsync(
+        await LookupAsync(source,
             $"""
             WITH RECURSIVE ancestors AS (
                 SELECT CASE WHEN $4 THEN $1 ELSE {ParentOf(source, "$1")} END AS id, 0 AS depth, ARRAY[$1]::uuid[] AS seen
@@ -357,7 +348,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        return await ListAsync(sql, Referenced.Map, ct, [.. parameters]).ConfigureAwait(false);
+        return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
@@ -367,7 +358,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return [];
         }
-        return await ListAsync(
+        return await LookupAsync(source,
             $"""
             SELECT ids.id, l.path, l.anchor_route_id, l.visibility
             FROM unnest($1::uuid[]) AS ids(id)
@@ -516,7 +507,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             return new Dictionary<Guid, FeedState>();
         }
-        var rows = await ListAsync(
+        var rows = await LookupAsync(source,
             $"""
             SELECT e.id, e.type, e.site_id, d.locale, d.visibility,
                    EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id) AS has_parts,
@@ -546,6 +537,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
+        // Planned each time: without the values, Postgres expects a site's share of the rows and can read a small site by its documents instead of by key.
         return await ListAsync(
             $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {QuerySql.Relation(source)} d " +
             "WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
@@ -793,7 +785,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 Sql.Int(query.Depth), Sql.Int(query.Limit), Sql.Int(query.Budget),
                 after is null ? Sql.NullTextArray() : Sql.TextArray(after.Keys), after is null ? Sql.NullUuidArray() : Sql.UuidArray(after.Ids),
                 Sql.Bool(after?.Inclusive ?? false), Sql.Text(after?.ScanKey), Sql.Uuid(after?.ScanId)]);
-            if (own is null)
+            if (own is null && plans.Enabled)
             {
                 // Prepared: planning it costs about 1.5 ms, more than most pages take to run. (A stack's walk reads its own
                 // temporary tables, made for the request, so it is planned each time anyway.)
@@ -878,8 +870,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             parameters.Add(p);
             return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
-        var rows = await ListAsync(
-            $"""
+        var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
             FROM entries e
             JOIN LATERAL (SELECT dv.* FROM {QuerySql.Relation(source)} dv WHERE dv.entry_id = e.id AND dv.site_id = $1) d ON true
@@ -887,7 +878,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE e.type = $2 AND e.site_id = $1 AND e.singleton_key = $3 AND (e.lifecycle = 'active' OR d.priority > 0)
             ORDER BY chain.n
             LIMIT 1
-            """, r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
+            """;
+        var rows = await (fields is null ? LookupAsync(source, sql, r => MapHit(r), ct, [.. parameters]) : ListAsync(sql, r => MapHit(r), ct, [.. parameters])).ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
 
@@ -1186,6 +1178,35 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
     }
 
+    /// <summary>
+    /// <see cref="ListAsync"/> for a statement that finds rows by the keys it is given, and whose text is always the same: over what is published, the server
+    /// keeps its plan (<see cref="KeptPlans"/>, which says what may not be read this way).
+    /// </summary>
+    private async ValueTask<IReadOnlyList<T>> LookupAsync<T>(ReadSource source, string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        if (source is not PublishedSource)
+        {
+            return await ListAsync(sql, map, ct, parameters).ConfigureAwait(false);
+        }
+        try
+        {
+            if (_together is { Sent: false } together)
+            {
+                return await together.AddAsync(sql, map, parameters, lookup: true).ConfigureAwait(false);
+            }
+            if (_connection is { } given)
+            {
+                return await plans.ReadAsync(given, sql, map, ct, parameters).ConfigureAwait(false);
+            }
+            await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            return await plans.ReadAsync(connection, sql, map, ct, parameters).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
     private async ValueTask<IReadOnlyList<T>> ListAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
         try
@@ -1202,10 +1223,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     {
         if (_together is { Sent: false } together)
         {
-            return await together.AddAsync(sql, map, parameters).ConfigureAwait(false);
+            return await together.AddAsync(sql, map, parameters, lookup: false).ConfigureAwait(false);
         }
-        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var own = _connection is null ? await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false) : null;
+        await using var command = new NpgsqlCommand(sql, own ?? _connection);
         command.Parameters.AddRange(parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var result = new List<T>();
@@ -1219,6 +1240,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// <summary>Set on the store that <see cref="TogetherAsync"/> gives its reads: their statements wait here for the others'.</summary>
     private ReadsTogether? _together;
 
+    /// <summary>The connection lists and lookups run on, one after another; null: each takes one of its own.</summary>
+    private NpgsqlConnection? _connection;
+
     public async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken ct)
     {
         if (reads.Count == 1)
@@ -1227,10 +1251,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             return;
         }
         var together = new ReadsTogether();
-        var store = new PostgresQueryStore(dataSource, writes) { _together = together };
+        var store = new PostgresQueryStore(dataSource, writes, plans) { _together = together };
         // Each runs until its first statement, which the batch then answers or fails; what a read asks after that, it asks by itself.
         var running = reads.Select(StartAsync).ToList();
-        await together.SendAsync(dataSource, ct).ConfigureAwait(false);
+        // (Where this store has a connection, the reads must end with the batch: another statement would wait for a second one.)
+        await together.SendAsync(dataSource, _connection, plans, ct).ConfigureAwait(false);
         await Task.WhenAll(running).ConfigureAwait(false);
 
         // A read that throws at once is a failed task too, so the others are still awaited.
@@ -1246,15 +1271,19 @@ internal sealed class ReadsTogether
     /// <summary>Whether the batch is on its way: what is asked from then on isn't in it.</summary>
     public bool Sent { get; private set; }
 
-    public Task<IReadOnlyList<T>> AddAsync<T>(string sql, Func<NpgsqlDataReader, T> map, NpgsqlParameter[] parameters)
+    /// <param name="lookup">Whether its plan may be kept (<see cref="KeptPlans"/>).</param>
+    public Task<IReadOnlyList<T>> AddAsync<T>(string sql, Func<NpgsqlDataReader, T> map, NpgsqlParameter[] parameters, bool lookup)
     {
-        var statement = new Statement<T>(sql, map, parameters);
+        var statement = new Statement<T>(sql, map, parameters, lookup);
         _statements.Add(statement);
         return statement.Answer;
     }
 
-    /// <summary>Sends the statements and answers each read, or fails them all: it throws nothing itself. The connection is given back before any read goes on.</summary>
-    public async Task SendAsync(NpgsqlDataSource dataSource, CancellationToken ct)
+    /// <summary>
+    /// Sends the statements, on <paramref name="given"/> or a connection of their own, and answers each read, or fails them all: it throws
+    /// nothing itself. Its own connection is given back before any read goes on.
+    /// </summary>
+    public async Task SendAsync(NpgsqlDataSource dataSource, NpgsqlConnection? given, KeptPlans plans, CancellationToken ct)
     {
         Sent = true;
         if (_statements.Count == 0)
@@ -1263,20 +1292,22 @@ internal sealed class ReadsTogether
         }
         try
         {
-            await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var batch = new NpgsqlBatch(connection);
-            foreach (var statement in _statements)
+            await using var own = given is null ? await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false) : null;
+            var connection = (own ?? given)!;
+            var now = Environment.TickCount64;
+            var kept = _statements.Where(s => s.Lookup && plans.Keeps(s.Sql, now)).ToList();
+            try
             {
-                batch.BatchCommands.Add(statement.Command);
+                await RunAsync(connection, kept, plans.ChoosesMode, ct).ConfigureAwait(false);
             }
-            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            foreach (var statement in _statements)
+            catch (PostgresException ex) when (kept.Count > 0 && ex.SqlState == PostgresErrorCodes.FeatureNotSupported)
             {
-                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                // "cached plan must not change result type", as in KeptPlans.ReadAsync. The batch was one transaction: all of it again, planned now.
+                foreach (var statement in _statements)
                 {
-                    statement.Read(reader);
+                    statement.StartOver();
                 }
-                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                await RunAsync(connection, [], false, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -1293,26 +1324,76 @@ internal sealed class ReadsTogether
         }
     }
 
-    private abstract class Statement(string sql, NpgsqlParameter[] parameters)
+    /// <summary>
+    /// The kept lookups go last, as the settings they are planned with hold for the rest of the batch. They are prepared in a batch of
+    /// their own (nothing is sent on a connection that has them), since preparing the whole one would leave the others' text on the connection too.
+    /// </summary>
+    private async Task RunAsync(NpgsqlConnection connection, List<Statement> kept, bool choosesMode, CancellationToken ct)
     {
-        public NpgsqlBatchCommand Command
+        List<Statement> planned = [.. _statements.Except(kept)];
+        await using var preparing = new NpgsqlBatch(connection);
+        await using var batch = new NpgsqlBatch(connection);
+        foreach (var statement in planned)
         {
-            get
+            batch.BatchCommands.Add(statement.Command());
+        }
+        if (kept.Count > 0)
+        {
+            List<NpgsqlBatchCommand> commands = [.. choosesMode ? [new NpgsqlBatchCommand(KeptPlans.Generic)] : Array.Empty<NpgsqlBatchCommand>(), .. kept.Select(s => s.Command())];
+            commands.ForEach(preparing.BatchCommands.Add);
+            await preparing.PrepareAsync(ct).ConfigureAwait(false);
+            commands.ForEach(batch.BatchCommands.Add);
+        }
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        foreach (var statement in planned)
+        {
+            await ReadAsync(statement).ConfigureAwait(false);
+        }
+        if (kept.Count > 0 && choosesMode)
+        {
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+        }
+        foreach (var statement in kept)
+        {
+            await ReadAsync(statement).ConfigureAwait(false);
+        }
+
+        async Task ReadAsync(Statement statement)
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                var command = new NpgsqlBatchCommand(sql);
-                command.Parameters.AddRange(parameters);
-                return command;
+                statement.Read(reader);
             }
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private abstract class Statement(string sql, NpgsqlParameter[] parameters, bool lookup)
+    {
+        private NpgsqlParameter[] _parameters = parameters;
+
+        public string Sql => sql;
+
+        public bool Lookup => lookup;
+
+        public NpgsqlBatchCommand Command()
+        {
+            var command = new NpgsqlBatchCommand(sql);
+            command.Parameters.AddRange(_parameters);
+            return command;
         }
 
         public abstract void Read(NpgsqlDataReader reader);
+
+        /// <summary>Forgets what was read, for another run. (A parameter belongs to one command.)</summary>
+        public virtual void StartOver() => _parameters = [.. _parameters.Select(p => p.Clone())];
 
         public abstract void Complete();
 
         public abstract void Fail(Exception exception);
     }
 
-    private sealed class Statement<T>(string sql, Func<NpgsqlDataReader, T> map, NpgsqlParameter[] parameters) : Statement(sql, parameters)
+    private sealed class Statement<T>(string sql, Func<NpgsqlDataReader, T> map, NpgsqlParameter[] parameters, bool lookup) : Statement(sql, parameters, lookup)
     {
         private readonly List<T> _rows = [];
         private readonly TaskCompletionSource<IReadOnlyList<T>> _answer = new();
@@ -1320,6 +1401,12 @@ internal sealed class ReadsTogether
         public Task<IReadOnlyList<T>> Answer => _answer.Task;
 
         public override void Read(NpgsqlDataReader reader) => _rows.Add(map(reader));
+
+        public override void StartOver()
+        {
+            base.StartOver();
+            _rows.Clear();
+        }
 
         public override void Complete() => _answer.SetResult(_rows);
 
