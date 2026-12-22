@@ -592,7 +592,7 @@ public sealed partial class WebhookSender : IDisposable
             attempt.Success ? DeliveryStates.Succeeded : dead ? DeliveryStates.Dead : DeliveryStates.Pending,
             attempt.Status, attempt.Response, attempt.Error, attempt.Success || dead ? now : now + backoff, attempt.Success ? now : null, cancellationToken).ConfigureAwait(false);
         var disabled = await session.Platform.RecordWebhookOutcomeAsync(webhook.Id, attempt.Success, _options.FailureThreshold, _options.FailurePeriod,
-            $"Disabled after {_options.FailureThreshold} or more failed attempts in a row over at least {_options.FailurePeriod} (the last: {attempt.Error}).", now, cancellationToken).ConfigureAwait(false);
+            WebhookRules.Disabled(_options.FailureThreshold, _options.FailurePeriod, attempt.Error), now, cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (disabled)
         {
@@ -722,6 +722,29 @@ public static partial class WebhookRules
     /// <summary>What a failed delivery's error says after the error itself when stored headers were left out.</summary>
     internal static string LeftOut(IEnumerable<string> names) => $" (sent without {Quoted(names)}: a request can't carry a header with that name)";
 
+    /// <summary>Why a webhook is disabled after repeated failures, with the last attempt's error.</summary>
+    internal static string Disabled(int threshold, TimeSpan period, string? error) =>
+        $"Disabled after {threshold} or more failed attempts in a row over at least {period} (the last: {error}).";
+
+    /// <summary>
+    /// A webhook's stored reason with <paramref name="instead"/> for an error that isn't certainly the core's own text (a status, the
+    /// names of headers left out, or <see cref="Unsendable"/>'s). Only the reason of <see cref="Disabled"/>, in an earlier version's
+    /// words too, holds an error; the others are the core's own.
+    /// </summary>
+    internal static string WithOwnErrorOnly(string reason, string instead)
+    {
+        if (!reason.StartsWith("Disabled after ", StringComparison.Ordinal))
+        {
+            return reason;
+        }
+        if (DisabledText().Match(reason) is not { Success: true } match)
+        {
+            return instead;
+        }
+        var error = match.Groups["error"];
+        return StatusText().IsMatch(error.Value) || IsUnsendable(error.Value) ? reason : $"{reason[..error.Index]}{instead}{reason[(error.Index + error.Length)..]}";
+    }
+
     private static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{Shown(n)}'"));
 
     /// <summary>A stored header's name as errors and logs show it. One stored before names were checked to the end may end with a newline.</summary>
@@ -729,6 +752,13 @@ public static partial class WebhookRules
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^Not sent: the webhook's stored value for '[A-Za-z0-9?-]+'(?:, '[A-Za-z0-9?-]+')* has a control character or a character outside ASCII, which a header can't carry\. Set the webhook's headers again\.\z")]
     private static partial System.Text.RegularExpressions.Regex UnsendableText();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^HTTP [0-9]{3}(?: \(sent without '[A-Za-z0-9?-]+'(?:, '[A-Za-z0-9?-]+')*: a request can't carry a header with that name\))?\z")]
+    private static partial System.Text.RegularExpressions.Regex StatusText();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^Disabled after [0-9]+ (?:or more )?failed attempts in a row(?: over at least [0-9.:]+)? \(the last: (?<error>.*)\)\.\z",
+        System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex DisabledText();
 
     /// <summary>
     /// Whether a header can carry <paramref name="value"/>: printable ASCII and tabs. The HTTP client writes a line break or
