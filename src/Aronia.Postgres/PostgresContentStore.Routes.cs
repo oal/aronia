@@ -835,20 +835,23 @@ internal sealed partial class PostgresContentStore
             """,
             r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, Guid? exceptAnchor,
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> exceptAnchors,
         DateTimeOffset now, CancellationToken ct) =>
         await ListAsync(
             """
             SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
             FROM routes x JOIN routes c ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path = ANY ($3) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
-              AND x.anchor_route_id IS DISTINCT FROM $4 AND (x.expires_at IS NULL OR x.expires_at > $5)
+              AND NOT (x.anchor_route_id = ANY ($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
             """,
             r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
             {
                 AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
             },
-            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.Uuid(exceptAnchor), Sql.Time(now)).ConfigureAwait(false);
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.UuidArray(exceptAnchors), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1 AND kind = 'prefixRedirect' AND path = ANY ($2)", ct, Sql.Uuid(anchorId), Sql.TextArray(paths)).ConfigureAwait(false);
 
     public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
     {
@@ -984,7 +987,7 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsOfEntryAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.kind = 'anchor' AND r.anchor_entry_id = $1 ORDER BY r.site_id, r.locale, r.anchor_key", MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, DateTimeOffset redirectExpiry, CancellationToken ct)
+    public async ValueTask<string?> SetAnchorAsync(RouteRow anchor, IReadOnlyCollection<Guid> along, DateTimeOffset redirectExpiry, CancellationToken ct)
     {
         var rows = await ListAsync(
             "SELECT id, path, entry_id FROM routes WHERE site_id = $1 AND locale = $2 AND kind = $3 AND anchor_key = $4 AND anchor_entry_id IS NOT DISTINCT FROM $5",
@@ -1007,9 +1010,7 @@ internal sealed partial class PostgresContentStore
             if (row.Path != anchor.Path)
             {
                 // One prefix redirect for everything below the old path.
-                await WriteAsync(
-                    "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-                    ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(row.Path)).ConfigureAwait(false);
+                await DeleteLeftBehindAsync(row.Path).ConfigureAwait(false);
                 await WriteAsync(
                     "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, expires_at, created_at) " +
                     "VALUES ($1, $2, $3, $4, 'prefixRedirect', $5, $6, $7, 301, $8, $9)",
@@ -1018,10 +1019,15 @@ internal sealed partial class PostgresContentStore
             }
         }
         // A prefix redirect from the anchor's new path would send its own routes away.
-        await WriteAsync(
-            "DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL",
-            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(anchor.Path)).ConfigureAwait(false);
+        await DeleteLeftBehindAsync(anchor.Path).ConfigureAwait(false);
         return existing?.Path;
+
+        async ValueTask DeleteLeftBehindAsync(string path) => await WriteAsync(
+            """
+            DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'prefixRedirect' AND source_entry_id IS NULL
+              AND (anchor_route_id IS NULL OR NOT (anchor_route_id = ANY ($4)))
+            """,
+            ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(path), Sql.UuidArray(along)).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> DeleteAnchorIfUnusedAsync(string siteId, string locale, string kind, string key, Guid? anchorEntry, CancellationToken ct)
@@ -1039,7 +1045,14 @@ internal sealed partial class PostgresContentStore
             }
         }
         // The anchor's prefix redirects (its earlier paths) keep working for their retention period: they become prefix
-        // redirects to the anchor's last path, where each route that was below it left a redirect of its own.
+        // redirects to the anchor's last path, where each route that was below it left a redirect of its own. One
+        // from a path that another anchor left along with it isn't needed: that one's says the same, and goes on following it.
+        await WriteAsync(
+            """
+            DELETE FROM routes x WHERE x.anchor_route_id = $1 AND x.kind = 'prefixRedirect'
+              AND EXISTS (SELECT 1 FROM routes o WHERE o.site_id = x.site_id AND o.locale = x.locale AND o.path = x.path AND o.kind = 'prefixRedirect'
+                                                   AND o.source_entry_id IS NULL AND o.id <> x.id)
+            """, ct, Sql.Uuid(id)).ConfigureAwait(false);
         await WriteAsync(
             """
             UPDATE routes x SET anchor_route_id = NULL, location = a.path

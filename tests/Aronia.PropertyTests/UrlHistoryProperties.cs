@@ -1,37 +1,39 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using CsCheck;
+using Aronia.Schema;
 using Aronia.TestModel;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
 namespace Aronia.PropertyTests;
 
-/// <summary>A change to where products and stories are, made in a changeset with the step's other changes.</summary>
+/// <summary>A change to where products, legal pages and stories are (the items), made in a changeset with the step's other changes.</summary>
 public abstract record UrlCommand;
 
-/// <summary>Moves a reference prefix: everything below the category.</summary>
+/// <summary>Moves a category's reference prefixes: everything below the category. It trades paths with the category or mount that is there.</summary>
 public sealed record RenameCategory(int Category, int Slug) : UrlCommand;
 
-/// <summary>Renames the stories' mount page, which is beside the category prefixes and may take their paths.</summary>
+/// <summary>Renames the stories' mount page, which is beside the category prefixes: it trades paths with them too.</summary>
 public sealed record RenameMountPage(int Slug) : UrlCommand;
 
-/// <summary>Changes a product's or story's path below its prefix.</summary>
+/// <summary>Changes an item's path below its prefix.</summary>
 public sealed record RenameItem(int Item, int Slug) : UrlCommand;
 
-/// <summary>Moves a product below another prefix (nothing for a story).</summary>
+/// <summary>Moves an item below another prefix (nothing for a story).</summary>
 public sealed record Recategorize(int Item, int Category) : UrlCommand;
 
-/// <summary>Takes a product or story down.</summary>
+/// <summary>Takes an item down.</summary>
 public sealed record TakeDown(int Item) : UrlCommand;
 
 /// <summary>Publishes one again.</summary>
 public sealed record PutBack(int Item) : UrlCommand;
 
-/// <summary>Publishes a new product.</summary>
-public sealed record AddProduct(int Category, int Slug) : UrlCommand;
+/// <summary>Publishes a new product or legal page.</summary>
+public sealed record AddItem(bool Legal, int Category, int Slug) : UrlCommand;
 
 /// <summary>Publishes a new category, whose prefix may be one another category left.</summary>
 public sealed record AddCategory(int Slug) : UrlCommand;
@@ -40,24 +42,25 @@ public sealed record AddCategory(int Slug) : UrlCommand;
 /// Every URL that was ever a page's leads to the page that had it last, wherever that is now, or says it is gone; and the
 /// preview of a changeset leads there before it is published. The programs move category prefixes and a mount over a small
 /// pool of paths, among renames and moves of the pages below them: leaving, taking, swapping and returning to a path all
-/// happen (#201, #278). <see cref="RouteProperties"/> checks that redirects lead somewhere, not where to.
+/// happen (#201, #278). Two types are below each category, so a category is two prefixes at one path.
+/// <see cref="RouteProperties"/> checks that redirects lead somewhere, not where to.
 /// </summary>
 public sealed class UrlHistoryProperties
 {
-    private static readonly string[] Prefixes = ["x", "y", "z", "w"];
-    private static readonly string[] Slugs = ["a", "b", "c"];
+    private static readonly string[] Prefixes = ["x", "y", "z", "w", "v"];
+    private static readonly string[] Slugs = ["a", "b", "c", "d"];
 
-    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(5, n / 2) : 20;
+    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(60, n / 2) : 60;
 
     private static readonly Gen<UrlCommand> Command = Gen.Frequency(
-        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 3], (c, s) => (UrlCommand)new RenameCategory(c, s))),
-        (3, Gen.Int[0, 3].Select(s => (UrlCommand)new RenameMountPage(s))),
-        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 2], (i, s) => (UrlCommand)new RenameItem(i, s))),
+        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 4], (c, s) => (UrlCommand)new RenameCategory(c, s))),
+        (3, Gen.Int[0, 4].Select(s => (UrlCommand)new RenameMountPage(s))),
+        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 3], (i, s) => (UrlCommand)new RenameItem(i, s))),
         (2, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 5], (i, c) => (UrlCommand)new Recategorize(i, c))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new TakeDown(i))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new PutBack(i))),
-        (2, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 2], (c, s) => (UrlCommand)new AddProduct(c, s))),
-        (1, Gen.Int[0, 3].Select(s => (UrlCommand)new AddCategory(s))));
+        (2, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Int[0, 3], (l, c, s) => (UrlCommand)new AddItem(l, c, s))),
+        (1, Gen.Int[0, 4].Select(s => (UrlCommand)new AddCategory(s))));
 
     private static readonly Gen<UrlCommand[][]> Program =
         Gen.Frequency((3, Command.Array[1, 1]), (2, Command.Array[2, 4])).Array[2, 14];
@@ -68,7 +71,7 @@ public sealed class UrlHistoryProperties
         await Program.SampleAsync(
             async program =>
             {
-                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+                await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
                 await new Runner(host).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
@@ -77,11 +80,36 @@ public sealed class UrlHistoryProperties
             print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}")));
     }
 
+    /// <summary>The test model with legal pages below a category too, at the products' prefix.</summary>
+    private sealed class TwoTypesBelowACategory : IContentModel
+    {
+        public static ContentModel Model { get; } = Edited();
+
+        private static ContentModel Edited()
+        {
+            var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+            JsonObject Type(string key) => manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == key)!.AsObject();
+            var (product, legal) = (Type("product"), Type("legalPage"));
+            legal["route"] = product["route"]!.DeepClone();
+            legal["fields"]!.AsArray().Add(product["fields"]!.AsArray().Single(f => (string?)f!["key"] == "category")!.DeepClone());
+            legal.Remove("parentTypes");
+            legal.Remove("leaf");
+            var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+            manifest["hash"] = hash;
+            return new ContentModel(manifest.ToJsonString(), hash, TestModel.TestModel.Model.Types, TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    /// <summary>A page below a prefix, where the step so far leaves it.</summary>
+    private sealed record Item(string Id, string Type, string Prefix, string Slug, bool Live = true);
+
     private sealed class Runner(AroniaTestHost host)
     {
         private readonly List<string> _categories = [];
-        private readonly List<(string Id, bool Story)> _items = [];
         private readonly Dictionary<string, string> _lastAt = new(StringComparer.Ordinal);
+        /// <summary>The slugs of the categories and the mount page.</summary>
+        private Dictionary<string, string> _prefixes = new(StringComparer.Ordinal);
+        private List<Item> _items = [];
         private string _mount = "";
 
         public async Task RunAsync(UrlCommand[][] program)
@@ -89,19 +117,21 @@ public sealed class UrlHistoryProperties
             var home = await PublishedAsync(Page("home", null));
             var products = await PublishedAsync(Page("products", home));
             _mount = await PublishedAsync(Page("news", products));
+            _prefixes[_mount] = "news";
             await PublishedAsync(new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = _mount } });
             foreach (var slug in Prefixes[..3])
             {
                 _categories.Add(await PublishedAsync(Category(slug)));
+                _prefixes[_categories[^1]] = slug;
             }
-            _items.Add((await PublishedAsync(Product("a", _categories[0])), false));
-            _items.Add((await PublishedAsync(Product("b", _categories[0])), false));
-            _items.Add((await PublishedAsync(Product("a", _categories[1])), false));
-            _items.Add((await PublishedAsync(Product("c", _categories[2])), false));
-            _items.Add((await PublishedAsync(new JsonObject
+            foreach (var (type, category, slug) in new[] { ("product", 0, "a"), ("legalPage", 0, "b"), ("product", 1, "a"), ("legalPage", 1, "c"), ("product", 2, "c") })
+            {
+                _items.Add(new Item(await PublishedAsync(Below(type, slug, _categories[category])), type, _categories[category], slug));
+            }
+            _items.Add(new Item(await PublishedAsync(new JsonObject
             {
                 ["type"] = "story", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "a", ["heading"] = "a", ["publishedOn"] = "2027-03-01" },
-            }), true));
+            }), "story", _mount, "a"));
             await CheckAsync("At the start", null);
             for (var step = 0; step < program.Length; step++)
             {
@@ -113,7 +143,7 @@ public sealed class UrlHistoryProperties
         {
             host.Clock.Advance(TimeSpan.FromMinutes(1));
             var changeset = (string)(await SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Step" })).Json!["id"]!;
-            var (categories, items) = (_categories.Count, _items.Count);
+            var (categories, items, prefixes) = (_categories.Count, _items.ToList(), new Dictionary<string, string>(_prefixes, StringComparer.Ordinal));
             foreach (var command in commands)
             {
                 await ExecuteAsync(command, changeset);
@@ -129,11 +159,11 @@ public sealed class UrlHistoryProperties
             var published = await SendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", new JsonObject());
             if (published.Status != HttpStatusCode.OK)
             {
-                // Two prefixes or pages on one path, or nothing to publish.
+                // Nothing to publish, or a story is put back without its date (its invariant part, which came down with it).
                 Expect((int)published.Status is 409 or 422 or 400, $"{when}: publishing answered {(int)published.Status}: {published.Json}");
                 await SendAsync(HttpMethod.Post, $"changesets/{changeset}/abandon", new JsonObject());
                 _categories.RemoveRange(categories, _categories.Count - categories);
-                _items.RemoveRange(items, _items.Count - items);
+                (_items, _prefixes) = (items, prefixes);
                 previewed.Clear();
             }
             await CheckAsync(when, previewed);
@@ -144,39 +174,84 @@ public sealed class UrlHistoryProperties
             switch (command)
             {
                 case RenameCategory(var category, var slug):
-                    await SetAsync(_categories[category % _categories.Count], changeset, "slug", Prefixes[slug], "en");
+                    await MovePrefixAsync(_categories[category % _categories.Count], Prefixes[slug], changeset);
                     break;
                 case RenameMountPage(var slug):
-                    await SetAsync(_mount, changeset, "slug", Prefixes[slug]);
+                    await MovePrefixAsync(_mount, Prefixes[slug], changeset);
                     break;
                 case RenameItem(var item, var slug):
-                    await SetAsync(_items[item % _items.Count].Id, changeset, "slug", Slugs[slug]);
+                    await PutAsync(item, i => i with { Slug = Slugs[slug] }, changeset);
                     break;
-                case Recategorize(var item, var category) when !_items[item % _items.Count].Story:
-                    await SetAsync(_items[item % _items.Count].Id, changeset, "category", _categories[category % _categories.Count]);
+                case Recategorize(var item, var category) when _items[item % _items.Count].Type != "story":
+                    await PutAsync(item, i => i with { Prefix = _categories[category % _categories.Count] }, changeset);
                     break;
                 case TakeDown(var item):
-                    await SendAsync(HttpMethod.Post, $"entries/{_items[item % _items.Count].Id}/unpublish", new JsonObject { ["changeset"] = changeset });
+                    var (index, down) = (item % _items.Count, _items[item % _items.Count]);
+                    if ((await SendAsync(HttpMethod.Post, $"entries/{down.Id}/unpublish", new JsonObject { ["changeset"] = changeset })).Status == HttpStatusCode.OK)
+                    {
+                        _items[index] = down with { Live = false };
+                    }
                     break;
                 case PutBack(var item):
-                    // A draft of its own, so that the changeset publishes it.
-                    var id = _items[item % _items.Count];
-                    await SetAsync(id.Id, changeset, id.Story ? "heading" : "name", $"again {Guid.NewGuid():N}");
+                    await PutAsync(item, i => i, changeset);
                     break;
-                case AddProduct(var category, var slug):
-                    if (await CreateAsync(Product(Slugs[slug], _categories[category % _categories.Count]), changeset) is { } product)
+                case AddItem(var legal, var category, var slug):
+                    var added = new Item("", legal ? "legalPage" : "product", _categories[category % _categories.Count], Slugs[slug]);
+                    if (!Taken(added))
                     {
-                        _items.Add((product, false));
+                        _items.Add(added with { Id = await CreateAsync(Below(added.Type, added.Slug, added.Prefix), changeset) });
                     }
                     break;
-                case AddCategory(var slug):
-                    if (await CreateAsync(Category(Prefixes[slug]), changeset) is { } added)
-                    {
-                        _categories.Add(added);
-                    }
+                case AddCategory(var slug) when !_prefixes.ContainsValue(Prefixes[slug]):
+                    _categories.Add(await CreateAsync(Category(Prefixes[slug]), changeset));
+                    _prefixes[_categories[^1]] = Prefixes[slug];
                     break;
             }
         }
+
+        /// <summary>Gives a category or the mount page a slug; what has it takes the other's, as two can't be at one path.</summary>
+        private async Task MovePrefixAsync(string entry, string slug, string changeset)
+        {
+            var was = _prefixes[entry];
+            if (_prefixes.FirstOrDefault(p => p.Value == slug).Key is { } holder && holder != entry)
+            {
+                await SlugAsync(holder, was);
+            }
+            await SlugAsync(entry, slug);
+
+            async Task SlugAsync(string id, string value)
+            {
+                Expect(await SetAsync(id, changeset, "slug", value, id == _mount ? null : "en"), $"'{id}' can't be renamed.");
+                _prefixes[id] = value;
+            }
+        }
+
+        /// <summary>Drafts an item where the change has it, which publishes it again too; nothing when another item is there.</summary>
+        private async Task PutAsync(int item, Func<Item, Item> change, string changeset)
+        {
+            var index = item % _items.Count;
+            var (was, now) = (_items[index], change(_items[index]) with { Live = true });
+            if (Taken(now))
+            {
+                return;
+            }
+            // A draft of its own in any case, so that the changeset publishes it.
+            var drafted = await SetAsync(was.Id, changeset, was.Type == "product" ? "name" : "heading", $"again {Guid.NewGuid():N}");
+            if (drafted && now.Slug != was.Slug)
+            {
+                await SetAsync(was.Id, changeset, "slug", now.Slug);
+            }
+            if (drafted && now.Prefix != was.Prefix)
+            {
+                await SetAsync(was.Id, changeset, "category", now.Prefix);
+            }
+            if (drafted)
+            {
+                _items[index] = now;
+            }
+        }
+
+        private bool Taken(Item item) => _items.Any(i => i.Live && i.Id != item.Id && i.Prefix == item.Prefix && i.Slug == item.Slug);
 
         /// <summary>Notes who is where, and follows every URL so far.</summary>
         private async Task CheckAsync(string when, Dictionary<string, string>? previewed)
@@ -246,18 +321,18 @@ public sealed class UrlHistoryProperties
         private static JsonObject Category(string slug) =>
             new() { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = slug, ["slug"] = slug } };
 
-        private static JsonObject Product(string slug, string category) =>
-            new() { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = category } };
+        private static JsonObject Below(string type, string slug, string category) =>
+            new() { ["type"] = type, ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, [type == "product" ? "name" : "heading"] = slug, ["category"] = category } };
 
         private async Task<string> PublishedAsync(JsonObject body)
         {
             var id = await CreateAsync(body, null);
             var published = await SendAsync(HttpMethod.Post, $"entries/{id}/publish", new JsonObject());
             Expect(published.Status == HttpStatusCode.OK, $"Publishing {body.ToJsonString()} answered {published.Json}");
-            return id!;
+            return id;
         }
 
-        private async Task<string?> CreateAsync(JsonObject body, string? changeset)
+        private async Task<string> CreateAsync(JsonObject body, string? changeset)
         {
             if (changeset is not null)
             {
@@ -268,7 +343,8 @@ public sealed class UrlHistoryProperties
             return (string)json!["entry"]!["id"]!;
         }
 
-        private async Task SetAsync(string entry, string changeset, string field, string value, string? locale = null)
+        /// <summary>Drafts a value in the step's changeset; false where that takes the page down, so that it can't draft it too.</summary>
+        private async Task<bool> SetAsync(string entry, string changeset, string field, string value, string? locale = null)
         {
             var body = new JsonObject { ["set"] = new JsonObject { [field] = value }, ["changeset"] = changeset };
             if (locale is not null)
@@ -276,9 +352,9 @@ public sealed class UrlHistoryProperties
                 body["locale"] = locale;
             }
             var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", body);
-            // The step's changeset may already take the page down, and then it can't draft it too.
-            Expect(status == HttpStatusCode.OK || (status == HttpStatusCode.BadRequest && ((string?)json?["detail"])?.Contains("unpublishes the entry", StringComparison.Ordinal) == true),
-                $"Setting {field} of {entry} to '{value}' answered {(int)status}: {json}");
+            var takesDown = status == HttpStatusCode.BadRequest && ((string?)json?["detail"])?.Contains("unpublishes the entry", StringComparison.Ordinal) == true;
+            Expect(status == HttpStatusCode.OK || takesDown, $"Setting {field} of {entry} to '{value}' answered {(int)status}: {json}");
+            return !takesDown;
         }
 
         private async Task<(HttpStatusCode Status, JsonNode? Json)> SendAsync(HttpMethod method, string url, JsonObject body)

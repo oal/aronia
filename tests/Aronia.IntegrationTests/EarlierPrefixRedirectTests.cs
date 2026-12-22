@@ -26,7 +26,7 @@ public sealed class EarlierPrefixRedirectTests
         await Routes.PublishAsync(host, entry);
     }
 
-    private static async Task<string> UrlAsync(AroniaTestHost host, string entry)
+    internal static async Task<string> UrlAsync(AroniaTestHost host, string entry)
     {
         await using var connection = await TestDb.OpenAsync(host);
         await using var command = connection.Command(
@@ -35,7 +35,7 @@ public sealed class EarlierPrefixRedirectTests
     }
 
     /// <summary>The entry a URL leads to through its redirects; the last status and reason when it leads to none.</summary>
-    private static async Task<string> FollowAsync(AroniaTestHost host, string url, string? preview = null)
+    internal static async Task<string> FollowAsync(AroniaTestHost host, string url, string? preview = null)
     {
         for (var hop = 0; ; hop++)
         {
