@@ -410,9 +410,15 @@ public sealed class MediaTests : IDisposable
     [InlineData("VipsForeignLoad: \"/srv/up loads/mine.upload.clean\" is bad\n", "VipsForeignLoad: \"the file\" is bad")]
     [InlineData("unable to open /srv/blobs/ab/cd\n\n", "the file can't be read as an image")]
     [InlineData("C:\\Temp\\0123.upload: bad header\nwebp: image/webp 3/4 rows", "webp: image/webp 3/4 rows")]
+    [InlineData("VipsForeignLoad: \"data/staging/0123.upload\" is not a known file format\nVipsJpeg: bad", "VipsJpeg: bad")]
+    [InlineData("0123.upload.clean: bad header", "the file can't be read as an image")]
     [InlineData("", "the file can't be read as an image")]
     public void An_images_error_names_no_other_file(string error, string expected) =>
         Assert.Equal(expected, NetVipsImageProcessor.Message(error, "/srv/up loads/mine.upload", "/srv/up loads/mine.upload.clean"));
+
+    [Fact]
+    public void A_relative_staging_folder_is_used_by_its_full_path() =>
+        Assert.Equal(Path.Combine(Directory.GetCurrentDirectory(), "data", "staging"), new MediaOptions { StagingDirectory = Path.Combine("data", "staging") }.Staging);
 
     [Fact]
     public async Task The_blob_collector_removes_unreferenced_blobs_after_the_grace_period_and_only_by_allow_destructive()

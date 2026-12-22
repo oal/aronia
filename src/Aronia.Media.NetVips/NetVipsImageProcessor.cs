@@ -184,7 +184,8 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         {
             error = error.Replace(path, "the file", StringComparison.Ordinal);
         }
-        var lines = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(line => !RootedPath().IsMatch(line));
+        var lines = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !RootedPath().IsMatch(line) && !line.Contains(".upload", StringComparison.Ordinal));
         return string.Join(": ", lines) is { Length: > 0 } message ? message : "the file can't be read as an image";
     }
 
