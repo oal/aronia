@@ -89,6 +89,12 @@ export const nb: Catalog = {
   "reason.draftedChildren": "Det ligger sider under denne siden",
   "reason.draftedChildren.text": "Sider som er opprettet i dette endringssettet, ligger under den, så de ville blitt stående uten en side over seg om den ble fjernet.",
   "reason.draftedChildren.hint": "Fjern de sidene fra endringssettet først, eller flytt dem under en annen side.",
+  "reason.treeCycle": "Siden kan ikke flyttes dit",
+  "reason.treeCycle.text": "Den nye forelderen er siden selv, eller en av sidene under den.",
+  "reason.treeCycle.hint": "Velg en forelder som ikke ligger under siden.",
+  "reason.treeCycle.loop": "Sidene ville ligget under hverandre",
+  "reason.treeCycle.loop.text": "Når dette endringssettet publiseres, ville hver av disse sidene ligget under den neste, og den siste under den første.",
+  "reason.treeCycle.loop.hint": "Flytt en av dem i dette endringssettet, under en side som verken er i listen eller ligger under en av dem, og sjekk på nytt.",
 
   "home.greeting": "Hei, {name}",
   "home.lede": "Det som venter på deg i dag, og det du jobbet med sist.",

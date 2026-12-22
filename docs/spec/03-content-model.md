@@ -51,7 +51,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   take turns on the changeset's draft-routes lock (ADR 0022), so the second sees the first. A loop can still form across
   layers: a changeset moves `a` under `b`, then `b` is published under `a`. Each move was fine where it was made; the
   changeset then can't publish as it stands (`treeCycle`, from `changesets.validate`, its publish and a scheduled
-  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. Its pages
+  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. The refusal
+  names the loop's pages and has a hint of its own for it ([06](06-api.md#errors), #222). Its pages
   have no place in that changeset's tree, and every walk of it is bounded: `sites.tree` and the Query API's tree step
   over a page already on the walk's path, and walks up stop at a page met twice.
 - **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key
@@ -451,11 +452,13 @@ comes due.
   nothing else (the page comes back after its siblings). Drafts of a layer where the entry is still deleted don't
   count (a shared draft left over on a deleted entry, or drafts below a lower layer's delete, don't publish): the merge
   starts at the layer that restores it (M10-C2), and a changeset's recorded restore shows nothing of its own once the
-  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames or
-  moves takes its path under the parent's path in the stack, and pages below a merged page whose path changed move
-  with it. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
-  category whose slug changes) drafted in a layer moves the pages below it in that layer; a mounted page takes its
-  mount's path from the highest layer that moves the mount (else the published one); reference prefixes of a merged
+  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames,
+  moves or creates takes its path under the parent's path in the stack, and so does everything below a merged page,
+  however deep, along the stack's own tree: a page that has an address only once the layers are read together gives the
+  pages below it theirs. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
+  category whose slug changes) drafted in a layer moves the pages below it in that layer. A mount is at the path, in the
+  stack, of the page the merged settings point to, whichever layers point the settings there and rename or move that page,
+  and the mounted pages, published or drafted in any layer, are below it. Reference prefixes of a merged
   entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
   the rest read as their highest layer has them and the response carries an `overlayLimited` warning
   ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
@@ -724,7 +727,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), and always for a shared component. A required reference from a document in locale L
-  is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are
+  is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
+  the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
   text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
   allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
@@ -1046,8 +1050,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
   one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
-  from history at the same path. A redirect to a page that is live only in a fallback locale goes to its URL there,
-  at publish and at resolve alike.
+  from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
+  locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
+  goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
   and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its

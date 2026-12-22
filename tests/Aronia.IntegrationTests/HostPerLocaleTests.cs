@@ -391,7 +391,7 @@ public sealed class HostPerLocaleTests
     public async Task Route_history_and_manual_redirects_are_per_locale_and_redirects_carry_it()
     {
         await using var host = await Hosts.StartWithHostsAsync();
-        var (_, _, guide) = await SeedAsync(host);
+        var (author, root, guide) = await SeedAsync(host);
 
         // A slug changed in nb leaves nb's old path redirecting, and en's untouched.
         (await host.Authoring.PatchJson($"entries/{guide}", new JsonObject { ["locale"] = "nb", ["set"] = new JsonObject { ["slug"] = "rettledning" } })).Expect(HttpStatusCode.OK);
@@ -421,6 +421,26 @@ public sealed class HostPerLocaleTests
         Assert.Equal("/rettledning", (string?)campaign["location"]);
         Assert.Equal("nb", (string?)campaign["locale"]);
         (await host.Query.GetJson(Url("https://www.example.com/kampanje"))).Problem(HttpStatusCode.NotFound, "not_found", "route");
+
+        // A redirect on nb's host can point at a page live only in nb, and not at one its locale's chain can't reach.
+        var onlyNb = await Entries.CreateAsync(host, Article("bare-norsk", "Bare norsk", author, root));
+        await AddNbAsync(host, onlyNb, "bare-norsk", "Bare norsk");
+        (await host.Authoring.PostJson($"entries/{onlyNb}/unpublish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        await Entries.CreateAndPublishAsync(host, Redirect("/gammel", "nb", new JsonObject { ["kind"] = "internal", ["ref"] = onlyNb }));
+        var onlyNbRedirect = (await host.Query.GetJson(Url("https://www.example.no/gammel"))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/bare-norsk", (string?)onlyNbRedirect["location"]);
+        var wrongLocale = await Entries.CreateAsync(host, Redirect("/gammel-en", "en", new JsonObject { ["kind"] = "internal", ["ref"] = onlyNb }));
+        (await host.Authoring.PostJson($"entries/{wrongLocale}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+
+        // A redirect that doesn't say its locale is refused for that, also when its target goes down with it.
+        var changeset = await Cs.CreateAsync(host);
+        var unnamed = Redirect("/uten", "nb", new JsonObject { ["kind"] = "internal", ["ref"] = guide }).With("changeset", changeset);
+        unnamed["fields"]!.AsObject().Remove("fromLocale");
+        await Entries.CreateAsync(host, unnamed);
+        (await host.Authoring.PostJson($"entries/{guide}/unpublish", new JsonObject { ["locales"] = new JsonArray("en"), ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        var validated = (await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("fromLocale", validated.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"referenced\"", validated.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]

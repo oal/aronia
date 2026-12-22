@@ -1365,6 +1365,10 @@ internal sealed partial class PostgresContentStore
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
     internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = ANY($1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",
+            r => r.GetGuid(0), ct, Sql.UuidArray(layerIds), Sql.TextArray(types)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1::uuid IS NULL OR layer_id = $1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.TextArray(types)).ConfigureAwait(false);

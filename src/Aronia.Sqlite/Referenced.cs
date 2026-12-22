@@ -25,6 +25,12 @@ internal static class RouteSql
         };
 
     /// <summary>
+    /// <see cref="Of"/> in a stack. The site is written <c>+r.site_id</c>, so SQLite finds a layer's routes by the entry and not by
+    /// the site, which would read every route of the layer for each entry.
+    /// </summary>
+    internal const string InStackSql = "SELECT * FROM stack_routes r WHERE r.entry_id = $1 AND +r.site_id = $2 AND ($3 IS NULL OR r.locale = $3) ORDER BY r.locale";
+
+    /// <summary>
     /// The columns of <see cref="Canonical"/>: the canonical routes of an entry (<c>$1</c>) in a site (<c>$2</c>) as a source
     /// sees them, in one locale (<c>$3</c>) or all.
     /// </summary>
@@ -32,7 +38,7 @@ internal static class RouteSql
     {
         SqliteParameter[] parameters = [Sql.Uuid(entry), Sql.Text(site), Sql.Text(locale)];
         return source is StackSource
-            ? db.List("SELECT * FROM stack_routes r WHERE r.entry_id = $1 AND r.site_id = $2 AND ($3 IS NULL OR r.locale = $3) ORDER BY r.locale", Map, parameters)
+            ? db.List(InStackSql, Map, parameters)
             : db.List($"{Canonical} AND r.entry_id = $1 AND r.site_id = $2 AND ($3 IS NULL OR r.locale = $3) ORDER BY r.locale", Map, parameters);
     }
 

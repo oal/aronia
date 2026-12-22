@@ -622,6 +622,21 @@ internal static partial class EntryLoader
     };
 
     /// <summary>
+    /// An entry's title as a layer has it, in the locale it is summarised in, or null when it isn't the actor's to read there: it was
+    /// created in another changeset, or a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21).
+    /// </summary>
+    public static string? TitleIn(OperationContext ctx, EntryInputs input, Guid? layer)
+    {
+        var entry = input.Entry;
+        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
+        {
+            return null;
+        }
+        var loaded = Load(ctx, input, layer);
+        return Title(type, loaded.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, loaded)));
+    }
+
+    /// <summary>
     /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a
     /// <c>[Title]</c> its first text field that isn't blank and that every reader gets. An asset whose title field is
     /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is

@@ -336,7 +336,10 @@ the announcer, and owns the sheet (open, made, `useSheet`, focus back to Preview
 (`Editor`, keyed by entry, locale, layer and reload) renders its header and inspector into those slots with
 `createPortal` and tells the frame its arrangement, translation mode and what the pane previews (`setChrome`; while the
 pages that use an entry without a route are read it says nothing, so the frame keeps its arrangement and the preview).
-So switching entries never moves or remounts the iframe. While the next entry is read the previous form stays on screen
+So switching entries never moves or remounts the iframe. The arrangement can change under an open form (those pages or
+the sites read, the window resized), so the form is one element in all of them, never one per arrangement: the field
+`?field=` focused, and the caret, stay while its panel is the one shown (a narrow window opens on the tab the side column
+had). While the next entry is read the previous form stays on screen
 (its header, the frame and the preview), the inspector `aria-busy` with *Loading…* in place of its tabs and panels, and
 its leave check stands down (the address already moved on; the router asked it before). Focus that was in the old form
 goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
@@ -549,9 +552,10 @@ M12-B (as built below). Decisions the sections here leave open:
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
   path still holds its base, dropped when it already holds the value, and otherwise shown as a conflict, so a change
   typed while a batch was out never goes over someone else's save of the same field (the core checks only the
-  batch's own fields). A batch's own values are adopted from its answer. Batches stay internally consistent as changes
-  are added and rebased: a value set inside an item the batch removes, or inside a value it sets whole, folds into or
-  gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
+  batch's own fields). A sent value the person has typed over since conflicts with the latest one as yours, and not at
+  all when that is what the draft holds. A batch's own values are adopted from its answer. Batches stay internally
+  consistent as changes are added and rebased: a value set inside an item the batch removes, or inside a value it sets
+  whole, folds into or gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
   same idempotency key. A refresh no newer than the state the form shows (by revision) is ignored. *M13-A*: one
   that comes while a batch is out is kept, and used when the batch's answer (or a conflict's re-read) is older than it
   (a retry can be answered from the idempotency record); the batch's own places are then adopted only where nothing
@@ -567,7 +571,9 @@ M12-B (as built below). Decisions the sections here leave open:
   revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
   Typing at a held change's place replaces it. No operation names an item that isn't in the draft: one placed beside an
   item that was refused, or put in and taken out again before it was sent, is placed beside the nearest one left, so the
-  list keeps the order shown. *M12-B2*: index-based pointers are read against the draft the core
+  list keeps the order shown. Held changes apply after everything unsent, and an item one of them puts in or moves is
+  placed again where it was shown whenever the list under it changes, so the order stays whatever comes of later saves.
+  *M12-B2*: index-based pointers are read against the draft the core
   counted in: the server's fields with the refused batch applied as the core applies a patch (ops in order, then
   `set` and `unset` outer paths first: `applyAsPatch`), so a refusal inside an item that an insert moved lands on that
   item. Values are compared by identity (`identityOf`): a reference by its id, a shared component by its `ref`, never by
@@ -579,7 +585,8 @@ M12-B (as built below). Decisions the sections here leave open:
   writer's saves, stale and fresh refreshes and the person's choices. It checks that no save of the other writer's is
   ever overwritten unseen, that the form never shows an older state than it showed, that every typed value ends up
   saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts and names no item that
-  isn't in the draft it is based on, in the order the form shows. *M12-B2*: the host
+  isn't in the draft it is based on, in the order the form shows, and that neither sending nor what comes of it changes
+  that order in a list nobody else touched. *M12-B2*: the host
   stores references and shared components as the core does (an id, a `ref`) and expands them on reads (stubs with
   titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
   core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
@@ -703,7 +710,10 @@ runs `changesets.validate` or the publish dry run and lists every problem of thi
 validation found, linked to its field, locale and component (a problem in another locale switches the form there).
 When the changeset is invalid but this entry has no problem, the panel says that other entries have problems and links
 to the changeset; it never says there are none while the changeset can't publish. The changeset page's Validation
-groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Validation itself
+groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Pages that would be
+under each other (`treeCycle`, #222) are listed by title, each linked to its editor in the layer, wherever the refusal shows (Validation,
+the problems panel, a publish, a move), with what to do in the admin's own words: another parent for a move, a page moved out of the
+loop for a changeset. Validation itself
 runs in phases (entries, then routes, then scheduled changesets) and stops after the first phase with problems: entries
 and routes collect all their problems (a path that can't be planned at all, and the moves check after the route checks,
 still stop the phase at the first), and scheduled changesets report the first scheduled changeset the change breaks, as
@@ -896,7 +906,8 @@ layer's draft route, M15-B). A page
   text (never a list item's inside it) or a node view's field focused, or, for an editor that is a group (a list, references, a choice, sections), the
   group itself, named by its label; a path the form has no row for falls back to its closest parent) and marks it, as
   **Go to field** does, with a violet edge and a faint violet wash until focus or a click goes elsewhere; another locale
-  or entry opens that form at the field (`?field=`). In the tabs layout it switches to the Form tab first.
+  or entry opens that form at the field (`?field=`). The form is shown first: its tab, and the narrow arrangement's sheet
+  closes.
 - **Highlight to the preview**: focusing anything inside a field's row or a list item's header posts
   `aronia:highlight` with that path (an item's whole path for its header); the last one is sent again when the overlay
   says it is ready (a new page, a refresh).
@@ -944,8 +955,8 @@ layer's draft route, M15-B). A page
   frame already shows the new entry's page (paths compared without a trailing slash) or while its page is still being
   read, so nothing loads again. A region clicked for an entry without a route keeps the page it was clicked on (chosen
   in the page picker once the pages that use the entry are read, when it is one of them); a region of another entry
-  with a page opens that page. In the narrow arrangement the sheet stays open on the page while the form behind it
-  switches.
+  with a page opens that page. In the narrow arrangement the sheet stays open on a page followed while the form behind it
+  switches; a region clicked closes it, whichever entry's, since the field it points at is behind it.
 
 
 *As built (M16-C)*, the preview in the Canvas layout ([Layout](#layout)):

@@ -16,6 +16,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
 import { Icon } from "../components/icons.js";
+import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
 import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
@@ -26,7 +27,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
+import { cyclePages, errorText, explainProblem, releaseLeaseOnExit, type CyclePage, type PreviewPlace } from "../api.js";
 import type { EditorSearch } from "./search.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
@@ -79,16 +80,16 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   useEffect(() => {
     const before = seen.current;
     seen.current = { url: changeset, working: working.changeset };
-    const go = (to: string | null) =>
-      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}) }, replace: true });
+    const go = (to: string | null, field?: string) =>
+      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(field ? { field } : {}) }, replace: true });
     // The address leading: the open form already let it go (navigating asks it first), so the tab follows unasked. The
     // switch leading: it asked the open form before it switched (`useWorkingIn().guard`), so the form follows.
     if (before === null) {
       if (changeset !== null && changeset !== working.changeset) working.follow(changeset);
-      else if (changeset === null && working.changeset !== null) go(working.changeset);
+      else if (changeset === null && working.changeset !== null) go(working.changeset, search.field);
     } else if (before.working !== working.changeset && working.changeset !== changeset) go(working.changeset);
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
-  }, [changeset, working, navigate, id, search.locale]);
+  }, [changeset, working, navigate, id, search.locale, search.field]);
   // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
   // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
   const settled = changeset === working.changeset && !working.checking;
@@ -414,6 +415,8 @@ export interface EntryProblem {
   title: string;
   message: string;
   hint: string | null;
+  /** The pages of a loop this page is in (`treeCycle`). */
+  pages?: readonly CyclePage[];
 }
 
 /** The part of a found problem that locates it in the form. */
@@ -750,6 +753,14 @@ function Editor({
     setTab(next);
     if (writeWide) setSideOpen(true);
   };
+  // The sheet makes way for the field it points at (focus goes to the field, not back to Preview), once the page behind
+  // it is no longer inert.
+  const reveal = (path: string) => {
+    if (sheetOpen) {
+      closeSheet(false);
+      requestAnimationFrame(() => revealPath(path));
+    } else revealPath(path);
+  };
   const formRef = useRef<HTMLFormElement>(null);
 
   // A field focused in the form outlines its regions in the preview.
@@ -763,16 +774,21 @@ function Editor({
     };
     form.addEventListener("focusin", onFocusIn);
     return () => form.removeEventListener("focusin", onFocusIn);
-  }, [channel, target.entry, layout]);
+  }, [channel, target.entry]);
 
   // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
   // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
-  // (the channel sends the outline again once the overlay is listening).
+  // (the channel sends the outline again once the overlay is listening). The form is shown first: its tab, and the sheet
+  // the region was clicked in makes way.
+  const openAtField = useLatest((path: string) => {
+    if (!writeWide) setTab("fields");
+    reveal(path);
+  });
   useEffect(() => {
     if (!focusField) return;
     channel?.highlight({ entry: target.entry, path: focusField });
-    revealPath(focusField);
-  }, [focusField, channel, target.entry]);
+    openAtField(focusField);
+  }, [focusField, channel, target.entry, openAtField]);
 
   // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
   const focusFromPreview = useLatest((focus: FocusRequest) => {
@@ -786,12 +802,7 @@ function Editor({
       return;
     }
     showForm();
-    // The sheet makes way for the field it points at (focus goes to the field, not back to Preview), once the page
-    // behind it is no longer inert.
-    if (sheetOpen) {
-      closeSheet(false);
-      requestAnimationFrame(() => revealPath(focus.path));
-    } else revealPath(focus.path);
+    reveal(focus.path);
   });
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
@@ -824,16 +835,19 @@ function Editor({
         for (const item of items) {
           const listed = (item.problem.errors ?? []) as ProblemError[];
           if (item.entry === target.entry) {
-            if (listed.length > 0) {
+            const pages = cyclePages(item.problem.reason, item.problem.extensions);
+            const explained = explainProblem(item.problem.reason, item.problem.extensions, i18n);
+            if (listed.length > 0 && pages.length === 0) {
               errors.push(...listed);
             } else {
               // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
               const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
               notices.push({
                 code,
-                title: item.problem.title,
-                message: item.problem.detail ?? item.problem.title,
-                hint: item.problem.hint ?? null,
+                title: explained?.title ?? item.problem.title,
+                message: explained?.message ?? item.problem.detail ?? item.problem.title,
+                hint: explained?.hint ?? item.problem.hint ?? null,
+                pages,
               });
             }
           } else if (item.entry === null) {
@@ -981,7 +995,7 @@ function Editor({
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane, side }), [setChrome, ownLayout, translating, pane, side]);
 
-  const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} onCheck={() => void runCheck()} />;
+  const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={() => void runCheck()} />;
   const problemCount = check.state === "done" && check.problems.length > 0 ? i18n.number(check.problems.length) : null;
   const tabs: readonly TabItem<InspectorTab>[] = [
     writing ? { id: "fields", label: t("write.tab"), icon: "pencil" } : { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
@@ -1054,12 +1068,15 @@ function Editor({
         frame.header,
       )}
       {createPortal(
-        writeWide ? (
-          // The write arrangement: the document is the main area, with nothing to switch to (its side column has the rest).
-          frame.pending ? (
-            <Loading label={t("common.loading")} />
-          ) : (
-            <div className="inspector-panel write-panel" data-testid="write-panel">
+        <>
+          {/* One form in every arrangement, never one per arrangement: they change under an open form (the sites or the
+              pages that use an entry read, the window resized), and its focus and caret stay. In the write arrangement
+              it is the main area, with nothing to switch to (its side column has the rest). */}
+          {frame.pending ? <Loading label={t("common.loading")} /> : writeWide ? null : <TabBar label={t("editor.inspector")} prefix="editor-inspector" tabs={tabs} selected={shownTab} onSelect={setTab} className="inspector-tabs" />}
+          <div
+            className={`inspector-panel${writeWide ? "" : " inspector-fields"}${writeWide || writing ? " write-panel" : ""}`}
+            {...(writeWide ? { "data-testid": "write-panel", hidden: frame.pending } : panel("fields"))}
+          >
             {translating ? (
               <div className="translation-bar" data-testid="translation-bar">
                 {compare === null ? (
@@ -1151,128 +1168,34 @@ function Editor({
             >
               {writing ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
             </form>
-            </div>
-          )
-        ) : (
-          <>
-            {frame.pending ? <Loading label={t("common.loading")} /> : <TabBar label={t("editor.inspector")} prefix="editor-inspector" tabs={tabs} selected={shownTab} onSelect={setTab} className="inspector-tabs" />}
-            <div className={`inspector-panel inspector-fields${writing ? " write-panel" : ""}`} {...panel("fields")}>
-            {translating ? (
-              <div className="translation-bar" data-testid="translation-bar">
-                {compare === null ? (
-                  <p className="muted">{t("translation.none")}</p>
-                ) : (
-                  <SelectField label={t("translation.compareWith")} value={compare} onChange={setCompareWith} options={compareOptions} />
-                )}
+          </div>
+          {writeWide ? null : (
+            <>
+              <div className="inspector-panel" {...panel("problems")}>
+                {problemsPanel}
               </div>
-            ) : null}
-
-            {lease.status === "other" && lease.holder ? (
-              <EditorNote
-                agent={leaseHolderAgent}
-                testId="lease-other"
-                title={t("lease.other.title", { name: holderName(lease.holder, t, adminClient) })}
-                text={t("lease.other.text")}
-                action={
-                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
-                    {t("lease.takeOver")}
-                  </Button>
-                }
-              />
-            ) : null}
-            {lease.status === "takenOver" ? (
-              <EditorNote
-                agent={leaseHolderAgent}
-                testId="lease-taken"
-                title={t("lease.taken.title", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") })}
-                text={t("lease.taken.text")}
-                action={
-                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
-                    {t("lease.takeBack")}
-                  </Button>
-                }
-              />
-            ) : null}
-            {movedTo ? (
-              <Notice tone="info" role="status" testId="editor-moved" title={t("editor.moved.title")}>
-                <p>
-                  {i18n.rich("editor.moved.text", {
-                    changeset: (
-                      <Link to="/changesets/$id" params={{ id: movedTo.id }} search={{}}>
-                        {movedTo.title}
-                      </Link>
-                    ),
-                  })}
-                </p>
-                <div className="buttons">
-                  <Button onPress={() => setMovedTo(null)} data-testid="editor-moved-dismiss">
-                    {t("editor.moved.dismiss")}
-                  </Button>
-                </div>
-              </Notice>
-            ) : null}
-            {outsideLimits && sys.site === null ? (
-              // A shared entry the person's grants don't cover (a grant limited to a site never does): sys.rights says so.
-              <Notice tone="info" title={t("editor.sharedReadOnly")} testId="editor-shared-read-only">
-                <p>{t("editor.sharedReadOnlyText")}</p>
-              </Notice>
-            ) : outsideLimits ? (
-              <Notice tone="info" title={t("editor.outsideLimits")} testId="editor-outside-limits">
-                <p>{t("editor.outsideLimitsText")}</p>
-              </Notice>
-            ) : !canWrite ? (
-              <Notice tone="info" title={t("editor.noWrite")} />
-            ) : null}
-            {leasedBy.length > 0 && lease.status === "mine" ? (
-              <Notice tone="warning" testId="leased-by">
-                {leasedBy.map((w, i) => (
-                  <p key={i}>{w.message}</p>
-                ))}
-              </Notice>
-            ) : null}
-            {noPreviewOn !== null ? (
-              <Notice tone="info" title={t("editor.noPreview", { site: siteLabelOf(sites, noPreviewOn, i18n.lang) })} testId="editor-no-preview">
-                <p>{t("editor.noPreviewText", { site: siteLabelOf(sites, noPreviewOn, i18n.lang), key: `Aronia:Sites:${noPreviewOn}:PreviewUrl` })}</p>
-              </Notice>
-            ) : null}
-            <MarkersNotice count={session.markers.length} />
-            <UnsavedNotice session={session} model={model} type={type} />
-            <form
-              ref={formRef}
-              className="editor-form"
-              aria-label={t("editor.formLabel", { type: typeName })}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void session.flush();
-              }}
-            >
-              {writing ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
-            </form>
-            </div>
-          <div className="inspector-panel" {...panel("problems")}>
-            {problemsPanel}
-          </div>
-          <div className="inspector-panel" {...panel("details")}>
-            <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
-            <VisibilityPanel
-              sys={sys}
-              target={target}
-              model={model}
-              type={type}
-              onChanged={(message) => {
-                announce(message);
-                // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
-                // as it is: nothing in the draft changed, so the form and its tab stay.
-                void api
-                  .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-                  .then((now) => session.refreshed(now))
-                  .catch(() => undefined);
-              }}
-            />
-            {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
-          </div>
-          </>
-        ),
+              <div className="inspector-panel" {...panel("details")}>
+                <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
+                <VisibilityPanel
+                  sys={sys}
+                  target={target}
+                  model={model}
+                  type={type}
+                  onChanged={(message) => {
+                    announce(message);
+                    // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
+                    // as it is: nothing in the draft changed, so the form and its tab stay.
+                    void api
+                      .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
+                      .then((now) => session.refreshed(now))
+                      .catch(() => undefined);
+                  }}
+                />
+                {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
+              </div>
+            </>
+          )}
+        </>,
         frame.inspector,
       )}
       {writeWide
@@ -1491,21 +1414,26 @@ function focusRow(row: HTMLElement) {
   requestAnimationFrame(focus);
 }
 
+/** The reveal still looking for its field. */
+let revealing: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * Focuses the field at a path: the field itself once it is drawn (a rich-text component's fields come with its editor's
- * chunk, so a missing row is looked for again for a moment), else the closest field it sits in.
+ * chunk, so a missing row is looked for again for a moment), else the closest field it sits in. The last one asked for
+ * counts: one still looking gives up.
  */
 function revealPath(path: string, attempt = 0) {
+  clearTimeout(revealing);
   // Open the collapsed items it is in; their bodies are hidden until they render open.
   document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
   const found = rowOf(path);
-  const row = found && !found.closest("[hidden]") ? found : null;
+  const row = found && !found.closest("[hidden], [inert]") ? found : null;
   if (row) {
     focusRow(row);
     return;
   }
   if (attempt < 15) {
-    setTimeout(() => revealPath(path, attempt + 1), 100);
+    revealing = setTimeout(() => revealPath(path, attempt + 1), 100);
     return;
   }
   for (let up = parentPath(path); up !== null; up = parentPath(up)) {
@@ -1517,7 +1445,7 @@ function revealPath(path: string, attempt = 0) {
   }
 }
 
-export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
+export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; changeset?: string | null; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const label = (p: FoundProblem): string | null => {
@@ -1567,6 +1495,7 @@ export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Ch
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}
                       <p className="problem-message">{p.notice.message}</p>
+                      <CyclePages pages={p.notice.pages ?? []} changeset={changeset} />
                       {p.notice.hint ? <p className="notice-hint">{p.notice.hint}</p> : null}
                     </>
                   )}

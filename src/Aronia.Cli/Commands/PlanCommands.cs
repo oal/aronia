@@ -22,18 +22,20 @@ internal static class PlanCommands
     private static Command Apply(CliContext context, Func<CliOutput> output)
     {
         var plan = new Argument<string>("plan") { Description = "The plan file (YAML or JSON)." };
+        var files = Files();
+        var skipRefused = SkipRefusedFiles();
         var noWait = Common.NoWait();
         var noPublish = NoPublish();
         var command = new Command("apply",
             "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end.")
         {
-            plan, noWait, noPublish,
+            plan, files, skipRefused, noWait, noPublish,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
-            var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!), parse.GetValue(noPublish));
-            return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, ct).ConfigureAwait(false);
+            var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!, parse.GetValue(files)), parse.GetValue(noPublish));
+            return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
     }
@@ -61,10 +63,29 @@ internal static class PlanCommands
         return command;
     }
 
-    public static async Task<int> ApplyAsync(Connection connection, JsonObject document, ExecOptions options, CancellationToken ct)
+    public static async Task<int> ApplyAsync(Connection connection, JsonObject document, ExecOptions options, bool skipRefusedFiles, CancellationToken ct)
     {
-        // Files the plan names with $asset go up first (only those the host doesn't have).
-        await PlanAssets.UploadAsync(connection, document, ct).ConfigureAwait(false);
+        // Files the plan names with $asset and $blob go up first (only those the host doesn't have).
+        if (!skipRefusedFiles)
+        {
+            await PlanAssets.UploadAsync(connection, document, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var refused = await PlanAssets.TryUploadAsync(connection, document, ct).ConfigureAwait(false);
+            if (refused.Count > 0)
+            {
+                var skipped = await PlanSkips.RemoveAsync(connection, document, refused, ct).ConfigureAwait(false);
+                if (skipped.Kept.Count > 0)
+                {
+                    throw PlanAssets.Refused(refused, skipped.Kept);
+                }
+                foreach (var warning in skipped.Warnings)
+                {
+                    connection.Output.Warnings.Add(warning);
+                }
+            }
+        }
         var publishes = (bool?)document["publish"] == true;
         var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes, ChangesNothing = ChangesNothing }, ct).ConfigureAwait(false);
         return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
@@ -102,19 +123,32 @@ internal static class PlanCommands
 
     private static Command Seed(CliContext context, Func<CliOutput> output)
     {
+        var files = Files();
+        var skipRefused = SkipRefusedFiles();
         var noPublish = NoPublish();
         var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.")
         {
-            noPublish,
+            files, skipRefused, noPublish,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var path = SeedPath(connection);
-            return await ApplyAsync(connection, WithoutPublish(PlanFile.Read(context, path), parse.GetValue(noPublish)), write.From(parse), ct).ConfigureAwait(false);
+            return await ApplyAsync(connection, WithoutPublish(PlanFile.Read(context, path, parse.GetValue(files)), parse.GetValue(noPublish)), write.From(parse), parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
     }
+
+    private static Option<string?> Files() => new("--files")
+    {
+        Description = "Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder.",
+        HelpName = "dir",
+    };
+
+    private static Option<bool> SkipRefusedFiles() => new("--skip-refused-files")
+    {
+        Description = "When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan.",
+    };
 
     private static Option<bool> NoPublish() => new("--no-publish")
     {

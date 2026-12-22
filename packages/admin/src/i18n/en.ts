@@ -93,6 +93,12 @@ export const en = {
   "reason.draftedChildren": "Pages are under this page",
   "reason.draftedChildren.text": "Pages created in this changeset sit under it, so removing it would leave them under nothing.",
   "reason.draftedChildren.hint": "Remove those pages from the changeset first, or move them under another page.",
+  "reason.treeCycle": "The page can't move there",
+  "reason.treeCycle.text": "The new parent is the page itself, or one of the pages under it.",
+  "reason.treeCycle.hint": "Choose a parent that isn't under the page.",
+  "reason.treeCycle.loop": "The pages would be under each other",
+  "reason.treeCycle.loop.text": "When this changeset publishes, each of these pages would be under the next one, and the last under the first.",
+  "reason.treeCycle.loop.hint": "In this changeset, move one of them under a page that isn't in the list or below it, then check again.",
 
   // Home
   "home.greeting": "Hello, {name}",

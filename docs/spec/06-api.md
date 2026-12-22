@@ -490,6 +490,14 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   admin's problems panel links each to its field in the right locale. Since M15-A a `requiredRefNotLive` error also
   names its `target`, the referenced entry that must be live first, so a publish dialog can list what must publish
   with it.
+- A `treeCycle` names the pages involved in `pages` (#222): each `{ entry, type, title }`, the page that would move first, each
+  under the next and the last under the first (at most 100). When a changeset can't publish because its moves and the tree it
+  publishes into make the loop together, `acrossLayers` is true and the hint says to move one of them out of it in the
+  changeset; a single move's hint is about its own parent. A title is the entry's in the layer, null where
+  the actor doesn't read its site, and `withheld: true` with null for an actor that withholds personal data when it comes
+  from such a field. A problem kept for later (a failed changeset's `failure`, a run's `problem`) has the pages without their
+  titles, since whoever reads it has rights of their own. The MCP servers' and the assistant's
+  refusals carry `pages` too.
 
 | `code` | HTTP | CLI exit | Typical reasons |
 |---|---|---|---|
@@ -1438,7 +1446,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   whose page the stack takes down is `gone`, as route history would after publishing the stack. Trees, routes,
   breadcrumbs, reference stubs and field fallback read the stack too. **Stack semantics:** a stack reads as publishing
   its layers in order would: an entry drafted in one layer as that layer has it, and the overlap (an entry drafted in
-  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves) merged per
+  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves, settings that say where a mount is) merged per
   request, field by field (ADR 0013, amended in M5-A and M5-A2); a batch builds the overlay once per site. The overlay
   runs on the Query API's pool and `statement_timeout` (`unavailable`/`queryTimeout`), and merges at most
   `Aronia:Query:OverlayLimit` entries (default 200): above it the rest read as their highest layer has them, and the

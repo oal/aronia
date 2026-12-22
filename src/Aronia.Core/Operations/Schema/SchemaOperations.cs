@@ -93,9 +93,20 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
     {
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
-        var plan = SchemaPlanner.Plan(applied, ctx.Schema);
-        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, ctx.Schema, ct).ConfigureAwait(false);
-        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, ctx.Schema, ct).ConfigureAwait(false);
+        // Planned without a history of its own, as applying plans it: the steps, and the hash a person approves, are the same.
+        var code = ContentSchema.Parse(ctx.Schema.Json);
+        var bare = code;
+        if (applied is not null)
+        {
+            // What is stored may be under keys the applied manifest no longer names: only its history does. The code reads it as it
+            // will once the plan is applied (this plan's renames included), so the analysis finds what applying it finds.
+            var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
+            applied.AttachHistory(new SchemaHistory(history, revisions));
+            code = code.With(new SchemaHistory(SchemaHistory.Fold(history, applied, code, latest!.Number + 1), revisions));
+        }
+        var plan = SchemaPlanner.Plan(applied, bare);
+        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
+        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
         var hash = SchemaRules.PlanHash(plan);
         return new SchemaPlanResult(plan, plan.IsEmpty)
         {
@@ -146,15 +157,15 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         await ctx.Session.Schema.AcquireSchemaLockAsync(ct).ConfigureAwait(false);
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
-        var plan = SchemaPlanner.Plan(applied, code);
-        // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included).
+        // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included), and so does the plan.
         var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
         var appliedHistory = new SchemaHistory(history, revisions);
+        applied?.AttachHistory(appliedHistory);
+        var plan = SchemaPlanner.Plan(applied, code);
         code.AttachHistory(appliedHistory);
         if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun && ctx.Registry.IsPending)
         {
             // Until this plan applies, the Query API reads with the manifest the stored documents were written under.
-            applied.AttachHistory(appliedHistory);
             ctx.Registry.Set(new SchemaView(ctx.Schema.With(appliedHistory)) { Stored = applied, Latest = latest.Hash });
         }
 
@@ -180,7 +191,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
                     $"This host's content model ({code.Hash}) is older than the schema the database has applied ({latest.Hash}), " +
                     "and the changes since aren't safe to run beside: " + string.Join("; ", incompatible.Select(s => s.Description)) + ".",
                     "Deploy the newer model. An older replica may run beside a newer one only while the changes between them are added types and fields, " +
-                    "field renames, retirements, localized fields and added indexes.");
+                    "renames of a type's or component's fields, retirements, localized fields and added indexes.");
             }
             code.Follow(applied, since);
             ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { Stored = applied, IsApplied = true, AppliedHash = latest.Hash, Latest = latest.Hash }));

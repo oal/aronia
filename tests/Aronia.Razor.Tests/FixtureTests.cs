@@ -1,9 +1,14 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Net;
 using Aronia.Content;
+using Aronia.Media;
+using Aronia.Media.NetVips;
 using Aronia.Reading;
+using Aronia.Schema;
+using NetVips;
 
 namespace Aronia.Razor.Tests;
 
@@ -116,15 +121,10 @@ public sealed class FixtureTests
         foreach (var c in Fixture("images/cases.json")["cases"]!.AsArray())
         {
             var (file, options) = (c!["file"]!, c["options"]!);
-            var preset = options["preset"] as JsonObject;
-            var picture = ImageRules.Of(new AssetFile
-            {
-                Url = (string?)file["url"], MediaType = (string?)file["mediaType"], Width = (int?)file["width"], Height = (int?)file["height"], Alt = (string?)file["alt"],
-                FocalPoint = file["focalPoint"] is JsonObject point ? new FocalPoint((double)point["x"]!, (double)point["y"]!) : null,
-            }, new ImageRules.Options
+            var picture = ImageRules.Of(AssetFile(file), new ImageRules.Options
             {
                 Sizes = (string?)options["sizes"] ?? "100vw", Widths = [.. options["widths"]!.AsArray().Select(w => (int)w!)], Alt = (string?)options["alt"], Priority = (bool?)options["priority"] ?? false,
-                Preset = preset is null ? null : new ImageRules.Preset((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], Strings(preset["formats"])),
+                Preset = Preset(options["preset"]),
             });
             Assert.True(JsonNode.DeepEquals(c["picture"], picture is null ? null : Json(picture)), $"{c["name"]}:\n{c["picture"]}\n\nC#:\n{(picture is null ? null : Json(picture))}");
         }
@@ -153,6 +153,90 @@ public sealed class FixtureTests
             }
         }
     }
+
+    [Fact]
+    public void Share_images()
+    {
+        var cases = Fixture("images/cases.json")["shareImages"]!.AsArray();
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
+        {
+            // The client's cases are of the host's default widths, which it knows by heart.
+            var image = ImageRules.Share(AssetFile(c!["file"]!), Preset(c["preset"]), new MediaOptions().Widths);
+            var expected = c["image"] is { } i ? new ShareImage((string)i["url"]!, (string?)i["alt"], (int?)i["width"], (int?)i["height"]) : null;
+            Assert.True(expected == image, $"{c["name"]}:\n{expected}\n\nC#:\n{image}");
+        }
+        // The host's own widths, as Picture asks for them.
+        Assert.Equal(new ShareImage("/a.jpg?w=900&fmt=jpeg", null, 900, 600), ImageRules.Share(new AssetFile { Url = "/a.jpg", MediaType = "image/jpeg", Width = 2400, Height = 1600 }, null, [900, 1600, 320]));
+    }
+
+    /// <summary>
+    /// The size in a tag is the file's: every size a case names for a preset or a share image is what the host renders there, and
+    /// each <c>srcset</c> candidate's file is as wide as it says, wider than the one before, and in the same shape.
+    /// </summary>
+    [Fact]
+    public void Image_sizes_are_what_the_host_renders()
+    {
+        var directory = Directory.CreateTempSubdirectory("aronia-sizes-");
+        try
+        {
+            var (fixture, processor, options) = (Fixture("images/cases.json"), new NetVipsImageProcessor(), new MediaOptions());
+            var rendered = 0;
+            var cases = fixture["shareImages"]!.AsArray().Select(c => (Name: (string)c!["name"]!, File: c["file"]!, Preset: c["preset"], Size: c["image"], Candidates: Array.Empty<(int Bucket, int Width)>()))
+                .Concat(fixture["cases"]!.AsArray().Select(c => (Name: (string)c!["name"]!, File: c["file"]!, Preset: c["options"]!["preset"], Size: c["picture"]?["img"],
+                    Candidates: ((string?)c["picture"]?["img"]?["srcset"])?.Split(", ").Select(s => (BucketOf(s)!.Value, int.Parse(s.Split(' ')[1].TrimEnd('w'), CultureInfo.InvariantCulture))).ToArray() ?? [])));
+            foreach (var (name, file, preset, size, candidates) in cases)
+            {
+                var bucket = (string?)size?["url"] is { } url ? BucketOf(url) : null;
+                if ((preset is null && bucket is null && candidates.Length == 0) || size is null || (int?)file["width"] is not (> 0 and { } width) || (int?)file["height"] is not (> 0 and { } height))
+                {
+                    continue;
+                }
+                var path = Path.Combine(directory.FullName, $"{width}x{height}.png");
+                if (!File.Exists(path))
+                {
+                    using var source = Image.Black(width, height, bands: 3);
+                    source.Pngsave(path);
+                }
+                var manifest = preset is null ? null : new ManifestPreset { Name = (string)preset["name"]!, Width = (int?)preset["width"], Height = (int?)preset["height"], Fit = (string?)preset["fit"] };
+                (int Width, int Height) Render(int? w)
+                {
+                    using var image = Image.NewFromBuffer(processor.Render(path, new ImageTransform(w, null, null, "jpeg", null, 1, null, manifest?.Name).Resolve(options, manifest, null, "image/png")));
+                    return (image.Width, image.Height);
+                }
+                var (shownWidth, shownHeight) = ((int)size["width"]!, (int)size["height"]!);
+                // Without a preset the tag has the image's own size, and only the candidates are renders.
+                Assert.True((preset is null && bucket is null) || (shownWidth, shownHeight) == Render(bucket), $"{name}: the tag says {shownWidth}x{shownHeight}, the host renders {Render(bucket)}");
+                var widest = 0;
+                foreach (var (w, says) in candidates)
+                {
+                    var candidate = Render(w);
+                    var ratio = (double)shownHeight / shownWidth;
+                    Assert.True(candidate.Width == says && says > widest && (Math.Abs(candidate.Height - (says * ratio)) <= 1 || Math.Abs(says - (candidate.Height / ratio)) <= 1),
+                        $"{name} at {w}: {candidate}, the srcset says {says}, shown at {shownWidth}x{shownHeight}");
+                    widest = says;
+                }
+                rendered++;
+            }
+            Assert.True(rendered >= 40, $"{rendered} cases rendered");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        static int? BucketOf(string url) => Regex.Match(url, "[?&]w=([0-9]+)") is { Success: true } m ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+    }
+
+    private static AssetFile AssetFile(JsonNode file) => new()
+    {
+        Url = (string?)file["url"], MediaType = (string?)file["mediaType"], Width = (int?)file["width"], Height = (int?)file["height"], Alt = (string?)file["alt"],
+        FocalPoint = file["focalPoint"] is JsonObject point ? new FocalPoint((double)point["x"]!, (double)point["y"]!) : null,
+    };
+
+    /// <summary>A case's preset; one without formats has the model's default ones, as <see cref="ImageRules.Named"/> gives them.</summary>
+    private static ImageRules.Preset? Preset(JsonNode? preset) => preset is null ? null
+        : new((string)preset["name"]!, (int?)preset["width"], (int?)preset["height"], (string?)preset["fit"], preset["formats"] is { } formats ? Strings(formats) : ["webp", "jpeg"]);
 
     [Fact]
     public void The_head_and_the_sitemap()

@@ -186,6 +186,14 @@ export interface ProblemView {
   reason: string | null;
   code: string;
   stepUp: string | null;
+  /** The pages of a loop the tree would have (`treeCycle`), each under the next and the last under the first; else none. */
+  pages: readonly CyclePage[];
+}
+
+/** A page a `treeCycle` refusal names: its title is null when it has none, or none the person may read. */
+export interface CyclePage {
+  entry: string;
+  title: string | null;
 }
 
 /** The page's own title for a refusal reason it explains; others keep the host's title. */
@@ -211,6 +219,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   conversationTooLong: "reason.conversationTooLong",
   modelChanged: "reason.modelChanged",
   draftedChildren: "reason.draftedChildren",
+  treeCycle: "reason.treeCycle",
 };
 
 /**
@@ -240,7 +249,7 @@ export function dryRunOutdated(error: unknown): boolean {
  */
 export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
   if (isAroniaError(error)) return fromProblem(error, i18n);
-  return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null };
+  return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [] };
 }
 
 /** An address of the CMS's, or the site's own (the core's `addressReserved`), in the page's words: what is there, and what to do. */
@@ -256,6 +265,34 @@ export function explainReserved(reason: string | null | undefined, facts: { read
   };
 }
 
+/** The pages a `treeCycle` refusal names (the problem's `pages`), or none for any other reason. */
+export function cyclePages(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined): CyclePage[] {
+  const pages = facts?.["pages"];
+  if (reason !== "treeCycle" || !Array.isArray(pages)) return [];
+  return (pages as unknown[]).flatMap((page): CyclePage[] => {
+    if (typeof page !== "object" || page === null) return [];
+    const { entry, title } = page as { entry?: unknown; title?: unknown };
+    return typeof entry === "string" ? [{ entry, title: typeof title === "string" && title.trim() !== "" ? title : null }] : [];
+  });
+}
+
+/**
+ * A page that would be under itself (`treeCycle`), in the page's words: a move under the page's own pages, or a changeset
+ * whose moves make a loop with the tree they publish into (`acrossLayers`). The pages are listed beside it (`CyclePages`).
+ */
+export function explainCycle(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
+  if (cyclePages(reason, facts).length === 0) return null;
+  const { t } = i18n;
+  return facts?.["acrossLayers"] === true
+    ? { title: t("reason.treeCycle.loop"), message: t("reason.treeCycle.loop.text"), hint: t("reason.treeCycle.loop.hint") }
+    : { title: t("reason.treeCycle"), message: t("reason.treeCycle.text"), hint: t("reason.treeCycle.hint") };
+}
+
+/** A refusal the page explains from the facts it carries, or null: the host's own words stand. */
+export function explainProblem(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
+  return explainReserved(reason, facts, i18n) ?? explainCycle(reason, facts, i18n);
+}
+
 /** One error of a problem: the host's message, or the page's words where it has some. */
 export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">): string {
   return error.code === "addressReserved" ? i18n.t("reason.addressReserved.error") : error.message;
@@ -265,13 +302,14 @@ function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
   const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
-  const reserved = explainReserved(error.reason, error.extensions, i18n);
+  const explained = explainProblem(error.reason, error.extensions, i18n);
   return {
-    title: key ? i18n.t(key) : error.title,
-    message: reserved ? reserved.message : text ? i18n.t(text.message) : (error.detail ?? error.title),
-    hint: reserved ? reserved.hint : text ? i18n.t(text.hint) : error.hint,
+    title: explained ? explained.title : key ? i18n.t(key) : error.title,
+    message: explained ? explained.message : text ? i18n.t(text.message) : (error.detail ?? error.title),
+    hint: explained ? explained.hint : text ? i18n.t(text.hint) : error.hint,
     reason: error.reason,
     code: error.code,
     stepUp,
+    pages: cyclePages(error.reason, error.extensions),
   };
 }

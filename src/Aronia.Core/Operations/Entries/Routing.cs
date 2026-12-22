@@ -694,10 +694,11 @@ internal static class Routing
             return [];
         }
         var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
-        var from = ((string?)values["from"] ?? "").Trim();
-        var prefix = from.EndsWith("/*", StringComparison.Ordinal);
-        var path = RoutePaths.Normalize(prefix ? from[..^2] : from);
-        if (path is null || !from.StartsWith('/'))
+        var source = ReadRedirectSource(site, values);
+        var from = source.From;
+        var prefix = source.Prefix;
+        var path = source.Path;
+        if (path is null)
         {
             throw Invalid("/fields/from", $"'from' is '{from}'; it must be a path such as '/old-page' (or '/old-blog/*' for everything under a prefix).");
         }
@@ -720,26 +721,11 @@ internal static class Routing
         {
             throw Invalid("/fields/status", $"'status' is {status}; a redirect is 301, 302, 307 or 308.");
         }
-        // The locale whose URLs the path is among: its prefix says it, or with a host per locale the redirect names it.
-        var named = ((string?)values["fromLocale"])?.Trim() is { Length: > 0 } given ? given : null;
-        if (named is not null && !site.Locales.Contains(named))
+        if (source.Problem is { } localeProblem)
         {
-            throw Invalid("/fields/fromLocale", $"'fromLocale' is '{named}', which isn't a locale of '{site.Id}' ({string.Join(", ", site.Locales)}).");
+            throw localeProblem;
         }
-        string locale;
-        if (site.PathsNameLocale)
-        {
-            locale = site.LocaleOfPath(path);
-            if (named is not null && named != locale)
-            {
-                throw Invalid("/fields/fromLocale", $"'fromLocale' is '{named}', but '{from}' is a path in '{locale}' on '{site.Id}' (its locale prefix says so). Leave fromLocale out, or make it '{locale}'.");
-            }
-        }
-        else
-        {
-            locale = named ?? throw Invalid("/fields/fromLocale",
-                $"'{site.Id}' serves each locale on its own host, so '{from}' doesn't say which locale's URLs it is among: set fromLocale ({string.Join(", ", site.Locales)}).");
-        }
+        var locale = source.Locale!;
         var row = new RouteRow(site.Id, locale, path, entry.Id, prefix ? RouteRow.PrefixRedirect : RouteRow.Redirect, ctx.Now)
         {
             Status = status,
@@ -815,6 +801,63 @@ internal static class Routing
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// The locale whose URLs a published manual redirect's from-path is among, or null when its values don't say (which
+    /// <see cref="PlanRedirectAsync"/> refuses when it plans the route). The required-reference check asks this too, so
+    /// the two agree which locale's URLs the redirect's target belongs to.
+    /// </summary>
+    internal static string? RedirectLocale(ContentSchema schema, LoadedEntry after)
+    {
+        if (after.Entry.SiteId is not { } siteId || schema.FindSite(siteId) is not { } site)
+        {
+            return null;
+        }
+        var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
+        return ReadRedirectSource(site, values).Locale;
+    }
+
+    /// <summary>A manual redirect's from-path, whether it is a prefix, and the locale whose URLs it is among.</summary>
+    /// <param name="Problem">Why the locale can't be worked out (fromLocale unknown, missing on a host-per-locale site, or at odds with the path's prefix).</param>
+    private sealed record RedirectSource(string From, bool Prefix, string? Path, string? Locale, ProblemException? Problem);
+
+    /// <summary>
+    /// Reads a manual redirect's from-path and locale from its published values. <see cref="RedirectSource.Path"/> is
+    /// null when `from` isn't a path.
+    /// </summary>
+    private static RedirectSource ReadRedirectSource(SiteDefinition site, JsonObject values)
+    {
+        var from = ((string?)values["from"] ?? "").Trim();
+        var prefix = from.EndsWith("/*", StringComparison.Ordinal);
+        var path = RoutePaths.Normalize(prefix ? from[..^2] : from);
+        if (path is null || !from.StartsWith('/'))
+        {
+            return new RedirectSource(from, prefix, null, null, null);
+        }
+        // The locale whose URLs the path is among: its prefix says it, or with a host per locale the redirect names it.
+        var named = ((string?)values["fromLocale"])?.Trim() is { Length: > 0 } given ? given : null;
+        if (named is not null && !site.Locales.Contains(named))
+        {
+            return new RedirectSource(from, prefix, path, null, Invalid("/fields/fromLocale",
+                $"'fromLocale' is '{named}', which isn't a locale of '{site.Id}' ({string.Join(", ", site.Locales)})."));
+        }
+        if (site.PathsNameLocale)
+        {
+            var locale = site.LocaleOfPath(path);
+            if (named is not null && named != locale)
+            {
+                return new RedirectSource(from, prefix, path, null, Invalid("/fields/fromLocale",
+                    $"'fromLocale' is '{named}', but '{from}' is a path in '{locale}' on '{site.Id}' (its locale prefix says so). Leave fromLocale out, or make it '{locale}'."));
+            }
+            return new RedirectSource(from, prefix, path, locale, null);
+        }
+        if (named is null)
+        {
+            return new RedirectSource(from, prefix, path, null, Invalid("/fields/fromLocale",
+                $"'{site.Id}' serves each locale on its own host, so '{from}' doesn't say which locale's URLs it is among: set fromLocale ({string.Join(", ", site.Locales)})."));
+        }
+        return new RedirectSource(from, prefix, path, named, null);
     }
 
     private static ProblemException Invalid(string pointer, string message) =>

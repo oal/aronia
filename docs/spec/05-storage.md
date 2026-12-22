@@ -128,9 +128,15 @@ listing merges the same way: published routes no layer touches, and the layers' 
 order and limited on its own.
 
 As built (M5-A), where a stack's layers overlap the engine first builds an **overlay** per request (ADR 0013,
-amended): `FindStackOverlapAsync` names the entries with documents in more than one layer and the pages drafted in one
-layer whose parent has a canonical draft route in another; the domain core merges and projects those entries; and the
-merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
+amended): `FindStackOverlapAsync` names the entries that more than one layer changes (by their drafts and recorded changes,
+since a layer may change an entry it has no document of: the invariant part of one whose variants are drafted only in
+another layer), the pages drafted in one layer whose parent has a canonical draft route in another, and the pages drafted in one
+layer that another derives a route for (it moves a page above their published place), and the drafted settings that say where a
+mount is; the domain core merges and projects those
+entries, reads everything above them in the stack in one statement (`GetStackAncestorsAsync`), and gives the pages below one
+whose path changed theirs level by level, following the stack's own tree (`GetStackChildrenAsync`: two statements a level, three
+where a layer drafts a page there without an address of its own), and the pages below a mount that isn't where the layers have it
+theirs (four statements a mount, SQLite reading the drafted ones' documents one by one in its process); and the merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
 'UTF8')::jsonb)`. In `Relation` they replace the layers' rows of their keys (those keys are already out of the
 published branch); in `Effective` an overlay route (or a null path, meaning "no path in the stack") wins over every
 other route of its (site, locale, entry). Without overlap the statements are unchanged. An overlay document's
@@ -169,7 +175,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 |---|---|---|
 | `blobs` | `sha256` (lowercase hex), `size`, `media_type` (sniffed), `storage_key`, `width`, `height`, `duration`, `metadata` (the upload's name, `locationStripped`), `created_at`, `created_by`, `last_uploaded_at` (when the same bytes were last uploaded again) | Content-addressed. Garbage-collected (`blobs.collect`) when no version, draft or conflict marker names it and it was last uploaded longer ago than the grace period. |
 | `transform_cache` | `blob_sha256`, `params_hash`, `params` (the canonical render), `storage_key`, `media_type`, `size`, `created_at`, `last_used_at`, `pregenerated` (M10-B) | Optional, when transforms aren't delegated to a CDN. Cleaned up by last use (`transforms.cleanup`), except pregenerated AVIF preset renders; removed with its blob. |
-| `removed_files` | `storage_key`, `blob_sha256`, `removed_at`, `pending` | Files whose row (a blob's or a transform's) is gone: written in the transaction that removed it, deleted from the blob store after it, then forgotten. A `pending` row is an upload's key written before the file is put and forgotten when its row commits; the collector takes it only after its grace ([10](10-platform.md#removing-files)). |
+| `removed_files` | `storage_key`, `blob_sha256`, `removed_at`, `pending` | Files whose row (a blob's or a transform's) is gone: written in the transaction that removed it, deleted from the blob store after it, then forgotten. A `pending` row is an upload's key written before the file is put and forgotten when its row commits, or the key of a removed blob that fell through to a sync source, which a fetch may still be putting; the collector takes it only after its grace ([10](10-platform.md#removing-files)). |
 | `transform_queue` (M10-A) | `blob_sha256`, `params_hash`, `params`, `request` (the render), `queued_at`, `attempts`, `preset` (M10-B) | AVIF renders waiting for the background: queued when the AVIF budget was full (the request got WebP) or by `transforms.avif`'s preset sweep, rendered and removed by that job (after three failed attempts, dropped), requests' before the sweep's; at most `Aronia:Media:MaxQueuedTransforms` rows (the sweep fills half). |
 
 ### Identity and access

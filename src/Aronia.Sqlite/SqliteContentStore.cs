@@ -1393,6 +1393,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
     internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) ORDER BY entry_id";
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesDraftedInAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT DISTINCT entry_id FROM draft_documents
+            WHERE layer_id IN (SELECT value FROM json_each($1)) AND type IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.UuidArray(layerIds), Sql.TextArray(types)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1 IS NULL OR layer_id = $1) AND type IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.TextArray(types)).ConfigureAwait(false);

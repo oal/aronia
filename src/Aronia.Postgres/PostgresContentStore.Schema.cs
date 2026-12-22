@@ -77,18 +77,20 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
+        string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken ct) =>
+        // The empty object is there to read a large version out of its TOAST table once, and not for each key.
         await ListAsync(
             """
             WITH page AS (
                 SELECT e.id FROM entries e WHERE e.type = $1 AND e.lifecycle = 'active' AND ($3::uuid IS NULL OR e.id > $3) ORDER BY e.id LIMIT $4
             )
-            SELECT p.entry_id, p.locale, (v.data -> $2)::text
-            FROM page JOIN parts p ON p.entry_id = page.id JOIN versions v ON v.id = p.published_version_id
-            WHERE (p.locale = '') <> $5
-            ORDER BY p.entry_id, p.locale
+            SELECT page.id, p.locale, v.schema_hash,
+                (SELECT jsonb_object_agg(k, d.data -> k) FROM (SELECT v.data || '{}'::jsonb AS data OFFSET 0) d, unnest($2::text[]) k WHERE d.data ? k)::text
+            FROM page LEFT JOIN parts p ON p.entry_id = page.id AND ($5 OR p.locale = '') LEFT JOIN versions v ON v.id = p.published_version_id
+            ORDER BY page.id, p.locale
             """,
-            r => (r.GetGuid(0), r.GetString(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(key), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetText(1), r.GetText(2), r.GetText(3)), ct, Sql.Text(type), Sql.TextArray(keys), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
         await ListAsync(

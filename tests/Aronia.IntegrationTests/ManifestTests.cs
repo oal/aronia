@@ -68,7 +68,7 @@ public sealed class ManifestTests
         Assert.Equal(TestModel.TestModel.ManifestHash, reply.Header("Aronia-Schema"));
     }
 
-    private static string RepositoryRoot()
+    internal static string RepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {

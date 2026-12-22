@@ -599,7 +599,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   per run). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
 - Files and rows ([10](docs/spec/10-platform.md#removing-files)): a storage key is never used twice (`BlobKeys.NewBlob`, `NewTransform`), and a file is found by its
   row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
-  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own. `BlobCollectTests` holds the interleavings.
+  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own.
+  A fall-through fetch puts under its row's key with no lock, so code that removes such a row's key records it pending (`AddPendingRemovedFileAsync`). `BlobCollectTests` holds the interleavings.
 - Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
   must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
   `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is
@@ -681,15 +682,19 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
-  compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
-  host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
+  compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last
+  release's commit too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+  host and CLI (the seed, then content `upgrade.mjs` makes itself, since the seed's keys change between versions:
+  `ownContent`; shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
   in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'
-  titles (published, `entries.find`, `entries.search`) and the scheduled publishes (`upgrade.mjs`, with
-  every allowed difference named there; trees are compared as pre-order lists and routes in path order, since both
-  changed shape with the paged tree), and last runs expand/contract on scratch copies of the sample model
-  (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`, prune the old field) under a steady
-  read load across restarts. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
+  titles (published, `entries.find`, `entries.search`) and the scheduled publishes, and last runs expand/contract on
+  scratch copies of the sample model (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`,
+  prune the old field) under a steady read load across restarts. A value that changed or went since the old version
+  fails, unless `CHANGED` in `upgrade.mjs` names it with the commit that changed it on purpose (then only versions
+  without that commit may differ): add one only for a change the spec describes, never for an upgrade bug. A key an
+  answer gained fails too, unless `ADDED` names it with the value it must have. Trees are compared as pre-order
+  lists and routes in path order. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
 - `scripts/stress/large.sh` is the large-content harness (`large.mjs`): 100 000 pages in bulk under 10 sections, then
   10 000 children (listings, deep pages, tree pages and the whole site's walk with a 15 ms bar per page, the routes
   listing, moves), a 5 000-change changeset (get, validate, diff, dry run,
@@ -725,7 +730,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - A headless host publishes as native AOT, as an opt-in ([02](docs/spec/02-architecture.md#native-aot)): its packages set `IsAotCompatible`
   (a new one does too), so write `jsonArray.Add((JsonNode)value)`, bind configuration with `EnableConfigurationBindingGenerator`
   and map endpoints with a `RequestDelegate` (route values from `HttpContext`). The analyzers miss a `JsonArray` collection
-  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); only the publish finds that. `scripts/e2e-aot.sh` is the proof: the sample host
+  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
   (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
@@ -801,7 +806,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   and `@aronia-cms/preview`'s `withMarksInTextOnly` (`markup.ts`, used by Astro's middleware with `astro-island` kept whole). A change
   to one is a change to both and to `tests/fixtures/stega/markup.json` (`FixtureTests`, `markup.test.ts`).
 - Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
-  `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
+  `ImageRules` (with the core's `ImagePlan`, which the image processor renders by) and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
   (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
 - The overlay's script that `Aronia.Razor` serves is the build of `packages/razor` (private) over `@aronia-cms/preview`, made and
