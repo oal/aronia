@@ -93,6 +93,12 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
     {
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
+        if (applied is not null)
+        {
+            // What is stored may be under keys the applied manifest no longer names: only its history does.
+            var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
+            applied.AttachHistory(new SchemaHistory(history, revisions));
+        }
         var plan = SchemaPlanner.Plan(applied, ctx.Schema);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, ctx.Schema, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, ctx.Schema, ct).ConfigureAwait(false);
@@ -146,15 +152,15 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
         await ctx.Session.Schema.AcquireSchemaLockAsync(ct).ConfigureAwait(false);
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
-        var plan = SchemaPlanner.Plan(applied, code);
-        // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included).
+        // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included), and so does the plan.
         var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
         var appliedHistory = new SchemaHistory(history, revisions);
+        applied?.AttachHistory(appliedHistory);
+        var plan = SchemaPlanner.Plan(applied, code);
         code.AttachHistory(appliedHistory);
         if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun && ctx.Registry.IsPending)
         {
             // Until this plan applies, the Query API reads with the manifest the stored documents were written under.
-            applied.AttachHistory(appliedHistory);
             ctx.Registry.Set(new SchemaView(ctx.Schema.With(appliedHistory)) { Stored = applied, Latest = latest.Hash });
         }
 

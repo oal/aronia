@@ -465,9 +465,22 @@ public interface IFieldSet
     FieldSchema? FindField(string key);
 }
 
+internal static class FieldSets
+{
+    /// <summary>
+    /// The field of a <paramref name="previous"/> version of the set whose values <paramref name="field"/> takes over: the one under its
+    /// key, else the first it was renamed from (<c>[RenamedFrom]</c>) that no field of the set has as its key. Null for an added field.
+    /// </summary>
+    public static FieldSchema? EarlierField(this IFieldSet set, FieldSchema field, IFieldSet previous) =>
+        previous.FindField(field.Key) ?? field.RenamedFrom.Where(k => set.FindField(k) is null).Select(previous.FindField).FirstOrDefault(f => f is not null);
+}
+
 /// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>
 public sealed class ObjectSchema : IFieldSet
 {
+    /// <summary>Every key a stored value of the type may have: its fields', their earlier ones and those pruned.</summary>
+    internal IEnumerable<string> StoredKeys => Fields.SelectMany(f => f.ReadKeys).Concat(PrunedKeys).Distinct(StringComparer.Ordinal);
+
     private readonly Dictionary<string, FieldSchema> _fieldsByKey;
 
     internal ObjectSchema(ManifestObject obj)
@@ -1070,28 +1083,54 @@ public sealed class ContentSchema
     /// <summary>The applied model, on a host that follows one newer than its own; else null.</summary>
     internal ContentSchema? Applied => _applied;
 
-    /// <summary>
-    /// Finds the applied model's object types for each of this one's: those that hold the values of the fields this one's are
-    /// on, whatever they are called there, also inside other objects. One no field leads to goes by its name.
-    /// </summary>
+    /// <summary>Finds the applied model's object types whose values each of this one's reads (<see cref="MatchObjects(ContentSchema, Func{ContentTypeSchema, ContentTypeSchema}, Func{IFieldSet, FieldSchema, IFieldSet, IEnumerable{FieldSchema}})"/>).</summary>
     private void MatchObjects(ContentSchema applied)
     {
-        var matches = Objects.ToDictionary(o => o, _ => new HashSet<ObjectSchema>());
-        foreach (var type in Types.Where(t => t.Applied is not null))
+        // Every field that may hold the other's values, in either direction: what the rules of both models are joined over.
+        foreach (var (obj, theirs) in MatchObjects(applied, t => t.Applied, (_, field, set) => set.Fields.Where(field.SharesValues)))
         {
-            Match(type, type.Applied!);
+            obj.Applied = theirs;
         }
-        foreach (var obj in Objects)
+    }
+
+    /// <summary>
+    /// The object types of an <paramref name="earlier"/> model that become each of this one's when it is applied over that one: what
+    /// a schema plan and the key history go by. More than one when classes become one, and none for a class only new fields hold.
+    /// </summary>
+    internal IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> EarlierObjects(ContentSchema earlier) =>
+        MatchObjects(earlier, t => EarlierType(t, earlier), (set, field, previous) => set.EarlierField(field, previous) is { } old ? [old] : []);
+
+    /// <summary>The type of an <paramref name="earlier"/> model that becomes <paramref name="type"/>: under its key, else under one it was renamed from.</summary>
+    internal ContentTypeSchema? EarlierType(ContentTypeSchema type, ContentSchema earlier) =>
+        earlier.FindType(type.Key) ?? type.RenamedFrom.Where(k => FindType(k) is null).Select(earlier.FindType).FirstOrDefault(t => t is not null);
+
+    /// <summary>
+    /// Finds another model's object types for each of this one's: those that hold the values of the fields this one's are
+    /// on, whatever they are called there, also inside other objects. A plain object has no key of its own, so nothing else says
+    /// which it is: never what its fields look like. One no field leads to goes by its name, unless a field leads from
+    /// another to the class of that name.
+    /// </summary>
+    private Dictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> MatchObjects(ContentSchema others, Func<ContentTypeSchema, ContentTypeSchema?> typeOf,
+        Func<IFieldSet, FieldSchema, IFieldSet, IEnumerable<FieldSchema>> fieldsOf)
+    {
+        // Lists, so the order is the models': a schema plan's steps (and its hash) follow it.
+        var matches = Objects.ToDictionary(o => o, _ => new List<ObjectSchema>());
+        foreach (var type in Types)
         {
-            if (matches[obj].Count == 0 && applied.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } named && matches[obj].Add(named))
+            if (typeOf(type) is { } other)
             {
-                Match(obj, named);
+                Match(type, other);
             }
         }
         foreach (var obj in Objects)
         {
-            obj.Applied = [.. matches[obj]];
+            if (matches[obj].Count == 0 && others.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } named && !matches.Values.Any(m => m.Contains(named)))
+            {
+                matches[obj].Add(named);
+                Match(obj, named);
+            }
         }
+        return matches.ToDictionary(m => m.Key, m => (IReadOnlyList<ObjectSchema>)m.Value);
 
         void Match(IFieldSet mine, IFieldSet theirs)
         {
@@ -1101,10 +1140,11 @@ public sealed class ContentSchema
                 {
                     continue;
                 }
-                foreach (var other in theirs.Fields.Where(field.SharesValues).Select(f => f.Object).OfType<ObjectSchema>())
+                foreach (var other in fieldsOf(mine, field, theirs).Select(f => f.Object).OfType<ObjectSchema>())
                 {
-                    if (matches[obj].Add(other))
+                    if (!matches[obj].Contains(other))
                     {
+                        matches[obj].Add(other);
                         Match(obj, other);
                     }
                 }
