@@ -167,7 +167,7 @@ internal enum SchemaCheck
     /// <summary>Published values the field's new rules (constraints, allowed types, nodes, enum members) would refuse.</summary>
     Values,
 
-    /// <summary>Published entries with no value for a field that becomes required.</summary>
+    /// <summary>Published entries with no value for a field that becomes required, or with one that points to an entry that isn't live.</summary>
     Required,
 
     /// <summary>Entries a type that becomes a singleton would have more than one of, per site (and key).</summary>
@@ -1282,10 +1282,10 @@ public static class SchemaPlanner
     private static SchemaStep Require(string path, FieldSchema field) => new()
     {
         Kind = SchemaStepKind.Require, Field = field.Key, ConsumerSafe = false, Check = SchemaCheck.Required,
-        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again" +
+        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value" +
             (field is { Retired: false, Kind: FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link }
-                ? "; what published entries point to in it can't be unpublished or deleted from then on)"
-                : ")"),
+                ? ", or that point to an entry that isn't live, keep it until they are published again; what published entries point to in it can't be unpublished or deleted from then on)"
+                : " keep it until they are published again)"),
     };
 
     /// <summary>

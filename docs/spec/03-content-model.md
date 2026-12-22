@@ -751,7 +751,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
-  a field retired, made writable again or made required counts so for what was published before, without publishing it again (the
+  a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
+  lists the published entries whose target isn't live, [04](04-schema.md#schema-migrations); the
   index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
