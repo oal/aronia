@@ -556,11 +556,14 @@ As built (M21-A):
 
 - **Where limits are set.** A configuration grant takes `Site`, `Subtree` (a page id), `Types`, `Locales` and `OwnOnly`
   beside `Roles` (`Aronia:Access:Grants:{name}:Site = main`); two grants of one user are allowed when their limits
-  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing). Stored grants carry the
+  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing), as is a setting a grant
+  doesn't take, a list given as one value (`Types = article` for `Types:0 = article`), one value given as a list or an empty limit (`Site =`, as an
+  unset variable gives): left out, each would give the role without the limit. Stored grants carry the
   same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
   subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
   ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
-  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`). The CLI's `users set-roles`
+  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`), and a property a grant
+  doesn't take (`limits`, `own`) or an empty `site` is refused the same way. The CLI's `users set-roles`
   and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
 - **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload`,
   `assistant.use` (M22-B) and field permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
