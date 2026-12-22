@@ -42,7 +42,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     /// <summary>How deep components may nest inside components.</summary>
     public const int MaxComponentDepth = 4;
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_-]{0,15}\z", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
 
     public ContentSchema Schema { get; } = schema;

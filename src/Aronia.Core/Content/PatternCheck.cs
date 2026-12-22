@@ -24,8 +24,37 @@ internal sealed class PatternCheck
 
     private TimeSpan _retried;
 
+    private TimeSpan _explained;
+
     /// <summary>Whether a text matches a pattern, or null when that took too long to say.</summary>
     public bool? Matches(string pattern, string text) => Matches(limit => Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, limit));
+
+    /// <summary>
+    /// Whether a text that was refused matches another pattern, which only says more in the refusal: one try, false when it took too
+    /// long, and no more of them once they have taken <see cref="First"/> together. It takes nothing from the second tries.
+    /// </summary>
+    public bool Explains(string pattern, string text) => Explains(limit => Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, limit));
+
+    /// <summary><see cref="Explains(string, string)"/> over any matcher, as <see cref="Matches(Func{TimeSpan, bool})"/>.</summary>
+    internal bool Explains(Func<TimeSpan, bool> match)
+    {
+        if (_explained >= First)
+        {
+            return false;
+        }
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var matches = match(First);
+            _explained += Stopwatch.GetElapsedTime(started);
+            return matches;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            _explained = First;
+            return false;
+        }
+    }
 
     /// <summary><see cref="Matches(string, string)"/> over any matcher that throws <see cref="RegexMatchTimeoutException"/> past the limit it is given.</summary>
     internal bool? Matches(Func<TimeSpan, bool> match)

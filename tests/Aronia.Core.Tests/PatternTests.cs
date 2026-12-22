@@ -104,6 +104,39 @@ public sealed class PatternTests
         Assert.True(Match(timeouts: 0, matches: true));
     }
 
+    /// <summary>A line break at the end is named when the pattern would match without it, and costs no more than one limit for a whole operation.</summary>
+    [Theory]
+    [InlineData("^[a-z]+$", "aaaa\n", "doesn't match the pattern ^[a-z]+$ (it ends with a line break)")]
+    [InlineData("^[a-z]+$", "b1\n", "doesn't match the pattern ^[a-z]+$")]
+    [InlineData("^[b]+", "a\n", "doesn't match the pattern ^[b]+")]
+    [InlineData("^(?=a)(a+)+$", "aaaa\n", "doesn't match the pattern ^(?=a)(a+)+$ (it ends with a line break)")]
+    public void A_final_line_break_is_named(string pattern, string text, string problem)
+    {
+        var schema = TestSchemas.With("sha256:pattern", ("""{ "maxLength": 10 }""", new JsonObject { ["pattern"] = pattern }.ToJsonString()));
+        var issue = Assert.Single(FieldValues.CheckField(schema.FindType("article")!.FindField("heading")!, new JsonObject { ["heading"] = text }));
+        Assert.Equal($"'heading' {problem}", issue.Message);
+        var input = JsonDocument.Parse(new JsonObject { ["type"] = "string", ["pattern"] = pattern.Replace("(?=a)", "", StringComparison.Ordinal) }.ToJsonString()).RootElement;
+        Assert.Equal("badInput", Assert.Single(InputBinding.Validate(input, text)).Code);
+    }
+
+    [Fact]
+    public void Saying_more_in_a_refusal_has_one_limit_and_takes_nothing_from_the_second_tries()
+    {
+        var patterns = new PatternCheck();
+        var limits = new List<TimeSpan>();
+        bool Slow(TimeSpan limit)
+        {
+            limits.Add(limit);
+            throw new RegexMatchTimeoutException();
+        }
+        Assert.True(patterns.Explains(_ => true));
+        Assert.False(patterns.Explains(Slow));
+        Assert.False(patterns.Explains(Slow));
+        Assert.Equal([PatternCheck.First], limits);
+        Assert.Null(patterns.Matches(Slow));
+        Assert.Equal([PatternCheck.First, PatternCheck.First, PatternCheck.Retry], limits);
+    }
+
     [Fact]
     public void Everything_checked_with_one_check_shares_the_second_tries()
     {

@@ -281,7 +281,7 @@ public static partial class Markdown
     [GeneratedRegex(@"\G</?[A-Za-z][A-Za-z0-9-]*(?:[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^<>]*)?/?>")]
     private static partial Regex Html();
 
-    [GeneratedRegex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")]
+    [GeneratedRegex(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z")]
     private static partial Regex Uuid();
 
     private static bool IsBlank(string line)

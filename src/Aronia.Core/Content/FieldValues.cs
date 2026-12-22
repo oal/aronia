@@ -18,7 +18,7 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 /// </summary>
 public static partial class FieldValues
 {
-    [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
 
     private const double MaxSafeInteger = 9007199254740991d;
@@ -65,7 +65,7 @@ public static partial class FieldValues
         };
     }
 
-    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
 
     /// <summary>A decimal as the wire carries it: a string in invariant culture, no exponent, no trailing zeros. A JSON number is accepted too.</summary>
     private static string Decimal(FieldSchema field, string pointer, JsonNode value)
@@ -539,13 +539,21 @@ public static partial class FieldValues
         }
     }
 
-    /// <summary>Why a text doesn't pass a <c>[Pattern]</c>, or null when it does. One that took too long to check says so: the text may well match.</summary>
-    private static string? PatternProblem(PatternCheck patterns, string pattern, string text) => patterns.Matches(pattern, text) switch
+    /// <summary>
+    /// Why a text doesn't pass a <c>[Pattern]</c>, or null when it does. One that took too long to check says so: the text may well match.
+    /// One that breaks it only by the line break it ends with says that too, which no one sees in what the pattern says.
+    /// </summary>
+    private static string? PatternProblem(PatternCheck patterns, string pattern, string text)
     {
-        true => null,
-        false => $"doesn't match the pattern {pattern}",
-        null => $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening",
-    };
+        var strict = PatternEnd.For(pattern, text);
+        return patterns.Matches(strict, text) switch
+        {
+            true => null,
+            // By .NET's own $, before a final newline. A pattern that is the same either way has answered already.
+            false => $"doesn't match the pattern {pattern}{(strict != pattern && patterns.Explains(pattern, text) ? " (it ends with a line break)" : "")}",
+            null => $"took too long to check against the pattern {pattern}; try again, or simplify the pattern if it keeps happening",
+        };
+    }
 
     /// <summary>Whether a value counts as missing for a required field: null, an empty string, or an empty document.</summary>
     public static bool IsEmpty(FieldSchema field, JsonNode? value) => value switch
@@ -626,7 +634,7 @@ public static partial class FieldValues
         {
             var text = value.GetValue<string>();
             // RFC 3339 requires an offset: a 'Z' or ±hh:mm.
-            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}$");
+            var hasOffset = text.EndsWith('Z') || text.EndsWith('z') || Regex.IsMatch(text, @"[+-]\d{2}:\d{2}\z");
             if (hasOffset && text.Contains('T', StringComparison.OrdinalIgnoreCase) &&
                 DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var instant))
             {

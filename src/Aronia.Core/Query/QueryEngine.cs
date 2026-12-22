@@ -959,7 +959,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }
                 else
                 {
-                    var target = route.Location;
+                    var target = RouteRow.CleanLocation(route.Location);
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
                         var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
@@ -1051,10 +1051,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// A redirect: its location, status and, when the location is a path of the site, the locale it is a URL of (with a
-    /// host per locale, the host to put in front of it is that locale's origin).
+    /// host per locale, the host to put in front of it is that locale's origin). A control character, which a requested path may
+    /// have below a redirected prefix, is percent-encoded: front ends put the location in a header.
     /// </summary>
     private static QueryResult Redirect(string location, int status, List<string> tags, string? locale)
     {
+        if (location.Any(char.IsControl))
+        {
+            location = string.Concat(location.Select(c => char.IsControl(c) ? Uri.EscapeDataString(c.ToString()) : c.ToString()));
+        }
         var body = new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status };
         if (locale is not null && location.StartsWith('/'))
         {
@@ -1284,7 +1289,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <summary>The most sub-queries a batch may hold (ADR 0018).</summary>
     public const int MaxBatch = 10;
 
-    private static readonly System.Text.RegularExpressions.Regex BatchKey = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex BatchKey = new(@"^[A-Za-z][A-Za-z0-9_-]{0,63}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// <c>batch</c> (ADR 0018): up to <see cref="MaxBatch"/> named sub-queries, each <c>{ kind: { arguments } }</c> with a

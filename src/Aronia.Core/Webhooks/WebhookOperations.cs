@@ -256,10 +256,10 @@ public sealed record DeliveryList(IReadOnlyList<DeliveryView> Items);
 
 internal static partial class WebhookHandlers
 {
-    [GeneratedRegex(@"^[a-z]+(\.(\*|[a-zA-Z]+))?$")]
+    [GeneratedRegex(@"^[a-z]+(\.(\*|[a-zA-Z]+))?\z")]
     private static partial Regex EventFilter();
 
-    [GeneratedRegex("^[A-Za-z0-9-]{1,64}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex HeaderName();
 
     public static async ValueTask<WebhookRow> FindAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
@@ -286,6 +286,17 @@ internal static partial class WebhookHandlers
                 || !HeaderName().IsMatch(name))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
+            }
+            if (!WebhookRules.IsHeaderName(name))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header: it describes a message's content, and a request can't carry it as a header of its own.",
+                    "Use another name, such as X-Api-Key.", [new ProblemError("/headers", "badInput", name)]);
+            }
+            if (value is not null && !WebhookRules.IsHeaderValue(value))
+            {
+                // The value may be a secret, so the problem names the header only.
+                throw Fail.Usage(UsageReason.BadInput, $"The value of the webhook header '{name}' has a line break, another control character or a character outside ASCII, which can't be sent.",
+                    "Send the value on one line, in ASCII (a tab is allowed).", [new ProblemError($"/headers/{name}", "badInput", "malformed")]);
             }
             result[name] = value;
         }

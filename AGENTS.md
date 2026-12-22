@@ -505,6 +505,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
   maxBytes)`).
+- A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
+  others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd.For`. `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate
   pair and a property given twice and throws when they are first read (a 500). Stored JSON keeps `JsonNode.Parse`. `MalformedJsonTests` check the surfaces.
 - Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
