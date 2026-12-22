@@ -120,7 +120,10 @@ public sealed class WithheldProblemTests
             Assert.Equal(Json(shown), Json(EntryLoader.Withhold(Withholding, schema, shown)));
             Assert.Equal(Json(told), Json(EntryLoader.Withhold(Reader, schema, told)));
         }
-        // A type without personal data has none to quote.
+        // Kept on a changeset from before the model lost or renamed the computed field.
+        var kept = problem with { Errors = [new("/fields/monogram", "fieldInvalid", "Couldn't be computed")], EntryType = null };
+        Assert.Equal(EntryLoader.WithheldText, EntryLoader.Withhold(Withholding, schema, kept).Detail);
+        // A model without personal data has none to quote.
         var plain = TestSchemas.With("sha256:plain", ("\"tree\": true },", "\"tree\": true }, \"computed\": [ { \"key\": \"initials\", \"kind\": \"text\", \"nullable\": false } ],"));
         Assert.Equal(Json(problem), Json(EntryLoader.Withhold(Withholding, plain, problem)));
     }

@@ -301,12 +301,12 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// Whether a problem's detail quotes text that isn't the core's own: the exception of a computed field's code, which reads every
-    /// field of its entry, or what a sync source answered.
+    /// field of its entry, or what a sync source answered. A problem kept on a changeset doesn't say which type it is about, and the
+    /// model may have changed since (the computed field renamed or removed), so then any type with personal data is reason enough.
     /// </summary>
     private static bool HoldsForeignText(ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
         problem.Reason == "syncSourceUnavailable"
-        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed && (type is null ? schema.Types.Where(t => t.Computed.Any(c => e.Pointer == "/fields/" + c.Key)) : [type])
-            .Any(t => t.HoldsPersonalData));
+        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(ContentTypeSchema type, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => type.IsPersonal(TopOf(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
