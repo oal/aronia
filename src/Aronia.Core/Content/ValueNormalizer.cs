@@ -150,9 +150,9 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     {
                         throw budget.Exceeded(field.Key, pointer + "/$markdown");
                     }
-                    catch (Exception ex) when (ex is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+                    catch (MarkdownTooLargeException ex)
                     {
-                        throw FieldValues.Invalid(field, pointer + "/$markdown", ex is MarkdownTooLargeException ? ex.Message.TrimEnd('.') : "is Markdown too complex to convert",
+                        throw FieldValues.Invalid(field, pointer + "/$markdown", ex.Message.TrimEnd('.'),
                             "Send less Markdown per value, or the rich-text document itself.");
                     }
                     foreach (var kind in converted.Issues.GroupBy(i => i.Kind))

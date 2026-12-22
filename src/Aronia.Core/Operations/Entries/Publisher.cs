@@ -276,7 +276,7 @@ internal static class Publisher
             .SelectMany(p =>
             {
                 var fields = p.CurrentFields;
-                return FieldValues.Check(p.Schema, fields, ctx.Schema, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
+                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
         if (issues.Count > 0)

@@ -50,7 +50,7 @@ public sealed class MarkdownTooLargeException(string message) : Exception(messag
 /// the text, emphasis delimiters on a stack with per-kind bottoms, marks applied by one sweep), and the document may
 /// not grow past its node limit (<see cref="DefaultMaxNodes"/> unless the caller passes the host's) or
 /// <see cref="MaxOutput"/> (<see cref="MarkdownTooLargeException"/>, as soon as either is passed). Whitespace is one explicit class
-/// (<see cref="IsSpace"/>) in both implementations. The regexes are linear and have a match timeout as a backstop.
+/// (<see cref="IsSpace"/>) in both implementations. The regexes are linear too, so they have no limit on the clock, which a paused thread would pass.
 /// </remarks>
 public static partial class Markdown
 {
@@ -178,8 +178,6 @@ public static partial class Markdown
 
     private const string Punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
-    private const int RegexTimeout = 1000;
-
     /// <summary>Whitespace, the same in both implementations: tab to carriage return, space, U+0085, Unicode space separators, and the line and paragraph separators (not U+FEFF).</summary>
     public static bool IsSpace(char ch) => ch is (>= '\t' and <= '\r') or ' ' or '\u0085' or '\u00a0' or '\u1680' or (>= '\u2000' and <= '\u200a')
         or '\u2028' or '\u2029' or '\u202f' or '\u205f' or '\u3000';
@@ -274,16 +272,16 @@ public static partial class Markdown
 
     // Line matchers, written out so they stay linear and read the same in both implementations.
 
-    [GeneratedRegex(@"\G<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000<>]*)>", RegexOptions.None, RegexTimeout)]
+    [GeneratedRegex(@"\G<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000<>]*)>")]
     private static partial Regex AutoLink();
 
-    [GeneratedRegex(@"\G<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>", RegexOptions.None, RegexTimeout)]
+    [GeneratedRegex(@"\G<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>")]
     private static partial Regex EmailLink();
 
-    [GeneratedRegex(@"\G</?[A-Za-z][A-Za-z0-9-]*(?:[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^<>]*)?/?>", RegexOptions.None, RegexTimeout)]
+    [GeneratedRegex(@"\G</?[A-Za-z][A-Za-z0-9-]*(?:[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^<>]*)?/?>")]
     private static partial Regex Html();
 
-    [GeneratedRegex(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z", RegexOptions.None, RegexTimeout)]
+    [GeneratedRegex(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z")]
     private static partial Regex Uuid();
 
     private static bool IsBlank(string line)

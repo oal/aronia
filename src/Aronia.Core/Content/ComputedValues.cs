@@ -87,7 +87,7 @@ public static class ComputedValues
     /// <summary>The computed values of a draft that can't be read as the C# type: null, unless only values in retired fields are missing, as when publishing.</summary>
     private static JsonObject? Draft(SchemaRegistry registry, ContentTypeSchema type, IContentTypeInfo info, JsonObject fields)
     {
-        if (FieldValues.Check(type, fields, registry.Schema).Any(i => i.Code == "requiredMissing"))
+        if (FieldValues.Check(type, fields, registry.Schema, patterns: null).Any(i => i.Code == "requiredMissing"))
         {
             return null;
         }

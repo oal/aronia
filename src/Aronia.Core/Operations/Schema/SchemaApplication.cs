@@ -647,7 +647,7 @@ internal static class SchemaAnalysis
         {
             try
             {
-                var issues = FieldValues.CheckField(site, targetTypes.GetValueOrDefault);
+                var issues = FieldValues.CheckField(site, targetTypes.GetValueOrDefault, ctx.Patterns);
                 return (issues.Any(i => i.Code == "requiredMissing"), issues.Any(i => i.Code != "requiredMissing"));
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException)

@@ -777,6 +777,16 @@ public sealed class CompleteModelGeneratorTests
         Assert.Contains("\"personalData\": true,\n          \"personalDataPlaceholder\": \"user-{hash}@example.invalid\"", manifest, StringComparison.Ordinal);
     }
 
+    /// <summary>The pattern is left for publishing to check, and the placeholder's other rules still hold.</summary>
+    [Fact]
+    public void A_placeholder_whose_pattern_takes_too_long_to_check_is_left_unchecked()
+    {
+        var slow = new string('a', 60) + "!";
+        var run = Run($$"""[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "{{slow}}"), Pattern("^(?=a)(a+)+$")] public required string Handle { get; init; } }""");
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Contains("\"personalDataPlaceholder\": \"" + slow, run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_standalone_component_type_is_localized_like_an_entry_type()
     {
