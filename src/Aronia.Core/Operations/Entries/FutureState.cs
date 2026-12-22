@@ -33,6 +33,9 @@ internal sealed class FutureState
     // The sections of _sections by where they are now; made when first asked after one was added or removed.
     private ILookup<(string, string, string), MovedSection>? _sectionsAt;
 
+    // The redirect routes in _redirects, by where they are from: at most one each, since planning refuses a second.
+    private readonly Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> _redirectsFrom;
+
     // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
     private Dictionary<(string, string, string), List<Guid>>? _planned;
 
@@ -56,6 +59,9 @@ internal sealed class FutureState
         public Dictionary<Guid, PlacementRow?> Placements { get; } = [];
         public Dictionary<Guid, string> Effective { get; } = [];
         public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
+
+        /// <summary>By site, the live manual redirects' stored routes by where they are from (<see cref="StoredRedirectsAsync"/>).</summary>
+        public Dictionary<string, ILookup<(string Locale, string Path, bool Prefix), RouteRow>> Redirects { get; } = new(StringComparer.Ordinal);
 
         /// <summary>By site, the locale of each live manual redirect's stored route (<see cref="StoredRedirectLocalesAsync"/>).</summary>
         public Dictionary<string, IReadOnlyDictionary<Guid, string>> RedirectLocales { get; } = [];
@@ -166,12 +172,13 @@ internal sealed class FutureState
     public string? TargetType(Guid id) => _stored.TargetTypes.GetValueOrDefault(id);
 
     public FutureState(OperationContext ctx)
-        : this(ctx, [], [], [], [], [], new StoredCache())
+        : this(ctx, [], [], [], [], [], [], new StoredCache())
     {
     }
 
     private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
-        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections, Dictionary<Guid, string?> anchors, StoredCache stored)
+        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections, Dictionary<Guid, string?> anchors, Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
+        StoredCache stored)
     {
         _ctx = ctx;
         _entries = entries;
@@ -179,6 +186,7 @@ internal sealed class FutureState
         _redirects = redirects;
         _sections = sections;
         _anchors = anchors;
+        _redirectsFrom = redirectsFrom;
         _stored = stored;
     }
 
@@ -192,7 +200,8 @@ internal sealed class FutureState
         _before = null;
         return new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
             new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
-            new Dictionary<Guid, string?>(_anchors), _stored)
+            new Dictionary<Guid, string?>(_anchors),
+            new Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow>(_redirectsFrom), _stored)
         {
             _before = this,
         };
@@ -235,9 +244,26 @@ internal sealed class FutureState
     public IReadOnlyList<RouteRow>? PlannedRoutes(Guid entryId) => _routes.GetValueOrDefault(entryId);
 
     /// <summary>The redirect routes planned for an overlaid manual redirect entry.</summary>
-    public void SetRedirects(Guid entryId, IReadOnlyList<RouteRow> rows) => _redirects[entryId] = rows;
+    public void SetRedirects(Guid entryId, IReadOnlyList<RouteRow> rows)
+    {
+        RemoveRedirects(entryId);
+        _redirects[entryId] = rows;
+        foreach (var row in rows)
+        {
+            _redirectsFrom.Add((row.SiteId, row.Locale, row.Path, row.Kind == RouteRow.PrefixRedirect), row);
+        }
+    }
 
-    public IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> PlannedRedirects => _redirects;
+    private void RemoveRedirects(Guid entryId)
+    {
+        if (_redirects.Remove(entryId, out var rows))
+        {
+            foreach (var row in rows)
+            {
+                _redirectsFrom.Remove((row.SiteId, row.Locale, row.Path, row.Kind == RouteRow.PrefixRedirect));
+            }
+        }
+    }
 
     public bool Contains(Guid id) => _entries.ContainsKey(id);
 
@@ -256,7 +282,7 @@ internal sealed class FutureState
         _values = null;
         _singletons = null;
         _duplicates.Clear();
-        _redirects.Remove(after.Entry.Id);
+        RemoveRedirects(after.Entry.Id);
     }
 
     public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes)
@@ -423,6 +449,25 @@ internal sealed class FutureState
         return rows;
     }
 
+    /// <summary>A site's stored manual redirects by where they are from: a publish of many asks about each of them, so they are read once per validation.</summary>
+    private async ValueTask<ILookup<(string Locale, string Path, bool Prefix), RouteRow>> StoredRedirectsAsync(string siteId, CancellationToken ct)
+    {
+        if (!_stored.Redirects.TryGetValue(siteId, out var redirects))
+        {
+            _stored.Redirects[siteId] = redirects = (await _ctx.Content.GetManualRedirectsAsync(siteId, ct).ConfigureAwait(false))
+                .ToLookup(r => (r.Locale, r.Path, r.Kind == RouteRow.PrefixRedirect));
+        }
+        return redirects;
+    }
+
+    /// <summary>
+    /// The manual redirect from a path (or, with <paramref name="prefix"/>, from everything below it) in this state: a stored one the state
+    /// doesn't overlay, or the one planned there, unless it is <paramref name="except"/>'s.
+    /// </summary>
+    public async ValueTask<RouteRow?> ManualRedirectAsync(string siteId, string locale, string path, bool prefix, Guid except, CancellationToken ct) =>
+        (await StoredRedirectsAsync(siteId, ct).ConfigureAwait(false))[(locale, path, prefix)].FirstOrDefault(r => !_entries.ContainsKey(r.SourceEntryId!.Value))
+            ?? (_redirectsFrom.GetValueOrDefault((siteId, locale, path, prefix)) is { } planned && planned.SourceEntryId != except ? planned : null);
+
     /// <summary>
     /// The locale each published manual redirect of a site answers in: its stored route's, which reads go by, also after a
     /// schema change that gives its from-path another locale. By redirect entry, read once per validation.
@@ -431,8 +476,8 @@ internal sealed class FutureState
     {
         if (!_stored.RedirectLocales.TryGetValue(siteId, out var locales))
         {
-            var routes = await _ctx.Content.GetManualRedirectsAsync(siteId, ct).ConfigureAwait(false);
-            locales = routes.ToDictionary(r => r.SourceEntryId!.Value, r => r.Locale);
+            var routes = await StoredRedirectsAsync(siteId, ct).ConfigureAwait(false);
+            locales = routes.SelectMany(r => r).ToDictionary(r => r.SourceEntryId!.Value, r => r.Locale);
             _stored.RedirectLocales[siteId] = locales;
         }
         return locales;
