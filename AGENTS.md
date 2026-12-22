@@ -289,12 +289,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
   - A change to the system schema is a new file in both `Migrations` folders, after which older versions refuse to start on the database
     (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
-    is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves; give a new way to move pages a line there. A change to an invariant
+    is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
     `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
-    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`), and full-text search: Postgres' own
+    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
+    which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
     functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
   - On SQLite a session inside another joins its transaction, and whoever writes is the only writer: do slow work (HTTP, files, email) before the first write or
     after the commit.

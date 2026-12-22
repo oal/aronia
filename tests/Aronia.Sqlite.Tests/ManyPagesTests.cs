@@ -24,6 +24,9 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
     /// <summary>What a statement may take of steps for its few rows, whatever their number, without being looked at.</summary>
     private const int Ignored = 5_000;
 
+    /// <summary>Run before what is measured: a connection drops all its statements at once, so while this one is there no other's steps are lost.</summary>
+    private const string Marker = "SELECT 'before what is measured'";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -36,8 +39,6 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         foreach (var (what, statements) in many)
         {
             output.WriteLine($"{what}: {few[what].Values.Sum()} steps for {Pages} pages, {statements.Values.Sum()} for {Pages * Times}");
-            // Had the connection dropped its statements meanwhile, their steps would be gone with them.
-            Assert.Contains(statements.Keys, sql => sql.StartsWith("DELETE FROM draft_routes WHERE derived_from IS NOT NULL", StringComparison.Ordinal));
             tooMany.AddRange(from s in statements
                              let before = few[what].GetValueOrDefault(s.Key)
                              where s.Value > Ignored && s.Value > Allowed * (long)before
@@ -57,17 +58,32 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         });
         await PublishAsync(new CreateEntry { Type = "siteSettings", Site = "main", Fields = new JsonObject { ["newsPage"] = journal.ToString() } });
         var drafts = (await host.RunAsync(new CreateChangeset { Title = "Drafts" })).Id;
+        var below = new List<Guid>();
         for (var i = 0; i < pages; i++)
         {
-            await host.PageAsync($"page-{i}", section);
+            below.Add(await host.PageAsync($"page-{i}", section));
             await host.PageAsync($"page-{i}", other);
-            await ArticleAsync($"article-{i}");
+            below.Add(await ArticleAsync($"article-{i}"));
             foreach (var id in new[] { await host.PageAsync($"page-{i}", drafted), await ArticleAsync($"drafted-{i}") })
             {
                 await host.RunAsync(new UpdateEntry { Entry = id, Set = new JsonObject { ["heading"] = "Later" } });
                 await host.RunAsync(new UpdateEntry { Entry = id, Changeset = drafts, Set = new JsonObject { ["heading"] = "Later" } });
             }
         }
+        // Approved, one that has nothing to do with the pages and one that changes them all, creates as many below the same page and renames
+        // the mount: what moves asks which of them it can stale. Neither has a review to drop, so they stay approved.
+        await ApprovedAsync("Another page", [await host.PageAsync("alone")]);
+        await ApprovedAsync("The pages", below, async changeset =>
+        {
+            for (var i = 0; i < pages; i++)
+            {
+                await host.RunAsync(new CreateEntry
+                {
+                    Type = "landingPage", Site = "main", Changeset = changeset, Parent = new EntryRef(section), Fields = new JsonObject { ["slug"] = $"new-{i}", ["heading"] = "New" },
+                });
+            }
+            await RenameAsync(journal, "approved", changeset);
+        });
         var swap = (await host.RunAsync(new CreateChangeset { Title = "Swap" })).Id;
 
         var steps = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
@@ -83,7 +99,26 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         await MeasureAsync("a page above drafted ones is renamed", () => RenameNowAsync(drafted, "here"));
         await MeasureAsync("the mount is renamed in the changeset", () => RenameAsync(journal, "stories", drafts));
         await MeasureAsync("the mount is renamed", () => RenameNowAsync(journal, "news"));
+        var move = (await host.RunAsync(new CreateChangeset { Title = "Move" })).Id;
+        await MeasureAsync("a page moves to another parent in a changeset", () => MoveAsync(section, other, move));
+        await MeasureAsync("the move is published", () => host.RunAsync(new PublishChangeset { Changeset = move }));
+        await MeasureAsync("a page above drafted ones moves in their changeset", () => MoveAsync(drafted, other, drafts));
         return steps;
+
+        async Task ApprovedAsync(string title, IEnumerable<Guid> entries, Func<Guid, Task>? more = null)
+        {
+            var id = (await host.RunAsync(new CreateChangeset { Title = title })).Id;
+            foreach (var entry in entries)
+            {
+                await host.RunAsync(new UpdateEntry { Entry = entry, Changeset = id, Set = new JsonObject { ["heading"] = "Approved" } });
+            }
+            await (more?.Invoke(id) ?? Task.CompletedTask);
+            await using var session = await host.Storage.BeginAsync(Ct);
+            await session.Content.UpdateChangesetAsync((await session.Content.GetChangesetAsync(id, Ct))! with { State = ChangesetStates.Approved }, Ct);
+            await session.CommitAsync(Ct);
+        }
+
+        Task MoveAsync(Guid page, Guid parent, Guid changeset) => host.RunAsync(new MoveEntry { Entry = page, Parent = new EntryRef(parent), Changeset = changeset });
 
         async Task<Guid> PublishAsync(CreateEntry create)
         {
@@ -111,7 +146,9 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
             await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
             await session.BecomeWriterAsync(Ct);
             Steps(session.Db);
+            session.Db.List(Marker, r => r.GetString(0));
             await run();
+            Assert.True(Statements(session.Db).ContainsKey(Marker), $"The connection dropped its statements while {what}.");
             steps[what] = Steps(session.Db);
             await session.CommitAsync(Ct);
         }

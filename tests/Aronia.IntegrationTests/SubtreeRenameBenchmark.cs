@@ -9,15 +9,18 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// Moving a page or a mount with many pages below it (#279, docs/perf/v1.md), by the number of pages, which the time should follow
-/// in proportion. Runs only with ARONIA_PERF=1.
+/// in proportion, without and with a changeset approved, whose approval the move may stale. Runs only with ARONIA_PERF=1.
 /// </summary>
 public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
 {
     [Theory]
-    [InlineData(1_000)]
-    [InlineData(4_000)]
-    [InlineData(16_000)]
-    public async Task Many_pages_below_what_moves(int pages)
+    [InlineData(1_000, false)]
+    [InlineData(4_000, false)]
+    [InlineData(16_000, false)]
+    [InlineData(1_000, true)]
+    [InlineData(4_000, true)]
+    [InlineData(16_000, true)]
+    public async Task Many_pages_below_what_moves(int pages, bool approved)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
         await using var host = await Routes.StartAsync();
@@ -29,6 +32,7 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
         await SeedAsync(host, below, pages, tree: true);
         await SeedAsync(host, told, pages, tree: false);
+        await ApproveAsync(host, root, approved);
 
         foreach (var (what, entry, slug) in new[]
         {
@@ -38,13 +42,13 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
         {
             host.Clock.Advance(TimeSpan.FromMinutes(1));
             (await Routes.SlugAsync(host, entry, slug)).Expect(System.Net.HttpStatusCode.OK);
-            await MeasureAsync(pages, what, () => Routes.PublishAsync(host, entry));
+            await MeasureAsync(pages, approved, what, () => Routes.PublishAsync(host, entry));
         }
 
         var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Rename" });
-        await MeasureAsync(pages, "the page is renamed in a changeset",
+        await MeasureAsync(pages, approved, "the page is renamed in a changeset",
             () => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(section), Changeset = changeset.Id, Set = new JsonObject { ["slug"] = "drafted" } }));
-        await MeasureAsync(pages, "the changeset is published", () => host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id }));
+        await MeasureAsync(pages, approved, "the changeset is published", () => host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id }));
 
         Assert.Equal(pages + 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'canonical' AND path LIKE '/drafted/%'"));
         Assert.Equal(pages + 1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND path LIKE '/section/%'"));
@@ -55,9 +59,11 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
 
     /// <summary>The pages have drafts of their own, in the shared draft and in a changeset, which are projected again when something above them moves.</summary>
     [Theory]
-    [InlineData(1_000)]
-    [InlineData(4_000)]
-    public async Task Many_drafted_pages_below_what_moves(int pages)
+    [InlineData(1_000, false)]
+    [InlineData(4_000, false)]
+    [InlineData(1_000, true)]
+    [InlineData(4_000, true)]
+    public async Task Many_drafted_pages_below_what_moves(int pages, bool approved)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the subtree rename benchmark (docs/perf/v1.md).");
         await using var host = await Routes.StartAsync();
@@ -74,24 +80,37 @@ public sealed class SubtreeRenameBenchmark(ITestOutputHelper output)
                 await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(id), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Later" } });
             }
         }
+        await ApproveAsync(host, root, approved);
         if (!SqliteTestStorage.Selected)
         {
             await Database.ExecuteAsync(host, "ANALYZE");
         }
         foreach (var (what, entry) in new[] { ("the page", section), ("the mount", news) })
         {
-            await MeasureAsync(pages, $"{what} above drafted ones is renamed in their changeset",
+            await MeasureAsync(pages, approved, $"{what} above drafted ones is renamed in their changeset",
                 () => host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(entry), Changeset = changeset.Id, Set = new JsonObject { ["slug"] = "there" + entry[^4..] } }));
             (await Routes.SlugAsync(host, entry, "here" + entry[^4..])).Expect(System.Net.HttpStatusCode.OK);
-            await MeasureAsync(pages, $"{what} above drafted ones is renamed", () => Routes.PublishAsync(host, entry));
+            await MeasureAsync(pages, approved, $"{what} above drafted ones is renamed", () => Routes.PublishAsync(host, entry));
         }
     }
 
-    private async Task MeasureAsync(int pages, string what, Func<Task> run)
+    /// <summary>An approved changeset that has nothing to do with what moves.</summary>
+    private static async Task ApproveAsync(AroniaTestHost host, string root, bool approved)
+    {
+        if (approved)
+        {
+            var alone = await Routes.PageAsync(host, "alone", root);
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Approved" });
+            await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(alone), Changeset = changeset.Id, Set = new JsonObject { ["heading"] = "Approved" } });
+            await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'approved' WHERE id = $1", changeset.Id);
+        }
+    }
+
+    private async Task MeasureAsync(int pages, bool approved, string what, Func<Task> run)
     {
         var started = Stopwatch.GetTimestamp();
         await run();
-        output.WriteLine($"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {pages} pages, {what}: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+        output.WriteLine($"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {pages} pages, {(approved ? "one changeset approved" : "none approved")}, {what}: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
     }
 
     /// <summary>Copies of a published page straight into the tables, with what a publish reads and writes of a page it moves: beside it in the tree, or below its mount.</summary>
