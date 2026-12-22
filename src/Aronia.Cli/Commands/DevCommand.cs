@@ -66,7 +66,6 @@ internal static class DevCommand
         var activeChildren = new List<Process>();
         var hostGate = new object();
         Process? hostProcess = null;
-        HostBuild? hostBuild = null;
         var changeGate = new SemaphoreSlim(1, 1);
         using var manifestSignal = new SemaphoreSlim(0);
         FileSystemWatcher? manifestWatcher = null;
@@ -108,16 +107,14 @@ internal static class DevCommand
 
             void StartHost()
             {
-                foreach (var file in HostBuild.RemoveUnfinishedAppHosts(host))
+                foreach (var file in UnfinishedBuild.RemoveFiles(host))
                 {
                     log.Note($"Host: removed {context.Display(file)}, which an interrupted build left unfinished.");
                 }
-                var build = new HostBuild();
-                var process = Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, HostEnvironmentFor(only), build.Read);
+                var process = Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, HostEnvironmentFor(only));
                 lock (hostGate)
                 {
                     hostProcess = process;
-                    hostBuild = build;
                     activeChildren.Add(process);
                     allChildren.Add(process);
                 }
@@ -152,28 +149,6 @@ internal static class DevCommand
                 }
             }
 
-            // The model's build writes the manifest while the host's is still going on, and stopping that one can leave files
-            // the next build wrongly takes as up to date (HostBuild).
-            async Task WaitForHostBuildAsync(CancellationToken ct)
-            {
-                Process? process;
-                HostBuild? build;
-                lock (hostGate)
-                {
-                    (process, build) = (hostProcess, hostBuild);
-                }
-                if (process is null || build is null || HasExited(process))
-                {
-                    return;
-                }
-                // The limit is for a dotnet watch that doesn't say when a build ends.
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                limit.CancelAfter(TimeSpan.FromMinutes(5));
-                await Task.WhenAny(build.EndAsync(), process.WaitForExitAsync(limit.Token)).ConfigureAwait(false);
-                await limit.CancelAsync().ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-            }
-
             async Task<ManifestApply> ApplyManifestChangeAsync(CancellationToken ct)
             {
                 await changeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -188,18 +163,6 @@ internal static class DevCommand
                         return ManifestApply.Retry;
                     }
                     manifestUnreadable = false;
-                    if (Equals(next, only))
-                    {
-                        return ManifestApply.Unchanged;
-                    }
-                    await WaitForHostBuildAsync(ct).ConfigureAwait(false);
-                    // The build may have written the manifest again meanwhile.
-                    state = ReadOnlySite(context, config, out next);
-                    if (state == OnlySiteState.Unreadable)
-                    {
-                        manifestUnreadable = true;
-                        return ManifestApply.Retry;
-                    }
                     if (Equals(next, only))
                     {
                         return ManifestApply.Unchanged;
@@ -1067,8 +1030,8 @@ internal static class DevCommand
         throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready. Its last answer: {answer.Trim()}"));
     }
 
-    /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name, and given to <paramref name="read"/>.</summary>
-    private static Process Start(CliContext context, string label, string file, IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment, Action<string>? read = null)
+    /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name.</summary>
+    private static Process Start(CliContext context, string label, string file, IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment)
     {
         var info = new ProcessStartInfo(file) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var argument in arguments)
@@ -1089,7 +1052,6 @@ internal static class DevCommand
                 {
                     context.Error.WriteLine($"[{label}] {line}");
                 }
-                read?.Invoke(line);
             }
         }
         process.OutputDataReceived += (_, e) => Copy(e.Data);
