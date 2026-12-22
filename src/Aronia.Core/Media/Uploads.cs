@@ -135,9 +135,17 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         {
             throw NoStore();
         }
-        Directory.CreateDirectory(options.Staging);
         var path = System.IO.Path.Combine(options.Staging, Guid.NewGuid().ToString("N") + ".upload");
+        try
+        {
+            Directory.CreateDirectory(options.Staging);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw StagingFailed(ex, path);
+        }
         var completed = false;
+        var reading = false;
         try
         {
             string mediaType;
@@ -149,7 +157,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                 var head = 0;
                 while (head < MediaTypes.SniffLength)
                 {
-                    var n = await content.ReadAsync(buffer.AsMemory(head, MediaTypes.SniffLength - head), cancellationToken).ConfigureAwait(false);
+                    var n = await ReadAsync(buffer.AsMemory(head, MediaTypes.SniffLength - head)).ConfigureAwait(false);
                     if (n == 0)
                     {
                         break;
@@ -167,7 +175,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                 await file.WriteAsync(buffer.AsMemory(0, head), cancellationToken).ConfigureAwait(false);
                 while (true)
                 {
-                    var n = await content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    var n = await ReadAsync(buffer).ConfigureAwait(false);
                     if (n == 0)
                     {
                         break;
@@ -213,6 +221,11 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             completed = true;
             return new StagedUpload(path, sha, size, mediaType, name, width, height) { LocationStripped = stripped, SourceSha256 = source };
         }
+        catch (Exception ex) when (!reading && ex is (IOException or UnauthorizedAccessException))
+        {
+            // The host's disk (full, or a folder that isn't writable), not the upload.
+            throw StagingFailed(ex, path);
+        }
         finally
         {
             if (!completed)
@@ -220,6 +233,23 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                 File.Delete(path);
             }
         }
+
+        async ValueTask<int> ReadAsync(Memory<byte> into)
+        {
+            reading = true;
+            var n = await content.ReadAsync(into, cancellationToken).ConfigureAwait(false);
+            reading = false;
+            return n;
+        }
+    }
+
+    private ProblemException StagingFailed(Exception exception, string path)
+    {
+        if (logger is not null)
+        {
+            LogStagingFailed(logger, exception, path);
+        }
+        return StoreUnavailable();
     }
 
     private ImageInfo Probe(string path, string mediaType)
@@ -486,6 +516,9 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The blob store didn't take {Key}")]
     private static partial void LogStoreFailed(ILogger logger, Exception exception, string key);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Couldn't stage an upload in {Path} (Aronia:Media:StagingDirectory)")]
+    private static partial void LogStagingFailed(ILogger logger, Exception exception, string path);
 
     internal static ProblemException NoStore() => Fail.Usage(UsageReason.NotSupported, "This host has no blob store, so it takes no uploads.",
         "Configure one in the host: cms.UseFileSystemBlobs(\"./data/blobs\").");
