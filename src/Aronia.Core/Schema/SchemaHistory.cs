@@ -52,10 +52,19 @@ public sealed record SchemaHistoryData
 
     /// <summary>Component type keys that have belonged to more than one type, with the type stored components naming them before each change are of, oldest first.</summary>
     public Dictionary<string, List<KeyReading>>? TypesTaken { get; init; }
+
+    /// <summary>
+    /// Per type and field: enum member keys that mean another member now than they did, with the member that values stored under them before each change are, oldest first (#352).
+    /// By the field, not the enum: a field can move from one enum to another, and what it held then is of the enum it had. Null too in a history that #345 alone completed, which no release did.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, Dictionary<string, List<KeyReading>>>>? MembersTaken { get; init; }
+
+    /// <summary>Per plain object type and field: enum member keys, as <see cref="MembersTaken"/>.</summary>
+    public Dictionary<string, Dictionary<string, Dictionary<string, List<KeyReading>>>>? ObjectMembersTaken { get; init; }
 }
 
 /// <summary>What a stored key means in versions written before revision <paramref name="Until"/>, when the key changed hands.</summary>
-/// <param name="Fields">The current keys of the fields (or the component type) values under it are of; none when they are dropped.</param>
+/// <param name="Fields">The current keys of the fields (or the component type, or the enum member) values under it are of; none when they are dropped.</param>
 /// <param name="Own">
 /// Whether they are also what the key reads as otherwise: a field was renamed and another added under its earlier key at once, which nothing stored
 /// tells from a new field beside the old one, so both have the value.
@@ -121,7 +130,7 @@ public sealed class SchemaHistory
     public bool IsEmpty =>
         (Data.Types?.Count ?? 0) == 0 && (Data.Fields?.Count ?? 0) == 0 && (Data.ObjectFields?.Count ?? 0) == 0 && (Data.Enums?.Count ?? 0) == 0 &&
         (Data.Pruned?.Count ?? 0) == 0 && (Data.ObjectPruned?.Count ?? 0) == 0 && (Data.ValidFrom?.Count ?? 0) == 0 &&
-        (Data.ObjectValidFrom?.Count ?? 0) == 0 && _taken.Count == 0 && _objectTaken.Count == 0 && (Data.TypesTaken?.Count ?? 0) == 0;
+        (Data.ObjectValidFrom?.Count ?? 0) == 0 && _taken.Count == 0 && _objectTaken.Count == 0 && (Data.TypesTaken?.Count ?? 0) == 0 && !AnyMembersTaken;
 
     /// <summary>Whether the history says what values under a key that changed hands read as; one written by a version of Aronia before #345 doesn't.</summary>
     internal static bool IsComplete(SchemaHistoryData data) => data.Taken is not null;
@@ -138,7 +147,7 @@ public sealed class SchemaHistory
     /// A version's stored values under the keys their fields have now, where a key changed hands since it was written: a value under a key that was
     /// a renamed field's then and is another's now is the renamed field's, and one of a field that was pruned before its key was added again is
     /// dropped. At the top level, inside plain objects and components (whose types have key histories of their own, and whose type keys can
-    /// change hands too), in lists and rich text. <paramref name="schemaHash"/> is the manifest the version was written under. Every other
+    /// change hands too), in lists and rich text; and enum members whose key went to another member (#352). <paramref name="schemaHash"/> is the manifest the version was written under. Every other
     /// earlier key is left as it is: the fields read those themselves (<see cref="FieldSchema.ReadKeys"/>). Once per stored version.
     /// </summary>
     public JsonObject Rekey(ContentTypeSchema type, JsonObject data, string schemaHash) => Rekey(type, data, RevisionOf(schemaHash));
@@ -148,7 +157,7 @@ public sealed class SchemaHistory
         RekeyCopy(type, data, At(revision));
 
     /// <summary>Which reading of a key that changed hands goes for a set's values, if any.</summary>
-    /// <param name="set">Null for a component's type key.</param>
+    /// <param name="set">Null for a component's type key and for an enum member's.</param>
     /// <param name="path">Where the set is in the entry's own values, by its items' keys: empty for those values themselves, null where an item has no key.</param>
     private delegate KeyReading? Which(string key, IReadOnlyList<KeyReading> readings, IFieldSet? set, JsonObject values, string? path);
 
@@ -161,7 +170,9 @@ public sealed class SchemaHistory
     /// <summary>For values known to be written under a revision.</summary>
     private static Rekeying At(int revision) => new((_, readings, _, _, _) => readings.FirstOrDefault(r => revision < r.Until));
 
-    private bool AnyTaken => _taken.Count > 0 || _objectTaken.Count > 0 || (Data.TypesTaken?.Count ?? 0) > 0;
+    private bool AnyTaken => _taken.Count > 0 || _objectTaken.Count > 0 || (Data.TypesTaken?.Count ?? 0) > 0 || AnyMembersTaken;
+
+    private bool AnyMembersTaken => (Data.MembersTaken?.Count ?? 0) > 0 || (Data.ObjectMembersTaken?.Count ?? 0) > 0;
 
     private JsonObject RekeyCopy(IFieldSet set, JsonObject data, Rekeying how)
     {
@@ -250,16 +261,47 @@ public sealed class SchemaHistory
             {
                 if (values[key] is { } value)
                 {
-                    changed |= RekeyIn(field, value, how, path is null ? null : $"{path}/{field.Key}");
+                    if (Member(set, field, field, value, how) is { } member)
+                    {
+                        values[key] = member;
+                        changed = true;
+                        continue;
+                    }
+                    changed |= RekeyIn(set, field, value, how, path is null ? null : $"{path}/{field.Key}");
                 }
             }
         }
         return changed;
     }
 
-    private bool RekeyIn(FieldSchema field, JsonNode value, Rekeying how, string? path)
+    /// <summary>The member keys that mean another member now than they did in a field (or a list's items), if any.</summary>
+    internal IReadOnlyDictionary<string, List<KeyReading>>? MembersTakenIn(IFieldSet set, string field) => (set switch
+    {
+        ContentTypeSchema type => Data.MembersTaken?.GetValueOrDefault(type.Key),
+        PartSchema part => Data.MembersTaken?.GetValueOrDefault(part.Type.Key),
+        ObjectSchema obj => Data.ObjectMembersTaken?.GetValueOrDefault(obj.Name),
+        _ => null,
+    })?.GetValueOrDefault(field);
+
+    /// <summary>The member a stored enum value of a field (<paramref name="its"/>: the field, or its list's items) is, when its key went to another one since; else null.</summary>
+    private string? Member(IFieldSet set, FieldSchema field, FieldSchema its, JsonNode? value, Rekeying how) =>
+        its.Kind == FieldKind.Enum && value is JsonValue stored && stored.TryGetValue<string>(out var key) &&
+        MembersTakenIn(set, field.Key)?.GetValueOrDefault(key) is { } readings && how.Which(key, readings, null, [], null) is { Fields: [var member, ..] } ? member : null;
+
+    private bool RekeyIn(IFieldSet holder, FieldSchema field, JsonNode value, Rekeying how, string? path)
     {
         var changed = false;
+        if (field.Item is { Kind: FieldKind.Enum } item && value is JsonArray list)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (Member(holder, field, item, list[i], how) is { } member)
+                {
+                    list[i] = member;
+                    changed = true;
+                }
+            }
+        }
         foreach (var (set, values, component, at) in Sets(field, value, path))
         {
             if (component is null)
@@ -622,7 +664,7 @@ public sealed class SchemaHistory
             _ => null,
         })?.TryGetValue(key, out var from) == true && reading.Until <= from;
 
-    /// <summary>Whether a version (or some of its fields' values) holds a value that was misread (<see cref="Misread"/>), or a component whose type was.</summary>
+    /// <summary>Whether a version (or some of its fields' values) holds a value that was misread (<see cref="Misread"/>), or a component whose type or an enum value whose member was.</summary>
     internal bool HasMisread(ContentTypeSchema type, JsonObject data, string schemaHash)
     {
         var (revision, found) = (RevisionOf(schemaHash), false);
@@ -636,7 +678,8 @@ public sealed class SchemaHistory
     }
 
     /// <summary>The revision from which nothing stored is older than a key's change of hands; 0 when no key has changed hands.</summary>
-    internal int SettledSince => _taken.Values.Concat(_objectTaken.Values).SelectMany(t => t.Values).Concat(Data.TypesTaken?.Values ?? Enumerable.Empty<List<KeyReading>>())
+    internal int SettledSince => _taken.Values.Concat(_objectTaken.Values).Concat((Data.MembersTaken?.Values ?? Enumerable.Empty<Dictionary<string, Dictionary<string, List<KeyReading>>>>())
+        .Concat(Data.ObjectMembersTaken?.Values ?? Enumerable.Empty<Dictionary<string, Dictionary<string, List<KeyReading>>>>()).SelectMany(f => f.Values)).SelectMany(t => t.Values).Concat(Data.TypesTaken?.Values ?? Enumerable.Empty<List<KeyReading>>())
         .SelectMany(r => r).Select(r => r.Until).DefaultIfEmpty().Max();
 
     /// <summary>Whether what a version stored under a key of a set was a field's that is gone: it is no other field's, though one may have the key now.</summary>
@@ -740,12 +783,16 @@ public sealed class SchemaHistory
         var taken = Settled(previous.Taken, previous.ValidFrom);
         var objectTaken = Settled(previous.ObjectTaken, previous.ObjectValidFrom);
         var typesTaken = (previous.TypesTaken ?? []).ToDictionary(p => p.Key, p => new List<KeyReading>(p.Value), StringComparer.Ordinal);
+        var membersTaken = new Dictionary<string, Dictionary<string, Dictionary<string, List<KeyReading>>>>(StringComparer.Ordinal);
+        // That of a plain object's name no longer in the code stays, as its other keys do.
+        var objectMembersTaken = (previous.ObjectMembersTaken ?? []).Where(p => code.Objects.All(o => o.Name != p.Key)).ToDictionary(StringComparer.Ordinal);
 
         // Renames the applied manifest declares are history the earlier revisions recorded.
         if (applied is not null)
         {
             Declared(applied, types, fields, objectFields, enums, pruned, objectPruned);
         }
+        var enumsBefore = Copy(enums);
 
         if (applied is not null)
         {
@@ -829,6 +876,10 @@ public sealed class SchemaHistory
                     }
                 }
             }
+            foreach (var declared in code.Manifest.Enums ?? [])
+            {
+                FoldEnum(declared, code, applied, enums);
+            }
         }
 
         Declared(code, types, fields, objectFields, enums, pruned, objectPruned);
@@ -836,6 +887,26 @@ public sealed class SchemaHistory
         foreach (var type in code.Types)
         {
             types.Remove(type.Key);
+        }
+        if (applied is not null)
+        {
+            foreach (var type in code.Types)
+            {
+                if (code.EarlierType(type, applied) is { } before)
+                {
+                    membersTaken[type.Key] = FoldMembers(before, type, previous.MembersTaken?.GetValueOrDefault(before.Key), enumsBefore, enums, revision);
+                }
+            }
+            foreach (var (obj, earlier) in code.EarlierObjects(applied))
+            {
+                // Classes that become one: a plan is refused where a value stored in one of them would read as another's (SchemaPlanner.PlanMergedObjects).
+                // One of before #345 didn't refuse it, so only what every class with the field says is certain.
+                var folded = earlier.Select(o => (Of: o, Members: FoldMembers(o, obj, previous.ObjectMembersTaken?.GetValueOrDefault(o.Name), enumsBefore, enums, revision))).ToList();
+                objectMembersTaken[obj.Name] = obj.Fields.Select(field => KeyValuePair.Create(field.Key, folded.SelectMany(f => f.Members.GetValueOrDefault(field.Key) ?? []).DistinctBy(m => m.Key)
+                    .Where(m => !before345 || folded.Where(f => obj.EarlierField(field, f.Of) is not null)
+                        .All(f => f.Members.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) is { } its && Alike(its, m.Value)))
+                    .ToDictionary(StringComparer.Ordinal))).Where(f => f.Value.Count > 0).ToDictionary(StringComparer.Ordinal);
+            }
         }
 
         return new SchemaHistoryData
@@ -852,7 +923,86 @@ public sealed class SchemaHistory
             Taken = Trim(taken) ?? [],
             ObjectTaken = Trim(objectTaken),
             TypesTaken = typesTaken.Count == 0 ? null : typesTaken,
+            MembersTaken = Trim(membersTaken),
+            ObjectMembersTaken = Trim(objectMembersTaken),
         };
+    }
+
+    /// <summary>An enum's earlier member keys, which follow its class to a new name.</summary>
+    private static void FoldEnum(ManifestEnum declared, ContentSchema code, ContentSchema applied, Dictionary<string, Dictionary<string, string>> enums)
+    {
+        if (EarlierEnum(declared, code, applied) is not { } earlier)
+        {
+            return;
+        }
+        if (earlier.Name != declared.Name)
+        {
+            // The history under the earlier name stays, for a class that was split from it.
+            enums[declared.Name] = new Dictionary<string, string>(Get(enums, earlier.Name), StringComparer.Ordinal);
+        }
+        foreach (var (old, current) in declared.Renames((_, current) => !earlier.Values.Contains(current)).Where(r => earlier.Values.Contains(r.Key)))
+        {
+            Rename(Get(enums, declared.Name), old, current);
+        }
+    }
+
+    /// <summary>
+    /// The enum fields of a set: wherever a key stored in one would now read as another member than it did, whether the enum gave it to another one or the field has another
+    /// enum, it keeps saying whose the values from before are. When that member is gone, nothing else can have the values: one that comes back under the earlier key reads
+    /// them, as a member that is removed and added again does.
+    /// </summary>
+    /// <param name="taken">What the earlier set recorded, by field and member key.</param>
+    /// <param name="before">Per enum: the earlier member keys until now, by the member they read as.</param>
+    /// <param name="after">The same from now on.</param>
+    internal static Dictionary<string, Dictionary<string, List<KeyReading>>> FoldMembers(IFieldSet previous, IFieldSet current, Dictionary<string, Dictionary<string, List<KeyReading>>>? taken,
+        Dictionary<string, Dictionary<string, string>>? before, Dictionary<string, Dictionary<string, string>>? after, int revision)
+    {
+        var result = new Dictionary<string, Dictionary<string, List<KeyReading>>>(StringComparer.Ordinal);
+        foreach (var field in current.Fields)
+        {
+            if ((current.EarlierField(field, previous) ?? CopiedFrom(previous, current, field)) is not { } old ||
+                (old.Item ?? old) is not { Kind: FieldKind.Enum } was || (field.Item ?? field) is not { Kind: FieldKind.Enum } now)
+            {
+                continue;
+            }
+            var readings = (taken?.GetValueOrDefault(old.Key) ?? []).ToDictionary(p => p.Key, p => new List<KeyReading>(p.Value), StringComparer.Ordinal);
+            var renames = now.DeclaredEnum.Renames((_, member) => !was.EnumValues.Contains(member));
+            foreach (var (from, to) in renames.Where(r => was.EnumValues.Contains(r.Key)))
+            {
+                Retarget(readings, from, to);
+            }
+            var reads = now.DeclaredEnum.Reads(after?.GetValueOrDefault(now.Manifest.Enum!));
+            foreach (var (key, member) in (before?.GetValueOrDefault(was.Manifest.Enum!) ?? []).Where(p => !was.EnumValues.Contains(p.Key) && was.EnumValues.Contains(p.Value))
+                .Concat(was.EnumValues.Select(m => KeyValuePair.Create(m, m))))
+            {
+                if ((now.EnumValues.Contains(member) ? member : renames.GetValueOrDefault(member)) is { } its && its != (now.EnumValues.Contains(key) ? key : reads.GetValueOrDefault(key)))
+                {
+                    Get(readings, key).Add(new KeyReading(revision, [its]));
+                }
+            }
+            if (readings.Count > 0)
+            {
+                result[field.Key] = readings;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The enum of the earlier model that is this one: the one of its name, else, when the class was renamed, the one the same fields had.</summary>
+    private static ManifestEnum? EarlierEnum(ManifestEnum declared, ContentSchema code, ContentSchema applied)
+    {
+        var earlier = (applied.Manifest.Enums ?? []).ToDictionary(e => e.Name, StringComparer.Ordinal);
+        if (earlier.TryGetValue(declared.Name, out var same))
+        {
+            return same;
+        }
+        var sets = code.Types.Select(t => (Set: (IFieldSet)t, Before: (IFieldSet?)code.EarlierType(t, applied)))
+            .Concat(code.EarlierObjects(applied).SelectMany(o => o.Value.Select(b => (Set: (IFieldSet)o.Key, Before: (IFieldSet?)b))));
+        var names = sets.Where(s => s.Before is not null).SelectMany(s => s.Set.Fields.Where(f => NameOf(f) == declared.Name).Select(f => s.Set.EarlierField(f, s.Before!)))
+            .Select(f => f is null ? null : NameOf(f)).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        return names.Count == 1 ? earlier[names[0]] : null;
+
+        static string? NameOf(FieldSchema field) => (field.Item ?? field).Manifest.Enum;
     }
 
     private static bool Alike(List<KeyReading> a, List<KeyReading> b) =>
@@ -1060,12 +1210,9 @@ public sealed class SchemaHistory
             {
                 members.Remove(value);
             }
-            foreach (var (current, earlier) in declared.RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
+            foreach (var (old, current) in declared.Renames((old, current) => members.GetValueOrDefault(old) == current))
             {
-                foreach (var old in earlier.Where(o => !declared.Values.Contains(o)))
-                {
-                    Rename(members, old, current);
-                }
+                Rename(members, old, current);
             }
         }
     }
@@ -1095,6 +1242,15 @@ public sealed class SchemaHistory
                 target[key] = value;
             }
         }
+    }
+
+    private static List<KeyReading> Get(Dictionary<string, List<KeyReading>> map, string key)
+    {
+        if (!map.TryGetValue(key, out var readings))
+        {
+            map[key] = readings = [];
+        }
+        return readings;
     }
 
     private static Dictionary<string, T> Get<T>(Dictionary<string, Dictionary<string, T>> map, string key)

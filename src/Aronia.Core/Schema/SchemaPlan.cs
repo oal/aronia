@@ -194,6 +194,9 @@ internal enum SchemaCheck
     /// </summary>
     MergedObjects,
 
+    /// <summary>Plain object types that become one, where an enum field of one (<see cref="SchemaStep.Field"/>) would be misread: refused only when it has stored values, under any key it has had.</summary>
+    MergedMembers,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -346,6 +349,9 @@ public sealed record SchemaPlan
 /// </summary>
 public static class SchemaPlanner
 {
+    // The revision a plan is applied as, in the key history it is planned with. None is as late: what counts only from it on, no stored value has.
+    private const int Next = int.MaxValue;
+
     public static SchemaPlan Plan(ContentSchema? applied, ContentSchema code)
     {
         var steps = new List<SchemaStep>();
@@ -886,7 +892,10 @@ public static class SchemaPlanner
             // Classes that became one can each have the same change.
             steps.AddRange(planned.DistinctBy(s => s.Description));
         }
-        PlanMergedObjects(applied, code, earlier, steps);
+        // The key history once the plan is applied.
+        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
+        PlanTakenMembers(code, history, steps);
+        PlanMergedObjects(applied, code, history, earlier, steps);
     }
 
     /// <summary>
@@ -894,15 +903,12 @@ public static class SchemaPlanner
     /// (another field, a removed one, or not from the same revision) can't be told apart in stored versions, so it is refused, unless
     /// nothing is stored under it (<see cref="SchemaCheck.MergedObjects"/>).
     /// </summary>
-    private static void PlanMergedObjects(ContentSchema applied, ContentSchema code, IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> earlier, List<SchemaStep> steps)
+    private static void PlanMergedObjects(ContentSchema applied, ContentSchema code, SchemaHistory history, IReadOnlyDictionary<ObjectSchema, IReadOnlyList<ObjectSchema>> earlier, List<SchemaStep> steps)
     {
         if (earlier.Values.All(e => e.Count < 2))
         {
             return;
         }
-        // The model as it reads once the plan is applied. No revision is as late as this one: what counts only from it on, no stored value has.
-        const int Next = int.MaxValue;
-        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
         var after = code.With(history);
         foreach (var (obj, previous) in earlier.Where(e => e.Value.Count > 1))
         {
@@ -915,6 +921,26 @@ public static class SchemaPlanner
                 if (misread.Count > 0)
                 {
                     steps.Add(Refused(obj, previous, known, misread, key, read[^1].Fields is [var field, ..] ? now.FindField(field) : null));
+                }
+            }
+            // Nor can the members of an enum, where a key meant one in one of the types and another in the other.
+            var members = previous.Select(p => (Of: p, Taken: SchemaHistory.FoldMembers(p, obj, applied.History.Data.ObjectMembersTaken?.GetValueOrDefault(p.Name),
+                applied.History.Data.Enums, history.Data.Enums, Next))).ToList();
+            foreach (var field in obj.Fields)
+            {
+                foreach (var (of, taken) in members)
+                {
+                    if (obj.EarlierField(field, of) is { } old && history.MembersTakenIn(obj, field.Key) is { } merged &&
+                        merged.FirstOrDefault(m => !m.Value.Select(r => (r.Until, r.Fields[0])).SequenceEqual((taken.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) ?? []).Select(r => (r.Until, r.Fields[0])))) is { Key: { } key })
+                    {
+                        steps.Add(new SchemaStep
+                        {
+                            Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, Check = SchemaCheck.MergedMembers, StoredObjects = [of.Name],
+                            Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's in '{field.Key}' of one of them, and " +
+                                $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as '{merged[key][0].Fields[0]}' (keep '{of.Name}' on the fields that hold it, add new fields of type " +
+                                $"'{obj.Name}', migrate the content with a content migration, then retire the old ones)",
+                        });
+                    }
                 }
             }
 
@@ -1124,6 +1150,20 @@ public static class SchemaPlanner
                 {
                     Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true, Actions = RewriteEmbedding(code, type.Key, null),
                     Description = $"Read components stored as {string.Join(", ", keys.Select(k => $"'{k}'"))} before another type took the key as '{type.Key}'",
+                });
+            }
+        }
+        foreach (var set in code.Types.Concat<IFieldSet>(code.Objects))
+        {
+            if (set.Fields.Where(f => code.History.MembersTakenIn(set, f.Key) is not null).ToList() is { Count: > 0 } fields)
+            {
+                var (type, obj) = (set as ContentTypeSchema, set as ObjectSchema);
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterType, Type = type?.Key, Object = obj?.Name, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Read published values of {string.Join(", ", fields.Select(f => $"'{type?.Key ?? obj!.Name}.{f.Key}'"))} stored under a member key another member has taken since as " +
+                        "the renamed member's: the documents of the entries that have any are written again (a draft doesn't say which member it means, and stays as it is)",
+                    Actions = type is not null ? RebuildForRename(code, type) : RebuildEmbedding(code, null, obj!.Name),
                 });
             }
         }
@@ -1548,17 +1588,54 @@ public static class SchemaPlanner
         {
             return (false, false);
         }
-        var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !after.EnumRenames.ContainsKey(m)).ToList();
-        var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !after.EnumRenames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
+        var renames = MemberRenames(before, after);
+        var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !renames.ContainsKey(m)).ToList();
+        var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !renames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
         if (removed.Count > 0)
         {
             changes.Add($"remove the member(s) {string.Join(", ", removed)}");
         }
         if (added.Count > 0)
         {
-            changes.Add($"add the member(s) {string.Join(", ", added)}");
+            var kept = after.DeclaredEnum.RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>();
+            changes.Add($"add the member(s) {string.Join(", ", added)}" + string.Concat(
+                from member in added
+                from named in kept.GetValueOrDefault(member) ?? []
+                where before.EnumValues.Contains(named) && after.EnumValues.Contains(named)
+                select $" ('{member}' names '{named}' with [RenamedFrom], which is still a member, so stored values stay '{named}'; if '{member}' is that member renamed and " +
+                    $"'{named}' a new one, deploy the rename first and add '{named}' in a later deploy)"));
         }
         return (removed.Count > 0, added.Count > 0);
+    }
+
+    /// <summary>
+    /// The fields where a stored member key means another member from this plan on (#352): versions say which model they are from, but drafts don't, so those are rewritten.
+    /// Documents hold the renamed member already, since its rename.
+    /// </summary>
+    private static void PlanTakenMembers(ContentSchema code, SchemaHistory history, List<SchemaStep> steps)
+    {
+        foreach (var set in code.Types.Concat<IFieldSet>(code.Objects))
+        {
+            var (type, obj) = (set as ContentTypeSchema, set as ObjectSchema);
+            foreach (var field in set.Fields)
+            {
+                var taken = (history.MembersTakenIn(set, field.Key) ?? new Dictionary<string, List<KeyReading>>())
+                    .SelectMany(m => m.Value.Where(r => r.Until == Next).Select(r => (Key: m.Key, Owner: r.Fields[0]))).ToList();
+                if (taken.Count == 0)
+                {
+                    continue;
+                }
+                var values = (field.Item ?? field).EnumValues;
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Type = type?.Key, Object = obj?.Name, Field = field.Key, ConsumerSafe = !taken.Any(t => values.Contains(t.Key)),
+                    Description = $"Change '{type?.Key ?? obj!.Name}.{field.Key}': " + string.Join(", ", taken.Select(t =>
+                        (values.Contains(t.Key) ? $"use the key '{t.Key}' again, an earlier key of the member '{t.Owner}'" : $"keep reading the key '{t.Key}' as the member '{t.Owner}'") +
+                        $" (values stored under it before this stay '{t.Owner}', and drafts are rewritten)")),
+                    Actions = [.. (type is not null ? Rewrite(code, type) : RewriteEmbedding(code, null, obj!.Name)).Where(a => a.Kind == SchemaActionKind.RewriteDrafts)],
+                });
+            }
+        }
     }
 
     /// <summary>
@@ -1598,8 +1675,11 @@ public static class SchemaPlanner
         var after = field.Item ?? field;
         return before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum
             ? []
-            : before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)).Select(m => (m, after.EnumRenames[m]));
+            : MemberRenames(before, after) is var renames ? before.EnumValues.Where(renames.ContainsKey).Select(m => (m, renames[m])) : [];
     }
+
+    /// <summary>The renames an enum declares over the members it had: a key two members name is the new one's.</summary>
+    private static Dictionary<string, string> MemberRenames(FieldSchema before, FieldSchema after) => after.DeclaredEnum.Renames((_, current) => !before.EnumValues.Contains(current));
 
     /// <summary>Whether new constraints can refuse a value the old ones accepted.</summary>
     private static bool Tightens(ManifestConstraints old, ManifestConstraints now) =>
