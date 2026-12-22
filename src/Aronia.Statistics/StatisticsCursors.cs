@@ -21,9 +21,11 @@ internal sealed class StatisticsCursors(IStorage storage)
     private const int TagLength = 16;
     private const int CountLength = 8;
 
+    public const string KeyName = "statistics.cursor";
+
     private byte[]? _key;
 
-    private async ValueTask<byte[]> KeyAsync(CancellationToken ct) => _key ??= await storage.Query.GetSystemKeyAsync("statistics.cursor", ct).ConfigureAwait(false);
+    private async ValueTask<byte[]> KeyAsync(CancellationToken ct) => _key ??= await storage.Query.GetSystemKeyAsync(KeyName, ct).ConfigureAwait(false);
 
     public async ValueTask<string> WriteAsync(string list, StatisticsPeriod period, StatisticsAfter last, CancellationToken ct)
     {

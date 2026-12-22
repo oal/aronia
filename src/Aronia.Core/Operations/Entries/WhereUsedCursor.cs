@@ -32,7 +32,7 @@ internal static class WhereUsedCursor
         {
             return key;
         }
-        key = await storage.Query.GetSystemKeyAsync("authoring.cursor", ct).ConfigureAwait(false);
+        key = await storage.Query.GetSystemKeyAsync(SystemKeys.AuthoringCursor, ct).ConfigureAwait(false);
         Keys.AddOrUpdate(storage, key);
         return key;
     }
