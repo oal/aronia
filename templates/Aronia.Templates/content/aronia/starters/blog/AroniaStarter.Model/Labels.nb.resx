@@ -41,9 +41,6 @@
   <data name="category:description" xml:space="preserve">
     <value>En del av bloggen. Hvert innlegg er i én.</value>
   </data>
-  <data name="category.slug" xml:space="preserve">
-    <value>Adresse</value>
-  </data>
   <data name="category.heading" xml:space="preserve">
     <value>Overskrift</value>
   </data>
@@ -56,9 +53,6 @@
   <data name="page:description" xml:space="preserve">
     <value>En side med tekst, for eksempel Om.</value>
   </data>
-  <data name="page.slug" xml:space="preserve">
-    <value>Adresse</value>
-  </data>
   <data name="page.heading" xml:space="preserve">
     <value>Overskrift</value>
   </data>
@@ -70,9 +64,6 @@
   </data>
   <data name="post" xml:space="preserve">
     <value>Innlegg</value>
-  </data>
-  <data name="post.slug" xml:space="preserve">
-    <value>Adresse</value>
   </data>
   <data name="post.heading" xml:space="preserve">
     <value>Overskrift</value>
@@ -137,9 +128,6 @@
   <data name="tag" xml:space="preserve">
     <value>Emneord</value>
   </data>
-  <data name="tag.slug" xml:space="preserve">
-    <value>Adresse</value>
-  </data>
   <data name="tag.label" xml:space="preserve">
     <value>Navn</value>
   </data>
@@ -163,5 +151,41 @@
   </data>
   <data name="box.text" xml:space="preserve">
     <value>Tekst</value>
+  </data>
+  <data name="menu" xml:space="preserve">
+    <value>Meny</value>
+  </data>
+  <data name="menu.key" xml:space="preserve">
+    <value>Nøkkel</value>
+  </data>
+  <data name="menu.items" xml:space="preserve">
+    <value>Lenker</value>
+  </data>
+  <data name="menuItem" xml:space="preserve">
+    <value>Menypunkt</value>
+  </data>
+  <data name="menuItem.label" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="menuItem.link" xml:space="preserve">
+    <value>Lenker til</value>
+  </data>
+  <data name="menuItem.items" xml:space="preserve">
+    <value>Undermeny</value>
+  </data>
+  <data name="redirect" xml:space="preserve">
+    <value>Omdirigering</value>
+  </data>
+  <data name="redirect.from" xml:space="preserve">
+    <value>Fra adresse</value>
+  </data>
+  <data name="redirect.to" xml:space="preserve">
+    <value>Til</value>
+  </data>
+  <data name="redirect.status" xml:space="preserve">
+    <value>Statuskode</value>
+  </data>
+  <data name="redirect.fromLocale" xml:space="preserve">
+    <value>Språk for adressen</value>
   </data>
 </root>

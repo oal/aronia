@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:b50843c17defb6d75177dc46ee7d530b6d87a9b323080e4dee16c288f57e9d7b",
+  "hash": "sha256:b3ed55a616302b62558679f30671c929b3cb2860196cedeb7155e877379dd266",
   "sites": [
     {
       "id": "main",
@@ -696,7 +696,6 @@
       "category": "Kategori",
       "category.heading": "Overskrift",
       "category.intro": "Ingress",
-      "category.slug": "Adresse",
       "category:description": "En del av bloggen. Hvert innlegg er i \u00e9n.",
       "frontPage": "Forside",
       "frontPage.heading": "Overskrift",
@@ -705,10 +704,16 @@
       "frontPage.name:description": "Hva bloggen heter, \u00f8verst p\u00e5 sidene og i s\u00f8keresultater.",
       "frontPage:description": "Bloggens navn og de nyeste innleggene.",
       "group:Details": "Detaljer",
+      "menu": "Meny",
+      "menu.items": "Lenker",
+      "menu.key": "N\u00f8kkel",
+      "menuItem": "Menypunkt",
+      "menuItem.items": "Undermeny",
+      "menuItem.label": "Tekst",
+      "menuItem.link": "Lenker til",
       "page": "Side",
       "page.body": "Tekst",
       "page.heading": "Overskrift",
-      "page.slug": "Adresse",
       "page.summary": "Sammendrag",
       "page:description": "En side med tekst, for eksempel Om.",
       "photo": "Bilde",
@@ -727,14 +732,17 @@
       "post.hero": "Bilde",
       "post.hero:description": "Valgfritt. Et innlegg uten bilde viser sammendraget i lister i stedet.",
       "post.publishedOn": "Publisert",
-      "post.slug": "Adresse",
       "post.summary": "Sammendrag",
       "post.summary:description": "En setning eller to til lister, s\u00f8keresultater og nyhetsstr\u00f8mmen.",
       "post.summary:placeholder": "Si hva det handler om i en setning eller to",
       "post.tags": "Emneord",
+      "redirect": "Omdirigering",
+      "redirect.from": "Fra adresse",
+      "redirect.fromLocale": "Spr\u00e5k for adressen",
+      "redirect.status": "Statuskode",
+      "redirect.to": "Til",
       "tag": "Emneord",
-      "tag.label": "Navn",
-      "tag.slug": "Adresse"
+      "tag.label": "Navn"
     }
   }
 }
