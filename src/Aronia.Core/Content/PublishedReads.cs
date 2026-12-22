@@ -13,11 +13,12 @@ public static class PublishedReads
     /// <summary>
     /// A renamed field's earlier keys, served beside it as deprecated aliases while <c>[RenamedFrom]</c> stays, so a
     /// front end generated from the previous manifest keeps working (ADR 0021). Fields of plain objects and embedded
-    /// components get theirs too, as codegen declares them.
+    /// components (in rich text too) get theirs, as codegen declares them. Rich text that <paramref name="plain"/> says
+    /// holds no component isn't walked, so it is never built into nodes here.
     /// </summary>
-    public static void AddAliases(ContentTypeSchema type, JsonObject fields) => AddAliases(type.Schema, type, fields, 0);
+    public static void AddAliases(ContentTypeSchema type, JsonObject fields, Func<JsonObject, bool>? plain = null) => AddAliases(type.Schema, type, fields, plain, 0);
 
-    private static void AddAliases(ContentSchema? schema, IFieldSet set, JsonObject fields, int depth)
+    private static void AddAliases(ContentSchema? schema, IFieldSet set, JsonObject fields, Func<JsonObject, bool>? plain, int depth)
     {
         if (depth > 8)
         {
@@ -27,7 +28,7 @@ public static class PublishedReads
         {
             if (fields[field.Key] is { } value)
             {
-                AddNested(schema, field, value, depth);
+                AddNested(schema, field, value, plain, depth);
             }
             foreach (var earlier in field.RenamedFrom.Where(k => set.FindField(k) is null && !fields.ContainsKey(k)))
             {
@@ -103,39 +104,45 @@ public static class PublishedReads
         }
     }
 
-    private static void AddNested(ContentSchema? schema, FieldSchema field, JsonNode value, int depth)
+    private static void AddNested(ContentSchema? schema, FieldSchema field, JsonNode value, Func<JsonObject, bool>? plain, int depth)
     {
         switch (field.Kind)
         {
             case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
-                AddAliases(schema, objectType, obj, depth + 1);
+                AddAliases(schema, objectType, obj, plain, depth + 1);
                 break;
             case FieldKind.Objects when value is JsonArray items && field.Object is { } itemType:
                 foreach (var item in items.OfType<JsonObject>())
                 {
                     if (item["fields"] is JsonObject itemFields)
                     {
-                        AddAliases(schema, itemType, itemFields, depth + 1);
+                        AddAliases(schema, itemType, itemFields, plain, depth + 1);
                     }
                 }
                 break;
             case FieldKind.Component when value is JsonObject component:
-                AddComponent(schema, component, depth);
+                AddComponent(schema, component, plain, depth);
                 break;
             case FieldKind.Components when value is JsonArray components:
                 foreach (var component in components.OfType<JsonObject>())
                 {
-                    AddComponent(schema, component, depth);
+                    AddComponent(schema, component, plain, depth);
+                }
+                break;
+            case FieldKind.RichText when value is JsonObject doc && plain?.Invoke(doc) != true:
+                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                {
+                    AddComponent(schema, attrs, plain, depth);
                 }
                 break;
         }
     }
 
-    private static void AddComponent(ContentSchema? schema, JsonObject component, int depth)
+    private static void AddComponent(ContentSchema? schema, JsonObject component, Func<JsonObject, bool>? plain, int depth)
     {
-        if ((string?)component["type"] is { } key && schema?.FindType(key) is { } type && component["fields"] is JsonObject fields)
+        if ((string?)(component["componentType"] ?? component["type"]) is { } key && schema?.FindType(key) is { } type && component["fields"] is JsonObject fields)
         {
-            AddAliases(schema, type, fields, depth + 1);
+            AddAliases(schema, type, fields, plain, depth + 1);
         }
     }
 }

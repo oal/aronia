@@ -180,7 +180,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
                     $"This host's content model ({code.Hash}) is older than the schema the database has applied ({latest.Hash}), " +
                     "and the changes since aren't safe to run beside: " + string.Join("; ", incompatible.Select(s => s.Description)) + ".",
                     "Deploy the newer model. An older replica may run beside a newer one only while the changes between them are added types and fields, " +
-                    "field renames, retirements, localized fields and added indexes.");
+                    "renames of a type's or component's fields, retirements, localized fields and added indexes.");
             }
             code.Follow(applied, since);
             ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { Stored = applied, IsApplied = true, AppliedHash = latest.Hash, Latest = latest.Hash }));

@@ -206,7 +206,7 @@ public sealed record SchemaStep
     /// <summary>A step about a visibility group (added, renamed or removed): its key.</summary>
     public string? Group { get; init; }
 
-    /// <summary>A step about a plain object type's field (a nested prune): the object type's name.</summary>
+    /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, a prune): the object type's name.</summary>
     public string? Object { get; init; }
 
     /// <summary>A rename's earlier key.</summary>
@@ -252,8 +252,9 @@ public sealed record SchemaStep
     internal string? StableDescription { get; init; }
 
     /// <summary>
-    /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a field: <see cref="From"/> is then the field's earlier key.
-    /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's.
+    /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a type's field: <see cref="From"/> is then the field's earlier key.
+    /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's; one that renames a plain
+    /// object's field names the <see cref="Object"/> instead of a type (an older host can't run beside it).
     /// </summary>
     [JsonIgnore]
     internal bool RenamesField { get; init; }
@@ -779,7 +780,11 @@ public static class SchemaPlanner
         }
     }
 
-    /// <summary>Plain object types: a field removed from one (and not renamed) is pruned wherever the object is stored.</summary>
+    /// <summary>
+    /// Plain object types. Nothing filters on what is inside one, but the documents that hold it are what a fresh database
+    /// would have (#210): a renamed field or enum member has them projected again, an earlier key no longer served has drafts
+    /// rewritten too, and a field removed (and not renamed) is pruned, wherever the object is stored.
+    /// </summary>
     private static void PlanObjects(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
     {
         foreach (var obj in code.Objects)
@@ -788,7 +793,60 @@ public static class SchemaPlanner
             {
                 continue;
             }
-            foreach (var field in previous.Fields.Where(f => obj.FindField(f.Key) is null && !obj.Fields.Any(n => n.RenamedFrom.Contains(f.Key))))
+            // The first rename that needs the documents holding the object projected again does it for every rename of it.
+            var rebuild = true;
+            var matched = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in obj.Fields)
+            {
+                var old = previous.FindField(field.Key);
+                if (old is null && field.RenamedFrom.Where(k => obj.FindField(k) is null).Select(previous.FindField).OfType<FieldSchema>().FirstOrDefault() is { } renamed)
+                {
+                    old = renamed;
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.Rename, Object = obj.Name, Field = field.Key, From = renamed.Key, ConsumerSafe = true,
+                        Description = $"Rename '{obj.Name}.{renamed.Key}' to '{field.Key}' in the object type (stored values are read through the rename, and the documents that " +
+                            $"hold the object are projected again under the new key; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
+                        Actions = Rebuild(),
+                    });
+                }
+                if (old is null)
+                {
+                    continue;
+                }
+                matched.Add(old.Key);
+                foreach (var alias in old.RenamedFrom.Except(field.RenamedFrom))
+                {
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = false,
+                        Description = $"Stop serving '{obj.Name}.{field.Key}' under its earlier key '{alias}' ([RenamedFrom] removed; stored values are read through the key history, " +
+                            $"and drafts and documents that hold the object move to '{field.Key}')",
+                        Actions = RewriteEmbedding(code, null, obj.Name),
+                    });
+                }
+                foreach (var (member, now) in RenamedMembers(old, field))
+                {
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.Rename, Object = obj.Name, Field = field.Key, From = member, ConsumerSafe = false,
+                        Description = $"Rename the member '{member}' of '{obj.Name}.{field.Key}' to '{now}' (stored values read as the new key, and the documents that hold the object " +
+                            $"are projected again under it; front ends that compare with '{member}' must move)",
+                        Actions = Rebuild(),
+                    });
+                }
+            }
+
+            List<SchemaAction> Rebuild()
+            {
+                var actions = rebuild ? RebuildEmbedding(code, null, obj.Name) : [];
+                rebuild = false;
+                return actions;
+            }
+
+            // As for a type's fields (and the key history): a field reads one earlier field's values, so any other it names with
+            // [RenamedFrom] loses its own.
+            foreach (var field in previous.Fields.Where(f => !matched.Contains(f.Key) && obj.FindField(f.Key) is null))
             {
                 steps.Add(new SchemaStep
                 {
@@ -807,7 +865,7 @@ public static class SchemaPlanner
     /// </summary>
     private static List<SchemaAction> RebuildForRename(ContentSchema code, ContentTypeSchema type) =>
         [.. (type.CanBeEntry ? [type.Key] : Array.Empty<string>())
-            .Concat(type.IsComponent ? RewriteEmbedding(code, type.Key, null).Where(a => a.Kind == SchemaActionKind.RebuildDocuments).Select(a => a.Type!) : [])
+            .Concat(type.IsComponent ? RebuildEmbedding(code, type.Key, null).Select(a => a.Type!) : [])
             .Distinct(StringComparer.Ordinal)
             .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t })];
 
@@ -815,6 +873,10 @@ public static class SchemaPlanner
     private static List<SchemaAction> RewriteEmbedding(ContentSchema schema, string? component, string? obj) =>
         [.. schema.Types.Where(t => t.CanBeEntry && Embedded(schema, t).Any(set => set is ContentTypeSchema c ? c.Key == component : ((ObjectSchema)set).Name == obj))
             .SelectMany(t => new[] { new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = t.Key }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key } })];
+
+    /// <summary>Projects the documents again of every type that stores a component type's or object type's values. Drafts are read through the key history.</summary>
+    private static List<SchemaAction> RebuildEmbedding(ContentSchema schema, string? component, string? obj) =>
+        [.. RewriteEmbedding(schema, component, obj).Where(a => a.Kind == SchemaActionKind.RebuildDocuments)];
 
     /// <summary>Every component type and plain object type an entry of a type can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
     private static HashSet<IFieldSet> Embedded(ContentSchema schema, ContentTypeSchema type)
@@ -1158,14 +1220,8 @@ public static class SchemaPlanner
     /// </summary>
     private static void PlanEnumRenames(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, ref bool rebuild)
     {
-        var before = old.Item ?? old;
-        var after = field.Item ?? field;
-        if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum)
-        {
-            return;
-        }
         var routed = type.Route?.Tokens.Any(t => t.Kind == RouteTokenKind.Field && t.Field == field.Key) == true;
-        foreach (var member in before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)))
+        foreach (var (member, now) in RenamedMembers(old, field))
         {
             List<SchemaAction> actions = rebuild ? RebuildForRename(code, type) : [];
             if (routed)
@@ -1175,13 +1231,23 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Rename, Type = type.Key, Field = field.Key, From = member, ConsumerSafe = false,
-                Description = $"Rename the member '{member}' of '{type.Key}.{field.Key}' to '{after.EnumRenames[member]}' (stored values read as the new key, and published " +
+                Description = $"Rename the member '{member}' of '{type.Key}.{field.Key}' to '{now}' (stored values read as the new key, and published " +
                     $"documents are projected again under it; front ends that compare or filter on '{member}' must move)" +
                     (routed ? $"; the route pattern of '{type.Key}' uses the field, so the URLs of pages with '{member}' move when the plan is applied (the old paths redirect)" : ""),
                 Actions = actions,
             });
             rebuild = false;
         }
+    }
+
+    /// <summary>The enum members renamed between two versions of a field (or a computed value, or a list's items), from the earlier key to the new one.</summary>
+    private static IEnumerable<(string From, string To)> RenamedMembers(FieldSchema old, FieldSchema field)
+    {
+        var before = old.Item ?? old;
+        var after = field.Item ?? field;
+        return before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum
+            ? []
+            : before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)).Select(m => (m, after.EnumRenames[m]));
     }
 
     /// <summary>Whether new constraints can refuse a value the old ones accepted.</summary>

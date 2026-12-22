@@ -187,12 +187,12 @@ public sealed class SchemaPlannerTests
         var plan = SchemaPlanner.Plan(WithEnums(renamed: false), WithEnums(renamed: true));
 
         var renames = plan.Steps.Where(s => s.Kind == SchemaStepKind.Rename).ToList();
-        Assert.Equal([("article", "status", "live"), ("article", "history", "live"), ("article", "tone", "quiet"), ("article", "effective", "live"), ("card", "status", "live")],
-            renames.Select(s => (s.Type!, s.Field!, s.From!)));
+        Assert.Equal([("article", "status", "live"), ("article", "history", "live"), ("article", "tone", "quiet"), ("article", "effective", "live"), ("card", "status", "live"), ("Seo", "status", "live")],
+            renames.Select(s => (s.Type ?? s.Object!, s.Field!, s.From!)));
         Assert.All(renames, s => Assert.False(s.ConsumerSafe || s.ExpandCompatible || s.Destructive));
         // The article's documents are projected again once for its own fields, and the card's step projects the documents that
-        // embed a card again (#191), which applying the plan does once. A value inside a plain object is only read through the rename.
-        Assert.Equal([(0, SchemaActionKind.RebuildDocuments, "article"), (4, SchemaActionKind.RebuildDocuments, "article")],
+        // embed a card again (#191), as the object's does for those that hold a Seo (#210), which applying the plan does once.
+        Assert.Equal([(0, SchemaActionKind.RebuildDocuments, "article"), (4, SchemaActionKind.RebuildDocuments, "article"), (5, SchemaActionKind.RebuildDocuments, "article")],
             renames.SelectMany((s, i) => s.Actions.Select(a => (i, a.Kind, a.Type!))));
         var applied = Assert.Single(SchemaApplication.InOrder(plan));
         Assert.Equal((SchemaActionKind.RebuildDocuments, "article"), (applied.Kind, applied.Type));
@@ -227,6 +227,64 @@ public sealed class SchemaPlannerTests
         var step = plan.Steps.Single(s => s.Type == "article");
         Assert.Equal((SchemaStepKind.Rename, "effective", "live"), (step.Kind, step.Field, step.From));
         Assert.Equal([(SchemaActionKind.RebuildDocuments, "article")], step.Actions.Select(a => (a.Kind, a.Type!)));
+    }
+
+    [Fact]
+    public void A_plain_objects_renames_rebuild_the_documents_that_hold_it_once_and_its_contract_step_rewrites_drafts_too()
+    {
+        // The Seo object holds a card object, which holds the renamed field and an enum: it is stored in the article only through Seo.
+        static ContentSchema Nested(string key, string? from, bool renamedMember)
+        {
+            var manifest = JsonNode.Parse(WithEnums(renamedMember, ownFields: false).Json)!;
+            manifest["hash"] = $"sha256:{key}{from}{renamedMember}";
+            var seo = manifest["objects"]![0]!["fields"]!.AsArray();
+            var status = seo[0]!.DeepClone();
+            var holder = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "seo")!.DeepClone();
+            holder["key"] = "card";
+            holder["object"] = "Card";
+            seo[0] = holder;
+            var label = JsonNode.Parse("""{ "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }""")!;
+            label["key"] = key;
+            label["renamedFrom"] = from is null ? null : new JsonArray(from);
+            manifest["objects"]!.AsArray().Add(new JsonObject { ["name"] = "Card", ["fields"] = new JsonArray(label, status) });
+            return ContentSchema.Parse(manifest.ToJsonString());
+        }
+        static SchemaStep[] Steps(ContentSchema from, ContentSchema to) => [.. SchemaPlanner.Plan(from, to).Steps.Where(s => s.Object is not null)];
+
+        var renames = Steps(Nested("label", null, renamedMember: false), Nested("caption", "label", renamedMember: true));
+        Assert.Equal([("Card", "caption", "label", true), ("Card", "status", "live", false)], renames.Select(s => (s.Object!, s.Field!, s.From!, s.ConsumerSafe)));
+        Assert.All(renames, s => Assert.True(s is { Kind: SchemaStepKind.Rename, ExpandCompatible: false, Destructive: false, Supported: true }));
+        Assert.Equal([(0, SchemaActionKind.RebuildDocuments, "article")], renames.SelectMany((s, i) => s.Actions.Select(a => (i, a.Kind, a.Type!))));
+
+        var contract = Assert.Single(Steps(Nested("caption", "label", renamedMember: true), Nested("caption", null, renamedMember: true)));
+        Assert.True(contract is { Kind: SchemaStepKind.AlterField, Object: "Card", Field: "caption", ConsumerSafe: false, ExpandCompatible: false, Destructive: false });
+        Assert.Equal([(SchemaActionKind.RewriteDrafts, "article"), (SchemaActionKind.RebuildDocuments, "article")], contract.Actions.Select(a => (a.Kind, a.Type!)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_second_field_a_plain_objects_field_names_as_its_earlier_key_is_pruned(bool captionThere)
+    {
+        // A field reads one earlier field's values, so the other's go, which has to be confirmed: as for a type's fields.
+        static ContentSchema Texts(params (string Key, string[] From)[] fields)
+        {
+            var manifest = JsonNode.Parse(WithEnums(renamed: false).Json)!;
+            manifest["hash"] = "sha256:" + string.Join('-', fields.Select(f => f.Key));
+            manifest["objects"]![0]!["fields"] = new JsonArray([.. fields.Select(f => new JsonObject
+            {
+                ["key"] = f.Key, ["kind"] = "text", ["nullable"] = true, ["renamedFrom"] = f.From.Length == 0 ? null : new JsonArray([.. f.From.Select(k => (JsonNode)k)]),
+            })]);
+            return ContentSchema.Parse(manifest.ToJsonString());
+        }
+        var earlier = captionThere ? Texts(("caption", []), ("note", [])) : Texts(("label", []), ("note", []));
+
+        var steps = SchemaPlanner.Plan(earlier, Texts(("caption", ["label", "note"]))).Steps.Where(s => s.Object is not null).ToList();
+
+        Assert.Equal(captionThere ? [] : ["label"], steps.Where(s => s.Kind == SchemaStepKind.Rename).Select(s => s.From!));
+        var prune = Assert.Single(steps, s => s.Kind == SchemaStepKind.Prune);
+        Assert.Equal(("Seo", "note", true), (prune.Object, prune.Field, prune.Destructive));
+        Assert.Equal([(SchemaActionKind.RewriteDrafts, "article"), (SchemaActionKind.RebuildDocuments, "article")], prune.Actions.Select(a => (a.Kind, a.Type!)));
     }
 
     [Fact]
