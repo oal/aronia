@@ -5,24 +5,25 @@ namespace AroniaStarter.Model;
 
 /// <summary>
 /// A post, at "/posts/{slug}" rather than under its category, so that changing the category breaks no links. Changing the slug
-/// breaks none either: the old address redirects.
+/// breaks none either: the old address redirects. [WriteMode] opens it in the admin as one document, from the heading to the
+/// text, in the order of the fields here; the fields with a Group are chips under the summary.
 /// </summary>
-[Page("post"), Localized, Display("Post")]
+[Page("post"), Localized, WriteMode, Display("Post")]
 public sealed partial record Post : IPage<Post>
 {
     public static RoutePattern<Post> Route { get; } = RoutePattern.For<Post>().Literal("posts").Slug();
 
-    [Title, MaxLength(120)]
+    [Title, MaxLength(120), Display(Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Searchable, Display("Summary", Description = "A sentence or two, for lists, search results and the feed.")]
+    [MaxLength(300), MultiLine, Searchable, Display("Summary", Description = "A sentence or two, for lists, search results and the feed.", Placeholder = "Say what it's about in a sentence or two")]
     public required string Summary { get; init; }
 
     [Display("Photo", Description = "Optional. A post without one shows its summary in lists instead.")]
     public Asset<Photo>? Hero { get; init; }
 
     /// <summary>The text. Between its paragraphs it can hold the components named here.</summary>
-    [Searchable, Display("Text")]
+    [Searchable, Display("Text", Placeholder = "Start writing, or type / for headings, lists and boxes")]
     public RichText<Box> Body { get; init; } = RichText<Box>.Empty;
 
     // [Invariant] fields are the same in every locale. [Filterable] and [Sortable] are what the lists ask for, and give the

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:c8cf97279cb812813d06f4a523d4aef5622c63023f21dbddac61cfe60fa37181",
+  "hash": "sha256:b50843c17defb6d75177dc46ee7d530b6d87a9b323080e4dee16c288f57e9d7b",
   "sites": [
     {
       "id": "main",
@@ -431,6 +431,7 @@
         "tree": false
       },
       "label": "Post",
+      "writeMode": true,
       "fields": [
         {
           "key": "slug",
@@ -454,7 +455,8 @@
           "constraints": {
             "maxLength": 120
           },
-          "builtIn": false
+          "builtIn": false,
+          "placeholder": "Give it a heading"
         },
         {
           "key": "summary",
@@ -471,6 +473,7 @@
           "searchable": "B",
           "label": "Summary",
           "description": "A sentence or two, for lists, search results and the feed.",
+          "placeholder": "Say what it's about in a sentence or two",
           "multiLine": true
         },
         {
@@ -505,7 +508,8 @@
           "builtIn": false,
           "components": ["box"],
           "searchable": "B",
-          "label": "Text"
+          "label": "Text",
+          "placeholder": "Start writing, or type / for headings, lists and boxes"
         },
         {
           "key": "publishedOn",
@@ -679,5 +683,58 @@
       "fit": "cover",
       "formats": ["webp", "jpeg"]
     }
-  ]
+  ],
+  "labels": {
+    "nb": {
+      "author": "Forfatter",
+      "author.bio": "Om forfatteren",
+      "author.name": "Navn",
+      "box": "Boks",
+      "box.text": "Tekst",
+      "box.title": "Tittel",
+      "box:description": "En liste eller et notat, skilt ut fra teksten.",
+      "category": "Kategori",
+      "category.heading": "Overskrift",
+      "category.intro": "Ingress",
+      "category.slug": "Adresse",
+      "category:description": "En del av bloggen. Hvert innlegg er i \u00e9n.",
+      "frontPage": "Forside",
+      "frontPage.heading": "Overskrift",
+      "frontPage.intro": "Ingress",
+      "frontPage.name": "Navn",
+      "frontPage.name:description": "Hva bloggen heter, \u00f8verst p\u00e5 sidene og i s\u00f8keresultater.",
+      "frontPage:description": "Bloggens navn og de nyeste innleggene.",
+      "group:Details": "Detaljer",
+      "page": "Side",
+      "page.body": "Tekst",
+      "page.heading": "Overskrift",
+      "page.slug": "Adresse",
+      "page.summary": "Sammendrag",
+      "page:description": "En side med tekst, for eksempel Om.",
+      "photo": "Bilde",
+      "photo.alt": "Alternativ tekst",
+      "photo.alt:description": "Hva bildet viser, for dem som ikke kan se det.",
+      "photo.blob": "Fil",
+      "photo.credit": "Kreditering",
+      "photo.credit:description": "Hvem som tok det, vist under bildet i et innlegg.",
+      "post": "Innlegg",
+      "post.author": "Forfatter",
+      "post.body": "Tekst",
+      "post.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og bokser",
+      "post.category": "Kategori",
+      "post.heading": "Overskrift",
+      "post.heading:placeholder": "Gi det en overskrift",
+      "post.hero": "Bilde",
+      "post.hero:description": "Valgfritt. Et innlegg uten bilde viser sammendraget i lister i stedet.",
+      "post.publishedOn": "Publisert",
+      "post.slug": "Adresse",
+      "post.summary": "Sammendrag",
+      "post.summary:description": "En setning eller to til lister, s\u00f8keresultater og nyhetsstr\u00f8mmen.",
+      "post.summary:placeholder": "Si hva det handler om i en setning eller to",
+      "post.tags": "Emneord",
+      "tag": "Emneord",
+      "tag.label": "Navn",
+      "tag.slug": "Adresse"
+    }
+  }
 }
