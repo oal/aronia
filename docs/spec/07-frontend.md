@@ -1275,11 +1275,17 @@ asks the stream's address once with `fetch`, since `EventSource` doesn't say why
 - **Anything else** (no answer, 5xx, 429 as `tooManyStreams`): the bridge opens a new stream after 2 s, then 4, 8, 16 and every
   30 s, for as long as the page is open; a `ready` starts the waits over. What was saved meanwhile shows by the rule above.
 
-The CMS may also go just as the page asks it for a change the stream had already sent, and a framework's refresh doesn't say
-whether it got one. So when a refresh for a change started less than 10 s before the stream ended, or while it was away, the page
-refreshes once more at the next `ready`. That refresh doesn't count for this rule, so a stream that keeps ending causes no more.
-A page that reloads (Razor, Astro) while its CMS is away shows the browser's or the site's error page, which has no bridge: it is
-loaded again by hand.
+The CMS may also go just as the page is about to show a change the stream had already sent:
+
+- A refresh that comes due while the stream is away waits for the next `ready`: the CMS is likely away too, and the page would
+  become an error page.
+- A refresh may have started just before, and a framework's refresh doesn't say whether it got its answers. So when one for a
+  change started less than 10 s before the stream ended, the page refreshes once more at the next `ready`. That refresh doesn't
+  count for this rule, so a stream that keeps ending causes no more.
+- In TanStack Start a loader that fails puts the route's error page in the place of the page, its bridge included. `AroniaPreview`
+  then runs the loaders again after 2 s, then 4, 8, 16 and every 30 s, until they succeed or the person goes to another page.
+- A page that reloads (Razor, Astro) and loses its CMS in the middle of that shows the browser's or the site's error page, which
+  has no bridge: it is loaded again by hand.
 
 ### The admin preview pane
 

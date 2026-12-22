@@ -1,7 +1,7 @@
 // The client-safe half of the adapter: what routes and components import. Server-only code (reading the preview
 // cookie, response headers, the revalidate endpoint, the page cache) is in "@aronia-cms/tanstack-start/server".
 
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useCallback, type ReactNode } from "react";
 import { alternateLinks, canonicalUrl, jsonLd, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
@@ -14,17 +14,34 @@ export type { PreviewSession } from "@aronia-cms/preview";
 /**
  * Preview for a TanStack Start page: provides the session to `useEditable`/`usePreview` and, in preview, mounts the
  * badge, the editing overlay and the bridge, which re-runs the loaders (`router.invalidate()`) when a draft in the
- * stack changes, so the server renders the new draft.
+ * stack changes, so the server renders the new draft. A loader that fails then (the CMS restarted meanwhile) is run
+ * again later: the route's error page has no bridge that would.
  */
 export function AroniaPreview({ session, children }: { session: PreviewSession | null; children?: ReactNode }): ReactNode {
   const router = useRouter();
-  const refresh = useCallback(() => router.invalidate(), [router]);
+  const refresh = useCallback(() => refreshPage(router), [router]);
   return (
     <PreviewProvider session={session}>
       {session && <PreviewBridge refresh={refresh} />}
       {children}
     </PreviewProvider>
   );
+}
+
+/** The last refresh of each router: a newer one takes over from one that is waiting to try again. */
+const refreshes = new WeakMap<AnyRouter, object>();
+
+async function refreshPage(router: AnyRouter): Promise<void> {
+  const mine = {};
+  refreshes.set(router, mine);
+  const { href } = router.state.location;
+  for (let delay = 2000; ; delay = Math.min(delay * 2, 30_000)) {
+    // `sync` waits for the loaders of a page that is showing, which otherwise run on after this.
+    await router.invalidate({ sync: true });
+    if (!router.state.matches.some((match) => match.status === "error")) return;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (refreshes.get(router) !== mine || router.state.location.href !== href) return;
+  }
 }
 
 /** A page's structured data as TanStack Router's `script:ld+json` takes it (the router writes and escapes the script). */

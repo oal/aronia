@@ -99,14 +99,23 @@ it("refreshes nothing when nothing was saved while it was away", async () => {
   expect(refreshes).toBe(0);
 });
 
-it.each([
-  ["just before the stream ended", 200],
-  ["while it was away", 0],
-])("refreshes once more when it is back after a refresh %s, which may have failed", async (_, before) => {
+it("waits with a refresh until the stream is back, as the CMS is likely away too", async () => {
   const source = start();
   source.ready(10);
   source.change(11);
-  await vi.advanceTimersByTimeAsync(before);
+  source.refuse();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(refreshes).toBe(0);
+  last().ready(11);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(refreshes).toBe(1);
+});
+
+it("refreshes once more when it is back after a refresh just before it ended, which may have failed", async () => {
+  const source = start();
+  source.ready(10);
+  source.change(11);
+  await vi.advanceTimersByTimeAsync(200);
   source.refuse();
   await vi.advanceTimersByTimeAsync(2000);
   expect(refreshes).toBe(1);

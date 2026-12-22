@@ -100,6 +100,8 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   // When the last refresh for a change started, and when the stream ended (until the next `ready`).
   let refreshedAt = -Infinity;
   let endedAt: number | undefined;
+  // A refresh that was due while the stream was away: the CMS may be too, and the page would become an error page.
+  let waiting = false;
   // Whether the refresh on its way is only to make up for one that may have failed.
   let again = false;
   const later = (ms: number) => {
@@ -107,6 +109,7 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
     timer = setTimeout(() => {
       // A region is being edited in place: the refresh waits until the edit ends (then runs once).
       if (hold && hold.count > 0) hold.pending = true;
+      else if (endedAt !== undefined) waiting = true;
       else {
         // Kept as the refresh starts: what it asks for now is at least this new.
         if (win && page && changed) keepRefreshedCursor(win, page, changed);
@@ -136,11 +139,12 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
     const doubtful = endedAt !== undefined && refreshedAt >= endedAt - DOUBT_MS;
     endedAt = undefined;
     if (missedChange(event) || unread) behind();
+    else if (waiting) later(debounce);
     else if (doubtful) {
       again = true;
       later(debounce);
     }
-    unread = false;
+    unread = waiting = false;
   };
   const expired = () => {
     source.close();
@@ -199,7 +203,7 @@ const CLOSED = 2;
 const RETRY_MS = 2000;
 const MAX_RETRY_MS = 30_000;
 
-/** A refresh that started this shortly before its stream ended, or while it was away, may have asked a CMS that was gone. */
+/** A refresh that started this shortly before its stream ended may have asked a CMS that was gone. */
 const DOUBT_MS = 10_000;
 
 /**
