@@ -150,9 +150,17 @@ function stream(steps: readonly TurnStep[], signal: AbortSignal | null): Respons
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-/** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. */
+/** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. A data URL for an
+ * image goes as its decoded bytes, so the demo can show a real photo through uploads.file. */
 function json(status: number, body: Json, headers: { [name: string]: string } = {}): Response {
-  if (typeof body === "string" && headers["content-type"] !== undefined) return new Response(body, { status, headers });
+  const type = headers["content-type"];
+  if (typeof body === "string" && type !== undefined && type.startsWith("image/") && body.startsWith("data:")) {
+    const comma = body.indexOf(",");
+    const binary = atob(body.slice(comma + 1));
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    return new Response(bytes, { status, headers });
+  }
+  if (typeof body === "string" && type !== undefined) return new Response(body, { status, headers });
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
 

@@ -69,8 +69,8 @@ function imageHost(call: Call): Answer {
     status: 200,
     body: { id, type: "image", locale: null, sys: { site: null, version: 1, revision: 1, status: "published", title: alt, url: null, locales: [], parent: null, leases: [] }, fields: { alt, blob: file(sha, name) } },
   });
-  if (call.path.startsWith(`/api/authoring/v1/entries/${BLOSSOM}`)) return entry(BLOSSOM, "Apple trees in bloom", "a1".repeat(32), "apple-trees.jpg");
-  if (call.path.startsWith(`/api/authoring/v1/entries/${OAK}`)) return entry(OAK, "The old oak in the courtyard", "a4".repeat(32), "old-oak.jpg");
+  if (call.path.startsWith(`/api/authoring/v1/entries/${BLOSSOM}`)) return entry(BLOSSOM, "Apple trees in bloom", "c1".repeat(32), "apple-trees.jpg");
+  if (call.path.startsWith(`/api/authoring/v1/entries/${OAK}`)) return entry(OAK, "The old oak in the courtyard", "c2".repeat(32), "old-oak.jpg");
   const picture = /\/uploads\/([0-9a-f]+)\/file/.exec(call.path)?.[1];
   if (picture && pictures[picture]) return { status: 200, headers: { "content-type": "image/svg+xml" }, body: pictures[picture] };
   return undefined;
