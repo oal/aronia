@@ -635,6 +635,38 @@ public sealed class ReusedFieldKeyTests
     }
 
     /// <summary>
+    /// A draft where only the new field was set, by a version of Aronia before #345, which stored the renamed one as empty beside it. The renamed field isn't
+    /// changed, so it goes on showing what is published, and publishing the draft keeps it.
+    /// </summary>
+    [Fact]
+    public async Task A_draft_that_only_sets_the_new_field_leaves_the_renamed_one_as_published()
+    {
+        var place = new Place(Place.Own);
+        EditedModel.Use(place.Model(1, ("by", [], false)));
+        await using var first = await EditedModel.StartAsync();
+        var (ann, bo) = (await AuthorAsync(first, "Ann"), await AuthorAsync(first, "Bo"));
+        var note = await NoteAsync(first, place.Holding(("by", ann)));
+        EditedModel.Use(place.Model(2, ("writer", ["by"], false)));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(place.Model(3, ("writer", ["by"], false), ("by", [], false)));
+        await using var third = await second.RestartAsync();
+        third.Clock.Advance(TimeSpan.FromHours(1));
+        (await Cs.PatchAsync(third, note, null, place.Holding(("by", bo)))).Expect(HttpStatusCode.OK);
+        // The earlier version took what is published for the new field's.
+        var draft = JsonNode.Parse((await Database.ScalarTextAsync(third, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", note))!)!;
+        draft["writer"] = null;
+        await Database.ExecuteAsync(third, "UPDATE aronia.drafts SET data = $2::jsonb WHERE entry_id = $1::uuid AND locale = ''", note, draft.ToJsonString());
+        await RecordAsEarlierAsync(third);
+
+        third.Clock.Advance(TimeSpan.FromHours(1));
+        await using var host = await third.RestartAsync();
+
+        await AssertDraftedAsync(host, place, note, null, ("writer", ann), ("by", bo));
+        (await host.Authoring.PostJson($"entries/{note}/publish")).Expect(HttpStatusCode.OK);
+        await AssertServedAsync(host, place, note, ("writer", ann), ("by", bo));
+    }
+
+    /// <summary>
     /// A field is renamed to the key another left, and a version of Aronia before #345 rewrote the drafts then: they have the later field's value under the key, though they were last
     /// edited before. It stays there, beside what the other field held or was emptied of, in the shared draft and in a changeset's.
     /// </summary>

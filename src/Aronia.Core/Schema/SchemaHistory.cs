@@ -421,9 +421,14 @@ public sealed class SchemaHistory
             }
             // One the draft holds just as the version has it wasn't changed: what was shown of it was the other field's.
             var now = Rekey(type, row.Data, row.SchemaHash);
-            return itself.Concat(Readers(own, part, over, inside: false).Where(f => f.Key != own &&
+            return itself.Concat(Readers(own, part, over, inside: false).Where(f => f.Key != own && !Apart(f, own) &&
                 (IsNone(draft.Data[f.Key]) || f.StoredKey(now) is not { } held || !JsonNode.DeepEquals(draft.Data[f.Key], now[held]))).Select(f => f.Key));
         }
+
+        // Whether the draft's value under the key was set as that of the key's own field: the only other one the key has been is there and empty, where an edit or a plan that carried
+        // that one's value would have stored it.
+        bool Apart(FieldSchema field, string own) => draft.Data.TryGetPropertyValue(field.Key, out var held) && IsNone(held) &&
+            TakenIn(part)?.GetValueOrDefault(own) is [{ Own: false, Sole: true, Undisturbed: true } only] && only.Fields.SequenceEqual([field.Key]);
 
         // A field the draft says changed, with nothing under its key nor one that stood for it: it was read as empty.
         bool Blank(string key) => part.FindField(key) is not null && draft.ChangedFields.Contains(key) && !draft.Data.ContainsKey(key) && !HasOther(key);

@@ -669,7 +669,7 @@ edit). So a value in a draft goes to the renamed field only when it can't be any
 - inside a component or a plain object, when the version the draft is based on has the same text, reference or content there, from before the key was used again, and the renamed field isn't there at all.
 
 The first two also need that the key, and the renamed field's other keys, had been no other field's. Every other draft is left as the earlier version read it: the value stays in the field that has the key now, and the
-renamed field stays empty. Nothing marks these drafts, so after the upgrade look through the open drafts and changesets of the types the plan step names, for a renamed field that is empty: move the value by hand, or take it from
+renamed field stays empty, or repeats that value where the earlier version showed it in both. Nothing marks these drafts, so after the upgrade look through the open drafts and changesets of the types the plan step names, for a renamed field that is empty or repeats the new field's value: move the value by hand, or take it from
 the entry's history (restore the field's version, or discard the draft to go back to what is published).
 
 A draft shows its changed fields over what is published. Where the earlier version showed the draft's value in a renamed field because it read that field from another's key, the field keeps the value and is marked as changed. A field the draft
@@ -682,6 +682,9 @@ set the field right and publish.
 
 The host logs how many entries it writes before it starts. It holds the publish lock meanwhile, so publishing waits, and so does another host that starts, for the schema lock (it logs that it does). On Postgres, 100,000 entries of which
 1,000 were affected took 6 seconds, and 20,000 that all were took 33. A changeset whose drafts are rewritten loses its approval and has to be approved again. A database where no key was used again has nothing to do.
+
+This is done once. An earlier version of Aronia started on the database again afterwards, on the same model, misreads such values as before, and what it writes meanwhile isn't put right later: don't go back to one with a key
+that was used again. Environment sync isn't told of what was put right: another environment that pulled an empty value keeps it until the entry is published again.
 
 A plain object's class has no `[RenamedFrom]`: the
 plan, the history and a host on an older model all match classes through the fields that hold them (a type's, a
