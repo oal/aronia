@@ -64,9 +64,12 @@ public sealed class EnumRouteTests
         Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'entry.moved' AND entry_id = $1::uuid", entry);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task The_urls_of_pages_with_the_member_in_their_route_move_when_the_plan_is_applied(bool renamesTypes)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    // The attribute comes a deploy after the member went (#406).
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task The_urls_of_pages_with_the_member_in_their_route_move_when_the_plan_is_applied(bool renamesTypes, bool late)
     {
         EditedModel.Use(Older);
         await using var older = await EditedModel.StartAsync();
@@ -99,6 +102,13 @@ public sealed class EnumRouteTests
         var published = await Database.ScalarTextAsync(older, "SELECT CAST(published_version_id AS text) FROM aronia.parts WHERE entry_id = $1::uuid AND locale = 'en'", main);
         var versions = await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.versions");
 
+        if (late)
+        {
+            EditedModel.Use(Model(["advice", "warning"]));
+        }
+        await using var last = late ? await older.RestartAsync() : null;
+        Assert.Equal(late ? main : null, last is null ? null : await Routes.EntryAtAsync(last, "/news/info/a"));
+
         EditedModel.Use(Renamed(m =>
         {
             if (renamesTypes)
@@ -108,7 +118,7 @@ public sealed class EnumRouteTests
                 EditedModel.RenameType(m, "settings", "website");
             }
         }));
-        await using var host = await older.RestartAsync();
+        await using var host = await (last ?? older).RestartAsync();
 
         // Every locale and site, with a redirect from the old path; pages at another member stay.
         foreach (var (entry, site, from, to) in new[]
