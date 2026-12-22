@@ -26,12 +26,12 @@ public sealed partial class RequestedPath
     /// <summary>
     /// For a path given as text, which is most often a URL's path still encoded: the path a web server would have decoded it to,
     /// normalised. Null where that is no other path, or one that can never match a route (a <c>%2F</c> stays, as it can't be told
-    /// from a slash once decoded, and <c>%00</c> is in no route). It is matched where nothing is at <see cref="Path"/> itself.
+    /// from a slash once decoded, and <c>%00</c> is in no route). It is matched first, and <see cref="Path"/> where nothing is at it.
     /// </summary>
     internal string? Decoded { get; private init; }
 
     /// <summary>
-    /// A path given as text, which is matched as it is given (then <see cref="Decoded"/>) and read as written in a URL: a query
+    /// A path given as text, which is matched <see cref="Decoded"/> (then as it is given) and read as written in a URL: a query
     /// string or a fragment ends it, and a percent-encoded character in it is one.
     /// </summary>
     public static RequestedPath AsGiven(string path)
@@ -45,6 +45,25 @@ public sealed partial class RequestedPath
             Decoded = decoded == given || decoded.Contains('\0', StringComparison.Ordinal) ? null : RoutePaths.NormalizePath(decoded),
         };
     }
+
+    /// <summary>
+    /// The path a manual redirect is from, or leads to, when its address is written as <paramref name="written"/>: the one a request for
+    /// that address is matched on, so the readable form of an encoded one. Null for one that can never match a route.
+    /// <para>One that would decode to the path of another address stays as it is written: <c>/a%252Fb</c> decodes to <c>/a%2Fb</c>, which is
+    /// what a request for <c>/a%2Fb</c> is matched on, and <c>/a%25FF</c> to that of <c>/a%FF</c>.</para>
+    /// </summary>
+    internal static string? RouteOf(string written)
+    {
+        if (string.IsNullOrEmpty(written))
+        {
+            return null;
+        }
+        var given = AsGiven(written);
+        return given.Decoded is { } decoded && Undecodable(decoded) == Undecodable(given.Path) ? decoded : given.Normalized;
+    }
+
+    /// <summary>How many percent-encoded characters of a path stay when it is decoded. A percent sign itself, encoded or not, is none.</summary>
+    private static int Undecodable(string path) => EncodedCharacter().Count(DecodeAllButSlashes(LiteralPercent().Replace(path, "\0")));
 
     /// <summary>The path of an absolute URL, matched decoded (a <c>+</c> stays a <c>+</c>).</summary>
     public static RequestedPath OfUrl(Uri url)
@@ -148,4 +167,10 @@ public sealed partial class RequestedPath
 
     [GeneratedRegex("%(?![0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
     private static partial Regex StrayPercent();
+
+    [GeneratedRegex("%25|%(?![0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
+    private static partial Regex LiteralPercent();
+
+    [GeneratedRegex("%[0-9A-Fa-f]{2}", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedCharacter();
 }

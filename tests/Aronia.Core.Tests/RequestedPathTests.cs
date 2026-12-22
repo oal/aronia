@@ -33,6 +33,30 @@ public sealed class RequestedPathTests
     [InlineData("//example.org/%20", null)]
     public void A_given_path_is_also_the_one_a_server_would_decode_it_to(string path, string? decoded) => Assert.Equal(decoded, RequestedPath.AsGiven(path).Decoded);
 
+    [Theory]
+    [InlineData("/bl%C3%A5b%c3%a6r/", "/blåbær")]
+    [InlineData("/blåbær", "/blåbær")]
+    [InlineData("/old%20page?q=%20", "/old page")]
+    [InlineData("/a%3Fb%23c", "/a?b#c")]
+    // A percent sign, written as one or encoded.
+    [InlineData("/100%25", "/100%")]
+    [InlineData("/100%", "/100%")]
+    [InlineData("/a%2541", "/a%41")]
+    // An encoded slash and what isn't UTF-8 stay; one that was encoded twice isn't one, so nothing of its path is converted.
+    [InlineData("/%C3%A5%2Fb%2fc%FF", "/å%2Fb%2fc%FF")]
+    [InlineData("/%C3%A5%252Fb", "/%C3%A5%252Fb")]
+    [InlineData("/a%%32%46b", "/a%%32%46b")]
+    [InlineData("/a%25FF", "/a%25FF")]
+    [InlineData("/a%25%46%46", "/a%25%46%46")]
+    // As it is written, and not in the other Unicode form.
+    [InlineData("/e%CC%81", "/e\u0301")]
+    [InlineData("/a%00", "/a%00")]
+    [InlineData("/%C3%A5/%2E%2E", "/%C3%A5/%2E%2E")]
+    [InlineData("//example.org/%20", null)]
+    [InlineData("/a/../b", null)]
+    [InlineData("", null)]
+    public void A_redirect_s_address_is_the_path_its_requests_are_matched_on(string written, string? path) => Assert.Equal(path, RequestedPath.RouteOf(written));
+
     [Fact]
     public void A_path_that_is_decoded_already_is_not_decoded_again()
     {

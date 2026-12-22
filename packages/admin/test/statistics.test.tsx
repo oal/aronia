@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axisTop } from "../src/components/Charts.js";
 import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type Finding } from "../src/model/statistics.js";
+import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
 import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler } from "./harness.js";
@@ -187,6 +188,10 @@ describe("the redirect dialog", () => {
       fields: { from: "/hours", to: { kind: "internal", ref: { id: ids.hours, type: "landingPage" }, anchor: null, query: null }, fromLocale: "en" },
     });
     expect(create?.idempotencyKey).toBeTruthy();
+  });
+
+  it("writes a counted address as a URL has it, so the redirect is from that one", () => {
+    expect(["/hours", "/blåbær og te", "/bl%C3%A5", "/a?b#c", "/bl%E5b", "/100%"].map(writtenPath)).toEqual(["/hours", "/blåbær og te", "/bl%25C3%25A5", "/a%3Fb%23c", "/bl%E5b", "/100%"]);
   });
 
   it("asks for a page when the core suggests none, and shows its refusal", async () => {

@@ -994,21 +994,22 @@ internal static class Routing
             throw RedirectFromPage(path, holder);
         }
 
-        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
+        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
+        // person wrote is compared as the path a visitor sent there asks for; a page's path is one already.
+        static string? Led(string? address) => address is not null && address.StartsWith('/') ? RequestedPath.RouteOf(address) : null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var next = target; next is not null && next.StartsWith('/') && seen.Add(next);)
+        for (var next = row.Location is { } written ? Led(written) : target; next is not null && seen.Add(next);)
         {
-            var normalized = RoutePaths.Normalize(next) ?? next;
-            if (normalized == path || (prefix && normalized.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
+            if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
             {
                 throw Fail.Validation(ValidationReason.RedirectLoop, "The redirect would loop",
                     $"'{from}' would redirect to '{target}', which leads back to '{path}'.",
                     "Point the redirect at a page that isn't redirected back.", [new ProblemError("/fields/to", "redirectLoop", "The redirect leads back to itself")]);
             }
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
-            var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(normalized) : locale;
-            var hop = await state.ManualRedirectAsync(site.Id, hopLocale, normalized, prefix: false, entry.Id, ct).ConfigureAwait(false);
-            next = hop is null ? null : RouteRow.CleanLocation(hop.Location) ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(next) : locale;
+            var hop = await state.ManualRedirectAsync(site.Id, hopLocale, next, prefix: false, entry.Id, ct).ConfigureAwait(false);
+            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location)) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);
@@ -1081,13 +1082,14 @@ internal static class Routing
 
     /// <summary>
     /// Reads a manual redirect's from-path and locale from its published values. <see cref="RedirectSource.Path"/> is
-    /// null when `from` isn't a path.
+    /// null when `from` isn't a path. One written percent-encoded is from the path it reads as (<see cref="RequestedPath.RouteOf"/>); the
+    /// field keeps what was written.
     /// </summary>
     private static RedirectSource ReadRedirectSource(SiteDefinition site, JsonObject values)
     {
         var from = ((string?)values["from"] ?? "").Trim();
         var prefix = from.EndsWith("/*", StringComparison.Ordinal);
-        var path = RoutePaths.Normalize(prefix ? from[..^2] : from);
+        var path = RequestedPath.RouteOf(prefix ? from[..^2] : from);
         if (path is null || !from.StartsWith('/'))
         {
             return new RedirectSource(from, prefix, null, null, null);

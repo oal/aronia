@@ -906,24 +906,24 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
         var selection = select;
-        var given = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
-        var found = given;
-        // A path given still encoded (/bl%C3%A5b%C3%A6r) is also the path it decodes to.
-        if (written.Decoded is { } decoded && given.Match is null or { Route.Kind: RouteRow.PrefixRedirect })
+        // A path given still encoded (/bl%C3%A5b%C3%A6r) is the path it decodes to, and else the one it is as text.
+        var found = await LookUpAsync(scope, written.Decoded ?? written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        if (written.Decoded is not null && found.Match is null or { Route.Kind: RouteRow.PrefixRedirect })
         {
-            var other = await LookUpAsync(scope, decoded, requestedLocale, now, ct).ConfigureAwait(false);
-            if (DecodedWins(given.Match, other.Match))
+            var decoded = found;
+            var given = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+            if (GivenWins(decoded.Match, given.Match) || decoded.Match is null)
             {
-                found = other;
+                found = given;
             }
             // What comes to be at either path changes the answer.
-            found = found with { Miss = [.. given.Miss.Union(other.Miss)], Both = true };
+            found = found with { Miss = [.. given.Miss.Union(decoded.Miss)], Both = true };
         }
         var (match, locale, path, miss, both) = found;
         if (match is null || path is null)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
-                given.Path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{given.Path}' in '{site.Id}'.").Problem, miss);
+                found.Path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{found.Path}' in '{site.Id}'.").Problem, miss);
         }
         var route = match.Route;
         var tags = both ? [.. miss] : new List<string>();
@@ -1066,7 +1066,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var matches = new List<(int Index, string Locale, RouteMatch Match)>();
         foreach (var (index, given, decoded) in lookups)
         {
-            var at = decoded >= 0 && DecodedWins(given < 0 ? null : found[given], found[decoded]) ? decoded : given;
+            var at = decoded >= 0 && !GivenWins(found[decoded], given < 0 ? null : found[given]) ? decoded : given;
             if (at >= 0 && found[at] is { } match)
             {
                 matches.Add((index, asked[at].Locale, match));
@@ -1119,11 +1119,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>
-    /// Whether what is at the path a given one decodes to answers for it. A page or redirect at the path as it is given comes first;
-    /// one that is only below a prefix redirect gives way to what is at the decoded path, or to a longer prefix of it.
+    /// Whether what is at a path as it is given answers for it, and not what is at the path it decodes to. A page or redirect at the
+    /// decoded path comes first; one that is only a prefix redirect above it gives way to what is at the given path, or to a longer prefix of it.
     /// </summary>
-    private static bool DecodedWins(RouteMatch? given, RouteMatch? decoded) => decoded is not null
-        && (given is null || (given.Route.Kind == RouteRow.PrefixRedirect && (decoded.Route.Kind != RouteRow.PrefixRedirect || Depth(decoded.Route.Path) > Depth(given.Route.Path))));
+    private static bool GivenWins(RouteMatch? decoded, RouteMatch? given) => given is not null
+        && (decoded is null || (decoded.Route.Kind == RouteRow.PrefixRedirect && (given.Route.Kind != RouteRow.PrefixRedirect || Depth(given.Route.Path) > Depth(decoded.Route.Path))));
 
     /// <summary>What was found for a path, in which locale, and the tags an answer that finds nothing there carries.</summary>
     /// <param name="Both">Whether the path was looked up as it was given and decoded, so that the answer depends on both.</param>
