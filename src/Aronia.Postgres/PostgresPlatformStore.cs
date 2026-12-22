@@ -28,6 +28,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     // The cursor is the statement's own snapshot (ADR 0022): a transaction it couldn't see is one from its xmax on or one of those
     // still running, so what has committed since is found by the index on tx_id, whatever else is running. An event from the statement's
     // own xmax on was committed on another server: a dump keeps the ids of the one it was made on, which may be far ahead of this one's.
+    // A cursor past it is from that server too, a tab's that was open during the move, and nothing tells what it has seen.
     public async ValueTask<StackEvents> GetStackEventsAsync(IReadOnlyCollection<Guid> changesets, string? since, CancellationToken ct)
     {
         const string stack = "(e.changeset_id IS NULL OR e.changeset_id = ANY($1))";
@@ -37,7 +38,8 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         if (seen is { } s)
         {
             changed = $"""
-                EXISTS (SELECT 1 FROM events e WHERE e.tx_id >= $2 AND e.tx_id < pg_snapshot_xmax(s.now) AND {stack})
+                $2 > pg_snapshot_xmax(s.now)
+                OR EXISTS (SELECT 1 FROM events e WHERE e.tx_id >= $2 AND e.tx_id < pg_snapshot_xmax(s.now) AND {stack})
                 OR EXISTS (SELECT 1 FROM events e WHERE e.tx_id = ANY($3) AND {stack})
                 """;
             parameters.Add(Sql.Xid8(s.Next));
