@@ -273,6 +273,17 @@ public sealed partial class AssistantTurnTests
         Assert.Contains("\"error\"", result, StringComparison.Ordinal);
         Assert.Contains("nonsense", result, StringComparison.Ordinal);
         Assert.Contains("not_found", model.Requests[2].Results["c2"], StringComparison.Ordinal);
+
+        // A move under itself: the refusal names the pages its hint speaks of.
+        var page = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "loop", ["heading"] = "Loop" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        model.Enqueue(ScriptedReply.Call("m1", "move_entry", new { entry = page, parent = page }), ScriptedReply.Say("It can't be under itself."));
+        await TurnAsync(kari, "Move it under itself");
+        var cycle = JsonNode.Parse(model.Requests[^1].Results["m1"])!["error"]!;
+        Assert.Equal("treeCycle", (string?)cycle["reason"]);
+        Assert.Equal(page, (string?)Assert.Single(cycle["pages"]!.AsArray())!["entry"]);
     }
 
     [Fact]

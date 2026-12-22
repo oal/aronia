@@ -51,7 +51,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   take turns on the changeset's draft-routes lock (ADR 0022), so the second sees the first. A loop can still form across
   layers: a changeset moves `a` under `b`, then `b` is published under `a`. Each move was fine where it was made; the
   changeset then can't publish as it stands (`treeCycle`, from `changesets.validate`, its publish and a scheduled
-  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. Its pages
+  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. The refusal
+  names the loop's pages and has a hint of its own for it ([06](06-api.md#errors), #222). Its pages
   have no place in that changeset's tree, and every walk of it is bounded: `sites.tree` and the Query API's tree step
   over a page already on the walk's path, and walks up stop at a page met twice.
 - **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key

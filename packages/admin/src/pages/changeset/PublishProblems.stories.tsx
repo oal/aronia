@@ -41,7 +41,25 @@ const reserved = new AroniaError({
   extensions: { path: "/admin", reserved: "/admin", sharedHostName: "www.example.com" },
 });
 
-const errors = { invalid, route: routeTaken, reserved };
+const loop = new AroniaError({
+  title: "The changeset's moves make a loop of pages",
+  status: 422,
+  code: "validation",
+  reason: "treeCycle",
+  detail: `The changeset puts '${ids.board}' under '${ids.about}', which would itself be under '${ids.board}' once it publishes, so the page would be its own ancestor.`,
+  hint: "In the changeset, move one of these pages out of the loop, under a page that isn't one of them or below them (entries.move with the changeset).",
+  fix: null,
+  errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: ids.board }],
+  extensions: {
+    pages: [
+      { entry: ids.board, type: "landingPage", title: "Board members" },
+      { entry: ids.about, type: "landingPage", title: "About us" },
+    ],
+    acrossLayers: true,
+  },
+});
+
+const errors = { loop, invalid, route: routeTaken, reserved };
 
 function Problems({ which }: { which: keyof typeof errors }) {
   return (
@@ -70,6 +88,9 @@ type Story = StoryObj<typeof meta>;
 export const InvalidContent: Story = {};
 
 export const OtherRefusal: Story = { args: { which: "route" } };
+
+/** Pages that would be under each other: the changeset's moves and the published tree make a loop. */
+export const LoopOfPages: Story = { args: { which: "loop" } };
 
 /** An address the CMS has on the host name it shares with the site, in the page's own words. */
 export const ReservedAddress: Story = { args: { which: "reserved" } };

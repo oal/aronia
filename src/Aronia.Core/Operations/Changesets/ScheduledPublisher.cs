@@ -181,7 +181,7 @@ public sealed partial class ScheduledPublisher(
         var failed = ChangesetRules.Touch(context, changeset) with
         {
             State = ChangesetStates.Failed,
-            Failure = JsonSerializer.SerializeToNode(problem, AroniaJson.Context.Problem) as JsonObject,
+            Failure = Entries.TreeCycles.ToStored(problem),
             RetryAt = null,
         };
         await session.Content.UpdateChangesetAsync(failed, ct).ConfigureAwait(false);

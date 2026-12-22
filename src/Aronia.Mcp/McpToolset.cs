@@ -226,6 +226,11 @@ public sealed partial class McpToolset
                     return (JsonNode)item;
                 })]);
             }
+            if (p.Extensions?["pages"] is { } pages)
+            {
+                // The pages of a treeCycle, which its hint speaks of.
+                error["error"]!["pages"] = pages.DeepClone();
+            }
             return Result(error, isError: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

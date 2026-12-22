@@ -490,6 +490,14 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   admin's problems panel links each to its field in the right locale. Since M15-A a `requiredRefNotLive` error also
   names its `target`, the referenced entry that must be live first, so a publish dialog can list what must publish
   with it.
+- A `treeCycle` names the pages involved in `pages` (#222): each `{ entry, type, title }`, the page that would move first, each
+  under the next and the last under the first (at most 100). When a changeset can't publish because its moves and the tree it
+  publishes into make the loop together, `acrossLayers` is true and the hint says to move one of them out of it in the
+  changeset; a single move's hint is about its own parent. A title is the entry's in the layer, null where
+  the actor doesn't read its site, and `withheld: true` with null for an actor that withholds personal data when it comes
+  from such a field. A problem kept for later (a failed changeset's `failure`, a run's `problem`) has the pages without their
+  titles, since whoever reads it has rights of their own. The MCP servers' and the assistant's
+  refusals carry `pages` too.
 
 | `code` | HTTP | CLI exit | Typical reasons |
 |---|---|---|---|

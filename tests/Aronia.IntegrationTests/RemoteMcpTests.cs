@@ -611,6 +611,25 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("kari@example.com", (string?)echoed["actor"]);
     }
 
+    [Fact]
+    public async Task A_refused_move_names_the_pages_its_hint_speaks_of()
+    {
+        await using var setup = await StartAsync();
+        var home = (string)(await setup.Host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Welcome" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser, scope: "content:read content:write content:publish");
+        await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!);
+
+        var cycle = await claude.CallToolAsync("move_entry", new Dictionary<string, object?> { ["entry"] = home, ["parent"] = home }, cancellationToken: Ct);
+        Assert.True(cycle.IsError);
+        var cycleError = JsonNode.Parse(cycle.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().First().Text)!["error"]!;
+        Assert.Equal("treeCycle", (string?)cycleError["reason"]);
+        Assert.Equal(home, (string?)Assert.Single(cycleError["pages"]!.AsArray())!["entry"]);
+    }
+
     /// <summary>Sends a message as raw bytes and reads the answer: the SDK's client can't write malformed JSON.</summary>
     private static async Task<(string? Session, JsonObject? Message)> SendRawAsync(Setup setup, string token, string latin1, string? session)
     {
