@@ -959,7 +959,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }
                 else
                 {
-                    var target = route.Location;
+                    // As a browser reads a URL: without the line breaks and tabs in it.
+                    var target = route.Location is { } to && to.Any(char.IsControl) ? string.Concat(to.Where(c => !char.IsControl(c))) : route.Location;
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
                         var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
@@ -1051,10 +1052,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// A redirect: its location, status and, when the location is a path of the site, the locale it is a URL of (with a
-    /// host per locale, the host to put in front of it is that locale's origin).
+    /// host per locale, the host to put in front of it is that locale's origin). A control character, which a requested path may
+    /// have below a redirected prefix, is percent-encoded: front ends put the location in a header.
     /// </summary>
     private static QueryResult Redirect(string location, int status, List<string> tags, string? locale)
     {
+        if (location.Any(char.IsControl))
+        {
+            location = string.Concat(location.Select(c => char.IsControl(c) ? Uri.EscapeDataString(c.ToString()) : c.ToString()));
+        }
         var body = new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status };
         if (locale is not null && location.StartsWith('/'))
         {

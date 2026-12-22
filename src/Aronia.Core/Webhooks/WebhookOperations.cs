@@ -280,6 +280,12 @@ internal static class WebhookHandlers
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
             }
+            if (value is not null && !WebhookRules.IsHeaderValue(value))
+            {
+                // The value may be a secret, so the problem names the header only.
+                throw Fail.Usage(UsageReason.BadInput, $"The value of the webhook header '{name}' has a line break, another control character or a character outside ASCII, which can't be sent.",
+                    "Send the value on one line, in ASCII (a tab is allowed).", [new ProblemError($"/headers/{name}", "badInput", "malformed")]);
+            }
             result[name] = value;
         }
         return result;

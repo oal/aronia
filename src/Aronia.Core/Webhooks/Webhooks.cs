@@ -479,9 +479,11 @@ public sealed partial class WebhookSender : IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         foreach (var (name, value) in webhook.Headers)
         {
-            if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
+            // One stored before its name or value was checked is left out: the client writes a value as it is.
+            if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String &&
+                (!WebhookRules.IsHeaderValue(v.GetValue<string>()) || !request.Headers.TryAddWithoutValidation(name, v.GetValue<string>())) && !last)
             {
-                request.Headers.TryAddWithoutValidation(name, v.GetValue<string>());
+                LogHeaderLeftOut(_logger, webhook.Name, string.Concat(name.Select(c => char.IsControl(c) ? '?' : c)));
             }
         }
         request.Headers.Remove("webhook-id");
@@ -554,6 +556,9 @@ public sealed partial class WebhookSender : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was disabled after {Threshold} or more failed attempts in a row over the failure period")]
     private static partial void LogDisabled(ILogger logger, string webhook, int threshold);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was sent without its header {Header}: the name or the value has characters that can't be sent. Set the webhook's headers again")]
+    private static partial void LogHeaderLeftOut(ILogger logger, string webhook, string header);
 }
 
 /// <summary>Keeps the webhooks from configuration (<c>Aronia:Webhooks:Endpoints</c>) in step with the table at startup.</summary>
@@ -639,6 +644,12 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
 /// <summary>The rules a webhook's URL follows, wherever it comes from.</summary>
 public static class WebhookRules
 {
+    /// <summary>
+    /// Whether a header can carry <paramref name="value"/>: printable ASCII and tabs. The HTTP client writes a line break or
+    /// another control character as it is, and refuses the whole request over a character outside ASCII.
+    /// </summary>
+    public static bool IsHeaderValue(string value) => value.All(c => c is '\t' or (>= ' ' and <= '~'));
+
     /// <summary>
     /// An absolute http(s) URL without credentials; http and private or loopback literal addresses only where private
     /// targets are allowed (the connect-time check in <see cref="SafeHttp"/> covers names that resolve to them).

@@ -112,7 +112,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 
 - Configured through the Authoring API or code. Each webhook has event types, optional filters (site, type,
   locale), a URL, a secret and headers. A header's name is 1 to 64 letters, digits and `-`, and not `webhook-*` or
-  `Content-Type`, which Aronia sets (`badInput` on `/headers`).
+  `Content-Type`, which Aronia sets (`badInput` on `/headers`). Its value is printable ASCII and tabs: a line break, another
+  control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value). A webhook
+  stored with another name or value keeps working: its deliveries go without that header, and each logs a warning with the
+  webhook's and the header's name.
 - Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
   `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect

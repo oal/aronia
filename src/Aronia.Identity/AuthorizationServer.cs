@@ -225,6 +225,11 @@ public sealed partial class AuthorizationServer(
     /// </summary>
     public static bool RedirectMatches(string registered, string requested)
     {
+        // Uri ignores a line break at the end, and the Location header can't carry one.
+        if (requested.Any(char.IsControl))
+        {
+            return false;
+        }
         if (string.Equals(registered, requested, StringComparison.Ordinal))
         {
             return true;
