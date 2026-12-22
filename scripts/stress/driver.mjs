@@ -546,6 +546,9 @@ function bars(result) {
   const timeouts = Object.values(sc).reduce((a, s) => a + s.timeouts + s.errors, 0);
   const hl = result.hostLog ?? {};
   add('zero 5xx', total5xx + result.warmup5xx.length === 0, `${total5xx} while measuring, ${result.warmup5xx.length} in setup and warm-up`, '0');
+  // Nothing the harness sends should be refused: a scenario answered with problems would only measure those.
+  const refused = Object.entries(sc).flatMap(([name, s]) => Object.entries(s.statuses).filter(([k]) => Number(k) >= 300 && Number(k) < 500).map(([k, v]) => `${name} ${k}: ${v}`));
+  add('zero unexpected statuses (3xx, 4xx)', refused.length === 0, refused.join(', ') || '0', '0');
   add('no unhandled errors in the host log', (hl.errors ?? 0) + (hl.crits ?? 0) === 0, `${hl.errors ?? '?'} fail, ${hl.crits ?? '?'} crit`, '0');
   add('zero client timeouts or connection errors', timeouts === 0, `${timeouts}`, '0');
   add('zero connection-pool timeouts (host log)', (hl.poolTimeouts ?? 0) + (hl.tooManyClients ?? 0) === 0, `${hl.poolTimeouts ?? '?'} pool, ${hl.tooManyClients ?? '?'} too many clients`, '0');

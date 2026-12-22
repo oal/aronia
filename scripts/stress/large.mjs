@@ -93,12 +93,14 @@ function send(method, url, { headers = {}, body, timeout = 300_000 } = {}) {
     req.end(payload);
   });
 }
-async function call(name, method, url, { body, headers, expect, exempt = false, auth = true } = {}) {
+// A status the caller doesn't expect ends the harness (200 unless it says otherwise). `expect: null` is for a caller that
+// checks the answer itself: one that expects a problem (`typed`), or whose row fails on another status.
+async function call(name, method, url, { body, headers, expect = 200, exempt = false, auth = true } = {}) {
   mem.window = rssMb() ?? 0;
   const r = await send(method, url, { headers: { ...(auth ? AUTH : {}), ...(headers ?? {}) }, body });
   r.rssPeak = Math.round(Math.max(mem.window, rssMb() ?? 0));
   requests.push({ case: currentCase, name, method, status: r.status, ms: r2(r.ms), bytes: r.bytes, exempt, rssPeak: r.rssPeak });
-  if (expect && !(Array.isArray(expect) ? expect : [expect]).includes(r.status)) {
+  if (expect !== null && !(Array.isArray(expect) ? expect : [expect]).includes(r.status)) {
     throw new Error(`${name}: ${method} ${url.slice(0, 200)} → ${r.status} ${r.text.slice(0, 1500)}`);
   }
   return r;
@@ -110,7 +112,6 @@ async function sample(name, n, urlFn, o = {}) {
   let last;
   for (let i = 0; i < n; i++) {
     last = await get(name, urlFn(i), o);
-    if (last.status !== 200) throw new Error(`${name}: ${last.status} ${last.text.slice(0, 800)}`);
     times.push(last.ms);
   }
   return { ...summarize(times), bytes: last.bytes, last };
@@ -159,7 +160,6 @@ async function walk(name, firstUrl, { headers, maxPages = 10_000, collect = null
   let r;
   for (let page = 0; url && page < maxPages; page++) {
     r = await get(name, url, { headers });
-    if (r.status !== 200) throw new Error(`${name}: page ${page}: ${r.status} ${r.text.slice(0, 500)}`);
     times.push(r.ms);
     items += r.json.items.length;
     if (collect) collect.push(...r.json.items);
@@ -258,8 +258,6 @@ async function case1() {
     await publishEntry('children: publish', id);
     kids.push(id);
   }
-  const mid = (await get('children: a middle sibling', `${Q}/entries?site=main&type=landingPage&where[parent]=${S}&sort=title&limit=1&select=heading&cursor=`)).json;
-  void mid;
   const sibling = await sql1(`SELECT entry_id FROM placements WHERE parent_id = '${S}' ORDER BY sort_key OFFSET ${Math.floor(n / 2)} LIMIT 1;`);
   // A published page's move in the shared draft is confirmed: the dry run's token goes with the real call (M14-A2).
   const confirmed = async (name, body) => {
@@ -308,7 +306,7 @@ async function case2() {
   });
   result(`fill: ${N} edits (8 concurrent)`, (performance.now() - t) / 1000, { unit: 's' });
   await measureChangeset(c1, `${N} edits`);
-  const one = await get('changeset: read an edited page', `${Q}/entries/${ids[N - 1]}`);
+  const one = await get('changeset: read an edited page', `${Q}/entries/${ids[N - 1]}?site=main`);
   result('the last edit is published', one.json?.fields?.heading, { unit: '', pass: one.json?.fields?.heading === `Bulk page ${N - 1} (edited)` });
 }
 async function measureChangeset(id, label) {
@@ -399,7 +397,7 @@ async function case3() {
   const expectKept = Number(await sql1(keepSql));
   const before = Number(await sql1(`SELECT count(*) FROM versions WHERE entry_id = '${E}' AND kind = 'checkpoint';`));
   const pubBefore = Number(await sql1(`SELECT count(*) FROM versions WHERE entry_id = '${E}' AND kind = 'published';`));
-  r = await call('versions: prune without allowDestructive', 'POST', `${A}/jobs/versions.prune/run`, { body: {} });
+  r = await call('versions: prune without allowDestructive', 'POST', `${A}/jobs/versions.prune/run`, { expect: null, body: {} });
   typed('versions.prune without allowDestructive', r, { reason: 'destructiveNotAllowed' });
   r = await call('versions: prune', 'POST', `${A}/jobs/versions.prune/run`, { expect: [200, 202], body: { allowDestructive: true } });
   const run = r.json?.id ?? r.json?.run?.id;
@@ -436,7 +434,8 @@ async function case4() {
   log('case 4: rich text at its limits');
   const R = await createPage('richtext: create', { slug: 'rich', heading: 'Rich text at the limits', summary: 'Case 4.' }, { parent: state.root });
   await publishEntry('richtext: publish', R);
-  const patch = (name, body, o = {}) => call(name, 'PATCH', `${A}/entries/${R}${o.dry ? '?dryRun=true' : ''}`, { body: { locale: 'en', set: { body } }, exempt: o.exempt });
+  // Each caller checks the status, or that the refusal is a typed problem.
+  const patch = (name, body, o = {}) => call(name, 'PATCH', `${A}/entries/${R}${o.dry ? '?dryRun=true' : ''}`, { body: { locale: 'en', set: { body } }, expect: o.expect ?? null, exempt: o.exempt });
 
   // Nesting: 20 levels deep is the limit (RichTextValidator.MaxDepth).
   let r = await patch('richtext: nested 20 levels', nestedDoc(20));
@@ -501,7 +500,9 @@ async function case4() {
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const t = await patch('richtext: $markdown table probe (dry run)', { $markdown: table(1000, mid) }, { dry: true, exempt: true });
-    if (t.status === 200) { best = { rows: mid, ms: t.ms, rss: t.rssPeak }; lo = mid + 1; } else hi = mid - 1;
+    if (t.status === 200) { best = { rows: mid, ms: t.ms, rss: t.rssPeak }; lo = mid + 1; }
+    else if (t.status === 400 && JSON.stringify(t.json ?? {}).includes('fieldInvalid')) hi = mid - 1;
+    else throw new Error(`the table probe of 1 000 × ${mid} cells: ${t.status} ${t.text.slice(0, 500)}`);
   }
   if (best) {
     r = await patch('richtext: $markdown table under the budget', { $markdown: table(1000, best.rows) }, { exempt: true });
@@ -510,10 +511,12 @@ async function case4() {
     result('… read back (Authoring API)', g.ms, { note: `${(g.bytes / 1e6).toFixed(1)} MB` });
     r = await patch('richtext: $markdown table over the budget', { $markdown: table(1000, best.rows + 1) });
     typed(`$markdown table one row over the node limit (1 000 × ${best.rows + 1})`, r, { reason: 'fieldInvalid' });
+  } else {
+    result('$markdown table just under the node limit', 'no table of 1 000 columns converts', { unit: '', pass: false });
   }
   // Markdown export through the CLI (rich text as Markdown in the plan's text).
   if (args.cli && existsSync(args.cli)) {
-    await patch('richtext: markdown body', { $markdown: md });
+    await patch('richtext: markdown body', { $markdown: md }, { expect: 200 });
     await publishEntry('richtext: publish markdown', R);
     const dir = join(opt.out, 'export');
     const cfg = join(opt.out, 'cli-config');
@@ -528,7 +531,7 @@ async function case4() {
       p.on('close', (code) => resolve({ code, out }));
     });
     const plan = existsSync(join(dir, 'plan.yaml')) ? readFileSync(join(dir, 'plan.yaml'), 'utf8') : '';
-    result('CLI export of the 200 000-unit Markdown page', (performance.now() - t) / 1000, { unit: 's', note: `exit ${res.code}, plan.yaml ${plan.length} chars${res.code ? `: ${res.out.slice(0, 300)}` : ''}` });
+    result('CLI export of the 200 000-unit Markdown page', (performance.now() - t) / 1000, { unit: 's', pass: res.code === 0 && plan.length > 0 ? null : false, note: `exit ${res.code}, plan.yaml ${plan.length} chars${res.code ? `: ${res.out.slice(0, 300)}` : ''}` });
   }
 }
 
@@ -602,34 +605,37 @@ async function case5() {
   const sampleIdx = [...new Set(Array.from({ length: 80 }, (_, k) => Math.floor((k * span) / 80)))];
   const views = {};
   for (const st of stacks) {
-    let mismatch = 0, merged = 0;
+    let mismatch = 0, merged = 0, alone = 0;
     const examples = [];
     views[st.name] = {};
+    // Above Aronia:Query:OverlayLimit (200) overlapping entries the rest read as their highest layer has them (06,
+    // overlayLimited): the documented trade-off, so a page that reads exactly so is told apart from a mismatch.
+    const probe = await get('stack: overlay header', `${Q}/entries/${ids[sampleIdx[0]]}?site=main`, { headers: { authorization: `Bearer ${st.token}` } });
+    const limited = probe.headers['aronia-overlay'] ?? '';
+    const overlapping = ids.filter((_, i) => st.layers.filter((l) => inLayer(l, i)).length >= 2).length;
     for (const i of sampleIdx) {
-      const r = await get('stack: view', `${Q}/entries/${ids[i]}`, { headers: { authorization: `Bearer ${st.token}` } });
+      const r = await get('stack: view', `${Q}/entries/${ids[i]}?site=main`, { headers: { authorization: `Bearer ${st.token}` } });
       const v = view(r.json);
       views[st.name][i] = v;
       const e = expected(st.layers, i);
-      if (st.layers.filter((l) => inLayer(l, i)).length >= 2) merged++;
-      if (JSON.stringify(v) !== JSON.stringify(e)) { mismatch++; if (examples.length < 3) examples.push({ i, got: v, want: e }); }
+      const touching = st.layers.filter((l) => inLayer(l, i));
+      if (touching.length >= 2) merged++;
+      if (JSON.stringify(v) === JSON.stringify(e)) continue;
+      if (limited.includes('limited') && overlapping > 200 && touching.length >= 2 && JSON.stringify(v) === JSON.stringify(expected(touching.slice(-1), i))) alone++;
+      else { mismatch++; if (examples.length < 3) examples.push({ i, got: v, want: e }); }
     }
-    // Above Aronia:Query:OverlayLimit (200) overlapping entries the rest read as their highest layer has them (06,
-    // overlayLimited): a mismatch there is the documented trade-off, so it is told apart.
-    const probe = await get('stack: overlay header', `${Q}/entries/${ids[sampleIdx[0]]}`, { headers: { authorization: `Bearer ${st.token}` } });
-    const limited = probe.headers['aronia-overlay'] ?? '';
-    const overlapping = ids.filter((_, i) => st.layers.filter((l) => inLayer(l, i)).length >= 2).length;
     result(`stack ${st.name}: the stack's view equals the layers merged in order (${sampleIdx.length} sampled pages, ${merged} merged)`, `${mismatch} mismatches`,
-      { unit: '', pass: mismatch === 0 || (limited.includes('limited') && overlapping > 200), note: `${limited ? `Aronia-Overlay: ${limited} (${overlapping} overlapping, limit 200); ` : ''}${examples.length ? JSON.stringify(examples).slice(0, 400) : ''}` });
+      { unit: '', pass: mismatch === 0, note: `${limited ? `Aronia-Overlay: ${limited} (${overlapping} overlapping, limit 200), ${alone} of the sampled pages as their highest layer has them; ` : ''}${examples.length ? JSON.stringify(examples).slice(0, 400) : ''}` });
   }
   log('case 5: publishing the four layers in order');
   for (const l of layers) {
-    const r = await call('stack: publish layer', 'POST', `${A}/changesets/${l.id}/publish`, { body: {}, exempt: true });
+    const r = await call('stack: publish layer', 'POST', `${A}/changesets/${l.id}/publish`, { expect: null, body: {}, exempt: true });
     result(`publish ${l.title} (${M} changes)`, r.ms, { note: `status ${r.status}${r.status !== 200 ? ` ${r.text.slice(0, 300)}` : ''}`, pass: r.status === 200 ? null : false });
   }
   let mismatch = 0, stackDiffers = 0;
   const examples = [];
   for (const i of sampleIdx) {
-    const r = await get('stack: published', `${Q}/entries/${ids[i]}`);
+    const r = await get('stack: published', `${Q}/entries/${ids[i]}?site=main`);
     const v = view(r.json);
     if (JSON.stringify(v) !== JSON.stringify(expected(layers, i))) { mismatch++; if (examples.length < 3) examples.push({ i, published: v, want: expected(layers, i) }); }
     if (JSON.stringify(v) !== JSON.stringify(views[stacks[0].name][i])) stackDiffers++;
@@ -654,27 +660,31 @@ async function case6() {
   w = await walk('listing: every page, publishedAt filter, 50', `${Q}/entries?site=main&type=landingPage&limit=50&sort=publishedAt&select=heading`, { maxPages: 400 });
   result(`cursor paging ascending by publishedAt, 50 a page (${w.pages} pages)`, w.times.at(-1), { bar: '< 1000 ms', pass: Math.max(...w.times) < 1000, note: `slowest ${r2(Math.max(...w.times))}` });
   const sub = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`q${i}`, { entries: { site: 'main', type: 'landingPage', limit: 500, sort: i % 2 ? '-publishedAt' : 'title' } }]));
+  // A batch answers 200 with each sub-query's result or problem: every listing must be there, and full.
+  const full = Math.min(500, opt.entries);
+  const whole = (r) => Object.keys(sub).filter((k) => r.json?.[k]?.items?.length === full).length;
   const rss0 = rssMb();
   s = await sample('batch: 10 × 500 whole documents (GET)', 10, () => `${Q}/batch?q=${encodeURIComponent(JSON.stringify(sub))}`);
-  result('batch at its maximum (10 listings of 500 whole documents) p95', s.p95, { bar: '< 1000 ms', pass: s.p95 < 1000, note: `${(s.bytes / 1e6).toFixed(1)} MB; RSS ${Math.round(rss0)} → case peak ${Math.round(mem.byCase[currentCase] ?? 0)} MB` });
+  result('batch at its maximum (10 listings of 500 whole documents) p95', s.p95, { bar: '< 1000 ms', pass: s.p95 < 1000 && whole(s.last) === 10, note: `${whole(s.last)} of 10 listings whole; ${(s.bytes / 1e6).toFixed(1)} MB; RSS ${Math.round(rss0)} → case peak ${Math.round(mem.byCase[currentCase] ?? 0)} MB` });
   const r = await call('batch: POST', 'POST', `${Q}/batch`, { body: sub, auth: false });
-  result('the same batch as a POST', r.ms, { bar: '< 1000 ms', pass: r.status === 200 && r.ms < 1000, note: `status ${r.status}` });
+  result('the same batch as a POST', r.ms, { bar: '< 1000 ms', pass: whole(r) === 10 && r.ms < 1000, note: `${whole(r)} of 10 listings whole` });
 
   // Over each limit: a typed problem.
-  typed('limit=501', await get('limit: 501', `${Q}/entries?site=main&type=landingPage&limit=501`), { reason: 'badInput' });
-  typed('a batch of 11 sub-queries', await get('limit: batch 11', `${Q}/batch?q=${encodeURIComponent(JSON.stringify({ ...sub, q10: sub.q0 }))}`));
+  typed('limit=501', await get('limit: 501', `${Q}/entries?site=main&type=landingPage&limit=501`, { expect: null }), { reason: 'badInput' });
+  typed('a batch of 11 sub-queries', await get('limit: batch 11', `${Q}/batch?q=${encodeURIComponent(JSON.stringify({ ...sub, q10: sub.q0 }))}`, { expect: null }));
   const terms = { or: Array.from({ length: 1001 }, (_, i) => ({ publishedAt: { lte: new Date(Date.now() - i * 1000).toISOString() } })) };
   const wt = await call('limit: where terms', 'POST', `${Q}/batch`, { auth: false, body: { q: { entries: { site: 'main', type: 'landingPage', where: terms } } } });
   // A batch answers 200 with each sub-query's result or problem.
   const sub1 = wt.json?.q ?? {};
   typed('a where of 1 001 terms (a batch sub-query\'s problem)', { status: sub1.status ?? wt.status, headers: { 'content-type': sub1.status ? 'application/problem+json' : wt.headers['content-type'] }, json: sub1, ms: wt.ms }, { reason: 'tooComplex' });
   const big = { q: { entries: { site: 'main', type: 'landingPage', select: 'heading,' + 'x'.repeat(70_000) } } };
-  typed('a POST batch over 64 KiB', await call('limit: body size', 'POST', `${Q}/batch`, { auth: false, body: big }), { reason: 'tooComplex' });
-  typed('tree depth 65', await get('limit: tree depth', `${Q}/sites/main/tree?depth=65`), { reason: 'badInput' });
-  typed('tree limit 501', await get('limit: tree limit', `${Q}/sites/main/tree?limit=501`), { reason: 'badInput' });
-  const treeCursor = (await get('limit: a tree cursor', `${Q}/sites/main/tree?limit=1`)).json?.next ?? 'x';
-  typed('a tree cursor of another query', await get('limit: tree cursor', `${Q}/sites/main/tree?depth=2&cursor=${encodeURIComponent(treeCursor)}`), { reason: 'badCursor' });
-  typed('a bad cursor', await get('limit: cursor', `${Q}/entries?site=main&type=landingPage&cursor=not-a-cursor`));
+  typed('a POST batch over 64 KiB', await call('limit: body size', 'POST', `${Q}/batch`, { expect: null, auth: false, body: big }), { reason: 'tooComplex' });
+  typed('tree depth 65', await get('limit: tree depth', `${Q}/sites/main/tree?depth=65`, { expect: null }), { reason: 'badInput' });
+  typed('tree limit 501', await get('limit: tree limit', `${Q}/sites/main/tree?limit=501`, { expect: null }), { reason: 'badInput' });
+  const treeCursor = (await get('limit: a tree cursor', `${Q}/sites/main/tree?limit=1`)).json.next;
+  if (!treeCursor) throw new Error('limit: a tree cursor: the first page of one item has no next');
+  typed('a tree cursor of another query', await get('limit: tree cursor', `${Q}/sites/main/tree?depth=2&cursor=${encodeURIComponent(treeCursor)}`, { expect: null }), { reason: 'badCursor' });
+  typed('a bad cursor', await get('limit: cursor', `${Q}/entries?site=main&type=landingPage&cursor=not-a-cursor`, { expect: null }));
 }
 
 // ---------- report ----------
