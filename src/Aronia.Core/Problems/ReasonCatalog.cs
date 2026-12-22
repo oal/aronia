@@ -138,6 +138,7 @@ public static class ReasonCatalog
         Info(NotFoundReason.JobRun, "There is no job run with the id (finished runs are kept 30 days).", "List a job's runs with jobs.get."),
         Info(NotFoundReason.Webhook, "There is no webhook with the id.", "List the webhooks with webhooks.list."),
         Info(NotFoundReason.Handler, "No event handler of the name is declared here, and none has a cursor.", "List the event handlers with handlers.list (aronia handlers ls)."),
+        Info(NotFoundReason.Finding, "The site's statistics hold no finding with the id now.", "List the findings with statistics.findings: one goes away once what it asked for is done."),
         Info(NotFoundReason.HandlerFailure, "The event handler has no parked event (or failing one) with the id.", "List its parked events with handlers.failures (aronia handlers failures)."),
         Info(NotFoundReason.Delivery, "There is no webhook delivery with the id (deliveries are kept 30 days).", "List a webhook's deliveries with webhooks.deliveries."),
         Info(NotFoundReason.Blob, "No uploaded file has the SHA-256.", "Upload the file first (POST /uploads, aronia upload)."),

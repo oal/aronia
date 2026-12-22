@@ -8,6 +8,7 @@ using Aronia.Testing;
 using Aronia.TestModel;
 
 using Aronia.Identity;
+using Aronia.Statistics;
 
 namespace Aronia.IntegrationTests;
 
@@ -23,6 +24,7 @@ public sealed partial class ConsistencyTests
             // A blob store, so sync.fetchFiles' case has a file to look at.
             .UseFileSystemBlobs(Directory.CreateTempSubdirectory("aronia-consistency-blobs-").FullName)
             .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default)
+            .AddStatistics()
             // The sign-in pages and the development email sender, so users.invite has somewhere to send people.
             .AddIdentity());
 

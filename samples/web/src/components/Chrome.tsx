@@ -35,8 +35,8 @@ function HeaderLink({ link, path }: { link: NavLink & { href: string }; path: st
 }
 
 /**
- * The page's header: the wordmark, the `main` menu's top level (the current page's item marked), and the language
- * switcher. A top-level item without a link of its own but with items under it is a group: a native disclosure
+ * The page's header: the wordmark, the `main` menu's top level (the current page's item marked), the search page
+ * and the language switcher. A top-level item without a link of its own but with items under it is a group: a native disclosure
  * (`details`, opened with Enter or Space) holding its links. `alternates` are the page's own URLs in the other locales
  * (`sys.alternates`); a locale without one links to that locale's front page.
  */
@@ -76,6 +76,12 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
               })}
             </ul>
           </nav>
+        )}
+        {/* The search page is in the default locale alone (routes/search.tsx). */}
+        {locale === schema.sites[chrome?.site ?? "main"].defaultLocale && (
+          <a className="search-link" href="/search" {...(path === "/search" ? { "aria-current": "page" as const } : {})}>
+            Search
+          </a>
         )}
         <nav className="language" aria-label={words.language}>
           <ul>

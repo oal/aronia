@@ -35,7 +35,8 @@ public static class RoutePaths
         {
             trimmed = trimmed.TrimEnd('/');
         }
-        if (trimmed.Length > 2048)
+        // Slashes alone, two or more, are no address either: nothing is left of them.
+        if (trimmed.Length is 0 or > 2048)
         {
             return null;
         }

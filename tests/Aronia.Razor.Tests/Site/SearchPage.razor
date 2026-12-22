@@ -1,7 +1,7 @@
 @inherits SiteComponent
 @inject NavigationManager Navigation
 <PageTitle>Search</PageTitle>
-<h1>Results for @Query in @Request.Locale: @_count</h1>
+<SearchStatistics Term="@Query" Results="_count"><h1>Results for @Query in @Request.Locale: @_count</h1></SearchStatistics>
 
 @code {
     private int _count;

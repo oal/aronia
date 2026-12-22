@@ -8,6 +8,7 @@ using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Search.Vector;
 using Aronia.Sqlite;
+using Aronia.Statistics;
 
 // The sample host. On a SQLite file, which needs nothing else, with the uploads beside it (data/ is ignored by git):
 //
@@ -79,6 +80,9 @@ builder.AddAronia(cms =>
     {
         cms.AddAssistant();
     }
+    // How people and AI find and read the sites, by page (docs/spec/10-platform.md#statistics). It counts outside development, or with
+    // Aronia:Statistics:Enabled; the front end sends its counts with a token that can do nothing else (ARONIA_STATISTICS_TOKEN).
+    cms.AddStatistics();
     // A demonstration event handler and job with input for the admin's System section (Reactions.cs), off by default.
     if (builder.Configuration.GetValue<bool>("Example:Reactions:Enabled"))
     {

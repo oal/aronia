@@ -18,6 +18,7 @@ using Aronia.Schema;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.Statistics;
 using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
@@ -38,7 +39,7 @@ public sealed class WithheldResultTests
 
     private static readonly Actor Withholding = Person with { WithholdsPersonalData = true };
 
-    private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+    private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics());
 
     /// <summary>An author whose email changed both in a changeset and in published content.</summary>
     private static async Task<(Guid Author, Guid Changeset)> ConflictAsync(AroniaTestHost host)

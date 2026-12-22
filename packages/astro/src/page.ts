@@ -1,4 +1,4 @@
-import { ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { ENTRY_HEADER, ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
 import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
@@ -105,6 +105,8 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
     const page = result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+    // Which page this is, for the count of what bots fetch: the middleware takes it off again.
+    aronia.responseHeaders?.set(ENTRY_HEADER, `${result.entry.id};${result.entry.locale}`);
     aronia.page = page as unknown as ResolvedEntry<PageEntry<S>>;
     return {
       kind: "page",

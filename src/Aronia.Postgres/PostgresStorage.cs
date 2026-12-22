@@ -409,6 +409,10 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     private PostgresIdentityStore? _identity;
 
+    public IStatisticsStore Statistics => _statistics ??= new PostgresStatisticsStore(connection, transaction, _writes);
+
+    private PostgresStatisticsStore? _statistics;
+
     public async ValueTask CommitAsync(CancellationToken cancellationToken)
     {
         // Released by a rollback: the transaction object may be another request's now.

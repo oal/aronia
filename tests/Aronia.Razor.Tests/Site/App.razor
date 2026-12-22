@@ -10,5 +10,6 @@
     <PageView DefaultLayout="typeof(MainLayout)" />
     @* What the page renders in: its culture, and a number written its way. *@
     <footer id="culture">@System.Globalization.CultureInfo.CurrentCulture.Name|@System.Globalization.CultureInfo.CurrentUICulture.Name|@(1.5.ToString(System.Globalization.CultureInfo.CurrentCulture))</footer>
+    <SiteStatistics />
 </body>
 </html>

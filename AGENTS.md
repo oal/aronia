@@ -139,6 +139,24 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
+- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039, done).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+  `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
+  `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
+  Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with
+  `Aronia:Statistics:Enabled=true` (development doesn't). Terms and paths are typed by strangers: never in a log, an exception, a problem or a metric's tag.
+  Bots and referrer groups are looked up when reading (`KnownBots`, `KnownReferrers`), so only names are stored; `tests/fixtures/statistics` holds both and
+  the text rules. A kind of finding is a row in `FindingRules` and in the plan's table. Test databases are copies of a shared template, which may already
+  have the module's tables. Its operations are catalogued with `Module = "statistics"` (`x-aronia-module` in the committed OpenAPI document), and tests over
+  all operations add `AddStatistics()` to their hosts. The site's side is `packages/client`'s `statistics.ts` and `collector.ts`, and `Aronia.Razor`'s
+  `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`). What looks automated is written twice, on purpose
+  (`looksAutomated` in `collector.ts`, `KnownBots.LooksAutomated`), held by `bots.json`, which both suites run; so are the browser's body and its refusals
+  (`browserEvent`; `StatisticsEventJson`). Which bot it was and what may be stored (`StatisticsText`, `text.json`) are decided once, in the CMS.
+  `StatisticsBenchmark` (`ARONIA_PERF=1`) holds `statistics.pages` to 300 ms at 100 000 pages.
+  The admin's side ([13](docs/spec/13-admin.md#statistics)) is `packages/admin/src/pages/statistics` with `model/statistics.ts`: no rule of its own, not even
+  which findings there are, and nothing on a host without the operations. `components/Charts.tsx` draws with SVG attributes (no `style`), people in
+  `--chart-people` and AI in `--chart-ai`, never in one chart. Stories, tests and the demonstration share one made-up host, `testing/statisticsFixtures.ts`
+  (`demo/statistics.ts`; scenes `statistics` and `statistics-pages`). `E2E_ONLY=statistics` runs its browser flow on counts it posts to the collect
+  endpoint (screenshots in `artifacts/admin-shots/statistics/`): the admin's E2E host counts, so Home there can show findings.
 
 ## Build and test
 
@@ -531,6 +549,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
+  missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
+  every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.
 - Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
@@ -861,6 +882,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`ARONIA_E2E_PROD_PORT`, default 5186) and a second front end against it (`ARONIA_E2E_PROD_WEB_PORT`, 3186): the
   article page's GraphQL author card renders there only through the registered trusted document. The front ends run
   with `NODE_ENV=production`, so the client sends ids.
+  The same pair proves the statistics (issue 254): the front end sends counts with a service token the CLI made as a user (`bootstrap-token`), headless Chromium
+  (playwright-core in `ARONIA_E2E_PLAYWRIGHT`, default `~/.cache/aronia/playwright`) reads a page and searches, and GPTBot fetches it twice.
 - `scripts/e2e-admin.sh` is the M8-C proof: the review UI in headless Chromium (`playwright-core` and its headless
   shell installed once into `ARONIA_E2E_ADMIN_PLAYWRIGHT`, default `~/.cache/aronia/playwright`, never into the repo or
   globally), driven by `scripts/admin-e2e.mjs` with the virtual WebAuthn authenticator: passkey sign-in from an
@@ -1087,5 +1110,5 @@ later push changes what a picture or the overview shows, replace it.
 - **Keep examples generic.** Use made-up hosts (`example.com`, `docs.example.org`) and generic content (articles,
   authors, landing pages). Never name a client or real site.
 - **Out of scope unless the spec changes:** commerce, GraphQL mutations, conversations stored by the host (the admin
-  assistant, M22, keeps them in the browser tab), search analytics, admin-authored scripts, runtime-defined content
+  assistant, M22, keeps them in the browser tab), web analytics beyond the statistics module's totals, admin-authored scripts, runtime-defined content
   types, and hard multi-tenant isolation. See [01 Vision and scope](docs/spec/01-vision-scope.md#non-goals).

@@ -173,6 +173,8 @@ public sealed class RoutePathsTests
     [InlineData("/about/", "/about")]
     [InlineData("/about?x=1", "/about")]
     [InlineData("/a//b", null)]
+    [InlineData("//", null)]
+    [InlineData("//?x=1", null)]
     [InlineData("/a/../b", null)]
     public void Requested_paths_are_normalised(string input, string? expected) =>
         Assert.Equal(expected, RoutePaths.Normalize(input));

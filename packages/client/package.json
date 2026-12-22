@@ -9,7 +9,9 @@
     "directory": "packages/client"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/statistics-element.js"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -18,6 +20,18 @@
     "./authoring": {
       "types": "./dist/authoring.d.ts",
       "default": "./dist/authoring.js"
+    },
+    "./statistics": {
+      "types": "./dist/statistics.d.ts",
+      "default": "./dist/statistics.js"
+    },
+    "./statistics-element": {
+      "types": "./dist/statistics-element.d.ts",
+      "default": "./dist/statistics-element.js"
+    },
+    "./collector": {
+      "types": "./dist/collector.d.ts",
+      "default": "./dist/collector.js"
     }
   },
   "files": [
@@ -31,7 +45,8 @@
   },
   "devDependencies": {
     "@0no-co/graphql.web": "1.3.4",
-    "@aronia-cms/richtext": "workspace:*"
+    "@aronia-cms/richtext": "workspace:*",
+    "happy-dom": "21.0.4"
   },
   "peerDependencies": {
     "@aronia-cms/richtext": "workspace:*"
