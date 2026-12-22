@@ -37,9 +37,9 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             return;
         }
         await storage.MigrateAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var key in SystemKeys.Shared)
+        foreach (var key in SystemKeys.Shared.Append(SystemKeys.AuthoringCursor))
         {
-            // Made here, as a site-only host on the same database can't make them.
+            // Made here, as a site-only host on the same database can't make them, and an operation that had to would need a second connection.
             await storage.Query.GetSystemKeyAsync(key, cancellationToken).ConfigureAwait(false);
         }
         if (await storage.GetConnectionBudgetAsync(cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)

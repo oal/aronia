@@ -1444,6 +1444,9 @@ internal static class SystemKeys
 
     public const string QueryCursor = "query.cursor";
 
+    /// <summary>For <c>entries.whereUsed</c>.</summary>
+    public const string AuthoringCursor = "authoring.cursor";
+
     /// <summary>What a site-only host reads with: the host that manages the database makes them at startup, as the other can't.</summary>
     public static IReadOnlyList<string> Shared { get; } = [MediaSigning, QueryCursor];
 }
