@@ -20,9 +20,9 @@ internal static class SearchText
 {
     /// <summary>
     /// What is indexed for a text, with the stemmers it was made with: when either changes, the indexer builds every search
-    /// document again. Count the number up for a change here.
+    /// document again. Count the number up for a change here, or to <see cref="SearchSections"/>' text.
     /// </summary>
-    public static string Version { get; } = "3/" + WordForms.Version;
+    public static string Version { get; } = "4/" + WordForms.Version;
 
     private const string English = "english";
     public const string Simple = "simple";
@@ -144,23 +144,6 @@ internal static class SearchText
     public const string Weights = "*+-.";
 
     private static string? Title(JsonObject document) => TextOf((document["sys"] as JsonObject)?["title"]);
-
-    /// <summary>
-    /// The text a snippet is excerpted from: the searchable fields in order, or the title when they are empty; at most its first
-    /// <see cref="SearchSections.SourceLength"/> characters (code points), without those storage marks matches with.
-    /// <see cref="SearchSections"/> builds the same text to place the snippet in the document.
-    /// </summary>
-    public static string SnippetSource(JsonObject document, IReadOnlyList<SearchField> fields)
-    {
-        var text = string.Join(' ', fields.Select(f => Text(document, f)).OfType<string>());
-        text = text.Length == 0 ? Title(document) ?? "" : text;
-        var length = 0;
-        for (var points = 0; points < SearchSections.SourceLength && length < text.Length; points++)
-        {
-            length += char.IsHighSurrogate(text[length]) && length + 1 < text.Length && char.IsLowSurrogate(text[length + 1]) ? 2 : 1;
-        }
-        return text[..length].Replace(SearchSnippets.Start.ToString(), "", StringComparison.Ordinal).Replace(SearchSnippets.Stop.ToString(), "", StringComparison.Ordinal);
-    }
 
     /// <summary>A field's text: a rich text's blocks, each with its text as it reads, joined by spaces.</summary>
     private static string? Text(JsonObject document, SearchField field)

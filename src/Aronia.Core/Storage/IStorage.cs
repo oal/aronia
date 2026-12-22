@@ -1403,12 +1403,18 @@ public interface IQueryStore
 
     /// <summary>
     /// Brings the search documents of entries (every entry with null) in line with their published documents: each
-    /// published document's search vector is computed from its title (weight A) and searchable fields, and search
-    /// documents without a published document any more are removed. The same for their draft documents in every layer
+    /// published document's search vector is computed from its title (weight A) and searchable fields, the text its snippets
+    /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
     /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
     /// </summary>
     ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries among these whose search document is missing, or has a snippet text made from another version of their published
+    /// document (its etag). A move carries the texts of the pages below along, except of one the indexer was writing just then.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// Rebuilds every search document when the locales' text-search configurations (<c>locales.fts_config</c>) differ

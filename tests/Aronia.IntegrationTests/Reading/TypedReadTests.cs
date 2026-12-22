@@ -1009,6 +1009,69 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_projected_search_matches_REST_and_reads_only_what_its_selector_names()
+    {
+        await using var host = await StartAsync();
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RebuildAsync(Ct);
+        var site = await OpenAsync(host);
+        async Task<Reply> RestAsync(string query) => (await host.Query.GetJson("search?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+        static IEnumerable<string> Items(Reply rest) => rest.Json["items"]!.AsArray().Select(i => i!.ToJsonString());
+        static IEnumerable<string> Documents<T>(IEnumerable<SearchValue<T>> hits) => hits.Select(h => h.Entry.Document.ToJsonString());
+
+        // A result list: the metadata every hit has, the selector's field, and the snippet of the whole text.
+        var rest = await RestAsync("q=rich&snippet=true&select=heading");
+        var hit = Assert.Single(await site.Search<Essay>("rich").WithSnippets().Select(e => e.Heading).ToListAsync(Ct));
+        Assert.Equal(Items(rest), Documents([hit]));
+        AssertSameTags(rest, site);
+        Assert.Equal((Id("ridge"), "The ridge", "The ridge"), (hit.Entry.Id, hit.Entry.Title, hit.Entry.Value));
+        Assert.DoesNotContain(hit.Entry.Document["fields"]!.AsObject(), p => p.Key is "summary" or "body");
+        Assert.Contains("long day. Hello rich world", hit.Snippet, StringComparison.Ordinal);
+        Assert.Equal("rich", hit.Snippet![Assert.Single(hit.Matches)]);
+        Assert.Null(hit.Section);
+        var whole = Assert.Single(await site.Search<Essay>("rich").WithSnippets().ToListAsync(Ct));
+        Assert.Equal((whole.Snippet, whole.Entry.Url, whole.Entry.Title), (hit.Snippet, hit.Entry.Url, hit.Entry.Title));
+
+        // Options and paging work before or after Select, and pages go on with the engine's cursor.
+        var titles = new List<string>();
+        string? cursor = null;
+        for (var pages = 0; ; pages++)
+        {
+            var from = cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor);
+            var page = await site.Search<Essay>("the").AsYouType().Select(e => new { e.Heading, Author = e.Author.Entry!.Name }).Take(1).After(cursor).ToPageAsync(Ct);
+            var restPage = await RestAsync("q=the&prefix=true&limit=1&select=" + Uri.EscapeDataString("heading,author{name}") + from);
+            Assert.Equal(Items(restPage), Documents(page.Items));
+            Assert.Equal((string?)restPage.Json["next"], page.Next);
+            Assert.All(page.Items, i => Assert.Null(i.Snippet));
+            titles.AddRange(page.Items.Select(i => i.Entry.Value.Heading + " by " + i.Entry.Value.Author));
+            if (page.Next is null)
+            {
+                break;
+            }
+            Assert.True(pages < 5);
+            cursor = page.Next;
+        }
+        Assert.Equal(["The lake by Nora", "The ridge by Kari", "The valley by Nora"], titles.Order(StringComparer.Ordinal));
+
+        // Include, a computed field (its inputs are left out of the document) and an interface's types, as for a list.
+        var included = await site.Search<Essay>("ridge").Select(e => new { e.SummaryLength }).AsYouType().WithSnippets().Include(nameof(Essay.Author)).ToListAsync(Ct);
+        Assert.Equal(20, Assert.Single(included).Entry.Value.SummaryLength);
+        Assert.Equal(Items(await RestAsync("q=ridge&prefix=true&snippet=true&select=" + Uri.EscapeDataString("summaryLength,author{*}"))), Documents(included));
+        var headed = await site.Search<IHeaded>("home").Select(h => h.Heading).ToListAsync(Ct);
+        Assert.Equal(("gallery", "Home"), (Assert.Single(headed).Entry.Type, headed[0].Entry.Value));
+
+        // It is refused for the same reasons as without Select.
+        await Assert.ThrowsAsync<ProblemException>(() => site.Search<Essay>(" ").Select(e => e.Heading).ToListAsync(Ct));
+        Assert.Empty(await site.Search<Essay>("nowhere").Select(e => e.Heading).ToListAsync(Ct));
+        Assert.Throws<ArgumentNullException>(() => site.Search<Essay>("a").Select<string>(null!));
+
+        // A field with a visibility stays out for a reader it doesn't admit.
+        var note = await site.Search<Essay>("ridge").Select(e => new { e.Note }).ToListAsync(Ct);
+        Assert.Null(Assert.Single(note).Entry.Value.Note);
+        var member = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        Assert.Equal("Bring a map.", Assert.Single(await member.Search<Essay>("ridge").Select(e => new { e.Note }).ToListAsync(Ct)).Entry.Value.Note);
+    }
+
+    [Fact]
     public async Task A_projected_query_traverses_objects_components_and_calls_methods_on_field_values()
     {
         await using var host = await StartAsync();

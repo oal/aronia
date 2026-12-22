@@ -26,6 +26,11 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-18 `e060e752` Search snippets, after | 8.0 s | 643 ms | 186 MB | 77.0 | – | – | – | – | 2 077 ms | 73.4 MB | 177 MB | 170 MB |
 | 2026-12-22 `cecb775a` Document head, after | 3.9 s | 435 ms | 187 MB | 72.4 | 19.8 ms | 34.4 ms | 481 ms | 12.9 ms | 861 ms | 74.2 MB | 213 MB | 195 MB |
 | 2026-12-22 `651945c1` Document head, before | 3.7 s | 674 ms | 188 MB | 74.0 | 26.7 ms | 37.0 ms | 489 ms | 17.3 ms | 882 ms | 75.1 MB | 217 MB | 199 MB |
+| 2026-12-22 `1ca7400f` Search text, main | 4.7 s | 647 ms | 188 MB | 76.0 | – | – | – | – | 1 176 ms | 75.4 MB | 186 MB | 174 MB |
+| 2026-12-22 `5ef5159d` Search text, after | 3.7 s | 499 ms | 189 MB | 71.4 | – | – | – | – | 910 ms | 71.7 MB | 176 MB | 172 MB |
+| 2026-12-22 `abb47f80` Search text, before | 4.6 s | 474 ms | 189 MB | 69.0 | – | – | – | – | 956 ms | 73.2 MB | 181 MB | 175 MB |
+| 2026-12-22 `d580403c` Snippet words, before | 5.9 s | 710 ms | 187 MB | 75.0 | – | – | – | – | 1 159 ms | 75.1 MB | 183 MB | 174 MB |
+| 2026-12-22 `89572772` Snippet words, after | 4.2 s | 517 ms | 187 MB | 73.2 | – | – | – | – | 921 ms | 75.3 MB | 178 MB | 173 MB |
 | 2026-12-22 `4353255c` Kept plans, after | 3.1 s | 438 ms | 188 MB | 71.0 | 26.6 ms | 34.5 ms | 391 ms | 7.02 ms | 663 ms | 72.9 MB | 228 MB | 222 MB |
 | 2026-12-22 `ec4a44c5` Kept plans, before | 3.3 s | 391 ms | 189 MB | 69.8 | 18.6 ms | 38.9 ms | 451 ms | 11.8 ms | 711 ms | 72.8 MB | 225 MB | 222 MB |
 
@@ -38,6 +43,9 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-17 `e83548da` Referenced entries as stubs show them (#183) | 2.2 s | 557 ms | 320 MB | – | 17.3 ms | 18.5 ms | 392 ms | 5.26 ms | 711 ms | 58.2 MB | 246 MB | 222 MB |
 | 2026-12-22 `cecb775a` Document head, after | 3.9 s | 615 ms | 188 MB | – | 17.8 ms | 20.9 ms | 537 ms | 6.59 ms | 742 ms | 60.2 MB | 235 MB | 210 MB |
 | 2026-12-22 `651945c1` Document head, before | 3.4 s | 490 ms | 189 MB | – | 17.6 ms | 22.4 ms | 372 ms | 4.72 ms | 673 ms | 59.9 MB | 234 MB | 217 MB |
+| 2026-12-22 `1ca7400f` Search text, main | 3.1 s | 556 ms | 189 MB | – | – | – | – | – | 858 ms | 60.4 MB | 172 MB | 162 MB |
+| 2026-12-22 `5ef5159d` Search text, after | 4.0 s | 765 ms | 189 MB | – | – | – | – | – | 1 000 ms | 60.6 MB | 170 MB | 164 MB |
+| 2026-12-22 `abb47f80` Search text, before | 3.0 s | 522 ms | 188 MB | – | – | – | – | – | 710 ms | 60.5 MB | 169 MB | 161 MB |
 
 ## tiny, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 

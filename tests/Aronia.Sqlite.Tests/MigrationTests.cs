@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Aronia.Content;
 using Aronia.Hosting;
 using Aronia.Operations.Entries;
+using Aronia.Query;
 using Aronia.Search;
 
 namespace Aronia.Sqlite.Tests;
@@ -315,6 +316,34 @@ public sealed class MigrationTests : IDisposable
         // A write that leaves the document alone and one that changes it both leave the head right.
         Tool(Database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = json_set(doc, '$.sys.title', 'New')");
         Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM published_documents WHERE head IS NOT ({expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
+    }
+
+    /// <summary>Migration 0009: a search over what an older version indexed finds what it did, and the indexer's next pass gives each search document its text.</summary>
+    [Fact]
+    public async Task Migration_0009_has_the_search_documents_there_built_again()
+    {
+        Guid page;
+        await using (var host = await SqliteHost.StartAsync(path: Database))
+        {
+            page = (await host.RunAsync(new CreateEntry { Type = "landingPage", Site = "main", Fields = new JsonObject { ["slug"] = "one", ["heading"] = "About giraffes." } })).Entry.Id;
+            await host.RunAsync(new PublishEntry { Entry = page });
+            await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        }
+        // The file as the version before left it: without the columns, and with that version's fingerprint.
+        Tool(Database, string.Concat(new[] { "text", "outline", "etag", "fields" }.Select(c => $"ALTER TABLE search_documents DROP COLUMN snippet_{c};"))
+            + "PRAGMA user_version = 8; UPDATE system_keys SET value = CAST(replace(CAST(value AS TEXT), '4/', '3/') AS BLOB) WHERE name = 'search.fts'");
+
+        await using (var host = await SqliteHost.StartAsync(path: Database))
+        {
+            Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM search_documents WHERE snippet_text IS NULL"));
+            async Task<string?> SnippetAsync() => Assert.Single((await host.Storage.Query.SearchAsync(new SearchQuery(ReadSource.Published, "main", "en", null, "giraffe", null, 10,
+                QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema)) { Snippet = true }, Ct)).Items).Snippet;
+            var before = await SnippetAsync();
+            Assert.Contains("giraffes", before, StringComparison.Ordinal);
+            await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+            Assert.StartsWith("About giraffes.", (string)Tool(Database, "SELECT snippet_text FROM search_documents s JOIN published_documents d USING (entry_id, locale) WHERE s.snippet_etag = d.etag")!, StringComparison.Ordinal);
+            Assert.Equal(before, await SnippetAsync());
+        }
     }
 
     [Fact]

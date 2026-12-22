@@ -62,7 +62,7 @@ Names and columns are a starting point, not a final DDL.
 | `routes` | `(site_id, locale, path)`, `entry_id`, `kind` (`canonical`, `mount`, `anchor`, `redirect`, `prefixRedirect`, `fallback`), `anchor_route_id null`, `anchor_key null`, `anchor_entry_id null`, `status`, `location null`, `source_entry_id null`, `expires_at` | Unique on canonical routes. Tree pages store full paths. **Anchored routes store a path relative to their anchor** (`anchor_route_id` + `2027/hello`). An anchor is a `mount` row (keyed by `anchor_key`, the singleton field that chooses the mount page, with the page as `entry_id`) or an `anchor` row: a non-resolving prefix taken from a referenced entry (`anchor_key` and `anchor_entry_id`, such as a category). Moving an anchor changes one row and adds one prefix redirect (whose `anchor_route_id` is the anchor). A `redirect` row sends its path to `entry_id`'s current URL (or to `location`); history redirects expire, manual ones carry their `Redirect` entry in `source_entry_id`. Canonical uniqueness is a deferred exclusion constraint, checked at commit, so a publish can swap subtrees row by row. |
 | `draft_documents` | `(layer_id, site_id null, entry_id, locale)`, `tombstone bool`, plus the columns of `published_documents` (`published_at` null for a part never published) | The same shape as published documents, for one **layer**: `layer_id` is the changeset id, or the nil UUID for the shared drafts. Written with every draft write, and reprojected when a publish changes the entry. A tombstone marks an unpublish or delete inside a changeset. |
 | `draft_routes` | `(layer_id, site_id, locale, path)`, `entry_id`, `kind`, `anchor_key`, `anchor_entry_id`, `derived_from` | Draft routes per layer, so preview resolves draft-only paths and draft slug changes: each drafted page's full path in the layer, routes a drafted tree page derives for its descendants (`derived_from`), and the layer's own `mount` rows. Not unique: drafts may collide until a publish validates them. |
-| `search_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `tsv tsvector`, `indexed_at`; `embedding vector null` from v1 | Indexed asynchronously from events (the search indexer, 10): one row per published document, the vector of its title (weight A) and `[Searchable]` fields. As built (M4-B) without `embedding` (pgvector is v1) |
+| `search_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `tsv tsvector`, `indexed_at`; `embedding vector null` from v1 | Indexed asynchronously from events (the search indexer, 10): one row per published document, the vector of its title (weight A) and `[Searchable]` fields. As built (M4-B) without `embedding` (pgvector is v1). `snippet_text`, `snippet_outline`, `snippet_tags` and `snippet_words` (Postgres), `snippet_etag` and `snippet_fields` are the text search snippets are excerpted from ([10](10-platform.md#search)) |
 
 Query API reads are designed to need:
 
@@ -103,11 +103,10 @@ visibility doesn't admit the reader — and is built once per selection, schema,
 type arrays are bind parameters, never spliced field names), keeps every other top-level key (`id`, `type`, `locale`,
 `sys`) whole, and cuts `fields` to `{}` for a type the selection doesn't know. Listings (`QuerySql.Compile`), preview
 stacks, overlays, trees, search hits, singleton and entry reads and field-fallback lender documents all use it;
-`where`, `sort`, keyset paging and counts by a field still read the whole stored document; what isn't a field comes from its [head](#document-heads). Postgres excerpts a search snippet
-from the whole stored document in SQL before cutting the returned document; SQLite computes the excerpt in the process
-from a document cut to the type's searchable fields. When that cut leaves out searchable fields of a type that has
-rich-text searchable fields, the hit carries a searchable-fields document internally for the snippet's section (never
-returned in its `fields`); a selection that already keeps every searchable field needs no extra document. Reference
+`where`, `sort`, keyset paging and counts by a field still read the whole stored document; what isn't a field comes from its [head](#document-heads). A search snippet is
+excerpted from the text kept with the search document ([10](10-platform.md#search)), so it reads no document. Where none is kept, Postgres
+excerpts from the whole stored document in SQL and, when the cut leaves out a rich-text searchable field, sends a document cut to the
+searchable fields for the snippet's section; SQLite reads the document for both. Neither is ever returned in the hit's `fields`. Reference
 stubs are already cut to what they show (`ReferencedRow.Whole`); whole documents of expanded references are still read
 whole. A `*` or absent selection returns documents unchanged. Measured in
 [docs/perf/typed-reads.md](../perf/typed-reads.md) and [docs/perf/storage-cut.md](../perf/storage-cut.md).

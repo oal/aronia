@@ -115,9 +115,12 @@ internal sealed partial class PostgresContentStore
             keyset = $"(b.rank < {rank} OR (b.rank = {rank} AND b.entry_id > {id}))";
         }
         var limit = Param(Sql.Int(query.Limit + 1));
+        // The row past the page only says there is another: it needs no snippet.
+        var shown = Param(Sql.Int(query.Limit));
+        var stamp = Param(Sql.Text(SearchSections.Stamp(query.Fields)));
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=24, MinWords=10, MaxFragments=2, FragmentDelimiter=\" … \""));
-        var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
-        // The best document of each live entry, ranked; snippets only for the page's rows, from the document matched.
+        // The best document of each live entry, ranked; snippets only for the page's rows, from the document matched (a published
+        // one's text is kept with its search document, a drafted one's isn't: it is built from it).
         var sql = $"""
             WITH hits AS ({string.Join("\nUNION ALL\n", branches)}),
             best AS (
@@ -125,11 +128,11 @@ internal sealed partial class PostgresContentStore
                 JOIN entries e ON e.id = h.entry_id AND e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = {layer})
                 ORDER BY h.entry_id, h.rank DESC, h.drafted DESC, h.locale
             ),
-            page AS (SELECT * FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
+            page AS (SELECT *, row_number() OVER (ORDER BY b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
             SELECT p.entry_id, p.site_id, p.locale, p.drafted, p.rank::text,
-                   ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
-                       translate(left({SearchSql.SnippetText(query.Fields)}, {SearchSql.SnippetSourceLength}), {marks}, ''),
-                       websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options})
+                   CASE WHEN p.n > {shown} THEN '' ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
+                       coalesce(k.text, {SearchSql.SnippetText(query.Fields)}),
+                       websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END
             FROM page p
             CROSS JOIN LATERAL (
                 SELECT dd.doc, dd.head, dd.type FROM draft_documents dd
@@ -143,6 +146,7 @@ internal sealed partial class PostgresContentStore
                 WHERE NOT p.drafted AND pd.entry_id = p.entry_id AND pd.locale = p.locale AND pd.site_id IS NOT DISTINCT FROM p.site_id
                 LIMIT 1
             ) d
+            LEFT JOIN LATERAL {SearchSql.Kept("p", stamp)} k ON NOT p.drafted AND p.n <= {shown}
             ORDER BY p.rank DESC, p.entry_id
             """;
         return (sql, [.. parameters]);

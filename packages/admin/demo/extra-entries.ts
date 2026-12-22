@@ -6,6 +6,9 @@ import { canonical } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import type { Actor, Fields } from "./content.js";
+import cloudsPhoto from "./public/photos/clouds.jpg?inline";
+import lakePhoto from "./public/photos/lake.jpg?inline";
+import tentPhoto from "./public/photos/tent.jpg?inline";
 
 const BASE = "/api/authoring/v1";
 type Row = { [key: string]: Json };
@@ -55,18 +58,12 @@ export interface BlobInfo {
   createdAt?: string;
 }
 
-const svg = (background: string, shapes: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1067" viewBox="0 0 640 427"><rect width="640" height="427" fill="${background}"/>${shapes}</svg>`;
-
-/** The journal's own pictures, drawn as SVG so the demonstration needs no files. */
+/** The journal's own pictures, inlined from the starter blog's CC0 set (public/photos/CREDITS.md) so the demonstration needs no files. */
 export const journalPictures: { [sha: string]: string } = {
-  ["b1".repeat(32)]: svg("#cfe6f2", '<path d="M0 260 110 120l70 90 80-70 120 120 80-50 180 90v127H0z" fill="#5d6f86"/><path d="M180 180l40-34 26 32-22-4-10 14-12-14z" fill="#f4f6f9"/><rect y="300" width="640" height="127" fill="#2f4f6e"/><g fill="#c0392b"><rect x="50" y="270" width="40" height="30"/><rect x="96" y="264" width="36" height="36" fill="#e7c15a"/><rect x="140" y="272" width="40" height="28" fill="#f4f1ea"/><rect x="188" y="264" width="38" height="36"/></g>'),
-  ["b2".repeat(32)]: svg("#3b3f5c", '<g fill="#c99a5b"><rect x="80" y="160" width="150" height="150"/><rect x="260" y="140" width="150" height="170" fill="#d8a96a"/><rect x="440" y="170" width="130" height="140"/></g><g fill="#f6e3b0"><rect x="105" y="190" width="30" height="40"/><rect x="155" y="190" width="30" height="40"/><rect x="290" y="170" width="34" height="44"/><rect x="346" y="170" width="34" height="44"/><rect x="465" y="195" width="28" height="38"/></g>'),
-  ["b3".repeat(32)]: svg("#dfe9e3", '<path d="M0 330 170 190l120 90 120-100 230 160v87H0z" fill="#6b9a7a"/><rect y="330" width="640" height="97" fill="#4d6f90"/><circle cx="500" cy="90" r="44" fill="#f6d98b"/>'),
-  ["b4".repeat(32)]: svg("#fde8c8", '<rect x="120" y="90" width="400" height="260" rx="12" fill="#fff8ec"/><g fill="#b8a88e"><rect x="160" y="130" width="220" height="16"/><rect x="160" y="170" width="310" height="10"/><rect x="160" y="195" width="280" height="10"/><rect x="160" y="220" width="300" height="10"/></g><rect x="440" y="250" width="50" height="60" fill="#e46f4f"/>'),
+  ["b1".repeat(32)]: lakePhoto,
+  ["b2".repeat(32)]: cloudsPhoto,
+  ["b3".repeat(32)]: tentPhoto,
 };
-
-const svgOf = (sha: string): string | undefined => journalPictures[sha] ?? svg("#e6e3f0", `<rect x="180" y="150" width="280" height="170" rx="16" fill="#7260c4"/><circle cx="320" cy="220" r="46" fill="#f6d98b"/>`);
 
 function mediaTypeOf(name: string): string {
   const lower = name.toLowerCase();
@@ -143,8 +140,8 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       name: typeof b["name"] === "string" ? b["name"] : (known?.name ?? "file"),
       mediaType: typeof b["mediaType"] === "string" ? b["mediaType"] : (known?.mediaType ?? "image/jpeg"),
       size: typeof b["size"] === "number" ? b["size"] : (known?.size ?? 2048),
-      width: b["width"] === null ? null : typeof b["width"] === "number" ? b["width"] : (known?.width ?? 1600),
-      height: b["height"] === null ? null : typeof b["height"] === "number" ? b["height"] : (known?.height ?? 1067),
+      width: b["width"] === null ? null : typeof b["width"] === "number" ? b["width"] : (known?.width ?? 1400),
+      height: b["height"] === null ? null : typeof b["height"] === "number" ? b["height"] : (known?.height ?? 934),
       focalPoint: (typeof b["focalPoint"] === "object" && b["focalPoint"] !== null && !Array.isArray(b["focalPoint"]) ? (b["focalPoint"] as { x: number; y: number }) : (known?.focalPoint ?? null)),
     };
   };
@@ -181,13 +178,14 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
   });
 
   // The seeded pictures can be fetched by their blob URL.
-  for (const [sha, name] of [
-    ["b1".repeat(32), "bergen-harbour.jpg"],
-    ["b2".repeat(32), "bryggen-at-dawn.jpg"],
-    ["b3".repeat(32), "floyen-view.jpg"],
-    ["b4".repeat(32), "weekend-guide.pdf"],
+  for (const [sha, name, size] of [
+    ["b1".repeat(32), "lake.jpg", 81_711],
+    ["b2".repeat(32), "clouds.jpg", 36_494],
+    ["b3".repeat(32), "tent.jpg", 97_180],
+    ["b4".repeat(32), "weekend-guide.pdf", 1_024_000],
   ] as const) {
-    blobs.set(sha, { sha256: sha, name, mediaType: name.endsWith(".pdf") ? "application/pdf" : "image/jpeg", size: 284_160, width: name.endsWith(".pdf") ? null : 1600, height: name.endsWith(".pdf") ? null : 1067, focalPoint: null });
+    const pdf = name.endsWith(".pdf");
+    blobs.set(sha, { sha256: sha, name, mediaType: pdf ? "application/pdf" : "image/jpeg", size, width: pdf ? null : 1400, height: pdf ? null : 934, focalPoint: null });
   }
   for (const seed of options.seed) {
     const fields = copy(seed.fields);
@@ -311,7 +309,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       const name = call.file ?? "upload.jpg";
       const mediaType = mediaTypeOf(name);
       const sha = hashHex(`${name}|${++seq}|${Date.now()}`);
-      const info: BlobInfo = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1600 : null, height: mediaType.startsWith("image/") ? 1067 : null, duration: null, createdAt: now() };
+      const info: BlobInfo = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1400 : null, height: mediaType.startsWith("image/") ? 934 : null, duration: null, createdAt: now() };
       uploads.set(sha, info);
       return { status: 201, body: { blob: info as unknown as Json, created: true } };
     }
@@ -320,9 +318,8 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       const sha = decodeURIComponent(uploadFile[1] ?? "");
       const info = blobs.get(sha) ?? uploads.get(sha);
       if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
-      const picture = svgOf(sha);
       if (info.mediaType === "application/pdf") return ok("<html><body>Demonstration PDF</body></html>" as Json, { "content-type": "text/html" });
-      return ok((picture ?? svgOf("")) as Json, { "content-type": "image/svg+xml" });
+      return ok((journalPictures[sha] ?? lakePhoto) as Json, { "content-type": "image/jpeg" });
     }
     const uploadGet = new RegExp(`^${BASE}/uploads/([^/]+)$`).exec(path);
     if (uploadGet && call.method === "GET") {

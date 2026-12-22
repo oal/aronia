@@ -289,9 +289,14 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
     public IReadOnlyList<string>? SnippetTags { get; init; }
 
     /// <summary>
-    /// When <see cref="DocumentJson"/> is cut to a selection but a snippet was excerpted from the whole document, the
-    /// document cut to its searchable fields (and <c>sys</c>), for locating the snippet's section (<see cref="SearchSections"/>);
-    /// null when <see cref="DocumentJson"/> already has everything the section needs.
+    /// The text the snippet was excerpted from, when storage has it (kept with the search document, or built from the document in
+    /// process); null when it must be made from the document again to place the snippet (<see cref="SnippetDocumentJson"/>).
+    /// </summary>
+    public SnippetSource? SnippetSource { get; init; }
+
+    /// <summary>
+    /// Without a <see cref="SnippetSource"/>, when <see cref="DocumentJson"/> is cut to a selection: the document cut to its
+    /// searchable fields (and <c>sys</c>), for placing the snippet; null when <see cref="DocumentJson"/> has everything that needs.
     /// </summary>
     public string? SnippetDocumentJson { get; init; }
 }

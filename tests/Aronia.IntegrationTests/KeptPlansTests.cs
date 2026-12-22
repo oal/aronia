@@ -105,7 +105,7 @@ public sealed class KeptPlansTests
                 await store.GetTreePageAsync(new TreeQuery(ReadSource.Published, "docs", "en", null, 1, 10, 100, null, []), Ct);
             }
             await using var command = source.CreateCommand("SELECT count(*) FROM pg_prepared_statements");
-            // The route's statement with its settings, and the two of the tree's walk.
+            // The route's holders, its redirect, the settings they are planned with, and the tree's walk.
             Assert.Equal(prepares ? 4L : 0L, await command.ExecuteScalarAsync(Ct));
         }
         await stop.CancelAsync();

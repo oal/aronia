@@ -123,6 +123,24 @@ public sealed class DocumentHeadMigrationTests
         Assert.Equal("3", await TextAsync(database, Vacuumed));
     }
 
+    /// <summary>Migration 0020: search documents there stay as they are, without a snippet text, and the indexer is told to build them all again (docs/spec/10-platform.md#search).</summary>
+    [Fact]
+    public async Task Search_documents_there_are_kept_and_built_again()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
+        await using var host = await Hosts.StartAsync();
+        await using var database = Old(host.ConnectionString);
+        await FillAsync(database);
+        await RunAsync(database, """
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at)
+            SELECT site_id, entry_id, locale, type, visibility, to_tsvector('simple', 'word'), to_tsvector('simple', 'word'), now() FROM published_documents;
+            INSERT INTO system_keys (name, value, created_at) VALUES ('search.fts', 'en=simple', now());
+            """);
+        await new Postgres.Migrator(database, "old", new NewerDatabase(), NullLogger.Instance).MigrateAsync(Ct);
+        Assert.Equal("40 40", await TextAsync(database, "SELECT count(*) FILTER (WHERE tsv @@ 'word') || ' ' || count(*) FILTER (WHERE snippet_text IS NULL AND snippet_etag IS NULL) FROM search_documents"));
+        Assert.Equal("0", await TextAsync(database, "SELECT count(*) FROM system_keys WHERE name = 'search.fts'"));
+    }
+
     /// <summary>A server built without LZ4, as far as the migration sees: documents stay as they were, with a head.</summary>
     [Fact]
     public async Task A_server_without_lz4_gets_the_heads_alone()

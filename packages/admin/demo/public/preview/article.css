@@ -61,7 +61,7 @@ h1 { margin: 0 0 16px; font-size: 52px; line-height: 1.08; font-weight: 700; let
 .summary { margin: 0 0 32px; font-size: 23px; line-height: 1.45; color: var(--ink-2); }
 
 .hero { margin: 0 0 18px; }
-.hero svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+.hero img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; }
 
 .byline { margin: 0 0 36px; font: 15px var(--sans); color: var(--ink-3); }
 

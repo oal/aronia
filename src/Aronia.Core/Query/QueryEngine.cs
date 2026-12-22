@@ -1418,9 +1418,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var snippet = SearchSnippets.ToJson(marked);
         if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
         {
-            using var document = System.Text.Json.JsonDocument.Parse(hit.SnippetDocumentJson ?? hit.DocumentJson);
-            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && SearchSections.Find(document.RootElement, searchable, snippet, hit.SnippetTags ?? []) is { } section)
+            var source = hit.SnippetSource ?? SearchSections.SourceOf(hit.SnippetDocumentJson ?? hit.DocumentJson, searchable);
+            if (SearchSections.Find(source, snippet, hit.SnippetTags ?? []) is { } section)
             {
                 snippet["section"] = section;
             }
