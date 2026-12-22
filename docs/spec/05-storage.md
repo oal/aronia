@@ -31,7 +31,7 @@ Names and columns are a starting point, not a final DDL.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys added again), null for revisions applied before it was recorded (folded from their manifests) |
+| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys that changed hands), null for revisions applied before it was recorded (folded from their manifests) |
 | `content_migrations` | `id`, `changeset_id`, `applied_at`, `applied_by` | Content migrations that have run, with the migration changeset each wrote (a published one doesn't run again) |
 | `sites` | `id text`, `config_hash` | A mirror of the code-declared sites, for foreign keys and joins |
 | `locales` | `code`, `fts_config regconfig` | Per-locale text-search configuration. As built (M4-B), applying the schema adds the sites' locales with their language's configuration (`english` for `en`, `norwegian` for `nb`, `simple` when Postgres has none); an operator may change it, and it is kept |

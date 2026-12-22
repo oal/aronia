@@ -531,7 +531,7 @@ internal sealed partial class ReadModel
             {
                 continue;
             }
-            var readField = ReadField(read, codeField);
+            var readField = ReadField(read, code, codeField);
             if (readField is null)
             {
                 continue;
@@ -563,7 +563,7 @@ internal sealed partial class ReadModel
         var codeByRead = new Dictionary<string, FieldSchema>(StringComparer.Ordinal);
         foreach (var codeField in code.Fields)
         {
-            if (ReadField(read, codeField) is { } readField)
+            if (ReadField(read, code, codeField) is { } readField)
             {
                 codeByRead[readField.Key] = codeField;
             }

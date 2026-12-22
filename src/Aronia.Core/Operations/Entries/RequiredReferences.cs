@@ -88,13 +88,21 @@ internal static class RequiredReferences
         void Settle(IEnumerable<int> held, JsonObject stored, string? schemaHash)
         {
             var items = new Dictionary<JsonNode, Dictionary<string, JsonObject>>();
+            // Every row is of the one entry, so of one type.
+            var values = new Dictionary<ContentSchema, JsonObject>();
             foreach (var i in held)
             {
-                result[i] = rows[i] with
+                result[i] = rows[i] with { Required = schemas.Any(s => ByPath(s, rows[i]) ?? InValues(s, rows[i])) };
+            }
+
+            bool InValues(ContentSchema schema, ReferenceRow row)
+            {
+                var type = schema.FindTypeOrAlias(row.FromType!)!;
+                if (!values.TryGetValue(schema, out var current))
                 {
-                    Required = schemas.Any(s => ByPath(s, rows[i]) ??
-                        ValueWalker.IsRequiredIn(s, s.FindTypeOrAlias(rows[i].FromType!)!, stored, schemaHash, rows[i].FieldPath, items)),
-                };
+                    values[schema] = current = schemaHash is null ? stored : schema.History.Rekey(type, stored, schemaHash);
+                }
+                return ValueWalker.IsRequiredIn(schema, type, current, schemaHash, row.FieldPath, items);
             }
         }
     }
