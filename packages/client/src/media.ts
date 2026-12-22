@@ -110,7 +110,8 @@ function pixels(value: number): number {
 
 /**
  * The rendered size of an image: a preset's box scaled to the image (never larger; a side the preset doesn't set follows
- * from the image's shape), or the image's own size. The arithmetic and rounding are the host's, so it is the file's size.
+ * from the image's shape), or the image's own size. The arithmetic and rounding are the host's, so it is the file's
+ * size (within a pixel or so when a preset with both sides is larger than the image).
  */
 export function imageSize(asset: ImageSource, preset?: PresetInfo): { width: number | null; height: number | null } {
   const width = asset.width ?? null;

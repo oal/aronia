@@ -173,6 +173,23 @@ public sealed class MediaAvifTests : IDisposable
         Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
     }
 
+    [Fact]
+    public async Task The_job_generates_the_smallest_bucket_for_a_preset_narrower_than_every_bucket()
+    {
+        await using var first = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips());
+        await using var host = await RunningHostTests.Versioned.StartAsync(first, "strip", manifest => manifest["presets"] = new JsonArray(
+            new JsonObject { ["name"] = "strip", ["height"] = 80, ["fit"] = "cover", ["formats"] = new JsonArray("avif", "webp") }));
+        var (asset, _) = await PublishedImageAsync(host, MediaTests.Jpeg(600, 800));
+        await host.Authoring.PostJson("jobs/transforms.avif/run");
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        // 80 pixels high is 60 wide, below the smallest bucket (64), which is what <Image> then asks for.
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+        var (status, body, _) = await GetBytesAsync(host, $"/api/query/v1/assets/{asset}/lake.jpg?preset=strip&w=64&fmt=avif");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal((64, 85, "heifload_buffer"), Decode(body));
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+    }
+
     /// <summary>A PNG whose header declares <paramref name="width"/>×<paramref name="height"/> and holds no pixel data: a few dozen bytes.</summary>
     private static byte[] DeclaredPng(int width, int height)
     {

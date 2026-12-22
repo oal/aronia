@@ -740,7 +740,7 @@ decompression-bomb checks):
     themselves through `<picture>` sources, so URLs stay cacheable without `Vary: Accept` (there is no `fmt=auto`).
   - **Pre-generation.** `transforms.avif` (every 15 minutes and when a fallback queues work) queues, for every preset
     that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket up to
-    the preset's (the image's at the preset's height, when it sets no width) and the image's width, as `<Image>` asks for
+    the preset's (the image's at the preset's height, when it sets no width) and the image's width, or the smallest one when all are wider, as `<Image>` asks for
     them), then renders the queue, waiting for AVIF slots, at
     most 200 a run; a render that fails three times is dropped. Since M10-B: a run looks at
     `Aronia:Media:PresetSweepImages` (2 000) published images from a cursor it keeps in `jobs.state`, starting over after

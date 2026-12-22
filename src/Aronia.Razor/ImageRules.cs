@@ -138,7 +138,8 @@ internal static class ImageRules
 
     /// <summary>
     /// The size shown: the preset's box (a side it doesn't set follows from the image's shape) shrunk until it fits inside the
-    /// image, or the image's own. The arithmetic and rounding are the host's (<c>NetVipsImageProcessor.Plan</c>), so it is the file's size.
+    /// image, or the image's own. The arithmetic and rounding are the host's (<c>NetVipsImageProcessor.Plan</c>), so it is the file's size
+    /// (within a pixel or so when a preset with both sides is larger than the image).
     /// </summary>
     private static (int? Width, int? Height) Size(AssetFile file, Preset? preset)
     {
