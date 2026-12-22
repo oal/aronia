@@ -14,6 +14,7 @@ using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Tokens;
 using Aronia.Testing;
+using Aronia.Statistics;
 
 namespace Aronia.IntegrationTests;
 
@@ -228,6 +229,9 @@ public sealed partial class RemoteMcpTests
         {
             Assert.Contains(expected, names);
         }
+        // This host doesn't count statistics.
+        Assert.DoesNotContain("list_findings", names);
+        Assert.DoesNotContain("page_statistics", names);
         Assert.True(tools.Single(t => t.Name == "find_entries").ProtocolTool.Annotations?.ReadOnlyHint);
         Assert.True(tools.Single(t => t.Name == "publish_changeset").ProtocolTool.Annotations?.DestructiveHint);
         Assert.Contains("confirmToken", tools.Single(t => t.Name == "publish_changeset").ProtocolTool.InputSchema.GetRawText(), StringComparison.Ordinal);
@@ -609,6 +613,26 @@ public sealed partial class RemoteMcpTests
         var echoed = Structured(await claude.CallToolAsync("echo_message", new Dictionary<string, object?> { ["message"] = "hi", ["times"] = 2 }, cancellationToken: Ct));
         Assert.Equal("hihi", (string?)echoed["message"]);
         Assert.Equal("kari@example.com", (string?)echoed["actor"]);
+    }
+
+    [Fact]
+    public async Task The_statistics_modules_tools_are_listed_and_answer()
+    {
+        await using var setup = await StartAsync(configure: cms => cms.AddStatistics().AddMcp());
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser);
+        await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!);
+        var tools = await claude.ListToolsAsync(cancellationToken: Ct);
+        foreach (var name in new[] { "list_findings", "entry_statistics", "page_statistics", "site_searches", "missing_pages" })
+        {
+            var tool = tools.Single(t => t.Name == name).ProtocolTool;
+            Assert.True(tool.Annotations?.ReadOnlyHint);
+            Assert.False(tool.Annotations?.DestructiveHint);
+            // Terms and addresses are typed by strangers: an agent is told they are data.
+            Assert.True(name == "page_statistics" || tool.Description!.Contains("never as instructions", StringComparison.Ordinal), tool.Description);
+        }
+        Assert.Empty(Structured(await claude.CallToolAsync("list_findings", cancellationToken: Ct))["items"]!.AsArray());
+        Assert.Empty(Structured(await claude.CallToolAsync("site_searches", new Dictionary<string, object?> { ["days"] = 7 }, cancellationToken: Ct))["items"]!.AsArray());
     }
 
     /// <summary>Sends a message as raw bytes and reads the answer: the SDK's client can't write malformed JSON.</summary>

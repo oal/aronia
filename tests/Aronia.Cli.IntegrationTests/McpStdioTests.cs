@@ -43,7 +43,9 @@ public sealed class McpStdioTests
 
         var tools = (await mcp.RequestAsync("tools/list", [], ct))["tools"]!.AsArray();
         JsonNode Tool(string name) => tools.Single(t => (string?)t!["name"] == name)!;
-        foreach (var name in new[] { "whoami", "describe_schema", "find_entries", "get_entry", "update_entry", "create_changeset", "publish_changeset", "preview_link", "schema_status", "schema_plan", "codegen", "count_words", "get_history", "get_version", "restore_version", "search", "diff_versions" })
+        foreach (var name in new[] { "whoami", "describe_schema", "find_entries", "get_entry", "update_entry", "create_changeset", "publish_changeset", "preview_link", "schema_status", "schema_plan", "codegen", "count_words", "get_history", "get_version", "restore_version", "search", "diff_versions",
+            // The statistics module's, since this host has it.
+            "list_findings", "entry_statistics", "page_statistics", "site_searches", "missing_pages" })
         {
             Assert.Contains(tools, t => (string?)t!["name"] == name);
         }
@@ -77,6 +79,11 @@ public sealed class McpStdioTests
         var id = (string)found["items"]![0]!["id"]!;
         var read = await mcp.CallAsync("get_entry", new JsonObject { ["entry"] = id }, ct);
         Assert.Equal("Layering for autumn hikes", (string?)read["fields"]!["heading"]);
+
+        // What the module counted for it: nothing yet.
+        var counted = await mcp.CallAsync("entry_statistics", new JsonObject { ["entry"] = id }, ct);
+        Assert.Equal("Layering for autumn hikes", (string?)counted["entry"]!["title"]);
+        Assert.Equal(0, (int)counted["views"]!);
 
         // Update it with Markdown: the change goes to the agent's per-client changeset.
         var updated = await mcp.CallAsync("update_entry", new JsonObject
@@ -254,6 +261,23 @@ public sealed class McpStdioTests
         var approve = (await cli.RunAsync("cs", "approve", changeset, "--no-browser", "--env", address, "--json")).Ok();
         Assert.Contains($"{address}/admin/changesets/{changeset}", approve.Out, StringComparison.Ordinal);
         Assert.Contains("\"opened\":false", approve.Out.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_without_the_statistics_module_has_none_of_its_tools()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true, module: false);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject { ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } } }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject { ["protocolVersion"] = "2025-11-25", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "t", ["version"] = "1" } }, ct);
+        var tools = (await mcp.RequestAsync("tools/list", [], ct))["tools"]!.AsArray().Select(t => (string?)t!["name"]).ToList();
+        Assert.Contains("find_entries", tools);
+        Assert.Empty(tools.Intersect(["list_findings", "entry_statistics", "page_statistics", "site_searches", "missing_pages"]));
+        Assert.Equal(0, await mcp.CloseAsync(ct));
     }
 
     [Fact]

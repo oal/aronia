@@ -130,6 +130,13 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         // refused alike, dry or real (AdminFoundationTests'
         // A_person_sets_their_language_an_invitation_sets_the_invitees_and_actors_without_a_user_are_refused covers a person setting theirs).
         ("users.setPreferences", () => Task.FromResult(("users/me/preferences", (JsonObject?)new JsonObject { ["language"] = "nb" }))),
+        ("statistics.dismiss", async () =>
+        {
+            var term = Next("term");
+            await Database.ExecuteAsync(host, "INSERT INTO aronia.statistics_searches (site_id, day, locale, term, searches, without_results) VALUES ('main', $1, 'en', $2, 5, 5)",
+                DateOnly.FromDateTime(host.Clock.GetUtcNow().UtcDateTime), term);
+            return ("statistics/findings/dismiss", new JsonObject { ["site"] = "main", ["finding"] = $"searchWithoutResults:en:{term}" });
+        }),
         ("users.setRoles", async () => ($"users/{await InviteeAsync()}/roles", new JsonObject { ["roles"] = new JsonArray("author") })),
         ("users.disable", async () => ($"users/{await InviteeAsync()}/disable", null)),
         ("users.enable", async () =>

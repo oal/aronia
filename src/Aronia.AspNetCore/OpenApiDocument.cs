@@ -53,7 +53,8 @@ public static partial class OpenApiDocument
             {
                 ["title"] = "Aronia Authoring API",
                 ["version"] = "v1",
-                ["description"] = "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
+                ["description"] = "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token."
+                    + (catalog.Operations.Any(o => o.Metadata.Module is not null) ? " An operation with x-aronia-module comes with that module: a host without it answers 404 not_found." : ""),
                 ["x-aronia-catalog-hash"] = catalog.Hash,
             },
             ["servers"] = new JsonArray(new JsonObject { ["url"] = AuthoringEndpoints.BasePath }),
@@ -232,6 +233,10 @@ public static partial class OpenApiDocument
         result["x-aronia-dry-run"] = m.DryRunnable;
         result["x-aronia-destructive"] = m.Destructive;
         result["x-aronia-long-running"] = m.LongRunning;
+        if (m.Module is not null)
+        {
+            result["x-aronia-module"] = m.Module;
+        }
         result["x-aronia-reasons"] = new JsonArray([.. m.Reasons.Select(r => (JsonNode)r.ToString())]);
         if (!hasBody && m.Examples.Count > 0)
         {
