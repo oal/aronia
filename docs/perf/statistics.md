@@ -23,28 +23,28 @@ for `statistics.findings`.
 
 | | p50 / p95 (ms) |
 |---|---|
-| `statistics.pages` | 243 / 264 |
-| `statistics.pages`, 7 days | 188 / 202 |
-| `statistics.pages`, 90 days | 347 / 366 |
-| `statistics.pages`, by fetches | 232 / 245 |
-| `statistics.pages`, `rising` | 242 / 251 |
-| `statistics.pages`, `falling` | 247 / 258 |
-| `statistics.pages`, `changedSinceAiSearch` | 248 / 270 |
-| `statistics.pages`, `neverFetchedByAiSearch` | 242 / 258 |
-| `statistics.pages`, `notUpdated` | 248 / 259 |
-| `statistics.pages`, `readLess` | 244 / 248 |
-| `statistics.pages`, the next page | 241 / 256 |
-| `statistics.pages`, a grant for one section (2 000 rows gone through) | 220 / 235 |
-| `statistics.entry` | 2 / 3 |
-| `statistics.entry`, 90 days | 2 / 3 |
-| `statistics.findings` | 420 / 437 |
-| `statistics.site` | 38 / 40 |
-| `statistics.searches` | 105 / 113 |
-| `statistics.missing` | 6 / 8 |
+| `statistics.pages` | 268 / 292 |
+| `statistics.pages`, 7 days | 225 / 232 |
+| `statistics.pages`, 90 days | 366 / 379 |
+| `statistics.pages`, by fetches | 255 / 268 |
+| `statistics.pages`, `rising` | 260 / 267 |
+| `statistics.pages`, `falling` | 260 / 266 |
+| `statistics.pages`, `changedSinceAiSearch` | 250 / 276 |
+| `statistics.pages`, `neverFetchedByAiSearch` | 238 / 243 |
+| `statistics.pages`, `notUpdated` | 239 / 253 |
+| `statistics.pages`, `readLess` | 254 / 284 |
+| `statistics.pages`, the next page | 260 / 275 |
+| `statistics.pages`, a grant for one section (2 000 rows gone through) | 244 / 252 |
+| `statistics.entry` | 3 / 4 |
+| `statistics.entry`, 90 days | 3 / 4 |
+| `statistics.findings` | 442 / 459 |
+| `statistics.site` | 42 / 44 |
+| `statistics.searches` | 107 / 120 |
+| `statistics.missing` | 8 / 11 |
 | `statistics.bots` | 1 / 1 |
-| `statistics.referrers` | 2 / 3 |
-| `statistics.findings`, 1 500 missing addresses that got redirects | 586 / 597 |
-| `statistics.missing`, 1 500 missing addresses that got redirects | 36 / 37 |
+| `statistics.referrers` | 2 / 5 |
+| `statistics.findings`, 1 500 missing addresses that got redirects | 618 / 638 |
+| `statistics.missing`, 1 500 missing addresses that got redirects | 38 / 42 |
 
 `statistics.pages` adds up every page's views and fetches in the period, since each filter's number is in the answer, and looks titles up only for the rows
 the page can hold: looking up all of them cost about 100 ms more. At 90 days it adds up three times the rows and is over 300 ms, which the bar leaves out.
