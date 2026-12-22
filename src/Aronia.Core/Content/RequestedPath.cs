@@ -95,13 +95,8 @@ public sealed partial class RequestedPath
         {
             return url.PathAndQuery;
         }
-        // Something in place of each that .NET leaves alone and the URL doesn't have.
-        var mark = "percent";
-        var decoded = Uri.UnescapeDataString(text);
-        while (text.Contains(mark, StringComparison.Ordinal) || decoded.Contains(mark, StringComparison.Ordinal))
-        {
-            mark += "-";
-        }
+        // Something .NET leaves alone in place of each: random, as a fixed text could be in the URL already.
+        var mark = $"percent-{Guid.NewGuid():N}-";
         if (!Uri.TryCreate(StrayPercent().Replace(text, mark), UriKind.Absolute, out var marked))
         {
             return url.PathAndQuery;
