@@ -1401,8 +1401,8 @@ public interface IQueryStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The entries among these with a search document whose snippet text was made from another version of their published document
-    /// (its etag). A move carries the texts of the pages below along, except of one the indexer was writing just then.
+    /// The entries among these whose search document is missing, or has a snippet text made from another version of their published
+    /// document (its etag). A move carries the texts of the pages below along, except of one the indexer was writing just then.
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 

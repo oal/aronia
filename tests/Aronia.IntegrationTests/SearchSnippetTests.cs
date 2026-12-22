@@ -289,6 +289,34 @@ public sealed class SearchSnippetTests
         Assert.Contains("okapi below", await Database.ScalarTextAsync(host, "SELECT snippet_text FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(guide)), StringComparison.Ordinal);
     }
 
+    /// <summary>One deeper than Aronia writes, put there by other means, is left without a text; every other entry is indexed.</summary>
+    [Fact]
+    public async Task A_document_too_deep_to_read_keeps_no_other_out_of_the_index()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite refuses to store JSON this deep.");
+        await using var host = await Hosts.StartAsync();
+        var (root, guide) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        const int Depth = 1100;
+        var body = """{"type":"doc","content":[""" + string.Concat(Enumerable.Repeat("""{"type":"blockquote","content":[""", Depth)) + string.Concat(Enumerable.Repeat("]}", Depth)) + "]}";
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,body}', $1::jsonb) WHERE entry_id = $2", body, Guid.Parse(guide));
+        var later = await Entries.CreateAndPublishAsync(host, Entries.Article("later", "Later", author, parent: root, extra: new JsonObject { ["summary"] = "A zebra." }));
+        await IndexAsync(host);
+        Assert.Contains("zebra", (string?)Snippet(await SearchAsync(host, "q=zebra&select=sys"), later)["text"], StringComparison.Ordinal);
+        Assert.Equal(1, await UnusedAsync(host));
+    }
+
+    [Fact]
+    public async Task A_page_without_a_search_document_is_outdated()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, guide) = await SeedAsync(host);
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        Assert.Empty(await store.FindOutdatedSnippetTextsAsync([Guid.Parse(guide)], Ct));
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(guide));
+        Assert.Equal([Guid.Parse(guide)], await store.FindOutdatedSnippetTextsAsync([Guid.Parse(guide)], Ct));
+    }
+
     [Fact]
     public async Task A_snippet_never_shows_what_the_published_document_no_longer_says()
     {

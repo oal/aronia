@@ -28,8 +28,8 @@ public static class SearchSections
     public const int HeadingLength = 1000;
 
     /// <summary>
-    /// How deep a stored document is read: as deep as <see cref="Utf8JsonWriter"/> writes one, so the indexer can't meet one it
-    /// doesn't read. The reader's own default is 64, which components inside each other can pass.
+    /// How deep a stored document is read: as deep as <see cref="Utf8JsonWriter"/> writes one, so the indexer reads
+    /// whatever Aronia wrote. The reader's own default is 64, which components inside each other can pass.
     /// </summary>
     public static readonly JsonDocumentOptions Stored = new() { MaxDepth = 1000 };
 

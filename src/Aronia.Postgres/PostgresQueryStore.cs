@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Npgsql;
 using Aronia.Problems;
 using Aronia.Query;
@@ -953,7 +954,17 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                texts.Add((reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3), SearchSections.SourceOf(reader.GetString(5), fields.GetValueOrDefault(reader.GetString(4), []))));
+                SnippetSource source;
+                try
+                {
+                    source = SearchSections.SourceOf(reader.GetString(5), fields.GetValueOrDefault(reader.GetString(4), []));
+                }
+                catch (JsonException)
+                {
+                    // Deeper than Aronia writes one, so not written by it. It is indexed without a text, rather than keeping every other entry from being indexed.
+                    continue;
+                }
+                texts.Add((reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3), source));
             }
         }
         await using (var upsert = new NpgsqlCommand(
@@ -1022,7 +1033,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using var command = new NpgsqlCommand(
             """
             SELECT DISTINCT d.entry_id FROM published_documents d
-            JOIN search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND s.site_id IS NOT DISTINCT FROM d.site_id
+            LEFT JOIN search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND s.site_id IS NOT DISTINCT FROM d.site_id
             WHERE d.entry_id = ANY($1) AND s.snippet_etag IS DISTINCT FROM d.etag
             """, connection);
         command.Parameters.Add(Sql.UuidArray(ids));
