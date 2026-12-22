@@ -97,6 +97,10 @@ internal static class Sql
 
     public static SqliteParameter TextArray(IEnumerable<string?> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
 
+    /// <summary>Rows of texts, as an array of arrays.</summary>
+    public static SqliteParameter TextRows(IEnumerable<string[]> rows) =>
+        Of(new JsonArray([.. rows.Select(row => (JsonNode?)new JsonArray([.. row.Select(v => (JsonNode?)v)]))]).ToJsonString());
+
     public static SqliteParameter NullableTextArray(IEnumerable<string?> values) => TextArray(values);
 
     public static SqliteParameter NullTextArray() => Of(null);

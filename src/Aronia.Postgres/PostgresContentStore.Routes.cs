@@ -1313,13 +1313,10 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct)
-    {
-        await using var command = await CommandAsync(ct, 
-            "SELECT path FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1",
-            Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key));
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-    }
+    public async ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct) =>
+        (await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4 LIMIT 1",
+            MapDraftRoute, ct, Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key)).ConfigureAwait(false)).FirstOrDefault();
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
         keys.Count == 0 ? [] : await ListAsync(

@@ -966,8 +966,8 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
-    /// <summary>A layer's own mount path for a mount key, when the layer moves it (empty when the layer has no mount where the published one is).</summary>
-    ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
+    /// <summary>A layer's own mount for a mount key, with the page it is at, when the layer moves it (an empty path: the layer has no mount where the published one is).</summary>
+    ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
     /// <summary>Every layer's own mounts of some mount keys, in every site and locale (an empty path: the layer has none).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
