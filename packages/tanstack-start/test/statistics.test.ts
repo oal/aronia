@@ -6,6 +6,7 @@ import { createClient, createTagCache, ENTRY_HEADER, type Entry, type TagCache }
 const headers = new Map<string, string>();
 let cookie: string | undefined;
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("https://www.example.com/"),
   getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
   getRequestUrl: () => new URL("https://www.example.com/"),
   getResponseHeader: (name: string) => headers.get(name),
