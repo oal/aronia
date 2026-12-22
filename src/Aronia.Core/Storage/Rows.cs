@@ -199,6 +199,13 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     public static string Join(string anchor, string rest) => anchor == "/" ? "/" + rest : anchor + "/" + rest;
 }
 
+/// <summary>
+/// Two anchors of a site's locale, by id, one at the other's path or below it. <paramref name="Below"/> is the way from the upper to the
+/// lower, empty at one path and else ending with a slash (<c>2027/</c>): a page at <c>x</c> below the lower one has the URL
+/// of a page at <c>{Below}x</c> below the upper.
+/// </summary>
+public sealed record AnchorPair(string SiteId, string Locale, Guid Upper, Guid Lower, string Below);
+
 /// <summary>The query-ready form of one entry in one locale. Storage derives the ETag from the document's content.</summary>
 public sealed record PublishedDocumentRow(
     string? SiteId,

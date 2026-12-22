@@ -40,6 +40,34 @@ internal sealed class FutureState
 
         /// <summary>The stored canonical routes at full paths, read in bulk (<see cref="PrefetchHoldersAsync"/>).</summary>
         public Dictionary<(string, string, string), IReadOnlyList<RouteRow>> Holders { get; } = [];
+
+        public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
+        public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
+    }
+
+    /// <summary>A site's stored anchors (<see cref="IContentStore.GetAnchorsAsync"/>).</summary>
+    public async ValueTask<IReadOnlyList<RouteRow>> StoredAnchorsAsync(string siteId, CancellationToken ct)
+    {
+        if (!_stored.SiteAnchors.TryGetValue(siteId, out var anchors))
+        {
+            _stored.SiteAnchors[siteId] = anchors = await _ctx.Content.GetAnchorsAsync(siteId, ct).ConfigureAwait(false);
+        }
+        return anchors;
+    }
+
+    /// <summary>The stored reference prefixes of each entry the state overlays.</summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>>> StoredPrefixesAsync(CancellationToken ct)
+    {
+        var missing = _entries.Keys.Where(id => !_stored.EntryAnchors.ContainsKey(id)).ToList();
+        if (missing.Count > 0)
+        {
+            var anchors = await _ctx.Content.GetAnchorsOfEntriesAsync(missing, ct).ConfigureAwait(false);
+            foreach (var id in missing)
+            {
+                _stored.EntryAnchors[id] = [.. anchors[id]];
+            }
+        }
+        return _stored.EntryAnchors;
     }
 
     /// <summary>
