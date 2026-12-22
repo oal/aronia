@@ -573,6 +573,18 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   moved on but none of the top-level fields it touches changed since that revision; otherwise it is
   `conflict`/`fieldConflict`, naming the fields and both values. (Patches address components by key, but in v1
   conflicts are detected per top-level field, so a component list counts as one field.) A full replace needs the exact revision (`revisionMismatch`). Responses carry `ETag`.
+- **A revision belongs to the view it was read in.** The shared draft and each changeset have their own for an entry, so
+  `baseRevision` is the `sys.revision` of a read where the write goes: `entries.get` with the same `changeset`, or without
+  one for the shared draft. A revision newer than that view's is refused (`revisionMismatch`), even when the changeset has
+  no draft of the entry: it shows what is published, not the shared draft the caller read, and a write forks that. A part
+  that was never published shows its default values there, at revision 0 (an unpublished one what it was last published
+  as), but a patch of it forks the shared draft: it takes the shared draft's values for the fields it doesn't set, and the
+  refusal says so. A refused
+  `baseRevision` (`revisionMismatch` or `fieldConflict`, on `entries.update`, `entries.replacePart`,
+  `entries.restoreVersion` and `drafts.resolveConflicts`) names that view, and its `fix` is the `entries.get` that reads it.
+  When an agent's untargeted write would have opened its per-client changeset, the refusal rolled that back, so it names
+  no id and the `fix` is `changesets.create`: create one changeset for the work, or use one already created for it, read
+  the entry there, and name that changeset in every later write (a named changeset doesn't become the per-client one).
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
   see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,
