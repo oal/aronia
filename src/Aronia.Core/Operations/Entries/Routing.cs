@@ -724,11 +724,14 @@ internal static class Routing
         var claims = new List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)>();
         var prefixesOf = await state.StoredPrefixesAsync(ct).ConfigureAwait(false);
         var moves = new Dictionary<Guid, (string? Path, bool Returns)>();
+        // Where the state has every prefix of an entry it changes or that its pages hang off.
+        var prefixes = new Dictionary<(string Site, string Locale, string Key, Guid Anchor), string?>();
         foreach (var anchor in state.Entries.Keys.SelectMany(id => prefixesOf[id]))
         {
             var future = await state.AnchorPathAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, anchor.Path, ct).ConfigureAwait(false);
             moves[anchor.Id!.Value] = (future, state.AnchorReturns(anchor, future));
             anchors.Add(anchor, future, moves[anchor.Id!.Value].Returns);
+            prefixes[(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId!.Value)] = future;
         }
         foreach (var outcome in outcomes)
         {
@@ -743,16 +746,32 @@ internal static class Routing
             }
         }
 
-        // Reference prefixes the publish's pages hang off.
+        // Reference prefixes the publish's pages hang off, those only a fallback route does too: its anchor is stored as well.
         foreach (var outcome in outcomes)
         {
-            foreach (var route in outcome.Routes.Where(r => r.Kind == RouteRow.Canonical && r.AnchorEntryId is not null && r.AnchorPath is not null))
+            foreach (var route in outcome.Routes.Where(r => r.AnchorEntryId is not null && r.AnchorPath is not null))
             {
                 claims.Add((route.SiteId, route.Locale, route.AnchorKey!, route.AnchorPath!, route.AnchorEntryId!.Value, outcome.After.Entry.Id,
                     "/fields/" + (outcome.After.Type.Route?.Reference?.Field ?? "slug")));
             }
         }
-        await CheckAnchorClaimsAsync(state, claims, ct).ConfigureAwait(false);
+
+        // Those only the state's pages have aren't stored yet: one that an earlier change's page brings moves with its entry too.
+        var changes = outcomes.Select(o => o.After.Entry.Id).ToHashSet();
+        foreach (var route in state.AllPlannedRoutes.Where(r => r.AnchorEntryId is not null && r.AnchorPath is not null))
+        {
+            var id = (route.SiteId, route.Locale, Key: route.AnchorKey!, Anchor: route.AnchorEntryId!.Value);
+            if (prefixes.ContainsKey(id))
+            {
+                continue;
+            }
+            prefixes[id] = await state.AnchorPathAsync(route.SiteId, route.Locale, route.AnchorKey!, route.AnchorEntryId, route.AnchorPath, ct).ConfigureAwait(false);
+            if (prefixes[id] is { } path && changes.Contains(id.Anchor))
+            {
+                claims.Add((id.SiteId, id.Locale, id.Key, path, id.Anchor, id.Anchor, "/fields/" + ReferenceTargetField(ctx, id.Key)));
+            }
+        }
+        await CheckAnchorClaimsAsync(state, claims, prefixes, ct).ConfigureAwait(false);
         await anchors.CheckAsync(state, subtrees, ct).ConfigureAwait(false);
     }
 
@@ -778,35 +797,32 @@ internal static class Routing
     /// <summary>
     /// Refuses two reference prefixes of one key on one path: two categories with the same slug would put their products
     /// on the same URLs. A claim is a prefix the publish moves an anchor to, or one a planned route hangs off; it collides
-    /// with another claim, or with a stored anchor of another entry that will still be there.
+    /// with another prefix the state has there, whether this publish or an earlier change brings it, or with a stored anchor of an
+    /// entry the state doesn't change. A prefix goes with its last page (<see cref="SyncAnchorsAsync"/>), so one the state leaves
+    /// nothing below, though it is still stored, collides with none.
     /// </summary>
+    /// <param name="prefixes">Where the state has the prefixes of the entries it changes and of its planned pages, those of the claims among them.</param>
     private static async ValueTask CheckAnchorClaimsAsync(FutureState state, List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)> claims,
-        CancellationToken ct)
+        Dictionary<(string Site, string Locale, string Key, Guid Anchor), string?> prefixes, CancellationToken ct)
     {
-        var seen = new Dictionary<(string, string, string, string), (Guid Anchor, Guid Claimant)>();
-        foreach (var claim in claims)
+        if (claims.Count == 0)
         {
-            var key = (claim.Site, claim.Locale, claim.Key, claim.Path);
-            if (seen.TryGetValue(key, out var other) && other.Anchor != claim.Anchor)
-            {
-                throw AnchorTaken(claim, other.Anchor);
-            }
-            seen[key] = (claim.Anchor, claim.Claimant);
+            return;
         }
+        var at = prefixes.Where(p => p.Value is not null).ToLookup(p => (p.Key.Site, p.Key.Locale, p.Key.Key, p.Value!), p => p.Key.Anchor);
         foreach (var claim in claims.DistinctBy(c => (c.Site, c.Locale, c.Key, c.Path, c.Anchor)))
         {
-            foreach (var stored in await state.Context.Content.FindAnchorsAtAsync(claim.Site, claim.Locale, claim.Key, claim.Path, ct).ConfigureAwait(false))
+            var stored = await state.Context.Content.FindAnchorsAtAsync(claim.Site, claim.Locale, claim.Key, claim.Path, ct).ConfigureAwait(false);
+            var holders = at[(claim.Site, claim.Locale, claim.Key, claim.Path)]
+                .Concat(stored.Select(a => a.AnchorEntryId).OfType<Guid>().Where(a => !state.Entries.ContainsKey(a)))
+                .Where(a => a != claim.Anchor).Distinct();
+            foreach (var holder in holders)
             {
-                if (stored.AnchorEntryId is not { } holder || holder == claim.Anchor)
+                if (await state.HasPagesBelowAsync(claim.Site, claim.Locale, claim.Key, holder, ct).ConfigureAwait(false) &&
+                    await state.HasPagesBelowAsync(claim.Site, claim.Locale, claim.Key, claim.Anchor, ct).ConfigureAwait(false))
                 {
-                    continue;
+                    throw AnchorTaken(claim, holder);
                 }
-                if (state.Entries.ContainsKey(holder) &&
-                    await state.AnchorPathAsync(stored.SiteId, stored.Locale, stored.AnchorKey!, holder, stored.Path, ct).ConfigureAwait(false) != claim.Path)
-                {
-                    continue;
-                }
-                throw AnchorTaken(claim, holder);
             }
         }
     }
