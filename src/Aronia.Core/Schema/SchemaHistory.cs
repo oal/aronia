@@ -993,6 +993,11 @@ public sealed class SchemaHistory
                 !(meant.TryGetValue(p.Key, out var member) && (now.EnumValues.Contains(member) ? member : renames.GetValueOrDefault(member, member)) == p.Value))
                 .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
             var reads = now.DeclaredEnum.Reads(recorded.Where(p => !foreign.Contains(p.Key)).ToDictionary(StringComparer.Ordinal));
+            // Those of a member that went in an earlier deploy are the member's that names it now (#406), whoever takes the key later.
+            foreach (var (from, to) in reads.Where(r => !was.EnumValues.Contains(r.Key)))
+            {
+                Retarget(readings, from, to);
+            }
             foreach (var key in readings.Where(r => IsForeign(r.Value) && !foreign.Contains(r.Key)).Select(r => r.Key).ToList())
             {
                 readings[key].RemoveAt(readings[key].Count - 1);

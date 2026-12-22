@@ -1,12 +1,15 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Operations.Changesets;
 using Aronia.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// An enum member is renamed, and a later deploy adds a new one under the earlier key (#352): what was stored under the key before that is the renamed
-/// member's, wherever the value is, in what is served, drafted, restored and published again (docs/spec/04-schema.md#reading-old-versions).
+/// member's, wherever the value is, in what is served, drafted, restored and published again (docs/spec/04-schema.md#reading-old-versions). And one is
+/// replaced, and a later deploy says that it was renamed (#406).
 /// </summary>
 public sealed class ReusedEnumMemberTests
 {
@@ -484,6 +487,175 @@ public sealed class ReusedEnumMemberTests
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Equal("HOME", (string?)fields["headingUpper"]);
+    }
+
+    private static async Task<List<JsonNode>> StepsAsync(AroniaTestHost host) =>
+        [.. JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray().Select(s => s!)];
+
+    private static async Task<string> CountsAsync(AroniaTestHost host) =>
+        string.Join(' ', (await host.Query.GetJson("entries/counts?site=docs&type=note&locale=en&by=mood")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(v => $"{v!["value"]}:{v["count"]}").Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// A member is replaced without <c>[RenamedFrom]</c>, and a later deploy adds the attribute (#406): documents, filters and counts follow what is served from then on, in every place a value
+    /// can be, as do drafts, scheduled changesets and the two sides of a published one. A deploy after that has nothing to do.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task An_attribute_added_after_the_member_went_renames_what_is_stored(int deploysWithout)
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"]));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        var loud = await NoteAsync(first, "loud");
+        var drafted = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
+        var scheduled = await Cs.CreateAsync(first);
+        var inScheduled = await NoteAsync(first, "loud");
+        (await Cs.PatchAsync(first, inScheduled, scheduled, Holding("calm"))).Expect(HttpStatusCode.OK);
+        (await first.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = first.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        // One that replaced the member, whose earlier side has it.
+        var compared = await NoteAsync(first, "calm");
+        first.Clock.Advance(TimeSpan.FromMinutes(5));
+        var published = await Cs.CreateAsync(first);
+        (await Cs.PatchAsync(first, compared, published, Holding("loud"))).Expect(HttpStatusCode.OK);
+        (await first.Authoring.PostJson($"changesets/{published}/publish")).Expect(HttpStatusCode.OK);
+
+        var hosts = new List<AroniaTestHost> { first };
+        try
+        {
+            var version = 2;
+            async Task<AroniaTestHost> DeployAsync(string? quietFrom)
+            {
+                EditedModel.Use(Model(version++, ["quiet", "loud"], quietFrom));
+                hosts.Add(await hosts[^1].RestartAsync());
+                return hosts[^1];
+            }
+            for (var i = 0; i < deploysWithout; i++)
+            {
+                var without = await DeployAsync(null);
+                await AssertServedAsync(without, note, "calm");
+                Assert.DoesNotContain(await StepsAsync(without), s => (string?)s["kind"] == "rename");
+            }
+
+            var host = await DeployAsync("calm");
+            var steps = await StepsAsync(host);
+            Assert.Equal(["SeoMeta.mood", "hero.mood", "note.mood", "note.moods"], steps.Select(s => $"{s["type"] ?? s["object"]}.{s["field"]}").Order(StringComparer.Ordinal));
+            Assert.All(steps, s => Assert.Equal(("rename", "calm", true, false, true), ((string?)s["kind"], (string?)s["from"], (bool)s["consumerSafe"]!, (bool)s["destructive"]!, s["affectedCount"] is null)));
+            Assert.Contains(steps, s => (string?)s["description"] ==
+                "Rename the former member 'calm' of 'note.mood' to 'quiet' (what is still stored as 'calm' reads as the new key, and published documents are projected again under it)");
+            await CheckAsync(host);
+
+            // The attribute stays, and goes: nothing is left to do.
+            await CheckAsync(await DeployAsync("calm"));
+            Assert.Empty(await StepsAsync(hosts[^1]));
+            host = await DeployAsync(null);
+            await CheckAsync(host);
+            Assert.Empty(await StepsAsync(host));
+
+            host.Clock.Advance(TimeSpan.FromHours(2));
+            Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
+            await AssertServedAsync(host, inScheduled, "quiet");
+            (await host.Authoring.PostJson($"entries/{drafted}/publish")).Expect(HttpStatusCode.OK);
+            await AssertServedAsync(host, drafted, "quiet");
+            await EditAsync(host, note);
+            await AssertServedAsync(host, note, "quiet");
+            Assert.Equal("loud:2 quiet:3", await CountsAsync(host));
+        }
+        finally
+        {
+            foreach (var started in hosts.Skip(1).Reverse())
+            {
+                await started.DisposeAsync();
+            }
+        }
+
+        async Task CheckAsync(AroniaTestHost now)
+        {
+            await AssertServedAsync(now, note, "quiet");
+            await AssertServedAsync(now, loud, "loud");
+            Assert.Equal(note, await FoundAsync(now, "quiet"));
+            Assert.Equal("loud:4 quiet:1", await CountsAsync(now));
+            await AssertDraftedAsync(now, drafted, null, "quiet");
+            await AssertDraftedAsync(now, inScheduled, scheduled, "quiet");
+            foreach (var table in new[] { "published_documents", "draft_documents" })
+            {
+                Assert.Equal(0, await Database.ScalarAsync(now, $"SELECT count(*) FROM aronia.{table} WHERE type = 'note' AND CAST(doc AS text) LIKE '%\"calm\"%'"));
+            }
+            foreach (var (side, mood) in new[] { ("before", "quiet"), ("after", "loud") })
+            {
+                var token = await VersionOverlayTests.TokenAsync(now, published, side);
+                AssertMood(mood, (await now.Query.GetJson($"entries/{compared}?site=docs&locale=en", r => r.Headers.Authorization = new("Bearer", token))).Expect(HttpStatusCode.OK).Json["fields"]!);
+                Assert.Equal(string.Join(' ', new[] { note, mood == "quiet" ? compared : null }.OfType<string>().Order(StringComparer.Ordinal)), string.Join(' ', (await now.Query.GetJson("entries?site=docs&type=note&locale=en&where[mood]=quiet",
+                    r => r.Headers.Authorization = new("Bearer", token))).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string?)i!["id"]).Order(StringComparer.Ordinal)));
+            }
+        }
+    }
+
+    /// <summary>The attribute is added where nothing holds the key any more, or ever did: the plan has nothing to do.</summary>
+    [Fact]
+    public async Task An_attribute_that_names_a_key_nothing_is_stored_under_plans_nothing()
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"]));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "loud");
+        EditedModel.Use(Model(2, ["quiet", "loud"]));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Model(3, ["quiet", "loud"], "calm"));
+        await using var host = await second.RestartAsync();
+        Assert.Empty(await StepsAsync(host));
+        await AssertServedAsync(host, note, "loud");
+    }
+
+    /// <summary>A renamed member goes, and a later deploy has the earlier key as a member again: nothing else can have its values, so what is published is found under it (#406).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_member_that_comes_back_once_the_renamed_one_is_gone_is_found_under_its_key(bool atOnce)
+    {
+        EditedModel.Use(Model(1, ["calm", "loud"]));
+        await using var first = await EditedModel.StartAsync();
+        var note = await NoteAsync(first, "calm");
+        EditedModel.Use(Model(2, ["quiet", "loud"], "calm"));
+        await using var renamed = await first.RestartAsync();
+        Assert.Equal(note, await FoundAsync(renamed, "quiet"));
+        EditedModel.Use(Model(3, ["loud"]));
+        await using var gone = atOnce ? null : await renamed.RestartAsync();
+        EditedModel.Use(Model(4, ["calm", "loud"]));
+        await using var host = await (gone ?? renamed).RestartAsync();
+
+        Assert.Equal(4, (await StepsAsync(host)).Count(s => ((string)s["description"]!).Contains("read what is still stored as 'calm' as that member again", StringComparison.Ordinal)));
+        await AssertServedAsync(host, note, "calm");
+        Assert.Equal((note, "calm:1"), (await FoundAsync(host, "calm"), await CountsAsync(host)));
+        await EditAsync(host, note);
+        await AssertServedAsync(host, note, "calm");
+    }
+
+    /// <summary>A computed value is stored in the documents alone: an attribute added late has them projected again when one holds the key (#406).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_attribute_added_late_has_a_computed_value_worked_out_again_where_a_document_holds_the_key(bool held)
+    {
+        static Action<JsonObject> Shouts(string value, bool renamed) => m =>
+        {
+            m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Shout", ["values"] = new JsonArray(value), ["renamedFrom"] = renamed ? new JsonObject { [value] = new JsonArray("CASA") } : null });
+            var computed = SchemaPlanTests.Type(m, "landingPage")["computed"]!.AsArray().Single(c => (string?)c!["key"] == "headingUpper")!;
+            (computed["kind"], computed["enum"]) = ("enum", "Shout");
+        };
+        EditedModel.Use(Shouts("HOME", renamed: false));
+        await using var first = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("home", site: "main", extra: new JsonObject { ["heading"] = "Home" }));
+        if (held)
+        {
+            // As the getter gave it before the C# member went.
+            await Database.ExecuteAsync(first, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,headingUpper}', '\"CASA\"') WHERE entry_id = $1::uuid", page);
+        }
+        EditedModel.Use(Shouts("HOME", renamed: true));
+        await using var host = await first.RestartAsync();
+
+        Assert.Equal(held ? ["rename headingUpper CASA"] : [], (await StepsAsync(host)).Select(s => $"{s["kind"]} {s["field"]} {s["from"]}"));
+        Assert.Equal("HOME", (string?)(await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!["headingUpper"]);
     }
 
     private static void Objects(JsonObject m, string[] members, bool renamed, params (string Name, JsonNode[] Fields)[] objects)

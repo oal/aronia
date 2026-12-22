@@ -164,7 +164,11 @@ internal static class SchemaAnalysis
                 // Nothing the merge would misread is stored.
                 continue;
             }
-            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
+            if (step.Check == SchemaCheck.FormerMember && !await HasFormerMemberAsync(ctx, plan, step, applied, code, ct).ConfigureAwait(false))
+            {
+                continue;
+            }
+            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
     }
@@ -374,6 +378,38 @@ internal static class SchemaAnalysis
     }
 
     public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
+
+    /// <summary>Whether anything is stored under the former enum member a step is about: in the field, wherever its type or object is, or in the documents for a computed value, which only they hold.</summary>
+    private static async ValueTask<bool> HasFormerMemberAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
+    {
+        if (step.Object is not null)
+        {
+            var obj = code.Objects.First(o => o.Name == step.Object);
+            foreach (var name in step.StoredObjects)
+            {
+                var old = obj.EarlierField(obj.FindField(step.Field!)!, applied.Objects.First(o => o.Name == name))!;
+                if (await HasInObjectsAsync(ctx, applied, [name], old.VersionKeys, ct, step.StoredMember).ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        var (type, was) = (code.FindType(step.Type!)!, applied.FindType(StoredKey(plan, step.Type!))!);
+        if (type.FindField(step.Field!) is not { } field)
+        {
+            return await ctx.Content.HasProjectedValuesAsync(was.Key, $"$.\"fields\" ? (@.\"{step.Field}\" == \"{step.StoredMember}\")", ct).ConfigureAwait(false);
+        }
+        var keys = type.EarlierField(field, was)!.VersionKeys.ToList();
+        foreach (var key in was.CanBeEntry ? keys : [])
+        {
+            if (await ctx.Content.HasStoredValuesAsync(was.Key, $"$ ? (@.\"{key}\" == \"{step.StoredMember}\")", ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+        return was.IsComponent && await HasNestedAsync(ctx, applied, was.Key, null, keys, ct, step.StoredMember).ConfigureAwait(false);
+    }
 
     private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct, string? member = null)
     {
