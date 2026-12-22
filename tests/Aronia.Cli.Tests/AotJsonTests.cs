@@ -7,10 +7,9 @@ namespace Aronia.Cli.Tests;
 public sealed class AotJsonTests
 {
     [Fact]
-    public void The_cli_adds_only_nodes_to_a_JsonArray()
+    public void The_cli_never_calls_the_generic_JsonArray_Add()
     {
-        var found = JsonArrayAdds.In("aronia");
-        Assert.True(found.Count == 0, string.Join('\n', found));
+        JsonArrayAdds.AssertNone(["aronia"]);
     }
 
     [Fact]

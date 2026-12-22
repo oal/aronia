@@ -9,11 +9,10 @@ namespace Aronia.IntegrationTests;
 public sealed class AotJsonTests
 {
     [Fact]
-    public void The_packages_add_only_nodes_to_a_JsonArray()
+    public void The_packages_never_call_the_generic_JsonArray_Add()
     {
         var assemblies = JsonArrayAdds.AotCompatibleAssemblies(ManifestTests.RepositoryRoot()).Where(a => a != "aronia").ToList();
         Assert.Contains("Aronia.Core", assemblies);
-        var found = assemblies.SelectMany(JsonArrayAdds.In).ToList();
-        Assert.True(found.Count == 0, string.Join('\n', found));
+        JsonArrayAdds.AssertNone(assemblies);
     }
 }

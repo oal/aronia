@@ -25,10 +25,20 @@ internal static class JsonArrayAdds
             .Order(StringComparer.Ordinal),
     ];
 
+    /// <summary>Fails with the methods of the assemblies that call it, and what to write instead.</summary>
+    public static void AssertNone(IEnumerable<string> assemblies)
+    {
+        var found = assemblies.SelectMany(In).ToList();
+        Assert.True(found.Count == 0, "These methods call JsonArray.Add<T>, which a native AOT publish refuses. Usually it is a collection expression " +
+            "with an item that isn't typed JsonNode: write new JsonArray(…), or cast the item to JsonNode.\n" + string.Join('\n', found));
+    }
+
     /// <summary>The methods of an assembly beside the tests that call it, as <c>assembly: type.method</c>.</summary>
     public static IReadOnlyList<string> In(string assembly)
     {
-        using var file = new PEReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory, assembly + ".dll")));
+        var path = Path.Combine(AppContext.BaseDirectory, assembly + ".dll");
+        Assert.True(File.Exists(path), $"{assembly}.dll isn't beside the tests: reference its project from this one, so its use of JsonArray is checked.");
+        using var file = new PEReader(File.OpenRead(path));
         var metadata = file.GetMetadataReader();
         var calls = Enumerable.Range(1, metadata.GetTableRowCount(TableIndex.MethodSpec))
             .Select(MetadataTokens.MethodSpecificationHandle)
