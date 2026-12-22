@@ -548,7 +548,7 @@ internal static partial class EntryLoader
         if (type.Computed.Count > 0)
         {
             var source = (JsonObject)fields.DeepClone();
-            ComputedValues.Add(ctx.Registry, type, source, strict: false);
+            ComputedValues.AddDraft(ctx.Registry, type, source);
             foreach (var c in type.Computed)
             {
                 computed[c.Key] = source[c.Key]?.DeepClone();
