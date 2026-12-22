@@ -170,14 +170,14 @@
       "aronia.abstractions": {
         "type": "Project"
       },
-      "aronia.generators": {
-        "type": "Project"
-      },
-      "Aronia.Cli": {
+      "aronia.cli": {
         "type": "Project",
         "dependencies": {
           "System.CommandLine": "[2.0.15, )"
         }
+      },
+      "aronia.generators": {
+        "type": "Project"
       },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "CentralTransitive",

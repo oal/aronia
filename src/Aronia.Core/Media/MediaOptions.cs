@@ -88,7 +88,8 @@ public sealed class MediaOptions
     /// <summary>Where uploads are staged while they stream in (default: an aronia-uploads folder in the system's temp folder).</summary>
     public string? StagingDirectory { get; set; }
 
-    internal string Staging => string.IsNullOrWhiteSpace(StagingDirectory) ? Path.Combine(Path.GetTempPath(), "aronia-uploads") : StagingDirectory;
+    /// <summary>The staging folder by its full path, by which an image error's lines about files in it are known.</summary>
+    internal string Staging => Path.GetFullPath(string.IsNullOrWhiteSpace(StagingDirectory) ? Path.Combine(Path.GetTempPath(), "aronia-uploads") : StagingDirectory);
 
     public long LimitFor(string mediaType) => MediaTypes.Category(mediaType) switch
     {

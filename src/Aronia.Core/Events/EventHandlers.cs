@@ -688,7 +688,7 @@ public sealed partial class EventHandlers(
             "queue a job (context.Jobs.QueueAsync) for slow or outbound work such as HTTP calls and emails, and keep the handler quick, since its transaction holds back every event consumer.";
     }
 
-    private static string Describe(Exception ex) => ex is EventHandlerTimeoutException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
+    private static string Describe(Exception ex) => StoredText.Of(ex is EventHandlerTimeoutException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}");
 
     /// <summary>
     /// Ends a failed attempt's session: rolled back, or (when it can't be, a timed-out handler's statement still running
