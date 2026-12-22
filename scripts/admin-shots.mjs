@@ -2514,7 +2514,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await openTree(a.page);
   const nav = a.page.getByRole("navigation", { name: "Sections" });
   const sections = await nav.getByRole("link").allTextContents();
-  if (sections.join("|") !== "Home|Content|Assets|Changesets|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, People, System, Settings: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Home|Content|Assets|Changesets|Statistics|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, Statistics, People, System, Settings: ${sections.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Open in a form by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
