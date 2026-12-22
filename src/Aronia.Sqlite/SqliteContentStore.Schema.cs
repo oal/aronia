@@ -49,7 +49,7 @@ internal sealed partial class SqliteContentStore
             """, ct, Sql.Text(type), Sql.Text(jsonPath));
 
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
-        // Compared as SQLite's own values, as FindLiveDuplicateAsync and the field's index have them.
+        // Compared as SQLite's own values, as FindLiveDuplicatesAsync and the field's index have them.
         await ListAsync(
             $"""
             WITH held AS MATERIALIZED (
