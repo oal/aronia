@@ -45,7 +45,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   `entry.restored`, `entry.draftRebased` (draft retention: a publish changed the base under a draft; the fields that
   left it, got conflict markers, or changed in its view), `entry.checkpointSaved` (draft retention: an explicit save;
   the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
-  `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
+  `changeset.entryAdded` (with the `revision` its drafts were written at), `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
   `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
   `changeset.failed` (a scheduled publish that couldn't run: the problem's code and reason, and its `places`, up to 100
   of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's

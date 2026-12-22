@@ -340,6 +340,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
   (docs/perf/v2.md).
+- Which layer a revision was written in is read from the event log (`IEventStore.IsRevisionOfAnotherLayerAsync`, both providers; [06](docs/spec/06-api.md#concurrency-and-idempotency)),
+  and a `baseRevision` of another layer is refused. So a write to a draft takes a revision for one layer only and emits `entry.draftSaved` (or
+  `changeset.entryAdded`) with it, in the order of the entry's revisions; a number every view may show (a publish's, a schema plan's) has no such event.
+  The property suite's `RevisionModel` holds it.
 - Edit leases (M11-D, `EditLeases`, docs/spec/13-admin.md#edit-leases): every draft write to a part checks its live
   leases with `EditLeases.CheckWriteAsync`, called from the core's draft-writing helpers only (`EntryWrites.SaveDraftAsync`,
   `DraftDiscards`, `Forking.WriteForkAsync`), never from handlers; a new way to write, discard or fork drafts goes
