@@ -204,8 +204,10 @@ public sealed class QueryProperties
     /// <summary>
     /// A page that exists only in the layer, under the root (-1) or under page 0; created in a changeset under the root
     /// with <paramref name="After"/> 0, right after page 0 (which is never taken down) instead of after its siblings; with 1,
-    /// right after the last top-level page that wasn't deleted first, which records the key a page appended there gets
-    /// when it publishes: sort-key ties on purpose, which publishing moves on (finding 21).
+    /// right after the last of pages 0 to 2 the changeset still has at the top level (not one deleted first, nor one this
+    /// changeset has moved under another page, which isn't a sibling in its view any more, #329; one only the other changeset
+    /// moves still is), which records the key a page appended there gets when it publishes: sort-key ties on purpose,
+    /// which publishing moves on (finding 21).
     /// </summary>
     public sealed record NewPage(int Layer, int Minutes, int Parent = -1, int After = -1) : LayerChange(Layer);
 
@@ -415,6 +417,8 @@ public sealed class QueryProperties
             var (repoints, stories) = (false, new List<string>());
             var fresh = 0;
             var created = new List<(int Layer, string Id)>();
+            // The pages each changeset has moved so far (always under another page, never to the top level).
+            var moved = new HashSet<(int Layer, int Page)>();
             // How many new pages of the shared drafts are above each of them.
             var depths = new Dictionary<string, int>();
             // A new page the layer sees: its own, or the shared drafts'.
@@ -456,7 +460,7 @@ public sealed class QueryProperties
                             body["changeset"] = changesets[added.Layer - 1];
                             if (added.After >= 0 && added.Parent < 0)
                             {
-                                body["after"] = pages[added.After == 0 ? 0 : new[] { 2, 1, 0 }.First(p => !deletedFirst.Contains(p))];
+                                body["after"] = pages[added.After == 0 ? 0 : new[] { 2, 1, 0 }.First(p => !deletedFirst.Contains(p) && !moved.Contains((added.Layer, p)))];
                             }
                         }
                         var id = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
@@ -491,6 +495,7 @@ public sealed class QueryProperties
                     case MovePage move when (move.Target < Pages ? pages[move.Target] : Seen(0, move.Target - Pages)) is { } target:
                         await api.SendAsync(HttpMethod.Post, $"entries/{pages[move.Page]}/move",
                             new JsonObject { ["changeset"] = changesets[move.Layer - 1], ["parent"] = target }, HttpStatusCode.OK);
+                        moved.Add((move.Layer, move.Page));
                         break;
                     case PointMount mount when (mount.Target < Pages ? pages[mount.Target] : Seen(mount.Layer, mount.Target - Pages)) is { } target:
                     {
