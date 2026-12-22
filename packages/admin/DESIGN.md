@@ -416,6 +416,10 @@ by the text, `spark` among them.
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
   visible. Modals over `--overlay`; the preview sheet slides in 24 px over 240 ms.
+- **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
+  over a hairline.
+- **A page is never wider than the window.** A grid that holds a person's content gives its columns `minmax(0, 1fr)`, and code in
+  a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
   it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
   Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to

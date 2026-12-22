@@ -4014,6 +4014,23 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     ok(`the editor, the tree, People and a changeset page reflow at ${label} px without sideways scrolling`);
   }
 
+  // A phone widens the whole page to the widest line and centres dialogs on that: with a long line of code in the changes the
+  // changeset's page keeps the phone's width, and Publish… opens in sight.
+  const coded = (await asDev("POST", "changesets", { title: "A long command" })).id;
+  await asDev("PATCH", `entries/${article}`, { locale: "en", changeset: coded, set: { body: { $markdown: `Run this:\n\n\`\`\`sh\n${"aronia entries list --type article ".repeat(12)}\n\`\`\`\n` } } });
+  const handset = await open({ storageState, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await handset.page.goto(`${host}/admin/changesets/${coded}`);
+  await handset.page.locator(".rich-diff pre").first().waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(handset.page, "a changeset with a long line of code on a phone");
+  await handset.page.getByTestId("manage-publish").tap();
+  await handset.page.getByTestId("publish-changeset").waitFor({ timeout: 15_000 });
+  const box = await handset.page.getByTestId("publish-changeset").boundingBox();
+  if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 390 || box.y > 844) fail(`Publish… opens outside a phone's screen: ${JSON.stringify(box)}`);
+  await shoot(handset.page, "publish-phone-en-light");
+  await handset.context.close();
+  await asDev("POST", `changesets/${coded}/abandon`, {});
+  ok("a changeset with a long line of code keeps a phone's width, and its publish dialog opens in sight");
+
   // 12. Reduced motion: transitions and animations stop.
   const m = await open({ storageState, reducedMotion: "reduce" });
   await m.page.goto(`${host}/admin/people`);

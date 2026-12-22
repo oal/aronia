@@ -1841,6 +1841,16 @@ a.row-title:hover {
   margin-top: var(--space-3);
 }
 
+/* A dialog with a list as long as the changeset: its buttons stay in sight while the list scrolls under them. */
+.dialog-long .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
 /* ---------- Changeset list ---------- */
 .filters {
   display: flex;
@@ -1985,6 +1995,8 @@ table.list tbody tr:hover td {
   grid-column: 1;
   grid-row: 1;
   display: grid;
+  /* Never wider than the page, and so each list in it: a phone widens the whole page to the widest line, and centres dialogs on that. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   min-width: 0;
 }
@@ -2017,6 +2029,7 @@ table.list tbody tr:hover td {
 }
 .changes {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 .changes > .section-head-row {
@@ -2024,6 +2037,7 @@ table.list tbody tr:hover td {
 }
 .entry {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 .entry-header {
@@ -2055,6 +2069,7 @@ table.list tbody tr:hover td {
 }
 .entry-changes {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 .entry + .entry {
@@ -2069,6 +2084,7 @@ table.list tbody tr:hover td {
 }
 .part {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .part + .part {
@@ -2085,6 +2101,7 @@ table.list tbody tr:hover td {
 }
 .field-diff {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 .field-name {
@@ -2142,6 +2159,10 @@ table.list tbody tr:hover td {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.field-diff pre {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .rich-diff ins {
@@ -2205,7 +2226,7 @@ table.list tbody tr:hover td {
 }
 .component-fields {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px var(--space-3);
   margin: 0;
   font-size: var(--text-sm);
@@ -2225,6 +2246,7 @@ table.list tbody tr:hover td {
 }
 .value-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin: 0;
   padding: 0;
@@ -2233,12 +2255,14 @@ table.list tbody tr:hover td {
 .component-rows,
 .refs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   list-style: none;
   padding: 0;
 }
 .component-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 .component-row > p {
@@ -2279,6 +2303,7 @@ table.list tbody tr:hover td {
   list-style: none;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .history li {
   position: relative;
@@ -2324,6 +2349,7 @@ table.list tbody tr:hover td {
 }
 .history-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .history-time {
@@ -3916,6 +3942,7 @@ a.tab:focus-visible {
 }
 .changes-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   padding: var(--space-3);
   border-radius: var(--radius);
@@ -8432,6 +8459,7 @@ a.asset-card:focus-visible {
 }
 .cs-entry-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin: 0;
   padding: 0;
