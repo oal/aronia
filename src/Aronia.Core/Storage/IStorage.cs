@@ -698,8 +698,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
 
-    /// <summary>Whether a live entry of a type, other than those in <paramref name="except"/>, has a field value in a site and locale (for <c>[Unique]</c>).</summary>
-    ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+    /// <summary>
+    /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a
+    /// site and locale (for <c>[Unique]</c>), or null. One statement, whose cost is the type's published documents there, however many values it asks for.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson, IReadOnlyCollection<Guid> except,
+        CancellationToken cancellationToken);
 
 
     /// <summary>Replaces the reference rows of a draft (the shared draft when <paramref name="changesetId"/> is null).</summary>
@@ -1060,6 +1064,12 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
         string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The published parts of those of these entries (each named once) that are active and exist outside changesets: each with the entry's type and site as
+    /// stored, and the part's locale (empty for the invariant part).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);

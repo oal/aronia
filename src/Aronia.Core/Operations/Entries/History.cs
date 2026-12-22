@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -395,6 +396,7 @@ public sealed record RestoreVersion : IOperation<EntryWriteResult>, IValidatable
     public IReadOnlyList<string>? Fields { get; init; }
 
     /// <summary>The draft revision the caller last saw, checked like a patch's.</summary>
+    [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }
 
     /// <summary>Restore into this changeset's draft (forking the part when it has none).</summary>

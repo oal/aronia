@@ -17,25 +17,40 @@ internal static class EntryWrites
     /// is what the values were copied from, when that isn't the entry as it is: a version, or another entry
     /// (<see cref="UnknownFields"/>). When the patch changes nothing, the outcome's snapshot is <paramref name="current"/> itself.
     /// <paramref name="held"/> is what the field rules compare with, when that isn't <paramref name="current"/> alone.
+    /// <paramref name="rights"/> says which fields the actor may change: a nested one they may not, which a whole value leaves
+    /// out, keeps its value.
     /// </summary>
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
-        string? siteId, CancellationToken ct, Guid? layer = null, JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null,
+        string? siteId, FieldRights rights, CancellationToken ct, Guid? layer = null, JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null,
         HeldValues? held = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown };
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown, KeepsLeftOut = rights.Keeps };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
         // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);
         // And so does a nested field only a newer content model has.
         unknown?.Carry(prepared);
+        // And one the actor may not change. In a fork the write is judged as what it gives against what the changeset shows,
+        // and what it leaves out is then the shared draft's.
+        var carried = rights.Carry(held?.Before ?? current, prepared, normalizer.LeftOut);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         // A patch that changes nothing has current itself as its snapshot: every caller builds current for the write alone.
         var outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
+        CheckFieldWrites(ctx, type, current, outcome.Snapshot, held is null ? outcome.ChangedFields : Drafts.ChangedFields(type, outcome.Snapshot, held.Before), held);
+        if (held is not null && normalizer.LeftOut.Count > 0)
+        {
+            // Where the shared draft has no such value (its object is null, or the item gone), that is the default.
+            foreach (var (fields, field) in carried)
+            {
+                fields[field.Key] = field.CreateDefault();
+            }
+            rights.Carry(held.Shared, prepared, normalizer.LeftOut);
+            outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
+        }
         // Each part's rich text as written stays within its node limit (06).
         normalizer.CheckRichTextNodes(outcome.Snapshot);
-        CheckFieldWrites(ctx, type, current, outcome.Snapshot, held is null ? outcome.ChangedFields : Drafts.ChangedFields(type, outcome.Snapshot, held.Before), held);
         // Keys are unique within a part: the invariant part's fields, and a variant's.
         ComponentKeys.CheckUnique(ctx.Schema, type.Invariant, outcome.Snapshot);
         ComponentKeys.CheckUnique(ctx.Schema, type.Variant, outcome.Snapshot);
@@ -89,8 +104,9 @@ internal static class EntryWrites
     /// </list>
     /// The rules hold for every surface because every write's patch passes here. A new item (or component) is compared
     /// with the field's default, so leaving such a field empty is accepted; removing an item writes none of its fields, and
-    /// a whole value that leaves a retired field empty keeps its value (<see cref="RetiredFields.Carry"/>). A field nobody can
-    /// change (retired, or renamed by a newer model) may also have the value it has in any view of <paramref name="held"/>,
+    /// a whole value that leaves a retired field empty, or leaves out one the actor may not change, keeps its value
+    /// (<see cref="RetiredFields.Carry"/>, <see cref="FieldRights.Carry"/>). A field nobody can
+    /// change (retired, or renamed by a newer model) may also have the value it has in either view of <paramref name="held"/>,
     /// whose own values before the write the rules then go by.
     /// </summary>
     public static void CheckFieldWrites(OperationContext ctx, ContentTypeSchema type, JsonObject before, JsonObject after, IEnumerable<string> changedFields,
@@ -104,7 +120,7 @@ internal static class EntryWrites
             }
             if (HasRules(ctx, ctx.Schema, field, []))
             {
-                CheckSites(ctx, type, Sites(ctx.Schema, field, held?.Before ?? before), Sites(ctx.Schema, field, after), [.. (held?.Also ?? []).Select(v => Sites(ctx.Schema, field, v))]);
+                CheckSites(ctx, type, Sites(ctx.Schema, field, held?.Before ?? before), Sites(ctx.Schema, field, after), [.. (held is null ? [] : new[] { held.Shown, held.Shared }).Select(v => Sites(ctx.Schema, field, v))]);
             }
             if (ctx.Schema.Applied is { } applied)
             {
@@ -216,7 +232,7 @@ internal static class EntryWrites
     }
 
     /// <summary>Whether a field's permission is one the actor holds only through a limited grant.</summary>
-    private static bool Narrowed(OperationContext ctx, FieldSchema field) =>
+    internal static bool Narrowed(OperationContext ctx, FieldSchema field) =>
         ctx.Actor.Limited && field.RequiredPermissions.Any(p => !ctx.Actor.HasPermissionEverywhere(p));
 
     /// <summary>Whether a rule keeps this actor from changing the field.</summary>
@@ -227,7 +243,7 @@ internal static class EntryWrites
     internal static bool ReadOnly(FieldSchema field) => field.Retired || field.NewerKeys.Count > 0;
 
     /// <summary>Whether a field, or any field its values can hold, has a rule (most don't: their values aren't walked).</summary>
-    private static bool HasRules(OperationContext ctx, ContentSchema schema, FieldSchema field, HashSet<string> seen)
+    internal static bool HasRules(OperationContext ctx, ContentSchema schema, FieldSchema field, HashSet<string> seen)
     {
         if (Ruled(ctx, field) || Narrowed(ctx, field))
         {
@@ -303,7 +319,7 @@ internal static class EntryWrites
     }
 
     /// <summary>Equal values, or both empty (absent, null or the field's default).</summary>
-    private static bool Same(FieldSchema field, JsonNode? a, JsonNode? b) =>
+    internal static bool Same(FieldSchema field, JsonNode? a, JsonNode? b) =>
         LooseEquals(a, b) || (Empty(field, a) && Empty(field, b));
 
     /// <summary>
@@ -515,13 +531,15 @@ internal static class EntryWrites
     /// Normalises and resolves a patch for an entry in a layer: references must point to entries that exist outside
     /// changesets, or in the changeset written to.
     /// </summary>
-    public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, CancellationToken ct,
+    public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, FieldRights rights, CancellationToken ct,
         JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null, HeldValues? held = null) =>
-        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, ct, loaded.Layer, stored, heads, held);
+        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, rights, ct, loaded.Layer, stored, heads, held);
 }
 
 /// <summary>
-/// What the field rules compare a write with (<see cref="EntryWrites.CheckFieldWrites"/>): each field's value
-/// <paramref name="Before"/> the write, and the views (<paramref name="Also"/>) a read-only field may be sent back from.
+/// For a write that forks a part from the shared draft: what the field rules compare it with
+/// (<see cref="EntryWrites.CheckFieldWrites"/>), each field's value <paramref name="Before"/> the write; what the changeset
+/// has <paramref name="Shown"/> until then; and the <paramref name="Shared"/> draft's values, which the fields a whole value
+/// leaves out and the actor can't change keep. A read-only field may be sent back from either view.
 /// </summary>
-internal sealed record HeldValues(JsonObject Before, IReadOnlyList<JsonObject> Also);
+internal sealed record HeldValues(JsonObject Before, JsonObject Shown, JsonObject Shared);

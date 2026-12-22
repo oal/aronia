@@ -11,6 +11,7 @@ namespace Aronia.Plans;
 /// atomic step (ADR 0020). Steps upsert by deterministic id (<see cref="Namespace"/> and each step's key), so applying
 /// a plan again repairs whatever drifted.
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanDocument
 {
     /// <summary>The plan format's version: <c>1</c>.</summary>
@@ -32,6 +33,7 @@ public sealed record PlanDocument
     public bool Publish { get; init; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanChangeset
 {
     public required string Title { get; init; }
@@ -48,6 +50,7 @@ public sealed record PlanChangeset
 /// says what it does. Field values may refer to entries of the plan with <c>{ "$key": "kari" }</c> anywhere a reference
 /// goes.
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanStep
 {
     /// <summary>Create (or, with <c>mode: upsert</c>, the default, update) an entry of this type.</summary>

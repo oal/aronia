@@ -37,6 +37,10 @@ internal sealed class FutureState
     // The overlaid singletons without a key, by type and site; made when first asked after an entry was applied.
     private Dictionary<(string Type, string SiteId), Guid>? _singletons;
 
+    // The first other live entry storage has with a value of a [Unique] field (null for none), by type, site, locale and field; read when first
+    // asked (FindDuplicateAsync), and again once another entry is laid over the state, whose entries it leaves out.
+    private readonly Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, Guid?>> _duplicates = [];
+
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
     {
@@ -225,6 +229,7 @@ internal sealed class FutureState
         _requiring = null;
         _values = null;
         _singletons = null;
+        _duplicates.Clear();
         _redirects.Remove(after.Entry.Id);
     }
 
@@ -327,10 +332,15 @@ internal sealed class FutureState
         return locales;
     }
 
-    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale: the first overlaid one by id, else a stored one.</summary>
+    /// <summary>
+    /// The first live entry of a type, other than <paramref name="except"/> (one the state overlays), with a <c>[Unique]</c> field's value in a site and
+    /// locale. The first question about a field there reads what storage has of every value the overlaid entries will have in it, in one statement.
+    /// </summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
-        if (OverlaidValues(type, siteId, locale, field).TryGetValue(value, out var holders))
+        var place = (type, siteId, locale, field);
+        var overlaid = OverlaidValues(type, siteId, locale, field);
+        if (overlaid.TryGetValue(value, out var holders))
         {
             foreach (var id in holders)
             {
@@ -340,14 +350,24 @@ internal sealed class FutureState
                 }
             }
         }
-        // Naming every overlaid entry in each query costs the square of their number, so they are named only when one of them has the value now.
-        var json = value.ToJsonString();
-        var stored = await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, json, [except], ct).ConfigureAwait(false);
-        return stored is { } holder && _entries.ContainsKey(holder)
-            ? await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, json, [except, .. _entries.Keys], ct).ConfigureAwait(false)
-            : stored;
+        if (!_duplicates.TryGetValue(place, out var stored))
+        {
+            _duplicates[place] = stored = new(JsonValueComparer.Instance);
+        }
+        if (!stored.TryGetValue(value, out var duplicate))
+        {
+            JsonNode[] asked = [value, .. overlaid.Keys.Where(v => !stored.ContainsKey(v) && !JsonValueComparer.Instance.Equals(v, value))];
+            var found = await _ctx.Content.FindLiveDuplicatesAsync(type, siteId, locale, field, [.. asked.Select(v => v.ToJsonString())], _entries.Keys, ct).ConfigureAwait(false);
+            for (var i = 0; i < asked.Length; i++)
+            {
+                stored[asked[i]] = found[i];
+            }
+            duplicate = found[0];
+        }
+        return duplicate;
     }
 
+    /// <summary>The overlaid entries that will be live with each value of a field in a site and locale, by id.</summary>
     private Dictionary<JsonNode, List<Guid>> OverlaidValues(string type, string? siteId, string locale, string field)
     {
         _values ??= [];

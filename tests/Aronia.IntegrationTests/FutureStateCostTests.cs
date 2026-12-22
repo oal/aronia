@@ -220,11 +220,16 @@ public sealed class FutureStateCostTests
                             : entry.WithPart(part with { Published = part.Published with { Data = data } }));
                     }
                     var asked = states[random.Next(states.Count)];
-                    var except = pages[random.Next(pages.Count)];
+                    if (asked.Entries.Count == 0)
+                    {
+                        continue;
+                    }
+                    // Whoever asks is laid over the state itself.
+                    var except = asked.Entries.Keys.Order().ElementAt(random.Next(asked.Entries.Count));
                     var (field, value) = random.Next(2) == 0 ? ("heading", Heading(random)) : ("readingMinutes", Minutes(random));
                     var walked = asked.Entries.OrderBy(e => e.Key).Where(e => e.Key != except && asked.LiveKeys(e.Value).Any(k => k.Locale == locale) &&
                         JsonNode.DeepEquals(e.Value.Type.Upgrade(Publishing.PublishedValues(e.Value, locale))[field], value)).Select(e => (Guid?)e.Key).FirstOrDefault();
-                    var expected = walked ?? await ctx.Content.FindLiveDuplicateAsync("landingPage", "main", locale, field, value.ToJsonString(), [except, .. asked.Entries.Keys], Ct);
+                    var expected = walked ?? (await ctx.Content.FindLiveDuplicatesAsync("landingPage", "main", locale, field, [value.ToJsonString()], [.. asked.Entries.Keys], Ct))[0];
                     Assert.Equal(expected, await asked.FindDuplicateAsync("landingPage", "main", locale, field, value, except, Ct));
                     overlaid += walked is null ? 0 : 1;
                     stored += walked is null && expected is not null ? 1 : 0;
