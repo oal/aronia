@@ -394,7 +394,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
   (`GetEntryInputsAsync`), validation prefetches routes, holders and anchors (`FutureState.PrefetchRoutesAsync`,
-  `PrefetchHoldersAsync`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
+  `PrefetchHoldersAsync`), a check asked for each entry never goes through every entry the state overlays (index them once in `FutureState`, dropped by `Apply`; `FutureStateCostTests`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
   by `PublishWrites`) and defers its writes (`IContentStore.DeferWrites`: statements whose result nothing reads go as
   one `NpgsqlBatch` before the session's next statement of any store, at `FlushWritesAsync`, or at commit). Keep reads
   out of the per-entry write loop: a read there flushes the batch and costs a round trip per entry (count statements

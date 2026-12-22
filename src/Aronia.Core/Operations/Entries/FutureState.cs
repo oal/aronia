@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Schema;
@@ -27,6 +28,12 @@ internal sealed class FutureState
     // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
     private Dictionary<(string, string, string), List<Guid>>? _planned;
 
+    // The overlaid entries' required references, by the entry they point to; made when first asked after an entry was applied.
+    private ILookup<Guid, ReferenceRow>? _requiring;
+
+    // The overlaid entries that will be live with each value of a [Unique] field, by id; a field's made when first asked after an entry was applied.
+    private Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, List<Guid>>>? _values;
+
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
     {
@@ -49,6 +56,12 @@ internal sealed class FutureState
 
         /// <summary>The published references to entries (<see cref="PrefetchReferrersAsync"/>), but for an entry's own to itself.</summary>
         public Dictionary<Guid, IReadOnlyList<StoredReferrer>> Referrers { get; } = [];
+
+        /// <summary>
+        /// The required references each after-state's published values hold (<see cref="RequiredOf"/>): of the instance, not the entry, so
+        /// one laid over it later has its own, while the copies of a state that share it walk its values once.
+        /// </summary>
+        public Dictionary<LoadedEntry, IReadOnlyList<ReferenceRow>> Required { get; } = new(ReferenceEqualityComparer.Instance);
 
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
@@ -206,6 +219,8 @@ internal sealed class FutureState
         _entries[after.Entry.Id] = after;
         _routes.Remove(after.Entry.Id);
         _planned = null;
+        _requiring = null;
+        _values = null;
         _redirects.Remove(after.Entry.Id);
     }
 
@@ -264,29 +279,31 @@ internal sealed class FutureState
     /// <summary>
     /// The required references published content will hold to any of these entries: the reference index's published rows from
     /// entries the state doesn't overlay, required as the model says now (<see cref="PrefetchReferrersAsync"/>), plus the
-    /// references in the overlaid entries' published values.
+    /// references in the overlaid entries' published values (worked out once however many are asked about, one at a time too).
+    /// For each entry asked about, the stored rows come first, then the overlaid entries' in the order they were first applied.
     /// </summary>
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         await PrefetchReferrersAsync(entryIds, ct).ConfigureAwait(false);
-        var targets = entryIds.ToHashSet();
-        var rows = targets.SelectMany(id => _stored.Referrers[id]).Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required).ToList();
-        foreach (var (id, after) in _entries)
+        _requiring ??= _entries.Values.SelectMany(RequiredOf).ToLookup(r => r.ToEntryId);
+        return [.. entryIds.Distinct().SelectMany(id => _stored.Referrers[id]
+            .Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required)
+            .Concat(_requiring[id]))];
+    }
+
+    /// <summary>The required references to other entries in an after-state's published values; none when it is deleted or exists only in a changeset.</summary>
+    private IReadOnlyList<ReferenceRow> RequiredOf(LoadedEntry after)
+    {
+        if (!_stored.Required.TryGetValue(after, out var rows))
         {
-            if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
-            {
-                continue;
-            }
-            foreach (var part in after.AllParts.Where(p => p.Published is not null))
-            {
-                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
-                {
-                    if (reference.Required && reference.Target != id && targets.Contains(reference.Target))
-                    {
-                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true));
-                    }
-                }
-            }
+            var id = after.Entry.Id;
+            _stored.Required[after] = rows = after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null ? [] :
+                [.. from part in after.AllParts
+                    let version = part.Published
+                    where version is not null
+                    from reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(version.Data))
+                    where reference.Required && reference.Target != id
+                    select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true)];
         }
         return rows;
     }
@@ -306,21 +323,63 @@ internal sealed class FutureState
         return locales;
     }
 
-    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
+    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale: the first overlaid one by id, else a stored one.</summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
-        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        if (OverlaidValues(type, siteId, locale, field).TryGetValue(value, out var holders))
         {
-            if (id == except || after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale))
+            foreach (var id in holders)
             {
-                continue;
-            }
-            if (JsonNode.DeepEquals(after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field], value))
-            {
-                return id;
+                if (id != except)
+                {
+                    return id;
+                }
             }
         }
-        return await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, value.ToJsonString(), [except, .. _entries.Keys], ct).ConfigureAwait(false);
+        // Naming every overlaid entry in each query costs the square of their number, so they are named only when one of them has the value now.
+        var json = value.ToJsonString();
+        var stored = await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, json, [except], ct).ConfigureAwait(false);
+        return stored is { } holder && _entries.ContainsKey(holder)
+            ? await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, json, [except, .. _entries.Keys], ct).ConfigureAwait(false)
+            : stored;
+    }
+
+    private Dictionary<JsonNode, List<Guid>> OverlaidValues(string type, string? siteId, string locale, string field)
+    {
+        _values ??= [];
+        if (!_values.TryGetValue((type, siteId, locale, field), out var values))
+        {
+            _values[(type, siteId, locale, field)] = values = new(JsonValueComparer.Instance);
+            foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+            {
+                if (after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale) ||
+                    after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field] is not { } value)
+                {
+                    continue;
+                }
+                if (!values.TryGetValue(value, out var ids))
+                {
+                    values[value] = ids = [];
+                }
+                ids.Add(id);
+            }
+        }
+        return values;
+    }
+
+    /// <summary><see cref="JsonNode.DeepEquals"/> as a key: whatever it holds equal hashes alike, however a node was made or its number written.</summary>
+    private sealed class JsonValueComparer : IEqualityComparer<JsonNode>
+    {
+        public static JsonValueComparer Instance { get; } = new();
+
+        public bool Equals(JsonNode? x, JsonNode? y) => JsonNode.DeepEquals(x, y);
+
+        public int GetHashCode(JsonNode node) => node.GetValueKind() switch
+        {
+            JsonValueKind.String => (node.AsValue().TryGetValue<string>(out var text) ? text : JsonNode.Parse(node.ToJsonString())!.GetValue<string>()).GetHashCode(StringComparison.Ordinal),
+            JsonValueKind.Number => FieldValues.AsDouble(node).GetHashCode(),
+            var kind => (int)kind,
+        };
     }
 
     /// <summary>A stored canonical route (full path), cached for the validation.</summary>
