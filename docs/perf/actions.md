@@ -136,3 +136,27 @@ instead of copying them, and a tree reads only the fields it returns. `vps`, `--
 | Statements | 13.6 / 14.8 | 8.3 |
 
 The other searches allocate and query the same; their times moved within the noise of a busy machine.
+
+**Kept plans (#354).** The Query API's lookups by key are prepared, and Postgres plans them once per connection instead of for every read
+([02](../spec/02-architecture.md#kept-plans)). `vps`, three rounds (`0fc511d4` → `33ea2485`):
+
+| | Before | After |
+|---|---|---|
+| A page of the site, p50 | 15.1 ms | 9.2 ms |
+| The front page, p50 | 15.2 ms | 9.0 ms |
+| Resolve a page, p50 | 5.3 ms | 2.2 ms |
+| 1 000 pages, 16 at once | 8.2 s | 5.9 s |
+| Statements for each of those 1 000 | 79 | 92 |
+
+The statements it adds choose the plan mode and go in the lookup's own round trip. The harness' "Postgres ms" leaves planning out, so it hardly changes. On
+100 000 pages, p50 of `LatencyBenchmark` and the blocks a request's statements read, planning included (`pg_stat_statements`):
+
+| | p50 | Blocks |
+|---|---|---|
+| Resolve a page | 2.75 → 0.62 ms | 209 → 63 |
+| Resolve a page and list ten | 2.37 → 0.71 ms | |
+| Newest 20 of a type | 1.46 → 1.37 ms | 124 → 104 |
+| Search, a common and a rare word | 6.78 → 6.07 ms | 66 → 46 |
+| Preview, resolve a page | 6.39 → 5.64 ms | 344 → 314 |
+
+Listings, searches and previews are still planned each time: with one plan for all values that search read 101 202 blocks.
