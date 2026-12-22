@@ -1545,8 +1545,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   text matches { start end } } } }` (`hits` reads the same page as `nodes`; selecting `snippet` turns it on).
   **Sections (since 0.1.0-preview.6):** a snippet whose first match is in a rich text field, below one of its top-level
   headings, also has `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position
-  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text and
-  level, and its `attrs.id` when it names one (omitted otherwise). A front end links the hit to that heading's anchor.
+  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text (the first 1 000 characters) and
+  level, and its `attrs.id` when it names one (omitted otherwise, and when it is longer than that). A front end links the hit to that heading's anchor.
   It is found from the snippet: the engine takes the searchable text the excerpt came from (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
   as `ts_headline` gives it back), finds the fragment holding the first match in it, and takes the heading that
   part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it). When

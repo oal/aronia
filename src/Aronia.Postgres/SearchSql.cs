@@ -111,10 +111,9 @@ internal static class SearchSql
         // Snippets are excerpted for the page's hits only, after the limit, and not for the one that says there is another page.
         var shown = Param(Sql.Int(query.Limit));
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
-        var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         var config = Config(locale);
         // For the section of the snippet (SearchSections). Reading a text's words takes longer than excerpting from it, so the tags
-        // are kept with it, and an unfinished word's words come from the search document's (Ts.Headline).
+        // are kept with it, and its words, for an unfinished word (Ts.Headline).
         var tags = $"CASE WHEN k.text IS NOT NULL THEN k.tags ELSE {Tags("s.src", config)} END";
         // The text a snippet is excerpted from is kept with the search document (Kept). A document without one there (a stack's
         // draft, or before the indexer has built it) has its text built from the whole stored document, and is sent cut to
@@ -130,7 +129,7 @@ internal static class SearchSql
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
                   FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
             LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
-            CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN coalesce(k.text, translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '')) END AS src OFFSET 0) s
+            CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN coalesce(k.text, {SnippetText(query.Fields)}) END AS src OFFSET 0) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
@@ -158,12 +157,12 @@ internal static class SearchSql
 
     /// <summary>
     /// The text kept with the search document of a published document (<paramref name="row"/>: its <c>entry_id</c>, <c>locale</c> and
-    /// <c>site_id</c>), <c>text</c>, <c>outline</c>, <c>tags</c> and <c>words</c>, when it was made from the document as it is now (<c>snippet_etag</c>) by
+    /// <c>site_id</c>), <c>text</c>, <c>outline</c>, <c>tags</c> and <c>words</c> (as written), when it was made from the document as it is now (<c>snippet_etag</c>) by
     /// the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The search
     /// document trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
     /// </summary>
     public static string Kept(string row, string stamp) => $"""
-        (SELECT sd.snippet_text AS text, sd.snippet_outline AS outline, sd.snippet_tags AS tags, sd.words FROM search_documents sd
+        (SELECT sd.snippet_text AS text, sd.snippet_outline AS outline, sd.snippet_tags AS tags, sd.snippet_words AS words FROM search_documents sd
          JOIN published_documents pd ON pd.entry_id = sd.entry_id AND pd.locale = sd.locale AND pd.site_id IS NOT DISTINCT FROM sd.site_id AND pd.etag = sd.snippet_etag
          WHERE sd.entry_id = {row}.entry_id AND sd.locale = {row}.locale AND sd.site_id IS NOT DISTINCT FROM {row}.site_id AND sd.snippet_fields = {stamp})
         """;
@@ -186,12 +185,14 @@ internal static class SearchSql
 
     /// <summary>
     /// The text a snippet of the document <c>d</c> is excerpted from: its type's searchable fields in order (rich text as
-    /// its text blocks, a block's text nodes joined as written, blocks by a space), or its title when they are empty. The same
+    /// its text blocks, a block's text nodes joined as written, blocks by a space), or its title when they are empty, without the
+    /// characters a snippet marks matches with, and its first <see cref="SnippetSourceLength"/> characters. The same
     /// text as <see cref="SearchSections.SourceOf(string, IReadOnlyList{SearchField})"/>, which the indexer keeps, for documents without one.
     /// </summary>
     public static string SnippetText(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
     {
-        const string title = "coalesce(d.head -> 'sys' ->> 'title', '')";
+        static string Clean(string text) => $"translate({text}, '{SearchSnippets.Start}{SearchSnippets.Stop}', '')";
+        var title = Clean("coalesce(d.head -> 'sys' ->> 'title', '')");
         var cases = new StringBuilder();
         foreach (var (type, list) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
         {
@@ -210,10 +211,10 @@ internal static class SearchSql
                       """
                     : $"(d.doc -> 'fields' ->> '{key}')";
             });
-            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN coalesce(nullif(concat_ws(' ', ")
-                .Append(string.Join(", ", parts)).Append("), ''), ").Append(title).Append(')');
+            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN coalesce(nullif(")
+                .Append(Clean($"concat_ws(' ', {string.Join(", ", parts)})")).Append(", ''), ").Append(title).Append(')');
         }
-        return cases.Length == 0 ? title : $"(CASE d.type{cases} ELSE {title} END)";
+        return $"left({(cases.Length == 0 ? title : $"CASE d.type{cases} ELSE {title} END")}, {SnippetSourceLength})";
     }
 
     /// <summary>
@@ -238,7 +239,7 @@ internal static class SearchSql
             return new Ts($"{{v}} @@ {tsquery}", $"ts_rank_cd({{v}}, {tsquery})", tsquery);
         }
         var starts = $"to_tsquery({Simple}, {param(Sql.Text(prefix.Prefix))})";
-        // The text's words that begin with the last word (at most 32), from the search document's when the text is kept there, each quoted as a to_tsquery word. Stop words have no
+        // The text's words that begin with the last word (at most 32), kept with it where the text is kept, each quoted as a to_tsquery word. Stop words have no
         // stem to highlight in the locale's configuration: a prefix that begins only those ("th") marks nothing.
         var word = param(Sql.Text(prefix.Word));
         var begun = $"""

@@ -24,6 +24,15 @@ public static class SearchSections
     /// <summary>How much of a document's searchable text a snippet is excerpted from, in characters (<c>SearchSql.SnippetSourceLength</c>).</summary>
     public const int SourceLength = 20_000;
 
+    /// <summary>How much of a heading's text a section names, in characters; an anchor longer than that is left out (cut, it would lead nowhere).</summary>
+    public const int HeadingLength = 1000;
+
+    /// <summary>
+    /// How deep a stored document is read: as deep as <see cref="Utf8JsonWriter"/> writes one, so the indexer can't meet one it
+    /// doesn't read. The reader's own default is 64, which components inside each other can pass.
+    /// </summary>
+    public static readonly JsonDocumentOptions Stored = new() { MaxDepth = 1000 };
+
     /// <summary>
     /// The version of the text and its outline. It is part of <see cref="Stamp"/>, so what an earlier one made isn't read; a
     /// change needs the search documents built again as well (a migration that forgets <c>search.fts</c>; SQLite's
@@ -56,7 +65,7 @@ public static class SearchSections
     public static SnippetSource SourceOf(string documentJson, IReadOnlyList<SearchField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        using var document = JsonDocument.Parse(documentJson);
+        using var document = JsonDocument.Parse(documentJson, Stored);
         return SourceOf(document.RootElement, fields);
     }
 
@@ -186,6 +195,8 @@ public static class SearchSections
         }
         if (text.Length == 0)
         {
+            // The title is under no heading.
+            outline.Clear();
             text.Append(Clean(StringOf(Property(document, "sys") is { ValueKind: JsonValueKind.Object } sys ? Property(sys, "title") : null) ?? ""));
         }
         // Only the first SourceLength characters are excerpted from (counted as Postgres counts them, by code point).
@@ -228,16 +239,24 @@ public static class SearchSections
             {
                 foreach (var n in inline.EnumerateArray())
                 {
+                    if (text.Length > HeadingLength)
+                    {
+                        break;
+                    }
                     if (n.ValueKind == JsonValueKind.Object)
                     {
                         text.Append(StringOf(Property(n, "text")));
                     }
                 }
             }
+            if (text.Length > HeadingLength)
+            {
+                text.Length = char.IsHighSurrogate(text[HeadingLength - 1]) ? HeadingLength - 1 : HeadingLength;
+            }
             var attrs = Property(node, "attrs") is { ValueKind: JsonValueKind.Object } a ? a : (JsonElement?)null;
             yield return (top, new SnippetSection(field, index, text.ToString(),
                 attrs is { } la && Property(la, "level") is { ValueKind: JsonValueKind.Number } level && level.TryGetInt32(out var l) ? l : 1,
-                attrs is { } ia && Property(ia, "id") is { ValueKind: JsonValueKind.String } id && id.GetString() is { Length: > 0 } anchor ? anchor : null));
+                attrs is { } ia && Property(ia, "id") is { ValueKind: JsonValueKind.String } id && id.GetString() is { Length: > 0 and <= HeadingLength } anchor ? anchor : null));
         }
     }
 
@@ -286,7 +305,7 @@ public static class SearchSections
     };
 
     /// <summary>A value's JSON text as <see cref="JsonNode.ToJsonString"/> writes it (rare here: a value that should be a string isn't).</summary>
-    private static string JsonText(JsonElement value) => JsonNode.Parse(value.GetRawText())!.ToJsonString();
+    private static string JsonText(JsonElement value) => JsonNode.Parse(value.GetRawText(), documentOptions: Stored)!.ToJsonString();
 
     /// <summary>A property of an object, as <see cref="JsonObject"/>'s indexer finds it; null when it has none.</summary>
     private static JsonElement? Property(JsonElement obj, string name) =>

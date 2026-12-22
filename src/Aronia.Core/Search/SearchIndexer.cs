@@ -10,7 +10,7 @@ namespace Aronia.Search;
 /// Keeps <c>search_documents</c> in line with the published documents (docs/spec/10-platform.md#search): an event
 /// consumer (<see cref="Consumer"/>) in the worker role. It claims the events after its cursor (in transaction order, so
 /// a transaction that commits late is still indexed), reindexes every entry they name (a changeset's publish names its
-/// entries), rebuilds everything after a schema change (a field's weight or key may have changed), and acknowledges.
+/// entries) and the pages that moved with one and lost their snippet text, rebuilds everything after a schema change (a field's weight or key may have changed), and acknowledges.
 /// Indexing is idempotent, so a batch processed twice after a crash does no harm. Search therefore trails publishing
 /// by the indexer's interval. It keeps the draft documents' search documents too (every layer's, for entries.search), from
 /// the same events (a draft write names its entry), so authoring search trails draft writes the same way.
@@ -57,6 +57,7 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
             else
             {
                 var ids = new HashSet<Guid>();
+                var moved = new HashSet<Guid>();
                 var layers = new HashSet<Guid>();
                 foreach (var logged in batch.Events)
                 {
@@ -76,6 +77,20 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
                             ids.Add(named);
                         }
                     }
+                    foreach (var below in logged.Event.Payload["moved"] is JsonArray descendants ? descendants : [])
+                    {
+                        if (Guid.TryParse((string?)below, out var descendant))
+                        {
+                            moved.Add(descendant);
+                        }
+                    }
+                }
+                // Only the URLs of the pages below a moved one changed, and the move carried their texts along: there can be
+                // thousands, so only those it had to leave (this indexer was writing them) are indexed again.
+                moved.ExceptWith(ids);
+                if (moved.Count > 0)
+                {
+                    ids.UnionWith(await storage.Query.FindOutdatedSnippetTextsAsync(moved, cancellationToken).ConfigureAwait(false));
                 }
                 if (ids.Count > 0)
                 {

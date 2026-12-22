@@ -460,6 +460,15 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         }
     }
 
+    public ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
+            """
+            SELECT DISTINCT d.entry_id FROM json_each($1) i
+            CROSS JOIN published_documents d ON d.entry_id = i.value
+            CROSS JOIN search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND coalesce(s.site_id, '') = coalesce(d.site_id, '')
+            WHERE s.snippet_etag IS NOT d.etag
+            """, r => r.GetGuid(0), Sql.UuidArray(ids)), ct);
+
     public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) =>
         layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db => db.Execute(SearchSql.StaleDrafts("layer_id"), Sql.UuidArray(layers)), ct);
 

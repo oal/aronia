@@ -49,6 +49,12 @@ public sealed class SearchSnippetTests
         WHERE s.snippet_etag <> d.etag
         """);
 
+    /// <summary>How many kept texts aren't the one Postgres makes of the document.</summary>
+    private static Task<long> MadeOtherwiseAsync(AroniaTestHost host) => Database.ScalarAsync(host, $"""
+        SELECT count(*) FROM aronia.published_documents d JOIN aronia.search_documents s USING (entry_id, locale)
+        WHERE s.snippet_text IS DISTINCT FROM {Postgres.SearchSql.SnippetText(QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema))}
+        """);
+
     private static Task ForgetTextsAsync(AroniaTestHost host) => Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_etag = ''");
 
     /// <summary>Pages with texts of every kind: marks, tags, lists, components in rich text, empty fields, text past what is excerpted from.</summary>
@@ -107,13 +113,180 @@ public sealed class SearchSnippetTests
         Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres makes the text in SQL too; SQLite has one way to make it.");
         await using var host = await Hosts.StartAsync();
         await SeedAsync(host);
-        var fields = QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema);
-        var differ = await Database.ScalarAsync(host, $"""
-            SELECT count(*) FROM aronia.published_documents d JOIN aronia.search_documents s USING (entry_id, locale)
-            WHERE s.snippet_text IS DISTINCT FROM translate(left({Postgres.SearchSql.SnippetText(fields)}, {SearchSections.SourceLength}), E'\uE000\uE001', '')
-            """);
-        Assert.Equal(0, differ);
+        Assert.Equal(0, await MadeOtherwiseAsync(host));
         Assert.Equal(1, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.search_documents WHERE length(snippet_text) = {SearchSections.SourceLength}"));
+    }
+
+    /// <summary>
+    /// The words an unfinished one begins are the kept text's own, not the search document's: that has a word split by formatting in
+    /// pieces, and words of the title and past what is excerpted from.
+    /// </summary>
+    [Fact]
+    public async Task An_unfinished_word_marks_the_words_of_the_text()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, _) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        var animals = await Entries.CreateAndPublishAsync(host, Entries.Article("animals", "Oka", author, parent: root, extra: new JsonObject
+        {
+            ["body"] = JsonNode.Parse("""
+                {"type":"doc","attrs":{"schemaVersion":1},"content":[
+                  {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Animals"}]},
+                  {"type":"paragraph","content":[{"type":"text","text":"The "},{"type":"text","text":"o","marks":[{"type":"bold"}]},{"type":"text","text":"kapi is tall."}]}]}
+                """),
+        }));
+        var many = string.Join(' ', Enumerable.Range(0, 40).Select(i => $"xe{(char)('a' + (i / 26))}{(char)('a' + (i % 26))}"));
+        var settings = await Entries.CreateAndPublishAsync(host, Entries.Article("settings", "Manual", author, parent: root, extra: new JsonObject
+        {
+            ["body"] = new JsonObject { ["$markdown"] = $"## Xenonsettings\n\nChange the xenonsettings here.\n\n{string.Join("\n\n", Enumerable.Repeat("Some words about it.", 1200))}\n\n{many}" },
+        }));
+        await IndexAsync(host);
+        for (var kept = true; ; kept = false)
+        {
+            // Found by its title: the index has the text's word as "o" and "kapi".
+            var split = Snippet(await SearchAsync(host, "q=oka&prefix=true&select=sys"), animals);
+            Assert.Single(split["matches"]!.AsArray());
+            Assert.Equal("Animals", (string?)split["section"]?["heading"]);
+            var cut = Snippet(await SearchAsync(host, "q=xe&prefix=true&select=sys"), settings);
+            Assert.Equal(2, cut["matches"]!.AsArray().Count);
+            Assert.Equal("Xenonsettings", (string?)cut["section"]?["heading"]);
+            if (!kept)
+            {
+                break;
+            }
+            Assert.Equal(0, await UnusedAsync(host));
+            await ForgetTextsAsync(host);
+        }
+    }
+
+    /// <summary>Texts put together at random (words split by formatting, code, tags, marks, long ones, empty ones) and words typed at random: each snippet is the same with the kept text and without it.</summary>
+    [Fact]
+    public async Task Any_snippet_is_the_same_from_the_kept_text_and_from_the_document()
+    {
+        await using var host = await Hosts.StartAsync();
+        var seed = Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED") is { Length: > 0 } given && int.TryParse(given, out var replayed) ? replayed : 354;
+        var random = new Random(seed);
+        string[] words =
+        [
+            "giraffe", "giraffes", "Settings", "set", "setting", "the", "then", "Install", "installed", "installing", "running", "run", "don't", "well-known", "e-mail", "kari@example.com",
+            "https://example.com/en/settings", "Func<T, bool>", "<App>", "<b>set</b>", "aronia.json", "v1.2.3", "2027", "blåbær", "Ærlig", "\U0001F992", "\uE000set\uE001", "a_b", "C#", "'quoted'", "back\\slash",
+        ];
+        string Word() => random.Next(12) == 0 ? "se" + (char)('a' + random.Next(26)) + (char)('a' + random.Next(26)) : words[random.Next(words.Length)];
+        string Words(int most) => string.Join(' ', Enumerable.Range(0, random.Next(1, most)).Select(_ => Word()));
+        JsonArray Inline(int most)
+        {
+            // Cut anywhere, a word too, and every other piece bold.
+            var text = Words(most);
+            var pieces = new JsonArray();
+            for (var bold = false; text.Length > 0; bold = !bold)
+            {
+                var length = random.Next(1, Math.Min(text.Length, 60) + 1);
+                if (length < text.Length && char.IsLowSurrogate(text[length]))
+                {
+                    length++;
+                }
+                var piece = new JsonObject { ["type"] = "text", ["text"] = text[..length] };
+                if (bold)
+                {
+                    piece["marks"] = new JsonArray(new JsonObject { ["type"] = "bold" });
+                }
+                pieces.Add((JsonNode)piece);
+                text = text[length..];
+            }
+            return pieces;
+        }
+        JsonObject Block(string type, JsonArray content, int? level = null)
+        {
+            var block = new JsonObject { ["type"] = type, ["content"] = content };
+            if (level is not null)
+            {
+                block["attrs"] = new JsonObject { ["level"] = level };
+            }
+            return block;
+        }
+        JsonObject Paragraph() => Block("paragraph", Inline(25));
+        JsonNode Body()
+        {
+            var content = new JsonArray();
+            // One in eight is longer than what is excerpted from.
+            for (var blocks = random.Next(8) == 0 ? 400 : random.Next(10); blocks > 0; blocks--)
+            {
+                content.Add((JsonNode)(random.Next(4) switch
+                {
+                    0 => Block("heading", Inline(4), random.Next(1, 5)),
+                    1 => Block("bulletList", new JsonArray(Block("listItem", new JsonArray(Paragraph())), Block("listItem", new JsonArray(Paragraph())))),
+                    _ => Paragraph(),
+                }));
+            }
+            return new JsonObject { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = content };
+        }
+
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        for (var i = 0; i < 40; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.Article($"page-{i}", Words(5), author, parent: root, extra: new JsonObject
+            {
+                ["summary"] = random.Next(4) switch { 0 => null, 1 => "\uE000\uE001", _ => Words(12) },
+                ["body"] = Body(),
+            }));
+        }
+        await IndexAsync(host);
+        Assert.Equal(0, await UnusedAsync(host));
+        if (!SqliteTestStorage.Selected)
+        {
+            Assert.Equal(0, await MadeOtherwiseAsync(host));
+        }
+
+        var queries = new HashSet<string>(StringComparer.Ordinal);
+        while (queries.Count < 60)
+        {
+            var word = Word();
+            var typed = word[..random.Next(Math.Min(2, word.Length), word.Length + 1)];
+            queries.Add($"q={Uri.EscapeDataString(random.Next(3) == 0 ? Word() + " " + typed : typed)}&prefix={(random.Next(4) == 0 ? "false" : "true")}&limit=50&select=sys");
+        }
+        async Task<List<(string Query, string Id, string Snippet)>> AllAsync()
+        {
+            var all = new List<(string, string, string)>();
+            foreach (var query in queries)
+            {
+                foreach (var item in (await SearchAsync(host, query))["items"]!.AsArray())
+                {
+                    all.Add((query, (string)item!["id"]!, item["meta"]!["snippet"]?.ToJsonString() ?? "null"));
+                }
+            }
+            return all;
+        }
+        var kept = await AllAsync();
+        await ForgetTextsAsync(host);
+        var made = await AllAsync();
+        Assert.Equal(made.Count, kept.Count);
+        var differ = made.Zip(kept).Where(p => p.First != p.Second).ToList();
+        Assert.True(differ.Count == 0, $"Seed {seed}: {differ.Count} of {made.Count} snippets differ, first {differ.FirstOrDefault()}");
+        Assert.True(made.Count > 300, $"Only {made.Count} snippets were compared.");
+        Assert.True(made.Count(m => m.Snippet.Contains("\"section\"", StringComparison.Ordinal)) > 50, "Hardly any snippet was in a section.");
+    }
+
+    /// <summary>A document nested deeper than JSON readers go by default doesn't keep the rest of the site out of the index.</summary>
+    [Fact]
+    public async Task A_document_however_deep_is_indexed()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, guide) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        JsonNode deep = JsonNode.Parse("""{"type":"paragraph","content":[{"type":"text","text":"An okapi below."}]}""")!;
+        for (var i = 0; i < 150; i++)
+        {
+            deep = new JsonObject { ["type"] = "blockquote", ["content"] = new JsonArray(deep) };
+        }
+        var body = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(deep) }.ToJsonString();
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,body}', $1::jsonb) WHERE entry_id = $2",
+            "UPDATE published_documents SET doc = json_set(doc, '$.fields.body', json($1)) WHERE entry_id = $2"), body, Guid.Parse(guide));
+        var later = await Entries.CreateAndPublishAsync(host, Entries.Article("later", "Later", author, parent: root, extra: new JsonObject { ["summary"] = "A zebra." }));
+        await IndexAsync(host);
+        Assert.Contains("zebra", (string?)Snippet(await SearchAsync(host, "q=zebra&select=sys"), later)["text"], StringComparison.Ordinal);
+        Assert.Contains("okapi below", await Database.ScalarTextAsync(host, "SELECT snippet_text FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(guide)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -175,6 +348,32 @@ public sealed class SearchSnippetTests
         Assert.NotEqual(guide, below);
     }
 
+    /// <summary>A page whose text the move had to leave (the indexer was writing it) is indexed again after the move; the others that moved with it aren't.</summary>
+    [Fact]
+    public async Task A_moved_page_that_lost_its_text_gets_it_back()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, _) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        var section = await Entries.CreateAndPublishAsync(host, Entries.Article("section", "Section", author, parent: root));
+        var lost = await Entries.CreateAndPublishAsync(host, Entries.Article("lost", "Lost", author, parent: section, extra: new JsonObject { ["summary"] = "A zebra." }));
+        var other = await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, parent: section));
+        var indexer = host.Services.GetRequiredService<SearchIndexer>();
+        await host.WaitForEventsAsync(Ct);
+        await indexer.RunAsync(Ct);
+        Assert.Equal(0, await UnusedAsync(host));
+
+        (await Cs.PatchAsync(host, section, null, new JsonObject { ["slug"] = "part" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{section}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_etag = 'before' WHERE entry_id = $1", Guid.Parse(lost));
+        await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_fields = 'untouched' WHERE entry_id = $1", Guid.Parse(other));
+        await host.WaitForEventsAsync(Ct);
+        await indexer.RunAsync(Ct);
+
+        Assert.Equal(0, await UnusedAsync(host));
+        Assert.Equal("untouched", await Database.ScalarTextAsync(host, "SELECT snippet_fields FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(other)));
+    }
+
     [Fact]
     public async Task A_preview_and_the_authoring_search_excerpt_drafts_as_they_are()
     {
@@ -203,7 +402,7 @@ public sealed class SearchSnippetTests
         await using var host = await Hosts.StartAsync();
         await SeedAsync(host);
         var kept = await SearchAllAsync(host);
-        await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_text = NULL, snippet_outline = NULL, snippet_etag = NULL, snippet_fields = NULL");
+        await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_text = NULL, snippet_outline = NULL, snippet_etag = NULL, snippet_fields = NULL" + TestDb.Either(", snippet_tags = NULL, snippet_words = NULL", ""));
         await Database.ExecuteAsync(host, "DELETE FROM aronia.system_keys WHERE name = 'search.fts'");
         Assert.Equal(await SearchAllAsync(host), kept);
         await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);

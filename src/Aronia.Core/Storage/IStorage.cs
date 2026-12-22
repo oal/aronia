@@ -1398,6 +1398,12 @@ public interface IQueryStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// The entries among these with a search document whose snippet text was made from another version of their published document
+    /// (its etag). A move carries the texts of the pages below along, except of one the indexer was writing just then.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Rebuilds every search document when the locales' text-search configurations (<c>locales.fts_config</c>) differ
     /// from those the search documents were last built with (recorded in <c>system_keys</c> as <c>search.fts</c>), and
     /// records them. True when it rebuilt.

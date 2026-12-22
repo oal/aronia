@@ -267,12 +267,14 @@ internal static class SearchSql
             }
             return Vectors(document, fields.GetValueOrDefault(type, []), config);
         }
+        // However deep it is: one that couldn't be read would stop the index for the whole site.
+        static JsonObject Parse(string document) => JsonNode.Parse(document, documentOptions: SearchSections.Stored)!.AsObject();
         foreach (var id in ids)
         {
             foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
                 r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), Sql.Uuid(id)))
             {
-                var (vector, words) = Read(locale, type, JsonNode.Parse(document)!.AsObject());
+                var (vector, words) = Read(locale, type, Parse(document));
                 var source = SearchSections.SourceOf(document, fields.GetValueOrDefault(type, []));
                 db.Execute(
                     """
@@ -285,13 +287,13 @@ internal static class SearchSql
                     Sql.Text(source.Text), Sql.Text(source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
             }
             foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
-                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetObject(4)), Sql.Uuid(id)))
+                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4)), Sql.Uuid(id)))
             {
                 db.Execute(
                     """
                     INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv) VALUES ($1, $2, $3, $4, $5, $6, $7)
                     ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv
-                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(Read(locale, type, document).Item1));
+                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(Read(locale, type, Parse(document)).Item1));
             }
         }
         var these = Sql.UuidArray(ids);

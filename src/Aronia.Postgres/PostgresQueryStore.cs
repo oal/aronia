@@ -958,16 +958,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using (var upsert = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_etag, snippet_fields)
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields)
             SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, {SearchSql.Vector(fields)}, {SearchSql.Words(fields)}, $1,
-                   coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))}, coalesce(t.etag, ''), $3
+                   coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))}, to_tsvector('simple', coalesce(t.text, '')), coalesce(t.etag, ''), $3
             FROM published_documents d
             LEFT JOIN unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS t(entry_id, site_id, locale, etag, text, outline)
               ON t.entry_id = d.entry_id AND t.locale = d.locale AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.etag = d.etag
             WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, words = EXCLUDED.words,
-                indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags, snippet_etag = EXCLUDED.snippet_etag,
-                snippet_fields = EXCLUDED.snippet_fields
+                indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
+                snippet_words = EXCLUDED.snippet_words, snippet_etag = EXCLUDED.snippet_etag, snippet_fields = EXCLUDED.snippet_fields
             """, connection, transaction))
         {
             upsert.Parameters.Add(Sql.Time(now));
@@ -1013,6 +1013,25 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             await stale.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var outdated = new List<Guid>();
+        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT DISTINCT d.entry_id FROM published_documents d
+            JOIN search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND s.site_id IS NOT DISTINCT FROM d.site_id
+            WHERE d.entry_id = ANY($1) AND s.snippet_etag IS DISTINCT FROM d.etag
+            """, connection);
+        command.Parameters.Add(Sql.UuidArray(ids));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            outdated.Add(reader.GetGuid(0));
+        }
+        return outdated;
     }
 
     public async ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct)

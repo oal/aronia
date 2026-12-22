@@ -119,7 +119,6 @@ internal sealed partial class PostgresContentStore
         var shown = Param(Sql.Int(query.Limit));
         var stamp = Param(Sql.Text(SearchSections.Stamp(query.Fields)));
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=24, MinWords=10, MaxFragments=2, FragmentDelimiter=\" … \""));
-        var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         // The best document of each live entry, ranked; snippets only for the page's rows, from the document matched (a published
         // one's text is kept with its search document, a drafted one's isn't: it is built from it).
         var sql = $"""
@@ -132,7 +131,7 @@ internal sealed partial class PostgresContentStore
             page AS (SELECT *, row_number() OVER (ORDER BY b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
             SELECT p.entry_id, p.site_id, p.locale, p.drafted, p.rank::text,
                    CASE WHEN p.n > {shown} THEN '' ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
-                       coalesce(k.text, translate(left({SearchSql.SnippetText(query.Fields)}, {SearchSql.SnippetSourceLength}), {marks}, '')),
+                       coalesce(k.text, {SearchSql.SnippetText(query.Fields)}),
                        websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END
             FROM page p
             CROSS JOIN LATERAL (

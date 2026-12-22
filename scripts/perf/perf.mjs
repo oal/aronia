@@ -290,10 +290,12 @@ async function roundOf(m, into, memory, index) {
     for (const plan of longDocuments(40)) await author('POST', '/plans/apply', { plan });
     for (let i = 0; (await call('GET', '/api/query/v1/search?site=main&limit=50&q=manual')).items.length < 40; i++) { if (i > 240) throw new Error("search didn't catch up"); await sleep(500); }
     const typed = ['har', 'harbour lan', 'copper si', 'window mark', 'river forest ca', 'summer bicy', 'paper', 'winter garden wi'];
-    const search = (i, more) => call('GET', `/api/query/v1/search?site=main&limit=8&prefix=true${more}&q=${encodeURIComponent(typed[i % typed.length])}`).then(r => { if (!r.items.length) throw new Error(`nothing found for "${typed[i % typed.length]}"`); });
-    await time('api: search as you type', 20, i => search(i, ''));
-    await time('api: search with snippets', 20, i => search(i, '&snippet=true'));
-    await time('api: search with snippets, titles only', 20, i => search(i, '&snippet=true&select=sys'));
+    const whole = ['harbour', 'copper', 'window', 'river forest', 'summer', 'paper', 'winter garden', 'harbour paper'];
+    const search = (i, more, of = typed) => call('GET', `/api/query/v1/search?site=main&limit=8${more}&q=${encodeURIComponent(of[i % of.length])}`).then(r => { if (!r.items.length) throw new Error(`nothing found for "${of[i % of.length]}"`); });
+    await time('api: search as you type', 20, i => search(i, '&prefix=true'));
+    await time('api: search with snippets', 20, i => search(i, '&prefix=true&snippet=true'));
+    await time('api: search with snippets, titles only', 20, i => search(i, '&prefix=true&snippet=true&select=sys'));
+    await time('api: search with snippets, whole words', 20, i => search(i, '&snippet=true', whole));
   }
   await time('site: 1 000 pages, 16 at once', 1, async () => { let n = 0; await Promise.all(Array.from({ length: 16 }, async () => { while (n < 1000) await page(at(n++).path); })); });
 

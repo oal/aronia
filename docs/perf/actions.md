@@ -51,6 +51,7 @@ with those only roughly.
 | `api: search as you type` | The Query API's search as a site's search box asks it (`prefix=true`, `limit=8`): a word or two, the last one half typed, each with more hits than it shows |
 | `api: search with snippets` | The same with `snippet=true` (`Search<T>(q).AsYouType().WithSnippets().Take(8)` in Razor): each hit's excerpt, its matches and the heading it is under, from the long texts |
 | `api: search with snippets, titles only` | The same with `select=sys` (`Select` on a typed search): what a result list shows, without the hits' documents |
+| `api: search with snippets, whole words` | With `snippet=true` and without `prefix=true`: a search sent when the words are typed |
 | `site: 1 000 pages, 16 at once` | The time for all of them, so 10 000 ms is 100 pages a second |
 | `image: upload`, `first rendering` | A PNG of 12 megapixels, then a preset nobody asked for before |
 | `start` | From the process' start to `/health/ready`, on a database that has the content |

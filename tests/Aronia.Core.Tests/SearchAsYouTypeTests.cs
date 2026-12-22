@@ -173,6 +173,42 @@ public sealed class SearchAsYouTypeTests
     }
 
     [Fact]
+    public void A_very_long_heading_is_named_by_its_beginning()
+    {
+        // Cut between characters, never inside one.
+        var heading = Heading(2, new string('a', SearchSections.HeadingLength - 1) + "\U0001F992" + new string('b', 100_000));
+        ((JsonObject)heading["attrs"]!)["id"] = new string('c', SearchSections.HeadingLength + 1);
+        var document = Document("The pages move.", heading);
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        var section = Assert.Single(source.Outline).Section!;
+        Assert.Equal(new string('a', SearchSections.HeadingLength - 1), section.Heading);
+        Assert.Null(section.Id);
+        Assert.InRange(source.OutlineJson().Length, 1, SearchSections.HeadingLength + 100);
+    }
+
+    [Fact]
+    public void A_title_that_stands_in_for_an_empty_text_is_under_no_heading()
+    {
+        var document = Document(null, Heading(2, "\uE000\uE001"));
+        document["sys"] = new JsonObject { ["title"] = "Moving pages" };
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        Assert.Equal("Moving pages", source.Text);
+        Assert.Empty(source.Outline);
+        Assert.Null(Section(document, Fields, Snippet("[Moving] pages"), []));
+    }
+
+    [Fact]
+    public void A_document_is_read_however_deep_it_was_written()
+    {
+        JsonNode node = Paragraph("Far down.");
+        for (var i = 0; i < 400; i++)
+        {
+            node = new JsonObject { ["type"] = "blockquote", ["content"] = new JsonArray(node) };
+        }
+        Assert.Equal("Far down.", SearchSections.SourceOf(Document(null, (JsonObject)node).ToJsonString(), Fields).Text);
+    }
+
+    [Fact]
     public void A_fragment_that_spans_blocks_is_placed_by_its_match()
     {
         // ts_headline joins blocks with a space, so a fragment can start in one block and match in the next.
