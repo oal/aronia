@@ -172,32 +172,38 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     }
 
     /// <summary>
-    /// The layers' own mounts that don't follow from what the layer drafts: at another page than its settings point to (as
-    /// drafted there, else as published), at another path than that page has in the layer, or where the published one is.
-    /// A mount without a path (the layer clears the news page) names the settings, which the layer drafts without a news
-    /// page, and hides a published mount.
+    /// The layers' own mounts that differ, either way, from the ones that follow from what each layer drafts. Its mount is the
+    /// page its settings point to (as drafted there, else as published), at the path that page has in the layer, and it has a
+    /// row unless that is the published mount: the same page at the same path (another page at that path has one, #292).
+    /// Where the page has no path in the layer, or its settings point to none, a row without a path hides a published mount;
+    /// it names the page, else the settings.
     /// </summary>
     internal const string LayerMountsSql = """
-        SELECT m.layer_id, m.path, m.locale FROM aronia.draft_routes m
-        WHERE m.kind = 'mount' AND m.path = '' AND (
-            NOT EXISTS (
-                SELECT 1 FROM aronia.entries s
-                JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = m.layer_id AND d.locale = m.locale
-                WHERE s.id = m.entry_id AND s.type = 'settings' AND s.site_id = m.site_id AND d.doc -> 'fields' -> 'newsPage' ->> 'id' IS NULL)
-            OR NOT EXISTS (SELECT 1 FROM aronia.routes r WHERE r.kind = 'mount' AND r.site_id = m.site_id AND r.locale = m.locale AND r.anchor_key = m.anchor_key))
-        UNION ALL
-        SELECT m.layer_id, m.path, m.locale FROM aronia.draft_routes m
-        WHERE m.kind = 'mount' AND m.path <> '' AND (
-            NOT EXISTS (
-                SELECT 1 FROM aronia.entries s
-                LEFT JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = m.layer_id AND d.locale = m.locale
-                LEFT JOIN aronia.published_documents p ON p.entry_id = s.id AND p.locale = m.locale
-                WHERE s.type = 'settings' AND s.site_id = m.site_id AND CAST(m.entry_id AS text) = coalesce(d.doc, p.doc) -> 'fields' -> 'newsPage' ->> 'id')
-            OR m.path <> coalesce(
-                (SELECT r.path FROM aronia.draft_routes r WHERE r.layer_id = m.layer_id AND r.locale = m.locale AND r.site_id = m.site_id AND r.entry_id = m.entry_id AND r.kind = 'canonical'
+        WITH pointed AS (
+            SELECT l.layer_id, s.site_id, k.locale, CAST(s.id AS text) AS settings, coalesce(d.doc, p.doc) -> 'fields' -> 'newsPage' ->> 'id' AS page
+            FROM (SELECT DISTINCT layer_id FROM aronia.draft_documents) l
+            CROSS JOIN aronia.entries s
+            JOIN (SELECT entry_id, locale FROM aronia.draft_documents UNION SELECT entry_id, locale FROM aronia.published_documents) k ON k.entry_id = s.id
+            LEFT JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = l.layer_id AND d.locale = k.locale
+            LEFT JOIN aronia.published_documents p ON p.entry_id = s.id AND p.locale = k.locale
+            WHERE s.type = 'settings'
+        ), placed AS (
+            SELECT v.*, coalesce(
+                (SELECT r.path FROM aronia.draft_routes r WHERE r.layer_id = v.layer_id AND r.locale = v.locale AND r.site_id = v.site_id AND CAST(r.entry_id AS text) = v.page AND r.kind = 'canonical'
                  ORDER BY r.derived_from IS NOT NULL LIMIT 1),
-                (SELECT r.path FROM aronia.routes r WHERE r.entry_id = m.entry_id AND r.locale = m.locale AND r.site_id = m.site_id AND r.kind = 'canonical'), '')
-            OR EXISTS (SELECT 1 FROM aronia.routes r WHERE r.kind = 'mount' AND r.site_id = m.site_id AND r.locale = m.locale AND r.anchor_key = m.anchor_key AND r.path = m.path))
+                (SELECT r.path FROM aronia.routes r WHERE CAST(r.entry_id AS text) = v.page AND r.locale = v.locale AND r.site_id = v.site_id AND r.kind = 'canonical')) AS path
+            FROM pointed v
+        ), expected AS (
+            SELECT w.layer_id, w.site_id, w.locale, coalesce(w.path, '') AS path, coalesce(w.page, w.settings) AS entry
+            FROM placed w
+            LEFT JOIN aronia.routes a ON a.kind = 'mount' AND a.site_id = w.site_id AND a.locale = w.locale AND a.anchor_key = 'mount:settings.newsPage'
+            WHERE CASE WHEN w.path IS NULL THEN a.id IS NOT NULL ELSE a.id IS NULL OR a.path <> w.path OR CAST(a.entry_id AS text) <> w.page END
+        ), stored AS (
+            SELECT m.layer_id, m.site_id, m.locale, m.path, CAST(m.entry_id AS text) AS entry FROM aronia.draft_routes m WHERE m.kind = 'mount'
+        )
+        SELECT x.layer_id, x.side || ' ''' || x.path || ''' at ' || x.entry, x.locale
+        FROM (SELECT 'not its own:' AS side, a.* FROM (SELECT * FROM stored EXCEPT SELECT * FROM expected) a
+              UNION ALL SELECT 'missing:', b.* FROM (SELECT * FROM expected EXCEPT SELECT * FROM stored) b) x
         """;
 
     /// <summary>

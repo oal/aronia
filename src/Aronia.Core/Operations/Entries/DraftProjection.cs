@@ -680,8 +680,8 @@ internal static class DraftProjection
 
     /// <summary>
     /// A layer's own mount paths: where each mount is in the layer (the singleton's page reference as drafted there, and
-    /// that page's path in the layer), recorded with that page when it differs from the published mount, so preview resolves pages
-    /// below a mount the layer moves. Drafted pages below a mount that changed are projected again.
+    /// that page's path in the layer), recorded with that page when it isn't the published mount's page at its path, so preview
+    /// resolves pages below a mount the layer moves. Drafted pages below a mount that changed are projected again.
     /// </summary>
     private static async ValueTask SyncLayerMountsAsync(OperationContext ctx, Guid layerId, SiteDefinition site, CancellationToken ct, bool rederive = false)
     {
@@ -713,10 +713,13 @@ internal static class DraftProjection
                     path = await ctx.Content.GetDraftRouteAsync(layerId, site.Id, locale, pageId, ct).ConfigureAwait(false)
                         ?? (await ctx.Content.GetCanonicalRouteAsync(site.Id, locale, pageId, ct).ConfigureAwait(false))?.Path;
                 }
-                var current = published.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == group.Key && a.Locale == locale)?.Path;
+                var current = published.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == group.Key && a.Locale == locale);
                 var before = await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, group.Key, ct).ConfigureAwait(false);
-                // No page there in the layer, where the published state has one: the layer has no mount (recorded at its settings).
-                var layerPath = path == current ? null : path ?? (settingsId is null ? null : NoPath);
+                // Another page at the published mount's path is the layer's own mount all the same: it stays there when the published
+                // one moves (#292). No page there in the layer, where the published state has one: the layer has no mount (recorded
+                // at its settings).
+                var layerPath = path is null ? (current is null || settingsId is null ? null : NoPath)
+                    : path == current?.Path && page == current.EntryId ? null : path;
                 if (rederive && settingsId is { } settingsOf)
                 {
                     changedMounts.Add((group.Key, settingsOf));
