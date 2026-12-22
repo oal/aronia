@@ -1082,6 +1082,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   count at their new paths too, whichever of the two moves the section, the mount or the prefix (#327): a page, a prefix or a manual
   redirect that comes to the new URL of a page below a scheduled section is refused, and a page that one change publishes goes along with what a
   later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
+  A manual redirect is held against the pages that come along with a scheduled prefix or mount, or with anything its own changeset moves,
+  in the same way (#344), once those moves are checked.
 - **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
@@ -1104,9 +1106,11 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
-  one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
+  one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`. Control characters in an address (a line
-  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. A manual redirect wins over one
+  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. Only the publish of the redirect is refused, an edit of a live one included: a
+  page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
+  waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
   from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live.

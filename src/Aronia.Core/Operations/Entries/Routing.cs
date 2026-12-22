@@ -32,7 +32,8 @@ internal static class Routing
     /// <summary>
     /// Plans every route of a publish, in an order where each route can use the ones it depends on: tree pages from the
     /// root down (their parent's route), then other pages (their mounts), then manual redirects. Collisions are checked
-    /// once everything is planned, and then the moves the publish causes (subtrees and anchors). Without
+    /// once everything is planned, and then the moves the publish causes (subtrees and anchors) with the pages those bring to a
+    /// redirect's path. Without
     /// <paramref name="problems"/> it throws the first problem found; with one it collects every route check's problem
     /// (each page's reserved and taken checks, and each redirect), while a path that can't be planned at all ends the
     /// phase there (later pages depend on it) and the move checks still stop at the first problem.
@@ -99,7 +100,9 @@ internal static class Routing
         catch (ProblemException ex) when (problems is not null)
         {
             problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+            return;
         }
+        await CheckRedirectsAsync(state, ordered, problems, ct).ConfigureAwait(false);
 
         // Tree pages go by depth and before the others, as the publish's own do, so each finds its parent or mount where it will be.
         async ValueTask FollowAsync(LoadedEntry? before)
@@ -967,8 +970,7 @@ internal static class Routing
 
         if (!prefix && await state.RouteHolderAsync(site.Id, locale, path, Guid.Empty, ct).ConfigureAwait(false) is { } holder)
         {
-            throw Fail.Conflict(ConflictReason.RouteTaken, $"The page '{holder}' is published at '{path}', so a redirect from there would never apply.",
-                "Redirect another path, or unpublish or move that page.", [new ProblemError("/fields/from", "routeTaken", $"'{path}' is a page")]);
+            throw RedirectFromPage(path, holder);
         }
 
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
@@ -991,6 +993,39 @@ internal static class Routing
         state.SetRedirects(entry.Id, rows);
         return rows;
     }
+
+    /// <summary>
+    /// Refuses a redirect the publish publishes from a path that a page comes to along with what this publish or an earlier change moves above it
+    /// (#344), as <see cref="PlanRedirectAsync"/> does one from any other page's path. A page that comes to a path redirected already is served
+    /// there, so only the publish's own redirects count.
+    /// </summary>
+    private static async ValueTask CheckRedirectsAsync(FutureState state, IReadOnlyList<EntryOutcome> outcomes, ICollection<ChangesetProblem>? problems, CancellationToken ct)
+    {
+        // Two never have one path (PlanRedirectAsync).
+        var redirects = outcomes.SelectMany(o => o.Redirects, (o, r) => (Outcome: o, Route: r)).Where(r => r.Route.Kind == RouteRow.Redirect)
+            .ToDictionary(r => (r.Route.SiteId, r.Route.Locale, r.Route.Path), r => r.Outcome);
+        if (redirects.Count == 0)
+        {
+            return;
+        }
+        var brought = await state.BroughtToAsync(redirects.Keys, ct).ConfigureAwait(false);
+        foreach (var (from, outcome) in redirects)
+        {
+            if (brought.TryGetValue(from, out var page))
+            {
+                var refused = Name(outcome, RedirectFromPage(from.Path, page));
+                if (problems is null)
+                {
+                    throw refused;
+                }
+                problems.Add(new ChangesetProblem(refused.Entry, refused.Problem));
+            }
+        }
+    }
+
+    private static ProblemException RedirectFromPage(string path, Guid page) =>
+        Fail.Conflict(ConflictReason.RouteTaken, $"The page '{page}' is published at '{path}', so a redirect from there would never apply.",
+            "Redirect another path, or unpublish or move that page.", [new ProblemError("/fields/from", "routeTaken", $"'{path}' is a page")]);
 
     private static async ValueTask<RouteRow?> FirstLiveRouteAsync(FutureState state, SiteDefinition site, string locale, Guid entryId, CancellationToken ct)
     {

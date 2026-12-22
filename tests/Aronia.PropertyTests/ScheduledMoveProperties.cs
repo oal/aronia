@@ -31,8 +31,11 @@ public sealed record Edit(int Entry) : MoveChange;
 /// <summary>Takes a product, the story or a page with nothing below it down for good.</summary>
 public sealed record TakeForGood(int Entry) : MoveChange;
 
-/// <summary>A new manual redirect, from where a page will be after everything scheduled, or from a path of its own.</summary>
-public sealed record RedirectFrom(int Page, int[]? Path) : MoveChange;
+/// <summary>A new manual redirect, from where a page will be after everything scheduled, or from a path of its own; or from everything below that.</summary>
+public sealed record RedirectFrom(int Page, int[]? Path, bool Below = false) : MoveChange;
+
+/// <summary>Takes a published redirect down for good.</summary>
+public sealed record TakeRedirect(int Redirect) : MoveChange;
 
 /// <summary>Puts a product below another category.</summary>
 public sealed record MoveProduct(int Product, int Category) : MoveChange;
@@ -69,8 +72,8 @@ public sealed record HourPasses : ScheduleStep;
 /// </summary>
 /// <remarks>
 /// A field is changed by one scheduled changeset at a time, as a second one would be a conflict of its own; a page can be moved by several.
-/// Every category keeps a product of its own, whose prefix therefore stays. A program leaves out a redirect that would be from the path of a page which
-/// its own changeset brings there without changing it, or any change brings there with a category or the mount: those are accepted (#344).
+/// Every category keeps a product of its own, whose prefix therefore stays. A redirect is refused only by the changeset that publishes it (#344): a page
+/// can come to a path that is redirected already, and be below one that a redirect takes everything below.
 /// </remarks>
 public sealed class ScheduledMoveProperties
 {
@@ -83,10 +86,20 @@ public sealed class ScheduledMoveProperties
         (4, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 6], (s, p) => (MoveChange)new MoveBelow(s, p))),
         (2, Gen.Int[0, 11].Select(e => (MoveChange)new Edit(e))),
         (1, Gen.Int[0, 3].Select(e => (MoveChange)new TakeForGood(e))),
-        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 3].Array[1, 3], Gen.Bool, (e, path, own) => (MoveChange)new RedirectFrom(e, own ? path : null))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 3].Array[1, 3], Gen.Int[0, 7], (e, path, how) => (MoveChange)new RedirectFrom(e, how % 2 == 0 ? path : null, how > 5))),
+        (1, Gen.Int[0, 3].Select(r => (MoveChange)new TakeRedirect(r))),
         (1, Gen.Select(Gen.Int[0, 1], Gen.Int[0, 1], (p, c) => (MoveChange)new MoveProduct(p, c))),
         (2, Gen.Int[0, 5].Select(p => (MoveChange)new MoveMount(p))),
         (1, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 3], (p, s) => (MoveChange)new AddBelow(p, s))));
+
+    /// <summary>
+    /// A section, a category or the mount moves in a changeset of its own or with a redirect, which may be from where a page is after that.
+    /// </summary>
+    private static readonly Gen<ScheduleStep[]> MoveAndRedirect = Gen.Select(
+        Gen.OneOf(Gen.Select(Gen.OneOfConst(0, 1, 6, 7), Gen.Int[0, 3], (e, s) => (MoveChange)new ReSlug(e, s)), Gen.Int[0, 5].Select(p => (MoveChange)new MoveMount(p))),
+        Gen.Int[0, 30], Gen.Int[1, 240], Gen.Int[1, 240], Gen.Bool, (move, page, at, then, together) => together
+            ? new ScheduleStep[] { new ScheduleAt([move, new RedirectFrom(page, null)], at) }
+            : [new ScheduleAt([move], at), new ScheduleAt([new RedirectFrom(page, null)], then)]);
 
     /// <summary>One of the sections edited where it is, beside a redirect from where a page will be, which may be there because of it.</summary>
     private static readonly Gen<MoveChange[]> EditAndRedirect = Gen.Select(Gen.Int[0, 1], Gen.Int[0, 30], (section, page) => new MoveChange[] { new Edit(section), new RedirectFrom(page, null) });
@@ -115,6 +128,7 @@ public sealed class ScheduledMoveProperties
 
     private static readonly Gen<ScheduleStep[]> Steps = Gen.Frequency(
         (4, AnySteps),
+        (2, Gen.Select(AnySteps, MoveAndRedirect, Gen.Int[0, 6], (any, both, before) => (ScheduleStep[])[.. any.Take(before), .. both, .. any.Skip(before).Take(6)])),
         (1, Gen.Select(AnySteps, Detour, Gen.Int[0, 2], (any, detour, before) => (ScheduleStep[])[.. any.Take(before), .. detour, .. any.Skip(before).Take(6)])));
 
     /// <summary>The steps, and whether the products are below the path a section starts at instead of right below the site's root.</summary>
@@ -144,7 +158,7 @@ public sealed class ScheduledMoveProperties
         _ => step.ToString(),
     };
 
-    private static string Print(MoveChange change) => change is RedirectFrom(var page, var path) ? $"RedirectFrom {(path is null ? $"from page {page}'s" : string.Join('/', path))}" : change.ToString();
+    private static string Print(MoveChange change) => change is RedirectFrom(var page, var path, var below) ? $"RedirectFrom {(path is null ? $"page {page}'s" : string.Join('/', path))}{(below ? "/*" : "")}" : change.ToString();
 
     /// <summary>The test model with products right below their category and stories right below their mount, so that both can meet pages of the tree.</summary>
     private sealed class ShortPaths : IContentModel
@@ -201,6 +215,7 @@ public sealed class ScheduledMoveProperties
                         case What.Down:
                             slug.Remove(entry);
                             below.Remove(entry);
+                            redirects.Remove(entry);
                             break;
                         case not What.Text:
                             (what == What.Slug ? slug : what == What.Place ? below : redirects)[entry] = value;
@@ -214,11 +229,6 @@ public sealed class ScheduledMoveProperties
         }
 
         private sealed record Scheduled(string Id, DateTimeOffset At, List<Did> Changes);
-
-        /// <summary>What the model says of a changeset and those scheduled after it.</summary>
-        /// <param name="Taken">A path that two would have; null when nothing is wrong.</param>
-        /// <param name="LeftOut">There is a redirect in it that isn't checked (see <see cref="ScheduledMoveProperties"/>).</param>
-        private sealed record Verdict(string? Taken, bool LeftOut = false);
 
         private const string MountKey = "mount";
         private World _now = new(new Dictionary<string, string>(), new Dictionary<string, string>(), new Dictionary<string, string>());
@@ -328,37 +338,29 @@ public sealed class ScheduledMoveProperties
             }
         }
 
-        /// <summary>What is wrong after one of these changesets, published one after another: a URL two pages would have, a path two categories would, or a redirect from either.</summary>
-        private Verdict Judge(IReadOnlyList<List<Did>> changesets)
+        /// <summary>What is wrong after one of these changesets, published one after another: a URL two pages would have, a path two categories would, two redirects from one path, or a redirect published from a page's. Null when nothing is.</summary>
+        private string? Judge(IReadOnlyList<List<Did>> changesets)
         {
             var world = _now;
-            var changed = new HashSet<string>(StringComparer.Ordinal);
             string? taken = null;
             foreach (var changes in changesets)
             {
-                var before = world;
                 world = world.With(changes);
-                changed.UnionWith(changes.Select(c => c.Entry));
                 foreach (var redirect in changes.Where(c => c.What == What.Redirect))
                 {
                     if (world.Redirects.Any(r => r.Key != redirect.Entry && r.Value == redirect.Value))
                     {
                         taken ??= redirect.Value + " (redirect)";
                     }
-                    foreach (var (url, page) in Urls(world).Where(u => u.Url == redirect.Value))
+                    if (Urls(world).Any(u => u.Url == redirect.Value))
                     {
-                        // It is there by a change of its own, has been there, or came with a section an earlier changeset moved.
-                        if (!changed.Contains(page) && Url(_now, page) != url && (!_pages.Contains(page) || Url(before, page) != url))
-                        {
-                            return new Verdict(null, LeftOut: true);
-                        }
-                        taken ??= url + " (redirect)";
+                        taken ??= redirect.Value + " (redirect from a page's)";
                     }
                 }
                 taken ??= Urls(world).Select(u => u.Url).Concat(_categories.Select(c => Url(world, c) + " (category)"))
                     .GroupBy(u => u, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1)?.Key;
             }
-            return new Verdict(taken);
+            return taken;
         }
 
         private IEnumerable<(string Url, string Entry)> Urls(World world) => world.Slug.Keys.Where(e => !_categories.Contains(e)).Select(e => (Url(world, e), e));
@@ -381,15 +383,26 @@ public sealed class ScheduledMoveProperties
                         var page = await CreateAsync(Page(Slugs[added], _pages[parent]), id);
                         changes.AddRange([new(page, What.Slug, Slugs[added]), new(page, What.Place, _pages[parent])]);
                         continue;
-                    case RedirectFrom(var which, var path):
+                    case RedirectFrom(var which, var path, var all):
                         var last = _scheduled.Aggregate(_now, (world, s) => world.With(s.Changes));
                         var urls = Urls(last).Select(u => u.Url).Order(StringComparer.Ordinal).ToList();
                         var from = path is null ? urls[which % urls.Count] : "/" + string.Join('/', path.Select(n => Slugs[n]));
+                        from += all && from != "/" ? "/*" : "";
                         changes.Add(new(await CreateAsync(new JsonObject
                         {
                             ["type"] = "redirect", ["site"] = "main",
                             ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" } },
                         }, id), What.Redirect, from));
+                        continue;
+                    case TakeRedirect(var n):
+                        var live = _now.Redirects.Keys.Where(r => !changes.Concat(_scheduled.SelectMany(s => s.Changes)).Any(c => c.Entry == r)).Order(StringComparer.Ordinal).ToList();
+                        if (live.Count > 0)
+                        {
+                            var gone = live[n % live.Count];
+                            var (answer, why) = await SendAsync(HttpMethod.Post, $"entries/{gone}/unpublish", new JsonObject { ["changeset"] = id });
+                            Expect(answer == HttpStatusCode.OK, $"{change} couldn't be drafted: {why}");
+                            changes.Add(new(gone, What.Down, ""));
+                        }
                         continue;
                 }
                 var did = change switch
@@ -442,18 +455,9 @@ public sealed class ScheduledMoveProperties
         }
 
         /// <summary>Does what the step does, and compares its answer with the model's. True when it was done.</summary>
-        private async Task<bool> ExpectAsync(string when, string url, JsonObject body, Verdict verdict, string? changeset)
+        private async Task<bool> ExpectAsync(string when, string url, JsonObject body, string? shared, string? changeset)
         {
-            if (verdict.LeftOut)
-            {
-                if (changeset is not null)
-                {
-                    await SendAsync(HttpMethod.Post, $"changesets/{changeset}/abandon", new JsonObject());
-                }
-                return false;
-            }
             var (status, json) = await SendAsync(HttpMethod.Post, url, body);
-            var shared = verdict.Taken;
             if (shared is null)
             {
                 Expect(status == HttpStatusCode.OK, $"{when}: refused, though no two pages would ever have one URL: {json}");
