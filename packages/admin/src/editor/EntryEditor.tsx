@@ -49,8 +49,8 @@ import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { handedOver, partKey, received, waitingFor } from "./handOver.js";
-import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
-import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
+import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem, type SaveState } from "./session.js";
+import { editorRegistry, sessionOptions, useFormValue } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
@@ -1370,17 +1370,18 @@ function EditorNote({ agent, title, text, action, testId }: { agent: boolean; ti
   );
 }
 
-/** A field's row in the form, if it is there. */
+/** A field's row in the form, or a list item's card, if it is there. */
 function rowOf(path: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`.editor-form [data-path="${CSS.escape(path)}"]`) ?? document.getElementById(idFor(path));
+  const at = CSS.escape(path);
+  return document.querySelector<HTMLElement>(`.editor-form [data-path="${at}"]`) ?? document.querySelector<HTMLElement>(`.editor-form [data-item-path="${at}"]`) ?? document.getElementById(idFor(path));
 }
 
 /**
- * Marks the field reached from the preview or the Problems tab (the violet edge, `.form-field[data-target]`) until focus
+ * Marks the field (or list item) reached from the preview or the Problems tab (the violet edge, `[data-target]`) until focus
  * or a click goes somewhere outside it.
  */
 export function markTarget(row: HTMLElement) {
-  for (const other of document.querySelectorAll(".form-field[data-target]")) other.removeAttribute("data-target");
+  for (const other of document.querySelectorAll(".form-field[data-target], .item-card[data-target]")) other.removeAttribute("data-target");
   row.setAttribute("data-target", "");
   const clear = (event: Event) => {
     if (event.target instanceof Node && row.contains(event.target)) return;

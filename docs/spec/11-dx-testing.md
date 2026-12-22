@@ -386,7 +386,9 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   `TESTCONTAINERS_RYUK_DISABLED=true` if it doesn't on a machine. With that socket the Postgres servers run on the
   host's network, on a free port of 127.0.0.1 (`ContainerRuntime.UseHostNetwork`; `ARONIA_TEST_HOST_NETWORK=0` or `1`
   decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
-  on another one. `ARONIA_TEST_POSTGRES` (a superuser connection
+  on another one. It learns that from the container's log, so test containers log with the `json-file` driver (which Docker always has, and Podman takes
+  for its `k8s-file`): Podman's default is often journald, which drops lines on a busy machine. Testcontainers starts Ryuk itself, with the machine's default
+  driver, and waits for a line in its log: where that times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays

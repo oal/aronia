@@ -187,7 +187,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             Target = target.ToResult(),
             Draft = new DraftInfo(revision, changed, []),
             Changes = outcome.Changes,
-            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,

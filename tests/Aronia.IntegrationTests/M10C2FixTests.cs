@@ -251,8 +251,11 @@ public sealed class M10C2FixTests
         (await host.Authoring.PostJson($"entries/{page}/delete")).Expect(HttpStatusCode.OK);
         var changeset = await Cs.CreateAsync(host, "Bring it back");
         (await host.Authoring.PostJson($"entries/{page}/restore", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
-        // The changeset sets the summary back to what is published (none): it reads as that in the stack.
-        (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["summary"] = null } })).Expect(HttpStatusCode.OK);
+        // The changeset drafts the page and sets the summary back to what it shows (none): it reads as that in the stack.
+        foreach (var summary in new[] { "In the changeset", null })
+        {
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["summary"] = summary } })).Expect(HttpStatusCode.OK);
+        }
         // The parent's slug drafted in the shared drafts: the page reads through the stack's overlay (its parent's draft
         // route is in another layer).
         (await Routes.SlugAsync(host, section, "about-us")).Expect(HttpStatusCode.OK);

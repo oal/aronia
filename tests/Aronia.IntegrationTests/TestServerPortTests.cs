@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using Npgsql;
 using Aronia.Testing;
@@ -68,6 +69,16 @@ public sealed class TestServerPortTests
         }));
         Assert.Contains("Address already in use", failure.Message);
         Assert.Equal(5, starts);
+    }
+
+    [Fact]
+    public async Task The_server_s_log_is_kept_in_a_file()
+    {
+        SkipElsewhere();
+        await using var server = await AroniaPostgres.StartOnHostNetworkAsync(Image, [], FreePort);
+        using var client = TestcontainersSettings.OS.DockerEndpointAuthConfig.GetDockerClientBuilder().Build();
+        var container = await client.Containers.InspectContainerAsync(server.ContainerId!, TestContext.Current.CancellationToken);
+        Assert.Equal("json-file", container.HostConfig?.LogConfig?.Type);
     }
 
     /// <summary>Starts a server that finds this port first and a free one each time after, as many as it takes: those can be taken meanwhile too.</summary>

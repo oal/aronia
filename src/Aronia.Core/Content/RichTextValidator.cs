@@ -259,19 +259,32 @@ public static class RichTextValidator
     /// Refuses nodes and marks a field doesn't allow (<c>[RichText(Allow = …)]</c>), with a pointer to the first one.
     /// Returns the document unchanged.
     /// </summary>
-    public static JsonNode CheckAllowed(Schema.FieldSchema field, JsonNode doc, string basePath)
+    public static JsonNode CheckAllowed(Schema.FieldSchema field, JsonNode doc, string basePath) =>
+        FindDisallowed(field, doc, basePath) is { } found ? throw Invalid(field.Key, found.Path, found.Message) : doc;
+
+    /// <summary>
+    /// The first node or mark in a document that the field doesn't allow, with its pointer, or null: what
+    /// <see cref="CheckAllowed"/> refuses in a write and <see cref="FieldValues.Check"/> in a publish. Component nodes aren't
+    /// looked at: which types a field takes is <see cref="FieldValues.DisallowedComponent"/>'s.
+    /// </summary>
+    internal static (string Path, string Message)? FindDisallowed(Schema.FieldSchema field, JsonNode doc, string basePath)
     {
-        if (field.Manifest.Allow is not { } allow)
+        if (field.Manifest.Allow is not { } allow || Allowed(doc))
         {
-            return doc;
+            return null;
         }
+        // Something isn't allowed: the same walk with pointers finds it.
+        return Walk(doc, basePath);
+
+        bool AllowedNode(string type) => type == "doc" || ImpliedNodes.Contains(type) || allow.Nodes.Contains(type);
+
         bool Allowed(JsonNode? node)
         {
             if (node is not JsonObject obj)
             {
                 return true;
             }
-            if ((string?)obj["type"] is { } type && type != "doc" && !ImpliedNodes.Contains(type) && !allow.Nodes.Contains(type))
+            if ((string?)obj["type"] is { } type && !AllowedNode(type))
             {
                 return false;
             }
@@ -279,8 +292,7 @@ public static class RichTextValidator
             {
                 for (var i = 0; i < marks.Count; i++)
                 {
-                    var item = marks[i];
-                    if ((string?)item?["type"] is { } mark && !allow.Marks.Contains(mark))
+                    if ((string?)marks[i]?["type"] is { } mark && !allow.Marks.Contains(mark))
                     {
                         return false;
                     }
@@ -290,8 +302,7 @@ public static class RichTextValidator
             {
                 for (var i = 0; i < content.Count; i++)
                 {
-                    var item = content[i];
-                    if (!Allowed(item))
+                    if (!Allowed(content[i]))
                     {
                         return false;
                     }
@@ -299,20 +310,16 @@ public static class RichTextValidator
             }
             return true;
         }
-        if (Allowed(doc))
-        {
-            return doc;
-        }
-        // Something isn't allowed: the same walk with pointers finds it.
-        void Walk(JsonNode? node, string path)
+
+        (string Path, string Message)? Walk(JsonNode? node, string path)
         {
             if (node is not JsonObject obj)
             {
-                return;
+                return null;
             }
-            if ((string?)obj["type"] is { } type && type != "doc" && !ImpliedNodes.Contains(type) && !allow.Nodes.Contains(type))
+            if ((string?)obj["type"] is { } type && !AllowedNode(type))
             {
-                throw Invalid(field.Key, path, $"can't contain '{type}' nodes; the field allows {(allow.Nodes.Count == 0 ? "no block nodes" : string.Join(", ", allow.Nodes))}");
+                return (path, $"can't contain '{type}' nodes; the field allows {(allow.Nodes.Count == 0 ? "no block nodes" : string.Join(", ", allow.Nodes))}");
             }
             if (obj["marks"] is JsonArray marks)
             {
@@ -320,7 +327,7 @@ public static class RichTextValidator
                 {
                     if ((string?)marks[i]?["type"] is { } mark && !allow.Marks.Contains(mark))
                     {
-                        throw Invalid(field.Key, $"{path}/marks/{i}", $"can't contain '{mark}' marks; the field allows {(allow.Marks.Count == 0 ? "no marks" : string.Join(", ", allow.Marks))}");
+                        return ($"{path}/marks/{i}", $"can't contain '{mark}' marks; the field allows {(allow.Marks.Count == 0 ? "no marks" : string.Join(", ", allow.Marks))}");
                     }
                 }
             }
@@ -328,12 +335,14 @@ public static class RichTextValidator
             {
                 for (var i = 0; i < content.Count; i++)
                 {
-                    Walk(content[i], $"{path}/content/{i}");
+                    if (Walk(content[i], $"{path}/content/{i}") is { } found)
+                    {
+                        return found;
+                    }
                 }
             }
+            return null;
         }
-        Walk(doc, basePath);
-        return doc;
     }
 
     /// <summary>Whether a string anywhere in <paramref name="node"/> holds U+0000 (<see cref="FindNul"/> then says where).</summary>

@@ -1,7 +1,7 @@
-// Covers: lists.tsx (the list editors builtins.ts registers, through the scratch form)
+// Covers: lists.tsx, FieldProblems.tsx (the list editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Json } from "../../testing/fakeHost.js";
-import { FieldStates, statesHost, type FieldStatesProps } from "../../testing/editorStory.js";
+import { FieldStates, formHost, ScratchForm, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 
 function Field(props: FieldStatesProps) {
@@ -49,6 +49,29 @@ export const Components = story({
   problem: "Sections holds at most 8 items.",
   types: components,
 });
+
+const refused: Scratch = {
+  fields: [{ key: "sections", kind: "components", label: "Sections", components: ["quote"], default: [] }],
+  values: {
+    sections: [
+      { key: "k1", type: "hero", fields: { headline: "Talk and coffee in the garden", lead: null } },
+      { key: "k2", type: "quote", fields: { text: "The best time to plant a tree was twenty years ago.", by: "A proverb" } },
+    ],
+  },
+  checked: [{ field: "sections[k:k1]", message: "'sections' doesn't allow the component type 'hero'" }],
+  types: components,
+};
+
+/** A problem with an item itself (a component of a type the list no longer takes): on its card, collapsed or open. */
+export const ItemProblem: Story = {
+  args: { field: { kind: "components" }, label: "Sections", value: null, problem: "" },
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={refused} />
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(refused) },
+};
 
 export const Component = story({
   label: "Hero",

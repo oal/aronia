@@ -80,7 +80,7 @@ const problem = (status: number, code: string, reason: string, more: object = {}
 
 const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list"];
 
-function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
+function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[] } = {}) {
   let fields = start();
   let revision = 2;
   const entry = (): Json => ({
@@ -121,7 +121,7 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
       for (const [at, value] of Object.entries(body.set ?? {})) fields = setAt(fields, at, value);
       for (const at of body.unset ?? []) fields = setAt(fields, at, null);
       revision++;
-      return { status: 200, body: { entry: entry(), warnings: [] } };
+      return { status: 200, body: { entry: entry(), warnings: options.warnings ?? [] } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
@@ -245,6 +245,26 @@ describe("a field open over the page (M23)", () => {
     fireEvent.click(screen.getByTestId("field-surface-done"));
     await waitFor(() => expect(site.fields()["sections"]).toEqual(start()["sections"]));
     for (const patch of site.patches) expect(patch.set ?? {}).toEqual({});
+  });
+
+  it("shows a list item's own problem above its fields, and on its card in the whole list", async () => {
+    const says = "'sections' doesn't allow the component type 'banner'";
+    const { ask } = await open(cms({ warnings: [{ code: "fieldInvalid", path: "/fields/sections/0/type", message: says }] }));
+    ask("sections[k:a]");
+    const item = screen.getByRole("dialog", { name: "Banner: Spring" });
+    const field = headline();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Springtime" } });
+    await within(item).findByText(says, {}, { timeout: 3000 });
+    // The fields stay as they were when it comes: the person is typing in one.
+    expect(document.activeElement).toBe(field);
+    const group = within(item).getByRole("group", { name: /^Banner: Spring/ });
+    expect(document.getElementById(group.getAttribute("aria-describedby")!)?.textContent).toContain(says);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(item).getByRole("button", { name: "All of Sections" }));
+    const card = document.querySelector('[data-item-path="sections[k:a]"]') as HTMLElement;
+    expect(within(card).getByText(says)).toBeTruthy();
+    expect(within(document.querySelector('[data-item-path="sections[k:b]"]') as HTMLElement).queryByText(says)).toBeNull();
   });
 
   it("is a dialog where it would cover its region as it opens, and never becomes one under the person's typing", async () => {
