@@ -40,7 +40,8 @@ merged:
 - One indexed query over the stack's drafts, recorded changes, `draft_documents` and `draft_routes` names the overlap in
   the request's site: entries that more than one of the stack's layers changes (by drafts and changes, not by documents: a
   layer that drafts only the invariant part of a never-published entry has no document of it), pages drafted in one
-  layer whose tree parent has a canonical draft route in another, and mounted pages with a route in one layer under a
+  layer whose tree parent has a canonical draft route in another, pages drafted in one layer that another derives a route
+  for (one moves the page, the other renames a page above its published place), and mounted pages with a route in one layer under a
   mount another layer moves (M5-A2).
 - For those entries only, the domain core (`StackOverlayBuilder`) merges the layers' drafts field by field, bottom
   layer first, and projects the result with the projection every layer uses (computed values, `sys.title`, reference
@@ -51,8 +52,10 @@ merged:
   to be live there: the invariant part and the locale's variant after a whole-entry unpublish, the variant after a
   variant's (publishing a part's draft republishes only that part; M5-B corrected M5-A2, which let any draft above
   undo the unpublish). A held unpublish that some locales escape becomes one tombstone per locale it still takes down.
-  The page comes back after its siblings in the tree. Pages below an overlay page whose path changed get their stack routes rewritten under the
-  new path.
+  The page comes back after its siblings in the tree. Pages below an overlay page whose path changed, or that has one only in
+  the merged stack, get theirs from the stack's own tree, level by level: their parent's path in the stack and their own
+  slug (#283; until then their layers' routes were rewritten by path prefix, which left out pages no layer alone gives an
+  address). That is at most three statements per level that changes, however many pages it has.
 - The merged documents and routes travel into the statement as a relation (`jsonb_to_recordset` over base64 JSON, so
   it fits any statement whatever its parameters) that takes priority over the layers' rows in `QuerySql.Relation` and
   `RouteSql.Effective`. Listings, filters, sorting and paging stay in SQL; nothing is stored, so there is nothing to

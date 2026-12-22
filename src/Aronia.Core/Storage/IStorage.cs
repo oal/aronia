@@ -1203,10 +1203,20 @@ public interface IQueryStore
 
     /// <summary>
     /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document
-    /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, and mounted
-    /// pages in one layer under a mount another moves (ADR 0013). One indexed query over the layers' rows.
+    /// of them or not), pages drafted in one layer whose tree parent has a canonical draft route in another, pages drafted in one
+    /// layer that another derives a route for from a page it moves, and mounted pages in one layer under a mount another moves
+    /// (ADR 0013). One indexed query over the layers' rows.
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(Query.StackSource stack, string siteId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Entries of a site with their tree parents as the stack has them (the one their highest document in its layers names, else
+    /// their published placement's), and everything above them, each once, in one statement.
+    /// </summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The pages right below some pages of a site in the stack: those its layers put there, and the published ones no layer has a document of.</summary>
+    ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(Query.StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
 
     /// <summary>The canonical routes the source has below a path (not the path itself) in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(Query.ReadSource source, string siteId, string locale, string path, CancellationToken cancellationToken);

@@ -91,6 +91,27 @@ public sealed class ListingTests
     }
 
     [Fact]
+    public async Task The_pages_around_one_in_a_stack_are_found_by_its_id()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(session.Db, new StackSource([StackSource.SharedLayer, Guid.NewGuid()]));
+        try
+        {
+            foreach (var (sql, index) in new[] { (SqliteQueryStore.StackDraftedChildrenSql, "draft_documents_parent"), (SqliteQueryStore.StackParentSql, "draft_documents_") })
+            {
+                var plan = session.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), Sql.Uuid(host.Home), Sql.Text("main"));
+                Assert.Contains(plan, step => step.StartsWith("SEARCH dd USING INDEX " + index, StringComparison.Ordinal));
+                Assert.DoesNotContain(plan, step => step.StartsWith("SCAN dd", StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            PreviewStack.Close(session.Db);
+        }
+    }
+
+    [Fact]
     public async Task An_entrys_routes_are_found_by_the_entry()
     {
         await using var host = await SqliteHost.StartAsync();

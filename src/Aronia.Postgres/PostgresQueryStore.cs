@@ -147,10 +147,12 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         // Overlap: an entry that more than one layer changes, by its drafts and recorded changes rather than its documents
         // (a layer that drafts an entry's invariant part alone has no document of it while the variants are in another);
-        // a page whose parent (as its highest layer has it) has a canonical draft route in another layer; or a mounted
+        // a page whose parent (as its highest layer has it) has a canonical draft route in another layer, or that another layer
+        // derives a route for from a page it moves above the published place; or a mounted
         // page with a route of its own in one layer under a mount that another layer moves (each layer derives the routes of
         // pages it doesn't draft below its own mount, and the highest one's count). At most one layer is the shared drafts,
-        // which no index names, so what the changesets change is looked up there by entry.
+        // which no index names, so what the changesets change is looked up there by entry. The routes are looked up by entry too: the
+        // layer is compared outside any index, or statistics from before a large layer was written make each look-up read all of it.
         var shared = stack.Layers.Contains(StackSource.SharedLayer) ? "OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = o.entry_id AND d.changeset_id IS NULL)" : "";
         return await ListAsync(
             $"""
@@ -169,9 +171,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
                 WHERE dd.site_id = $1
             ) t
-            WHERE t.rank = 1 AND t.parent IS NOT NULL AND EXISTS (
-                SELECT 1 FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS other(id, n) ON r.layer_id = other.id
-                WHERE r.entry_id = t.parent::uuid AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)
+            WHERE t.rank = 1 AND (EXISTS (
+                SELECT 1 FROM draft_routes r
+                WHERE r.entry_id = ANY(ARRAY[t.parent::uuid, t.entry_id]) AND r.site_id = t.site_id AND r.kind = 'canonical'
+                  AND (r.entry_id = t.parent::uuid OR (r.derived_from IS NOT NULL AND r.anchor_key IS NULL))
+                  AND array_position({QuerySql.Layers(stack)}, r.layer_id) <> t.n))
             UNION
             SELECT r.entry_id FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON r.layer_id = layer.id
             WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
@@ -180,6 +184,46 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             ORDER BY 1
             """, r => r.GetGuid(0), ct, Sql.Text(siteId)).ConfigureAwait(false);
     }
+
+    /// <summary>The parent the stack's highest document of an entry names, with whether there is one (<c>drafted</c>), else its placement's.</summary>
+    private static string StackPlace(StackSource stack, string id) => $"""
+        (SELECT v.parent, v.drafted FROM (
+            (SELECT (dd.doc -> 'sys' ->> 'parent')::uuid AS parent, true AS drafted
+             FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
+             WHERE dd.entry_id = {id} AND dd.site_id = $2 AND NOT dd.tombstone ORDER BY layer.n DESC LIMIT 1)
+            UNION ALL
+            SELECT p.parent_id, false FROM placements p WHERE p.entry_id = {id} AND p.site_id = $2) v
+         ORDER BY v.drafted DESC LIMIT 1)
+        """;
+
+    private static StackPageRow MapStackPage(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetUuid(1), r.GetBoolean(2));
+
+    public async ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync(
+            // UNION drops a page found before, which also ends a cycle of moves in the stack's layers.
+            $"""
+            WITH RECURSIVE up(id, parent, drafted) AS (
+                SELECT i.id, place.parent, coalesce(place.drafted, false) FROM unnest($1::uuid[]) AS i(id) LEFT JOIN LATERAL {StackPlace(stack, "i.id")} place ON true
+                UNION
+                SELECT u.parent, place.parent, coalesce(place.drafted, false) FROM up u LEFT JOIN LATERAL {StackPlace(stack, "u.parent")} place ON true
+                WHERE u.parent IS NOT NULL
+            )
+            SELECT id, parent, drafted FROM up
+            """, MapStackPage, ct, Sql.UuidArray(ids), Sql.Text(siteId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken ct) =>
+        parents.Count == 0 ? [] : await ListAsync(
+            $"""
+            SELECT c.entry_id, place.parent, true FROM (
+                SELECT DISTINCT dd.entry_id FROM draft_documents dd
+                WHERE dd.doc -> 'sys' ->> 'parent' = ANY($1::text[]) AND dd.layer_id = ANY({QuerySql.Layers(stack)}) AND dd.site_id = $2 AND NOT dd.tombstone
+            ) c CROSS JOIN LATERAL {StackPlace(stack, "c.entry_id")} place
+            WHERE place.parent = ANY($1)
+            UNION ALL
+            SELECT p.entry_id, p.parent_id, false FROM placements p
+            WHERE p.site_id = $2 AND p.parent_id = ANY($1)
+              AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.entry_id = p.entry_id AND x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.site_id = $2 AND NOT x.tombstone)
+            """, MapStackPage, ct, Sql.UuidArray(parents), Sql.Text(siteId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(ReadSource source, string siteId, string locale, string path, CancellationToken ct) =>
         await ListAsync(

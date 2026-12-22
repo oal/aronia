@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
@@ -10,18 +11,20 @@ namespace Aronia.Operations.Entries;
 /// <summary>
 /// A preview stack's overlay (ADR 0013): where a stack's layers overlap, what publishing them in order would give. The
 /// query store names the overlap (entries changed in more than one layer, pages drafted in one layer whose parent has a
-/// route in another, mounted pages drafted in one layer whose mount another layer moves); for each such entry this
+/// route in another or that another derives a route for, mounted pages drafted in one layer whose mount another layer
+/// moves); for each such entry this
 /// merges its layers' drafts field by field, bottom layer first (a higher layer's change to a field wins, the others
 /// keep the lower layers' changes, as publishing merges them), takes the structural changes as publishing them in order
 /// would (a lower layer's delete holds unless a higher layer restores the entry; its unpublish holds in a locale unless a
 /// higher layer restores the entry or the higher layers draft every part it needs to be live there), and projects the result
 /// with <see cref="DraftProjection.BuildAsync"/>, the projection every layer uses, with each tree page's parent path
-/// and each mount's path read from the stack. Pages below an overlay page whose path changed get their stack routes
-/// rewritten under the new path.
+/// and each mount's path read from the stack. The pages below one whose path the merge changes, or gives it, follow the
+/// stack's own tree, level by level: each has its parent's path in the stack and its own slug.
 /// </summary>
 /// <remarks>
 /// The entries are loaded set-based (<see cref="IContentStore.GetEntryInputsAsync"/>: a fixed number of statements
-/// whatever the overlap) on the Query API's connections, so its <c>statement_timeout</c> applies. Above
+/// whatever the overlap) on the Query API's connections, so its <c>statement_timeout</c> applies, and everything above them
+/// in one statement; the pages below take at most three statements per level, however many they are. Above
 /// <see cref="QueryOptions.OverlayLimit"/> overlapping entries the rest read as their highest layer has them and the
 /// overlay says how many it left out (<see cref="StackOverlay.LeftOut"/>, a warning in <c>meta</c> and the
 /// <c>Aronia-Overlay</c> header). Nothing is stored: the overlay is built per request, so there is nothing to
@@ -76,8 +79,17 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         private readonly Dictionary<Guid, bool> _done = [];
         private readonly Dictionary<Guid, Prepared> _prepared = [];
 
-        /// <summary>Canonical routes as the layers alone give them, of the overlay entries and their parents, by entry.</summary>
-        private ILookup<Guid, RouteRow> _routes = Array.Empty<RouteRow>().ToLookup(r => r.EntryId);
+        /// <summary>Canonical paths as the layers alone give them, of the pages looked at: the overlay's, those above them, and those below changed ones.</summary>
+        private readonly Dictionary<(string Locale, Guid Entry), string> _naive = [];
+
+        /// <summary>The parents, in the stack, of the pages looked at that the overlay doesn't merge.</summary>
+        private readonly Dictionary<Guid, Guid?> _parents = [];
+
+        /// <summary>The slugs, by locale, of the pages looked at that a layer drafts without an address of its own.</summary>
+        private readonly Dictionary<(string Locale, Guid Entry), string> _slugs = [];
+
+        /// <summary>The paths, in the stack, of the pages looked at that the overlay doesn't merge.</summary>
+        private readonly Dictionary<(string Locale, Guid Entry), string?> _paths = [];
 
         private readonly Dictionary<(string Key, string Locale), string?> _mounts = [];
         private IReadOnlyList<RouteRow>? _anchors;
@@ -92,7 +104,10 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         /// <summary>Overlay pages whose path in the stack differs from what the layers alone give: (locale, old path, new path).</summary>
         private readonly List<(string Locale, string From, string? To)> _moved = [];
 
-        /// <summary>Loads every overlay entry in one go, merges each in memory, then reads the routes of the entries and their parents at once.</summary>
+        /// <summary>The overlay pages that the pages below may have another path under than the layers alone give them.</summary>
+        private readonly HashSet<Guid> _changed = [];
+
+        /// <summary>Loads every overlay entry in one go, merges each in memory, then reads the pages above them and the routes of them all.</summary>
         public async ValueTask PrepareAsync(CancellationToken ct)
         {
             var inputs = await ctx.Content.GetEntryInputsAsync(overlap, ct).ConfigureAwait(false);
@@ -110,16 +125,40 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                     // An entry the running model can't load (its type is pending): it reads as its highest layer has it.
                 }
             }
-            var ids = new HashSet<Guid>(_prepared.Keys);
-            foreach (var prepared in _prepared.Values)
+            var pages = _prepared.Values.Where(p => p.Loaded.Type.IsPage && p.Loaded.Entry.SiteId == site.Id).ToList();
+            var above = await Queries.GetStackAncestorsAsync(stack, site.Id, [.. pages.Select(p => p.Loaded.CurrentParent).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
+            await LookAtAsync(above, [.. pages.Select(p => p.Loaded.Entry.Id)], ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Reads what the paths of some pages in the stack are worked out from: the routes the layers alone give them (and
+        /// <paramref name="more"/>), and the slugs of those a layer drafts without giving them one.
+        /// </summary>
+        private async ValueTask LookAtAsync(IReadOnlyCollection<StackPageRow> pages, IReadOnlyCollection<Guid> more, CancellationToken ct)
+        {
+            var added = pages.Where(p => !_prepared.ContainsKey(p.EntryId) && _parents.TryAdd(p.EntryId, p.ParentId)).ToList();
+            foreach (var route in await Queries.GetCanonicalRoutesAsync(stack, site.Id, [.. added.Select(p => p.EntryId).Concat(more)], ct).ConfigureAwait(false))
             {
-                if (prepared.Loaded.CurrentParent is { } parent)
+                _naive[(route.Locale, route.EntryId)] = route.Path;
+            }
+            // An undrafted page has a route wherever it has a document.
+            var unrouted = added.Where(p => p.Drafted && site.Locales.Any(l => !_naive.ContainsKey((l, p.EntryId)))).Select(p => p.EntryId).ToList();
+            foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, unrouted, site.Locales, ct, Cut(ctx.Schema.Types.Where(t => t.IsTreePage), ["slug"]))
+                .ConfigureAwait(false))
+            {
+                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document)["slug"] is { } slug)
                 {
-                    ids.Add(parent);
+                    _slugs[(document.Locale, document.EntryId)] = slug;
                 }
             }
-            _routes = (await Queries.GetCanonicalRoutesAsync(stack, site.Id, ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         }
+
+        /// <summary>Only some fields of some types' documents.</summary>
+        private static DocumentFieldCut Cut(IEnumerable<ContentTypeSchema> types, IReadOnlyCollection<string> fields) =>
+            new(types.ToDictionary(t => t.Key, t => (IReadOnlyList<string>?)[.. fields.SelectMany(f => t.FindField(f)?.ReadKeys ?? [f]).Distinct(StringComparer.Ordinal)], StringComparer.Ordinal));
+
+        private static JsonObject Fields(ContentTypeSchema type, DocumentHit document) =>
+            JsonNode.Parse(document.DocumentJson)!["fields"] is JsonObject fields ? type.Upgrade(fields) : [];
 
         /// <summary>An entry's drafts merged across the stack's layers, bottom first, with the structural changes that hold; null when no layer has it.</summary>
         private Prepared? Merge(Guid id, EntryInputs inputs)
@@ -269,10 +308,8 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         {
             var loaded = prepared.Loaded;
             var entry = loaded.Entry;
-            var (documents, routes) = await DraftProjection.BuildAsync(ctx, loaded, prepared.TopLayer, prepared.Structural, ParentPathAsync, ct, MountPathAsync).ConfigureAwait(false);
+            var (documents, routes) = await DraftProjection.BuildAsync(ctx, loaded, prepared.TopLayer, prepared.Structural, PathAsync, ct, MountPathAsync).ConfigureAwait(false);
 
-            // What the layers alone give for the entry's routes, to see whether its path moved.
-            var before = loaded.Type.IsPage && entry.SiteId == site.Id ? _routes[id].ToList() : [];
             foreach (var document in documents)
             {
                 Documents.Add(new OverlayDocument(document.SiteId, id, document.Locale, document.Type, document.Visibility, document.Tombstone, document.DocumentJson,
@@ -288,33 +325,52 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                     anchorPath = await MountPathAsync(key, document.Locale, ct).ConfigureAwait(false);
                 }
                 Routes[(document.Locale, id)] = new OverlayRoute(site.Id, document.Locale, id, route?.Path, route?.AnchorKey, route?.AnchorEntryId, anchorPath);
-                if (before.FirstOrDefault(r => r.Locale == document.Locale) is { } old && old.Path != route?.Path)
+                if (_naive.GetValueOrDefault((document.Locale, id)) is var old && old != route?.Path)
                 {
-                    _moved.Add((document.Locale, old.Path, route?.Path));
-                }
-            }
-        }
-
-        /// <summary>A parent's path in the stack: the overlay's when the parent is in it (merged first), else what the layers give.</summary>
-        private async ValueTask<string?> ParentPathAsync(Guid parentId, string locale, CancellationToken ct)
-        {
-            if (overlap.Contains(parentId))
-            {
-                // A cycle (a parent being merged) falls back to what the layers give.
-                if (!_done.TryGetValue(parentId, out var finished) || finished)
-                {
-                    await EntryAsync(parentId, ct).ConfigureAwait(false);
-                    if (Routes.TryGetValue((locale, parentId), out var own))
+                    // Every page is below the site's root page, whose path stays.
+                    if (old != "/")
                     {
-                        return own.Path;
+                        _changed.Add(id);
+                    }
+                    if (old is not null)
+                    {
+                        _moved.Add((document.Locale, old, route?.Path));
                     }
                 }
             }
-            if (!_routes.Contains(parentId))
+            // Also where the page is where its highest layer has it: a layer below may have derived routes from another place.
+            if (loaded.Type.IsTreePage && loaded.CurrentParent is not null && (loaded.Moved || loaded.AllParts.Any(p => p.Draft?.ChangedFields.Contains("slug") == true)))
             {
-                _routes = _routes.SelectMany(g => g).Concat(await Queries.GetCanonicalRoutesAsync(stack, site.Id, [parentId], ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+                _changed.Add(id);
             }
-            return _routes[parentId].FirstOrDefault(r => r.Locale == locale)?.Path;
+        }
+
+        /// <summary>
+        /// A page's path in the stack: the overlay's when it merges the page (merged first), else its parent's path in the stack
+        /// and its slug. A page in a cycle of the layers' moves has the path its layers give it.
+        /// </summary>
+        private async ValueTask<string?> PathAsync(Guid id, string locale, CancellationToken ct)
+        {
+            if (_prepared.ContainsKey(id))
+            {
+                await EntryAsync(id, ct).ConfigureAwait(false);
+            }
+            if (Routes.TryGetValue((locale, id), out var own))
+            {
+                return own.Path;
+            }
+            var naive = _naive.GetValueOrDefault((locale, id));
+            if (_paths.TryGetValue((locale, id), out var known))
+            {
+                return known;
+            }
+            _paths[(locale, id)] = naive;
+            if (_parents.GetValueOrDefault(id) is not { } parent || (naive is null && !_slugs.ContainsKey((locale, id))))
+            {
+                return naive;
+            }
+            var above = await PathAsync(parent, locale, ct).ConfigureAwait(false);
+            return _paths[(locale, id)] = above is null ? null : RoutePaths.TreePath(site, locale, above, naive is null ? _slugs[(locale, id)] : naive[(naive.LastIndexOf('/') + 1)..]);
         }
 
         /// <summary>A mount's path in the stack: the highest layer that has the mount (moved there, or none), else the published one.</summary>
@@ -339,20 +395,47 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         }
 
         /// <summary>
-        /// Pages below an overlay page whose path moved: their routes as the layers give them, rewritten under the new path
-        /// (or without a path when the page has none in the stack). Pages already in the overlay keep their own.
+        /// The pages below the overlay pages whose path changed, level by level, at their paths in the stack; those below one that
+        /// is where the layers have it are too. Pages the overlay merges keep their own.
         /// </summary>
         public async ValueTask RewriteBelowAsync(CancellationToken ct)
         {
-            foreach (var (locale, from, to) in _moved)
+            await RewriteAnchoredAsync(ct).ConfigureAwait(false);
+            IReadOnlyCollection<Guid> parents = _changed;
+            var seen = new HashSet<Guid>(parents);
+            while (parents.Count > 0)
             {
-                if (from == "/")
+                var children = (await Queries.GetStackChildrenAsync(stack, site.Id, parents, ct).ConfigureAwait(false))
+                    .Where(c => !_prepared.ContainsKey(c.EntryId) && seen.Add(c.EntryId)).ToList();
+                if (children.Count == 0)
                 {
-                    continue;
+                    return;
                 }
+                await LookAtAsync(children, [], ct).ConfigureAwait(false);
+                var moved = new HashSet<Guid>();
+                foreach (var child in children)
+                {
+                    foreach (var locale in site.Locales)
+                    {
+                        if (await PathAsync(child.EntryId, locale, ct).ConfigureAwait(false) is var path && path != _naive.GetValueOrDefault((locale, child.EntryId)))
+                        {
+                            Routes[(locale, child.EntryId)] = new OverlayRoute(site.Id, locale, child.EntryId, path, null, null, null);
+                            moved.Add(child.EntryId);
+                        }
+                    }
+                }
+                parents = moved;
+            }
+        }
+
+        /// <summary>Pages that hang off an anchor below an overlay page whose path moved: their routes as the layers give them, rewritten under the new path.</summary>
+        private async ValueTask RewriteAnchoredAsync(CancellationToken ct)
+        {
+            foreach (var (locale, from, to) in _moved.Where(m => m.From != "/"))
+            {
                 foreach (var below in await Queries.GetRoutesBelowAsync(stack, site.Id, locale, from, ct).ConfigureAwait(false))
                 {
-                    if (Routes.ContainsKey((locale, below.EntryId)))
+                    if (below.AnchorKey is null || Routes.ContainsKey((locale, below.EntryId)))
                     {
                         continue;
                     }
