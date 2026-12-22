@@ -591,7 +591,7 @@ public static class SchemaPlanner
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
-                    Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s)",
+                    Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s){RetiredNeeds.OfType(code, type)}",
                     Actions = [.. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
                 });
                 continue;
@@ -657,7 +657,7 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Route, Type = key, ConsumerSafe = true,
-                Description = $"Change the route pattern of '{key}' from {Tokens(previous)} to {Tokens(type)} (every route of the type is recomputed; the old paths redirect)",
+                Description = $"Change the route pattern of '{key}' from {Tokens(previous)} to {Tokens(type)} (every route of the type is recomputed; the old paths redirect){RetiredNeeds.OfRoute(code, type)}",
                 Actions = [new SchemaAction { Kind = SchemaActionKind.RerouteType, Type = key }],
             });
         }
@@ -1120,7 +1120,7 @@ public static class SchemaPlanner
             {
                 Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Check = SchemaCheck.Singleton,
                 Description = type.SingletonKey is { } keyField
-                    ? $"Make '{type.Key}' a singleton per site and '{keyField}' (refused while a site has two with one key)"
+                    ? $"Make '{type.Key}' a singleton per site and '{keyField}' (refused while a site has two with one key){RetiredNeeds.OfSingleton(type)}"
                     : $"Make '{type.Key}' a singleton (refused while a site has more than one)",
                 Actions = [new SchemaAction { Kind = SchemaActionKind.SetSingletonKeys, Type = type.Key }],
             });
@@ -1227,7 +1227,7 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Retire, Type = type, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
-                Description = $"Retire '{path}' (read-only and still served, marked deprecated, until it is pruned)",
+                Description = $"Retire '{path}' (read-only and still served, marked deprecated, until it is pruned){RetiredNeeds.OfField(code, owner, field)}",
             });
         }
         else if (old.Retired && !field.Retired)

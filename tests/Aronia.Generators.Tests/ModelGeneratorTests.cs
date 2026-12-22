@@ -524,6 +524,62 @@ public sealed class ModelGeneratorTests
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
     }
 
+    private const string NeedsFields = """
+        using Aronia;
+        namespace Sample.Model;
+        public sealed partial class SampleModel : IContentModel;
+        [Entry("settings"), Singleton] public sealed partial record Settings : IEntry { [Title] public string? Name { get; init; } public Ref<Folder>? News { get; init; } }
+        [Entry("panel"), Singleton(Key = "key")] public sealed partial record Panel : IEntry { public required string Key { get; init; } }
+        [Entry("category")] public sealed partial record Category : IEntry { [Title] public required string Name { get; init; } public required Slug Slug { get; init; } }
+        [Page("folder")] public sealed partial record Folder : IPage<Folder> { [Title] public string? Heading { get; init; } }
+        [Page("story")] public sealed partial record Story : IPage<Story>
+        {
+            public static RoutePattern<Story> Route { get; } = RoutePattern.For<Story>().MountedAt<Settings>(s => s.News).Segment(s => s.On, "yyyy").Segment(s => s.On, "MM").Slug();
+            [Title] public required string Heading { get; init; }
+            public required System.DateOnly On { get; init; }
+        }
+        [Page("product")] public sealed partial record Product : IPage<Product>
+        {
+            public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>().Segment(p => p.Category, c => c.Slug).Slug();
+            [Title] public required string Name { get; init; }
+            public required Ref<Category> Category { get; init; }
+        }
+        """;
+
+    [Theory]
+    [InlineData("public required System.DateOnly On", "'On' is [Retired], so nobody can set it, but the route pattern of 'Story' uses it: a page without a value")]
+    [InlineData("public required Ref<Category> Category", "'Category' is [Retired], so nobody can set it, but the route pattern of 'Product' uses it: a page without a value")]
+    [InlineData("public required Slug Slug", "'Slug' is [Retired], so nobody can set it, but the route pattern of 'Product' takes a segment from it: a page that refers to a 'Category' without a value")]
+    [InlineData("public Ref<Folder>? News", "'News' is [Retired], so nobody can set it, but the route pattern of 'Story' mounts its pages under the page it points to: in a site where it is empty")]
+    [InlineData("public required string Key", "'Key' is [Retired], so nobody can set it, but it is the Key of the singleton 'Panel': no new one can be created")]
+    public void Warns_of_a_retired_field_that_new_content_needs(string field, string message)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), NeedsFields.Replace(field, "[Retired] " + field, StringComparison.Ordinal));
+        // A warning: entries that have a value publish as before, so the manifest is written.
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id != "ARN0037");
+        Assert.Equal(("ARN0040", DiagnosticSeverity.Warning), (diagnostic.Id, diagnostic.Severity));
+        Assert.StartsWith(message, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("\"retired\": true", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+        var source = NeedsFields.Replace(field, "[Retired] " + field, StringComparison.Ordinal);
+        Assert.Equal(source[..source.IndexOf("[Retired]", StringComparison.Ordinal)].Count(c => c == '\n'), diagnostic.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Theory]
+    // No field retired, one that nothing needs (an entry without a title still publishes), or a whole type.
+    [InlineData("", "")]
+    [InlineData("[Title] public required string Heading", "[Retired, Title] public required string Heading")]
+    [InlineData("""[Page("product")]""", """[Page("product"), Retired]""")]
+    public void Says_nothing_of_retired_fields_new_content_can_do_without(string from, string to)
+    {
+        var source = from.Length == 0 ? NeedsFields : NeedsFields.Replace(from, to, StringComparison.Ordinal);
+        if (to.EndsWith("Retired]", StringComparison.Ordinal))
+        {
+            source = source.Replace("public required Ref<Category>", "[Retired] public required Ref<Category>", StringComparison.Ordinal)
+                .Replace("public required Slug Slug", "[Retired] public required Slug Slug", StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain(GeneratorHarness.RunGenerator(new ModelGenerator(), source).GeneratorDiagnostics, d => d.Id != "ARN0037");
+    }
+
     [Fact]
     public void Tells_which_field_names_entries_of_a_type_without_a_title()
     {

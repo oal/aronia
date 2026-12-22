@@ -154,6 +154,11 @@ internal static class Diagnostics
         "ARN0036", "Invalid visibility", "{0}: {1}",
         Model, DiagnosticSeverity.Error, true);
 
+    /// <summary>A warning: what is published and has a value stays right, so a model a site already runs may be meant this way.</summary>
+    public static readonly DiagnosticDescriptor RetiredFieldNeeded = new(
+        "ARN0040", "A retired field is still needed", "'{0}' is [Retired], so nobody can set it, but {1}",
+        Model, DiagnosticSeverity.Warning, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

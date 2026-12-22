@@ -76,6 +76,10 @@ internal static class ModelResolver
         {
             CheckRoute(type, types, diagnostics);
         }
+        foreach (var type in types.Where(t => !t.Retired))
+        {
+            CheckRetired(type, types, diagnostics);
+        }
 
         return new ResolvedModel(types, resolvedObjects, enums, diagnostics) { Interfaces = Interfaces(types, resolvedObjects, diagnostics) };
     }
@@ -211,6 +215,44 @@ internal static class ModelResolver
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Retired fields that new content of the type can't do without (ARN0040): nobody can set one, so what needs its value can't be
+    /// published, or created for a singleton's key. The schema plan says the same of a manifest applied without this
+    /// (<c>RetiredNeeds</c> in the core). A retired type gets no new content, so it needs nothing.
+    /// </summary>
+    private static void CheckRetired(TypeModel type, List<TypeModel> types, List<Diagnostic> diagnostics)
+    {
+        void Report(TypeModel? holder, string key, string need)
+        {
+            if (holder?.Fields.FirstOrDefault(f => f.Key == key) is { Retired: true } field)
+            {
+                diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredFieldNeeded, field.Location?.ToLocation(), field.PropertyName, need));
+            }
+        }
+        const string Fix = "Take it out of the pattern (the old URLs redirect), or remove [Retired].";
+        // A date can be more than one segment.
+        foreach (var parts in type.RouteTokens.Select(t => t.Split(':')).GroupBy(p => string.Join(":", p.Take(p[0] == "field" ? 2 : 3))).Select(g => g.First()))
+        {
+            switch (parts[0])
+            {
+                case "field" or "ref":
+                    Report(type, parts[1], $"the route pattern of '{type.Name}' uses it: a page without a value can't be published, and no new page can have one. {Fix}");
+                    foreach (var target in types.Where(t => parts[0] == "ref" && !t.Retired && type.Fields.Any(f => f.Key == parts[1] && f.TargetKeys.Contains(t.Key))))
+                    {
+                        Report(target, parts[2], $"the route pattern of '{type.Name}' takes a segment from it: a page that refers to a '{target.Name}' without a value can't be published, and no new '{target.Name}' can have one. {Fix}");
+                    }
+                    break;
+                case "mount":
+                    Report(types.FirstOrDefault(t => t.Key == parts[1]), parts[2], $"the route pattern of '{type.Name}' mounts its pages under the page it points to: in a site where it is empty none can be published. {Fix}");
+                    break;
+            }
+        }
+        if (type.SingletonKey is { } singletonKey)
+        {
+            Report(type, singletonKey, $"it is the Key of the singleton '{type.Name}': no new one can be created. Remove [Retired], or retire the type.");
         }
     }
 
