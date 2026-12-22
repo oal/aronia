@@ -718,6 +718,8 @@ decompression-bomb checks):
 - **Transforms** (`Aronia.Media.NetVips`, `cms.UseNetVips()`, libvips 8.17 from `NetVips.Native`): `w`, `h`, `fit`
   (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).
+  A bucket scales the preset to that width; a preset that sets only a width or only a height keeps the image's shape at
+  every bucket.
   Images are turned upright by their EXIF orientation, converted to sRGB, shrunk on load, cropped around the focal
   point (the asset's, or `fp`), padded for `contain` (white for JPEG, transparent otherwise), and saved without
   metadata. Each render is kept in the blob store and `transform_cache`, so it runs once (a
@@ -738,7 +740,8 @@ decompression-bomb checks):
     themselves through `<picture>` sources, so URLs stay cacheable without `Vary: Accept` (there is no `fmt=auto`).
   - **Pre-generation.** `transforms.avif` (every 15 minutes and when a fallback queues work) queues, for every preset
     that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket up to
-    the preset's and the image's width, as `<Image>` asks for them), then renders the queue, waiting for AVIF slots, at
+    the preset's (the image's at the preset's height, when it sets no width) and the image's width, as `<Image>` asks for
+    them), then renders the queue, waiting for AVIF slots, at
     most 200 a run; a render that fails three times is dropped. Since M10-B: a run looks at
     `Aronia:Media:PresetSweepImages` (2 000) published images from a cursor it keeps in `jobs.state`, starting over after
     the last, so a run's cost doesn't grow with the library; renders made for a preset (and cached ones the sweep finds)

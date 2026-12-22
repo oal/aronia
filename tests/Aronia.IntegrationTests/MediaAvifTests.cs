@@ -153,6 +153,26 @@ public sealed class MediaAvifTests : IDisposable
         Assert.Equal(0, (int)(await host.Authoring.GetJson($"jobs/runs/{again["id"]}")).Expect(HttpStatusCode.OK).Json["result"]!["queued"]!);
     }
 
+    [Fact]
+    public async Task The_job_generates_a_height_only_presets_buckets_up_to_the_width_the_images_shape_gives_it()
+    {
+        await using var first = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips());
+        await using var host = await RunningHostTests.Versioned.StartAsync(first, "strip", manifest => manifest["presets"] = new JsonArray(
+            new JsonObject { ["name"] = "strip", ["height"] = 200, ["fit"] = "cover", ["formats"] = new JsonArray("avif", "webp") }));
+        var (asset, _) = await PublishedImageAsync(host, MediaTests.Jpeg(1200, 800));
+        await host.Authoring.PostJson("jobs/transforms.avif/run");
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        // 200 pixels high is 300 wide: the preset itself, 64, 128 and 256, all in the image's shape.
+        Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+        foreach (var (query, width, height) in new[] { ("", 300, 200), ("&w=256", 256, 171), ("&w=64", 64, 43) })
+        {
+            var (status, body, _) = await GetBytesAsync(host, $"/api/query/v1/assets/{asset}/lake.jpg?preset=strip{query}&fmt=avif");
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Equal((width, height, "heifload_buffer"), Decode(body));
+        }
+        Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE media_type = 'image/avif'"));
+    }
+
     /// <summary>A PNG whose header declares <paramref name="width"/>×<paramref name="height"/> and holds no pixel data: a few dozen bytes.</summary>
     private static byte[] DeclaredPng(int width, int height)
     {

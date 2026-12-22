@@ -106,14 +106,11 @@ public sealed record ImageTransform(int? Width, int? Height, string? Fit, string
             height = preset.Height;
             fit = preset.Fit ?? "cover";
             format ??= Formats(preset)[0];
-            if (Width is { } bucket && preset.Width is { } pw and > 0)
+            if (Width is { } bucket)
             {
-                height = preset.Height is { } ph and > 0 ? (int)Math.Round(ph * (double)bucket / pw) : null;
+                // Scaled, never cropped anew: a preset with one side keeps the image's shape at every width.
+                height = preset is { Width: > 0 and { } pw, Height: > 0 and { } ph } ? (int)Math.Round(ph * (double)bucket / pw) : null;
                 width = bucket;
-            }
-            else if (Width is { } w)
-            {
-                width = w;
             }
         }
         width = width is > 0 ? width * Dpr : null;
