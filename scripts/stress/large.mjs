@@ -501,7 +501,7 @@ async function case4() {
     const mid = (lo + hi) >> 1;
     const t = await patch('richtext: $markdown table probe (dry run)', { $markdown: table(1000, mid) }, { dry: true, exempt: true });
     if (t.status === 200) { best = { rows: mid, ms: t.ms, rss: t.rssPeak }; lo = mid + 1; }
-    else if (t.status === 400 && JSON.stringify(t.json ?? {}).includes('fieldInvalid')) hi = mid - 1;
+    else if (t.status === 422 && JSON.stringify(t.json ?? {}).includes('fieldInvalid')) hi = mid - 1;
     else throw new Error(`the table probe of 1 000 × ${mid} cells: ${t.status} ${t.text.slice(0, 500)}`);
   }
   if (best) {
