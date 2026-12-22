@@ -403,6 +403,17 @@ public sealed class MediaTests : IDisposable
         }
     }
 
+    [Theory]
+    // libvips' error buffer is the process's: a line about another file handled at the same moment can be in it.
+    [InlineData("VipsForeignLoad: \"/tmp/aronia-uploads/0123.upload\" is not a known file format\nVipsJpeg: premature end of JPEG image\n", "VipsJpeg: premature end of JPEG image")]
+    [InlineData("VipsForeignLoad: \"/srv/up loads/mine.upload\" is not a known file format\n", "VipsForeignLoad: \"the file\" is not a known file format")]
+    [InlineData("VipsForeignLoad: \"/srv/up loads/mine.upload.clean\" is bad\n", "VipsForeignLoad: \"the file\" is bad")]
+    [InlineData("unable to open /srv/blobs/ab/cd\n\n", "the file can't be read as an image")]
+    [InlineData("C:\\Temp\\0123.upload: bad header\nwebp: image/webp 3/4 rows", "webp: image/webp 3/4 rows")]
+    [InlineData("", "the file can't be read as an image")]
+    public void An_images_error_names_no_other_file(string error, string expected) =>
+        Assert.Equal(expected, NetVipsImageProcessor.Message(error, "/srv/up loads/mine.upload", "/srv/up loads/mine.upload.clean"));
+
     [Fact]
     public async Task The_blob_collector_removes_unreferenced_blobs_after_the_grace_period_and_only_by_allow_destructive()
     {

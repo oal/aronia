@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using NetVips;
 using Aronia.Hosting;
@@ -9,7 +10,7 @@ namespace Aronia.Media.NetVips;
 /// headers are read without decoding (so the pixel limit holds before anything is decoded), images are turned upright
 /// by their EXIF orientation, converted to sRGB, rendered with shrink-on-load, and saved without metadata.
 /// </summary>
-public sealed class NetVipsImageProcessor : IImageProcessor
+public sealed partial class NetVipsImageProcessor : IImageProcessor
 {
     private readonly int _avifEffort;
 
@@ -171,16 +172,25 @@ public sealed class NetVipsImageProcessor : IImageProcessor
 
     private static int Orientation(Image image) => image.Contains("orientation") ? (int)image.Get("orientation") : 1;
 
-    /// <summary>libvips' message with every non-empty line kept, and a staged file's path left out.</summary>
-    private static InvalidImageException Invalid(VipsException ex, params string[] paths)
+    private static InvalidImageException Invalid(VipsException ex, params string[] paths) => new(Message(ex.Message, paths), ex);
+
+    /// <summary>
+    /// libvips' message with every non-empty line kept, and the file's own path left out. libvips has one error buffer for the
+    /// process, so an error can carry lines of another image handled at the same moment: a line that names another file is dropped.
+    /// </summary>
+    internal static string Message(string error, params string[] paths)
     {
-        var message = string.Join(": ", ex.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         foreach (var path in paths.Where(p => p.Length > 0).OrderByDescending(p => p.Length))
         {
-            message = message.Replace(path, "the file", StringComparison.Ordinal);
+            error = error.Replace(path, "the file", StringComparison.Ordinal);
         }
-        return new InvalidImageException(message, ex);
+        var lines = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(line => !RootedPath().IsMatch(line));
+        return string.Join(": ", lines) is { Length: > 0 } message ? message : "the file can't be read as an image";
     }
+
+    /// <summary>A path from a root (<c>/…</c>, <c>C:\…</c>, <c>\\…</c>) at the start of a word; <c>image/jpeg</c> isn't one.</summary>
+    [GeneratedRegex(@"(?<![\w.:/\\])(?:/|[A-Za-z]:[\\/]|\\\\)[\w.~-]", RegexOptions.CultureInvariant)]
+    private static partial Regex RootedPath();
 }
 
 public static class NetVipsBuilderExtensions
