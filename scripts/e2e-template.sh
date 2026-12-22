@@ -554,6 +554,9 @@ blog_pass() {
   expect_contains "$WORK/blog-post-text.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
   expect_contains "$WORK/blog-post-text.html" "<figcaption>Photo: Markus Spiske, StockSnap</figcaption>" "and its credit"
   expect_contains "$WORK/blog-post.html" "\"@type\":\"BlogPosting\"" "its head has its structured data"
+  for tag in 'property="og:image" content="http[^"]*preset=photo' 'property="og:image:alt" content="Flour-dusted loaves in a basket"' 'property="og:image:width" content="[1-9]' 'property="og:image:height" content="[1-9]' 'name="twitter:card" content="summary_large_image"'; do
+    grep -qE "<meta $tag" "$WORK/blog-post.html" || { grep -oE '<meta [^>]*>' "$WORK/blog-post.html" >&2; fail "the post's photo isn't its share image ($tag)"; }
+  done
   expect_contains "$WORK/blog-post-text.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
   expect_status 200 "$site/kitchen" "$WORK/blog-category.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-category.html" | wc -l)" == 2 ]] || fail "the category doesn't list its two posts"
