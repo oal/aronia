@@ -259,13 +259,21 @@ public sealed class OlderHostNestedFieldTests
         var article = await ArticleAsync(newer);
         foreach (var on in new[] { newer, host })
         {
-            foreach (var set in new[] { new JsonObject { ["social"] = null }, new JsonObject { ["social.card"] = null }, new JsonObject { ["social"] = Json("""{ "title": "Shared" }""") } })
+            foreach (var set in new[] { new JsonObject { ["social"] = null }, new JsonObject { ["social.card"] = null }, new JsonObject { ["social"] = Json("""{ "title": "Shared", "card": null }""") } })
             {
                 var refused = await Assert.ThrowsAsync<ProblemException>(() => SetAsync(on, article, set));
                 Assert.Equal("missingPermission", refused.Problem.Reason);
                 Assert.Contains("article.social.card.badge", refused.Problem.Detail!, StringComparison.Ordinal);
             }
         }
+        // Left out, the object is no write of what is in it: the newer host keeps the value. The older one doesn't know that
+        // it is protected, only that the object it is in would go, so it refuses.
+        var leftOut = new JsonObject { ["social"] = Json("""{ "title": "Shared" }""") };
+        Assert.Equal("missingPermission", (await Assert.ThrowsAsync<ProblemException>(() => SetAsync(host, article, leftOut))).Problem.Reason);
+        var badge = At(await FieldsAsync(newer, article), "social", "card", "badge");
+        Assert.NotNull(badge);
+        await SetAsync(newer, article, leftOut);
+        Assert.Equal(badge, At(await FieldsAsync(newer, article), "social", "card", "badge"));
         // An item removed writes none of its fields.
         await SetAsync(host, article, new JsonObject { ["sections"] = new JsonArray() });
         await SetAsync(host, article, new JsonObject { ["social"] = null }, Ola);

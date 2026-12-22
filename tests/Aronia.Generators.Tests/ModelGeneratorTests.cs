@@ -1,3 +1,5 @@
+using Aronia.Operations.Schema;
+using Aronia.Schema;
 using Microsoft.CodeAnalysis;
 
 namespace Aronia.Generators.Tests;
@@ -524,6 +526,100 @@ public sealed class ModelGeneratorTests
         var diagnostic = Assert.Single(run.GeneratorDiagnostics);
         Assert.Equal("ARN0018", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+    }
+
+    private const string NeedsFields = """
+        using Aronia;
+        namespace Sample.Model;
+        public sealed partial class SampleModel : IContentModel;
+        [Entry("settings"), Singleton] public sealed partial record Settings : IEntry { [Title] public string? Name { get; init; } public Ref<Folder>? News { get; init; } }
+        [Entry("panel"), Singleton(Key = "key")] public sealed partial record Panel : IEntry { public required string Key { get; init; } }
+        [Entry("category")] public sealed partial record Category : IEntry { [Title] public required string Name { get; init; } public required Slug Slug { get; init; } }
+        [Page("folder")] public sealed partial record Folder : IPage<Folder> { [Title] public string? Heading { get; init; } }
+        [Page("story")] public sealed partial record Story : IPage<Story>
+        {
+            public static RoutePattern<Story> Route { get; } = RoutePattern.For<Story>().MountedAt<Settings>(s => s.News).Segment(s => s.On, "yyyy").Segment(s => s.On, "MM").Slug();
+            [Title] public required string Heading { get; init; }
+            public required System.DateOnly On { get; init; }
+        }
+        [Page("product")] public sealed partial record Product : IPage<Product>
+        {
+            public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>().Segment(p => p.Category, c => c.Slug).Slug();
+            [Title] public required string Name { get; init; }
+            public required Ref<Category> Category { get; init; }
+        }
+        """;
+
+    /// <summary>The generated manifest, as the schema plan reads it.</summary>
+    private static ContentSchema Manifest(GeneratorHarness.Run run)
+    {
+        var source = run.Source("aronia.schema.g.cs");
+        return ContentSchema.Parse(source[source.IndexOf('{', source.IndexOf("\"\"\"", StringComparison.Ordinal))..(source.LastIndexOf('}', source.LastIndexOf("\"\"\"", StringComparison.Ordinal)) + 1)]);
+    }
+
+    /// <summary>The steps that say what something retired holds back (RetiredNeeds, the twin of ARN0040).</summary>
+    private static List<SchemaStep> RetiredSteps(ContentSchema? applied, ContentSchema model) =>
+        [.. SchemaPlanner.Plan(applied, model).Steps.Where(s => s.Description.Contains("is retired, so nobody can", StringComparison.Ordinal))];
+
+    [Theory]
+    [InlineData("public required System.DateOnly On", "story", "on", "'On' is [Retired], so nobody can set it, but the route pattern of 'Story' uses it: a page without a value")]
+    [InlineData("public required Ref<Category> Category", "product", "category", "'Category' is [Retired], so nobody can set it, but the route pattern of 'Product' uses it: a page without a value")]
+    [InlineData("public required Slug Slug", "category", "slug", "'Slug' is [Retired], so nobody can set it, but the route pattern of 'Product' takes a segment from it: a page that refers to a 'Category' without a value")]
+    [InlineData("public Ref<Folder>? News", "settings", "news", "'News' is [Retired], so nobody can set it, but the route pattern of 'Story' mounts its pages under the page it points to: in a site where it is empty")]
+    [InlineData("public required string Key", "panel", "key", "'Key' is [Retired], so nobody can set it, but it is the Key of the singleton 'Panel': no new one can be created")]
+    [InlineData("""[Entry("settings"), Singleton]""", "settings", null, "'Settings' is [Retired], so nobody can create one, but the route pattern of 'Story' mounts its pages under the page its 'news' points to: in a site without one")]
+    [InlineData("""[Page("folder")]""", "folder", null, "'Folder' is [Retired], so nobody can create one, but the route pattern of 'Story' mounts its pages under the page 'Settings' points to in 'news'")]
+    [InlineData("""[Entry("category")]""", "category", null, "'Category' is [Retired], so nobody can create one, but the route pattern of 'Product' takes a segment from the entry its 'category' points to")]
+    public void Warns_of_what_is_retired_that_new_content_needs_and_so_does_the_plan(string member, string type, string? field, string message)
+    {
+        var source = NeedsFields.Replace(member, "[Retired] " + member, StringComparison.Ordinal);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        // A warning: entries that have a value publish as before, so the manifest is written.
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id != "ARN0037");
+        Assert.Equal(("ARN0040", DiagnosticSeverity.Warning), (diagnostic.Id, diagnostic.Severity));
+        Assert.StartsWith(message, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(source[..source.IndexOf("[Retired]", StringComparison.Ordinal)].Count(c => c == '\n'), diagnostic.Location.GetLineSpan().StartLinePosition.Line);
+
+        // The rule's twin in the core names the same field or type: in the step that retires it, and in a first plan.
+        var model = Manifest(run);
+        var step = Assert.Single(RetiredSteps(Manifest(GeneratorHarness.RunGenerator(new ModelGenerator(), NeedsFields)), model));
+        Assert.Equal((SchemaStepKind.Retire, type, field), (step.Kind, step.Type, step.Field));
+        var named = field is null ? $". '{type}' is retired, so nobody can create one: " : $". '{type}.{field}' is retired, so nobody can set it: ";
+        Assert.Contains(named, step.Description, StringComparison.Ordinal);
+        Assert.Contains(named, Assert.Single(RetiredSteps(null, model)).Description, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // No field retired, one that nothing needs (an entry without a title still publishes), or a whole type.
+    [InlineData("", "")]
+    [InlineData("[Title] public required string Heading", "[Retired, Title] public required string Heading")]
+    [InlineData("""[Page("product")]""", """[Page("product"), Retired]""")]
+    // A keyed singleton as a whole, and one of the types a segment's reference can point to.
+    [InlineData("""[Entry("panel"), Singleton(Key = "key")]""", """[Entry("panel"), Singleton(Key = "key"), Retired]""")]
+    [InlineData("""[Entry("category")] public sealed partial record Category : IEntry {""", """
+        public interface ISection : IEntry { Slug Slug { get; } }
+        [Entry("brand"), Retired] public sealed partial record Brand : ISection { [Title] public required string Name { get; init; } public required Slug Slug { get; init; } }
+        [Entry("category")] public sealed partial record Category : ISection {
+        """)]
+    public void Says_nothing_of_what_is_retired_that_new_content_can_do_without_and_nor_does_the_plan(string from, string to)
+    {
+        var source = from.Length == 0 ? NeedsFields : NeedsFields.Replace(from, to, StringComparison.Ordinal);
+        if (from.StartsWith("""[Page("product")]""", StringComparison.Ordinal))
+        {
+            source = source.Replace("public required Ref<Category>", "[Retired] public required Ref<Category>", StringComparison.Ordinal)
+                .Replace("public required Slug Slug", "[Retired] public required Slug Slug", StringComparison.Ordinal);
+        }
+        if (to.Contains("ISection", StringComparison.Ordinal))
+        {
+            source = source.Replace("Ref<Category> Category", "Ref<ISection> Category", StringComparison.Ordinal);
+        }
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id != "ARN0037");
+
+        var model = Manifest(run);
+        Assert.Equal(from.Length > 0, model.Types.Any(t => t.Retired || t.Fields.Any(f => f.Retired)));
+        Assert.Empty(RetiredSteps(Manifest(GeneratorHarness.RunGenerator(new ModelGenerator(), NeedsFields)), model));
+        Assert.Empty(RetiredSteps(null, model));
     }
 
     [Fact]

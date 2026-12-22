@@ -162,8 +162,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
-  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`. Don't
-  check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
+  keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
+  `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's

@@ -153,7 +153,7 @@ internal static class SchemaAnalysis
         {
             return plan;
         }
-        var refused = await RefusedValuesAsync(ctx, plan, code, ct).ConfigureAwait(false);
+        var refused = await RefusedValuesAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         var steps = new List<SchemaStep>();
         foreach (var step in plan.Steps)
         {
@@ -445,10 +445,12 @@ internal static class SchemaAnalysis
     /// For each step that checks published values, the entries with a value the field's rules (constraints, enum members, or being
     /// required) refuse, wherever the field is stored: a type's own, and a component's or plain object's in every field of every type
     /// that can hold it, at any depth, but not inside a retired field, whose values publishing doesn't check. A field made writable again
-    /// has the values refused inside it too, missing ones included. Each type is read once, whatever number of steps look at it, and only
+    /// has the values refused inside it too, missing ones included. A step that makes references required (a field that becomes required, or
+    /// one made writable again around fields that are) has the entries whose references point to what won't be live where they are served, by
+    /// the rule publishing refuses them by (<see cref="Publishing.CheckRequiredReferencesAsync"/>). Each type is read once, whatever number of steps look at it, and only
     /// the fields they look at.
     /// </summary>
-    private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
+    private static async ValueTask<Dictionary<SchemaStep, HashSet<Guid>>> RefusedValuesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
         var refused = new Dictionary<SchemaStep, HashSet<Guid>>(ReferenceEqualityComparer.Instance);
         // The entries still have the keys of before the plan, which may rename their types.
@@ -456,6 +458,9 @@ internal static class SchemaAnalysis
         var targetTypes = new Dictionary<Guid, string?>();
         // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
         var doubtful = new List<(Guid Entry, FieldSite Site)>();
+        // The references the plan's steps make required, with the locale of the variant that holds them (null: wherever the entry is
+        // live): checked once it is read where they and their entries are published, a page at a time too.
+        var required = new List<(Guid Entry, string? Locale, Guid Target, IReadOnlyList<SchemaStep> Steps)>();
         var checks = plan.Steps.Where(s => s.Check is SchemaCheck.Values or SchemaCheck.Required && Checked(s) is not null).ToLookup(s => Checked(s)!);
         var inside = checks.Where(c => c.Any(s => s.ChecksInside)).Select(c => c.Key).ToHashSet();
         foreach (var type in code.Types.Where(t => t.CanBeEntry && checks.Count > 0))
@@ -477,6 +482,7 @@ internal static class SchemaAnalysis
                         .Select(p => (p.Locale!, code.History.DropStale(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
                 }
                 await CheckDoubtfulAsync().ConfigureAwait(false);
+                await CheckRequiredAsync().ConfigureAwait(false);
                 after = page[^1].Entry;
             }
         }
@@ -495,29 +501,30 @@ internal static class SchemaAnalysis
                 {
                     if (invariant is not null)
                     {
-                        CheckValue(holder, holder.TryRead(invariant, out var value) ? value : holder.CreateDefault());
+                        CheckValue(holder, holder.TryRead(invariant, out var value) ? value : holder.CreateDefault(), null);
                     }
                     continue;
                 }
                 // As the entry loader reads it: a value from before the field was localized is in the invariant part, until a variant sets its own.
                 JsonNode? before = null;
                 var fallsBack = invariant is not null && holder.TryRead(invariant, out before);
-                foreach (var (_, values) in localized)
+                foreach (var (locale, values) in localized)
                 {
-                    CheckValue(holder, holder.TryRead(values, out var value) ? value : fallsBack ? before : holder.CreateDefault());
+                    CheckValue(holder, holder.TryRead(values, out var value) ? value : fallsBack ? before : holder.CreateDefault(), locale);
                 }
                 if (localized.Count == 0 && fallsBack)
                 {
                     // The type's first localized field: its variants are made when the plan applies.
-                    CheckValue(holder, before);
+                    CheckValue(holder, before, null);
                 }
             }
 
-            void CheckValue(FieldSchema holder, JsonNode? value)
+            void CheckValue(FieldSchema holder, JsonNode? value, string? locale)
             {
                 var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
                 foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => !s.Retired && (checks.Contains(s.Field) || WritableAround(s).Any())))
                 {
+                    FindRequired(entry, site, locale);
                     if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                     {
                         doubtful.Add((entry, site));
@@ -555,8 +562,73 @@ internal static class SchemaAnalysis
                 .Concat(missing || wrong ? WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside) : []);
             foreach (var step in steps)
             {
-                (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+                Refuse(step, entry);
             }
+        }
+
+        void Refuse(SchemaStep step, Guid entry) => (refused.TryGetValue(step, out var entries) ? entries : refused[step] = []).Add(entry);
+
+        void FindRequired(Guid entry, FieldSite site, string? locale)
+        {
+            if (site.Field.Kind is not (FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link or FieldKind.Component or FieldKind.Components or FieldKind.RichText))
+            {
+                return;
+            }
+            // As for a missing value: the step's own field is its require step's, when it is required.
+            List<SchemaStep> steps = [.. checks[site.Field].Where(s => s.Check == SchemaCheck.Required || (s.ChecksInside && !site.Required)),
+                .. WritableAround(site).Distinct().SelectMany(f => checks[f]).Where(s => s.ChecksInside)];
+            if (steps.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                // An entry is live wherever it refers to itself.
+                required.AddRange(ValueWalker.References(site).Where(r => r.Required && r.Target != entry).Select(r => r.Target).Distinct().ToList()
+                    .Select(target => (entry, locale, target, (IReadOnlyList<SchemaStep>)steps)));
+            }
+            catch (InvalidOperationException)
+            {
+                // A value of another kind (see Refuses), which refers to nothing.
+            }
+        }
+
+        async ValueTask CheckRequiredAsync()
+        {
+            if (required.Count == 0)
+            {
+                return;
+            }
+            var live = await LiveAsync([.. required.SelectMany(r => new[] { r.Entry, r.Target }).Distinct()]).ConfigureAwait(false);
+            foreach (var (entry, locale, target, steps) in required)
+            {
+                var there = live.GetValueOrDefault(target);
+                if ((live.GetValueOrDefault(entry) ?? []).Any(d => (locale is null || d.Locale == locale) &&
+                    !Publishing.IsLiveIn(there, d.SiteId, EntryLoader.FallbackChain(code, d.SiteId, d.Locale))))
+                {
+                    foreach (var step in steps)
+                    {
+                        Refuse(step, entry);
+                    }
+                }
+            }
+            required.Clear();
+        }
+
+        // Where entries will have documents once the plan is applied (Publishing.LiveKeys): it may add locales, or give a type its first variants.
+        async ValueTask<Dictionary<Guid, IReadOnlyList<DocumentKey>>> LiveAsync(IReadOnlyCollection<Guid> ids)
+        {
+            var live = new Dictionary<Guid, IReadOnlyList<DocumentKey>>();
+            foreach (var parts in (await ctx.Content.GetPublishedPartsAsync(ids, ct).ConfigureAwait(false)).GroupBy(p => (p.Entry, p.Type, p.Site)))
+            {
+                var (id, stored, site) = parts.Key;
+                if (parts.Any(p => p.Locale == PartRow.Invariant))
+                {
+                    var variants = code.FindType(renamed.GetValueOrDefault(stored, stored)) is { HasVariants: true } && applied.FindType(stored) is { HasVariants: true };
+                    live[id] = [.. EntryLoader.EntryLocales(code, site).Where(l => !variants || parts.Any(p => p.Locale == l)).Select(l => new DocumentKey(site, l))];
+                }
+            }
+            return live;
         }
 
         // The fields around one that the plan makes writable again (more than once when it is inside itself, as a menu's items).

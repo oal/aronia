@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Aronia.Json;
 using Aronia.Operations;
@@ -149,6 +151,24 @@ internal static class PlanRuns
         new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run), Migration = migration };
 
     /// <summary>
+    /// How a run's plan is read back: with the properties this version doesn't know left out, where input is refused for one.
+    /// During an upgrade a newer host may have queued the run, and it writes every property its steps have, set or not.
+    /// </summary>
+    private static readonly JsonTypeInfo<PlanDocument> StoredPlan = (JsonTypeInfo<PlanDocument>)new JsonSerializerOptions(AroniaJson.Options)
+    {
+        TypeInfoResolver = AroniaJson.Context.WithAddedModifier(static type =>
+        {
+            if (type.Kind == JsonTypeInfoKind.Object)
+            {
+                type.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
+            }
+        }),
+    }.GetTypeInfo(typeof(PlanDocument));
+
+    /// <summary>The plan a run applies, as its row keeps it.</summary>
+    internal static PlanDocument Stored(RunRow run) => run.Input["plan"].Deserialize(StoredPlan)!;
+
+    /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
     /// transaction checks the run still belongs to this worker (it is still running, and no other worker has claimed it
     /// since: <c>attempts</c> is the fencing token) and writes its checkpoint with a fenced update that never touches
@@ -158,7 +178,7 @@ internal static class PlanRuns
     /// </summary>
     public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
     {
-        var plan = run.Input["plan"].Deserialize(AroniaJson.Context.PlanDocument)!;
+        var plan = Stored(run);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;

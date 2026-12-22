@@ -194,7 +194,7 @@ public sealed class ChangesetForkTests
             ["plan"] = new JsonObject
             {
                 ["version"] = 1,
-                ["title"] = "Fill in the author",
+                ["changeset"] = new JsonObject { ["title"] = "Fill in the author" },
                 ["steps"] = new JsonArray(Step(new JsonObject { ["name"] = "Per N." }), Step(new JsonObject { ["bio"] = null }), Step(new JsonObject { ["bio"] = "Shared draft" })),
             },
         };
