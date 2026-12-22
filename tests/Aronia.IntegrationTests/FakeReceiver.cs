@@ -52,7 +52,12 @@ internal sealed class FakeReceiver : IAsyncDisposable
                 return;
             }
             context.Response.StatusCode = receiver.Status;
-            await context.Response.WriteAsync(receiver.Status >= 400 ? "nope" : "");
+            // Writing a body to a 204, even an empty one, makes Kestrel throw, so it answers and then drops the connection: a
+            // delivery the sender puts on that connection before it notices fails, and its retry waits for the fake clock.
+            if (receiver.Status >= 400)
+            {
+                await context.Response.WriteAsync("nope");
+            }
         });
         await app.StartAsync();
         var address = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
