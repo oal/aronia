@@ -561,7 +561,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
                 // Another worker took the run over (this one's lease ran out): it records the outcome.
                 return;
             }
-            var message = timeout.IsCancellationRequested ? $"The run took longer than the job's timeout ({job.Definition.Timeout})." : ex.Message;
+            var message = timeout.IsCancellationRequested ? $"The run took longer than the job's timeout ({job.Definition.Timeout})." : StoredText.Of(ex.Message);
             var retry = run.Attempts < job.Definition.MaxAttempts;
             LogJobFailed(logger, ex, run.Job, run.Id, run.Attempts, retry);
             if (!await FinishAsync(run, retry ? JobRunStates.Queued : JobRunStates.Failed, null, message,

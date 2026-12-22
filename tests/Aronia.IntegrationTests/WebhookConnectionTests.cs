@@ -165,6 +165,33 @@ public sealed class WebhookConnectionTests
         Assert.Equal("started", (string?)result["lastResponse"]);
     }
 
+    [Theory]
+    // In the body, and in a status line that an exception's message quotes.
+    [InlineData("HTTP/1.1 500 Status\r\nContent-Length: 3\r\n\r\na\0b", 500, "a\uFFFDb", "HTTP 500")]
+    [InlineData("HTTP/1.1 200 Status\r\nContent-Length: 3\r\n\r\na\0b", 200, "a\uFFFDb", null)]
+    [InlineData("HTTP/1.1 2\00 Status\r\n\r\n", null, null, "2\uFFFD0")]
+    public async Task A_nul_in_an_answer_is_replaced_and_the_attempt_is_recorded(string answer, int? status, string? response, string? error)
+    {
+        await using var receiver = new RawReceiver(Reply.SendAndClose(answer), Reply.SendAndClose(answer));
+        await using var host = await StartAsync();
+        var webhook = await CreateAsync(host, receiver);
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await DeliverAsync(host, () => !receiver.Requests.IsEmpty);
+        foreach (var delivery in new[] { await OnlyDeliveryAsync(host, webhook.Id), await TestAsync(host, webhook.Id) })
+        {
+            Assert.NotEqual("sending", (string?)delivery["state"]);
+            Assert.Equal((status, response), ((int?)delivery["lastStatus"], (string?)delivery["lastResponse"]));
+            if (error is null)
+            {
+                Assert.Null((string?)delivery["lastError"]);
+            }
+            else
+            {
+                Assert.Contains(error, (string?)delivery["lastError"], StringComparison.Ordinal);
+            }
+        }
+    }
+
     [Fact]
     public async Task The_second_send_checks_the_address_again()
     {

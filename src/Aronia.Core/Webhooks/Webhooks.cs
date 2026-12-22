@@ -457,11 +457,11 @@ public sealed partial class WebhookSender : IDisposable
                 ?? (await PostAsync(_newConnection, webhook, delivery.MessageId, body, limit.Token, last: true).ConfigureAwait(false))!;
             var text = await ReadCappedAsync(response, limit.Token, cancellationToken).ConfigureAwait(false);
             var status = (int)response.StatusCode;
-            attempt = new Attempt(response.IsSuccessStatusCode, status, text, response.IsSuccessStatusCode ? null : $"HTTP {status}");
+            attempt = new Attempt(response.IsSuccessStatusCode, status, StoredText.Of(text), response.IsSuccessStatusCode ? null : $"HTTP {status}");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            attempt = new Attempt(false, null, null, ex is OperationCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : ex.Message);
+            attempt = new Attempt(false, null, null, ex is OperationCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : StoredText.Of(ex.Message));
         }
         WorkerTelemetry.WebhookDeliveries.Add(1, new KeyValuePair<string, object?>("outcome", attempt.Success ? "succeeded" : "failed"));
         if (!attempt.Success)
