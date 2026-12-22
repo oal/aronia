@@ -36,6 +36,7 @@
     <PackageReference Include="Aronia" />
     <!--#endif -->
     <PackageReference Include="Aronia.Media.NetVips" />
+    <PackageReference Include="Aronia.Statistics" />
     <!--#if (razor) -->
     <PackageReference Include="Aronia.Razor" />
     <!--#endif -->

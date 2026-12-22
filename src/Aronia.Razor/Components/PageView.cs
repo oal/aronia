@@ -60,7 +60,7 @@ public sealed class PageView : ComponentBase
             builder.CloseElement();
             builder.OpenElement(7, "script");
             builder.AddAttribute(8, "type", "module");
-            builder.AddAttribute(9, "src", OverlayScript.Url);
+            builder.AddAttribute(9, "src", EmbeddedScript.Overlay.Url);
             builder.CloseElement();
         }
     }

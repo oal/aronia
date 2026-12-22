@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PageTemplate, AroniaPreview } from "@aronia-cms/tanstack-start";
+import { PageTemplate, AroniaPreview, AroniaStatistics } from "@aronia-cms/tanstack-start";
 import type { Schema } from "../aronia.gen";
 import { isLocale } from "../i18n";
 import { headOf } from "../seo";
@@ -47,6 +47,7 @@ function CatchAll() {
   const { page, preview, latest, details, nav } = Route.useLoaderData();
   return (
     <AroniaPreview session={preview}>
+      <AroniaStatistics page={page} preview={preview} />
       <LatestArticles.Provider value={latest}>
         <ArticleDetailsContext.Provider value={details}>
           <SectionNavContext.Provider value={nav}>

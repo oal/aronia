@@ -509,6 +509,12 @@
           "libstemmer.net": "[2.2.3, )"
         }
       },
+      "aronia.statistics": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.AspNetCore": "[0.1.0, )"
+        }
+      },
       "aronia.testing": {
         "type": "Project",
         "dependencies": {

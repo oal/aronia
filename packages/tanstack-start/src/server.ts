@@ -6,6 +6,7 @@ import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-rout
 import { getRequest, getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import {
   AroniaError,
+  ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
   budgetTags,
@@ -24,6 +25,7 @@ import {
   type TagCache,
   type Visitor,
 } from "@aronia-cms/client";
+import { createCollector } from "@aronia-cms/client/collector";
 import {
   handlePreviewRequest,
   previewSessionOf,
@@ -278,6 +280,8 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
         if (result.kind === "redirect") {
           throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }
+        // Which page this is, for the count of what bots fetch: the handler takes it off again.
+        setResponseHeader(ENTRY_HEADER, `${result.entry.id};${result.entry.locale}`);
         return { page: result, preview, site: offOrigin && site !== null ? { ...site, indexable: false } : site };
       } catch (error) {
         if (isAroniaError(error, "not_found")) throw notFound();
@@ -331,11 +335,17 @@ export interface AroniaHandlerOptions {
    * request's resolved site in a header instead; this is for a handler whose pages don't use it.
    */
   site?: string;
+  /**
+   * The statistics module's part (docs/spec/07-frontend.md#statistics): `/__aronia/collect`, which the page's
+   * `<AroniaStatistics>` and search boxes post to, and the count of what bots fetch, sent to the CMS with
+   * `ARONIA_STATISTICS_TOKEN` (without it nothing is counted). `false` leaves both out. Default true.
+   */
+  statistics?: boolean;
 }
 
 /**
- * Wraps the app's request handler (the server entry's `fetch`): the preview routes, the revalidate endpoint, then the
- * page cache for everything else (requests in preview bypass it). Mount it in src/server.ts:
+ * Wraps the app's request handler (the server entry's `fetch`): the preview routes, the revalidate endpoint, the
+ * statistics' collect endpoint, then the page cache for everything else (requests in preview bypass it). Mount it in src/server.ts:
  *
  * ```ts
  * import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
@@ -360,21 +370,23 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
-  /** Caps a response's tag header on the way out (server functions merge the full set until the end) and drops the site header. */
+  const collector = options.statistics === false ? null : createCollector({ url: () => cmsUrl(options), token: () => env("ARONIA_STATISTICS_TOKEN") });
+  /** Caps a response's tag header on the way out (server functions merge the full set until the end) and drops the site and entry headers. */
   const capped = (response: Response): Response => {
     const bound = response.headers.get(SITE_HEADER)?.trim() || options.site;
     const value = response.headers.get(tagHeader);
     const tags = tagsOf(value);
     const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    const hasSiteHeader = response.headers.has(SITE_HEADER);
-    if ((value === null || header === value) && !hasSiteHeader) return response;
+    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER);
+    if ((value === null || header === value) && !internal) return response;
     const headers = new Headers(response.headers);
     if (value !== null) {
       if (cappedTags.length > 0) headers.set(tagHeader, header);
       else headers.delete(tagHeader);
     }
     headers.delete(SITE_HEADER);
+    headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   return async (request, next) => {
@@ -391,7 +403,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
     });
     if (preview) return preview;
-    if (new URL(request.url).pathname === revalidatePath) {
+    const publicUrl = new URL(request.url);
+    if (publicUrl.pathname === revalidatePath) {
       const secret = configuredSecret();
       if (!secret) return new Response("Revalidation isn't configured (ARONIA_REVALIDATE_SECRET).", { status: 404 });
       if (!revalidate || revalidateSecret !== secret) {
@@ -408,6 +421,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     }
     // Requests in preview never touch the cache (their responses are private, no-store anyway).
     const inPreview = previewTokenOfRequest(request) !== null;
+    const site = options.site ?? null;
+    const collected = await collector?.handle(request, { publicUrl, site: async () => site, preview: inPreview });
+    if (collected) return collected;
     // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
     const render = options.site === undefined
       ? next
@@ -419,6 +435,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
       };
     const response = cache && !inPreview ? await cache.handle(request, render) : await render(request);
+    // Outside the cache, so a page it answers counts too.
+    collector?.page(request, response, { publicUrl, site, preview: inPreview });
     return capped(response);
   };
 }

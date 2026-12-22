@@ -1,10 +1,11 @@
 // The client-safe half of the adapter: what routes and components import. Server-only code (reading the preview
 // cookie, response headers, the revalidate endpoint, the page cache) is in "@aronia-cms/tanstack-start/server".
 
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
-import { useCallback, type ReactNode } from "react";
+import { useRouter, useRouterState, type AnyRouter } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { alternateLinks, canonicalUrl, jsonLd, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
-import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
+import { countMissing, countView } from "@aronia-cms/client/statistics";
+import { PreviewBridge, PreviewProvider, usePreview } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
 export { ComponentItem, ComponentList, defineTemplates, Image, PageProvider, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePage, usePreview } from "@aronia-cms/react";
@@ -46,6 +47,44 @@ async function refreshPage(router: AnyRouter): Promise<void> {
 
 /** A page's structured data as TanStack Router's `script:ld+json` takes it (the router writes and escapes the script). */
 export type AroniaJsonLd = JsonLdGraph & Record<string, any>;
+
+export type AroniaStatisticsProps =
+  | {
+      /** The page `loadPage` returned: its entry and locale are what is counted. */
+      page: { entry: { id: string; locale: string } };
+      /** The preview session: nothing is counted in a preview. */
+      preview?: PreviewSession | null;
+      missing?: never;
+    }
+  | {
+      /** On the not-found page: the address is missing. */
+      missing: true;
+      page?: never;
+      preview?: PreviewSession | null;
+    };
+
+/**
+ * Counts the page for the statistics module (docs/spec/07-frontend.md#statistics): a view of the page's entry, also after
+ * navigation in the browser, or (`missing`, in the not-found component) that the address leads nowhere. It renders
+ * nothing, and a site without the module's token counts nothing.
+ */
+export function AroniaStatistics({ page, preview = null, missing }: AroniaStatisticsProps): null {
+  // The address once the router has arrived there: on the way, the page shown is still the one before.
+  const address = useRouterState({ select: ({ location, resolvedLocation }) => (resolvedLocation?.pathname === location.pathname ? location.pathname : null) });
+  const inPreview = usePreview() !== null || preview !== null;
+  const entry = page?.entry.id;
+  const locale = page?.entry.locale;
+  const counted = useRef<string | null>(null);
+  useEffect(() => {
+    if (address === null || inPreview) return;
+    const key = `${missing === true} ${entry} ${locale} ${address}`;
+    if (counted.current === key) return;
+    counted.current = key;
+    if (missing) countMissing();
+    else if (entry !== undefined && locale !== undefined) countView({ entry, locale });
+  }, [address, inPreview, missing, entry, locale]);
+  return null;
+}
 
 /** What `seoHead` returns: TanStack Router's `head()` shape. */
 export interface AroniaHead {

@@ -26,6 +26,8 @@
     "./Image.astro": "./components/Image.astro",
     "./PageTemplate.astro": "./components/PageTemplate.astro",
     "./AroniaPreview.astro": "./components/AroniaPreview.astro",
+    "./AroniaStatistics.astro": "./components/AroniaStatistics.astro",
+    "./SearchStatistics.astro": "./components/SearchStatistics.astro",
     "./SeoHead.astro": "./components/SeoHead.astro"
   },
   "files": ["dist", "components"],

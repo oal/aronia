@@ -2178,6 +2178,25 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
   them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
 
+## Statistics
+
+What a front end does for the optional [statistics module](10-platform.md#statistics) (the exact contract is the
+[plan](../plans/statistics.md)). The same in TanStack Start, Astro and Razor:
+
+- **In the browser**, for people. A component on the page (`<AroniaStatistics page={page} />`, `AroniaStatistics.astro`, `<SiteStatistics />`) says which entry
+  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing. A search box uses
+  `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
+  opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
+- **On the server**, for bots. `aroniaHandler`, `aroniaMiddleware` and the Razor site's endpoints see each page's response **outside the page cache**. A page
+  carries its entry and locale in an internal header, `Aronia-Entry`, that the cache keeps and the adapter removes on the way out, so a cached page
+  counts too. Only a request that looks automated is looked at further.
+- **To the CMS** in batches, every ten seconds or hundred events, with `ARONIA_STATISTICS_TOKEN` ([09](09-security.md#statistics)). A page never waits for
+  it: a batch that fails is dropped, and counting stops for a while when the token is refused. Without a token nothing is sent. A Razor site in the CMS's
+  host hands its counts over in process, with no token; one in a host of its own sends them with `Aronia:Statistics:Forward:Url` and `:Token`.
+- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403.
+
+A site behind a CDN that caches pages still counts people, not the bots the CDN answers. A site with no server at all can't collect.
+
 ## Structured data
 
 Every page gets its schema.org structured data as JSON-LD: one graph in one script in the head, written by `seoHead` from

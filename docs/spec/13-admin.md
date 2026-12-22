@@ -33,10 +33,11 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 
 | Section | What it holds |
 |---|---|
-| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C) |
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C); the first four findings of [Statistics](#statistics) |
 | **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
+| **Statistics** | What people and AI find and read, as things to do; only on a host with the module ([Statistics](#statistics)) |
 | **People** | Users, invitations and roles, for administrators ([People](#people)) |
 | **Settings** | The person's own language, passkeys and connections, and the sites as configured ([Settings](#settings)) |
 | **System** | Webhooks, jobs and event handlers, for whoever holds their permissions ([System](#system), M18-C) |
@@ -1998,6 +1999,35 @@ the dry run answers.
 Stories: `src/pages/system/*.stories.tsx` (every page and dialog, on `systemHost` in `testing/fixtures.ts`); tests:
 `test/system.test.tsx`; the browser proof is `m18cFlow` in `scripts/admin-shots.mjs`, run by `scripts/e2e-admin.sh`
 (screenshots in `artifacts/admin-shots/m18-c/`).
+
+## Statistics
+
+Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
+operations. Each word and state is in the [plan](../plans/statistics.md#12-the-admin).
+
+- **The section** (`/admin/statistics`) follows the site switcher and opens on **To do**: findings, each with a count, why it matters and an action, in three
+  groups (people can't find it; AI may be out of date; popular, but not updated in a year). A finding can be dismissed, for everyone on the site; it comes back when its count has
+  doubled or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for the last 7, 28 or 90 days.
+- **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
+  fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
+- **Elsewhere**: Home shows the first four findings; the entry editor's Details tab has the page's numbers, with its publishes marked on the chart;
+  unpublishing or deleting an entry says how much it was read and fetched in the last 28 days.
+- **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
+  layer the person works in.
+- **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
+- **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
+  counted.
+- When nothing is collected yet, or this host doesn't count, the section says why and what to do. Every tab ends with a line saying that its numbers won't
+  match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
+- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
+  strangers: they are shown as text, and wrap wherever they are long.
+
+*As built*: `pages/statistics` (`Statistics.tsx` is the frame, one file per tab, `PagePanel.tsx` the page's numbers here and in the editor, `WorthALook.tsx`
+Home's panel and what unpublishing and deleting say, `RedirectDialog.tsx`), `model/statistics.ts` for the addresses and what a change reads as, and two components of
+general use: `Charts.tsx` (a line by day, a spark and bars, drawn as SVG attributes; the days by arrow keys, or as a table) and `Toast.tsx` (what was just done, with
+Undo; it stays until closed). The filter, sorting, period and opened page are in the address. Tests: `test/statistics.test.tsx`, the stories (on
+`testing/statisticsFixtures.ts`), the demonstration's scenes `statistics` and `statistics-pages`, and `statisticsFlow` in the browser (`E2E_ONLY=statistics`), which
+posts counts to a real host's collect endpoint.
 
 ## Permissions in the admin
 

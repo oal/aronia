@@ -2989,6 +2989,7 @@
               "fieldConflict",
               "fieldHidden",
               "fieldInvalid",
+              "finding",
               "gone",
               "handler",
               "handlerDeclared",
@@ -3551,6 +3552,12 @@
             "reason": "handler",
             "description": "No event handler of the name is declared here, and none has a cursor.",
             "hint": "List the event handlers with handlers.list (aronia handlers ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "finding",
+            "description": "The site's statistics hold no finding with the id now.",
+            "hint": "List the findings with statistics.findings: one goes away once what it asked for is done."
           },
           {
             "code": "not_found",

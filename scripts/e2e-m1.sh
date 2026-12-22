@@ -13,6 +13,9 @@
 #      documents register (aronia graphql register) and run by id over GET with ETag/304, cache tags and a preview
 #      token's no-store; a production host runs only registered documents, and the built front end renders the article
 #      page's GraphQL part against it.
+#   (issue 254) Statistics on that production pair, with a token the CLI made: headless Chromium (playwright-core, installed
+#      once into ARONIA_E2E_PLAYWRIGHT, default ~/.cache/aronia/playwright) reads a page, searches, opens a result and
+#      meets a missing page, and GPTBot fetches the page twice: the operations have them.
 #   (multi-site) The sample's second site, the help centre (docs, https://docs.example.com): resolve?url= by its host, the
 #      front end picking it by the request's host name (its pages, sitemap and robots.txt, the shared author in a guide's
 #      byline, Vary: Host), a token of its site previewing its draft there, and neither site answering the other's pages.
@@ -32,6 +35,8 @@ PROD_PORT="${ARONIA_E2E_PROD_PORT:-5186}"
 PROD_WEB_PORT="${ARONIA_E2E_PROD_WEB_PORT:-3186}"
 CONTAINER="${ARONIA_E2E_CONTAINER:-aronia-e2e-m1-pg-$$}"
 WORK="$ROOT/artifacts/e2e-m1"
+PLAYWRIGHT="${ARONIA_E2E_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
+PLAYWRIGHT_VERSION="1.65.0"
 CMS="http://127.0.0.1:$CMS_PORT"
 WEB="http://127.0.0.1:$WEB_PORT"
 PROD="http://127.0.0.1:$PROD_PORT"
@@ -233,14 +238,18 @@ UNKNOWN="$(printf '%064d' 0)"
 [[ "$(json '$.errors[0].extensions.reason' <"$WORK/gql-unknown.json")" == "trustedDocument" ]] || fail "an unregistered id isn't reason trustedDocument"
 ok "an unregistered id is not_found/trustedDocument"
 
-# A production host over the same database: trusted documents only (ad-hoc ones refused), no introspection.
-(
-  cd samples/Example.Cms
+# A production host over the same database: trusted documents only (ad-hoc ones refused), no introspection. It knows
+# the main site by its origin, counts statistics, and shows a term from its first search.
+prod_host() {
+  cd "$ROOT/samples/Example.Cms"
   ASPNETCORE_ENVIRONMENT=Production \
   ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
   Aronia__Identity__Issuer="$PROD" Blobs__Root="$WORK/blobs" Aronia__Media__StagingDirectory="$WORK/staging-prod" \
-  exec dotnet bin/Debug/net10.0/Example.Cms.dll --urls "$PROD"
-) >"$WORK/prod.log" 2>&1 &
+  Aronia__Access__Grants__kari__User=kari@example.com Aronia__Access__Grants__kari__Roles__0=admin \
+  Aronia__Sites__main__Origin="$PROD_WEB" Aronia__Statistics__FlushInterval=00:00:01 Aronia__Statistics__MinTermSearches=1 \
+  exec dotnet bin/Debug/net10.0/Example.Cms.dll "$@"
+}
+(prod_host --urls "$PROD") >"$WORK/prod.log" 2>&1 &
 PROD_PID=$!
 wait_for "$PROD/api/query/v1/schema" "The production host"
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$PROD/api/query/v1/graphql?id=$DOC_ID&variables=$VARS")" == "200" ]] || fail "the production host doesn't run the registered document"
@@ -260,10 +269,17 @@ pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-
 WEB_PID=$!
 wait_for "$WEB/journal/2026/layering-for-autumn-hikes" "The front end"
 # The same build against the production host, where only registered GraphQL documents run: the article page's author
-# card comes from GraphQL, so it renders only if the front end sent the trusted document's id.
+# card comes from GraphQL, so it renders only if the front end sent the trusted document's id. It has a token for sending
+# statistics, made by the CLI as a user (nothing the local developer makes works in production).
+KARI="$( (prod_host bootstrap-token kari@example.com "The end-to-end test" admin content:read content:write) 2>"$WORK/bootstrap.log" | tail -1)"
+[[ "$KARI" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token"; }
+prod_op() { ARONIA_TOKEN="$KARI" aronia op "$@" --env "$PROD" --json; }
+prod_op tokens.create name="Website statistics" kind=service 'scopes=["statistics:collect"]' 'roles=["viewer"]' >"$WORK/stats-token.json" || { cat "$WORK/stats-token.json" >&2; fail "making the statistics token failed"; }
+PROD_SECRET="whsec_$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"   # the page cache needs one
+STATS_TOKEN="$(json '$.data.secret' <"$WORK/stats-token.json")"
 (
   cd samples/web
-  NODE_ENV=production ARONIA_URL="$PROD" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
+  NODE_ENV=production ARONIA_URL="$PROD" ARONIA_STATISTICS_TOKEN="$STATS_TOKEN" ARONIA_REVALIDATE_SECRET="$PROD_SECRET" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
     --static ../client --port "$PROD_WEB_PORT" --host 127.0.0.1
 ) >"$WORK/prod-web.log" 2>&1 &
 PROD_WEB_PID=$!
@@ -281,10 +297,58 @@ curl -fsS -o "$WORK/prod-dealers.html" "$PROD_WEB/journal/2026/spring-2027-for-d
 expect_contains "$WORK/prod-dealers.html" '<meta name="robots" content="noindex"/>' "the article whose seo.noIndex is set is noindex"
 curl -fsS -o "$WORK/prod-robots.txt" "$PROD_WEB/robots.txt"
 expect_contains "$WORK/prod-robots.txt" 'Allow: /' "robots.txt allows everything on an indexable site"
-expect_contains "$WORK/prod-robots.txt" "Sitemap: $PROD_WEB/sitemap.xml" "robots.txt names the sitemap (on the request's origin: the production host has none configured)"
+expect_contains "$WORK/prod-robots.txt" "Sitemap: $PROD_WEB/sitemap.xml" "robots.txt names the sitemap (on the site's origin)"
 curl -fsS -o "$WORK/prod-sitemap.xml" "$PROD_WEB/sitemap.xml"
 expect_contains "$WORK/prod-sitemap.xml" "<loc>$PROD_WEB/journal/2026/layering-for-autumn-hikes</loc>" "the sitemap lists the articles"
 expect_missing "$WORK/prod-sitemap.xml" 'spring-2027-for-dealers' "the sitemap leaves out the article hidden from search engines"
+
+step "Statistics: a browser reads a page and searches, a bot fetches the page twice (issue 254)"
+export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
+if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
+  mkdir -p "$PLAYWRIGHT"
+  [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
+  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
+fi
+node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+READ="/journal/2026/layering-for-autumn-hikes"
+E2E_WEB="$PROD_WEB" E2E_READ="$READ" E2E_PLAYWRIGHT="$PLAYWRIGHT" node --input-type=module -e '
+import { createRequire } from "node:module";
+const { chromium } = createRequire(process.env.E2E_PLAYWRIGHT + "/node_modules/")("playwright-core");
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  // Every count the pages send, and the CMS never: what they post goes to the site.
+  const posted = (type) => page.waitForResponse((r) => new URL(r.url()).pathname === "/__aronia/collect" && JSON.parse(r.request().postData()).type === type, { timeout: 15000 })
+    .then((r) => { if (r.status() !== 204) throw new Error(`a ${type} was answered ${r.status()}`); });
+  const step = (type, act) => Promise.all([posted(type), act()]);
+  await step("view", () => page.goto(process.env.E2E_WEB + process.env.E2E_READ));
+  await page.goto(process.env.E2E_WEB + "/search");
+  await page.getByRole("searchbox", { name: "Search the site" }).fill("Workshop");
+  await step("search", () => page.getByRole("button", { name: "Search" }).click());
+  await step("searchClick", () => page.locator(".search-results a").first().click());
+  await step("missing", () => page.goto(process.env.E2E_WEB + "/no-such-page"));
+} finally {
+  await browser.close();
+}' || fail "the browser's part failed"
+ok "a page, a search, a result opened and a missing page are posted to the site, which answers 204"
+GPTBOT="Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; +https://openai.com/gptbot)"
+for _ in 1 2; do curl -fsS -D "$WORK/bot.headers" -o /dev/null -A "$GPTBOT" "$PROD_WEB$READ"; done
+grep -qi "^x-aronia-cache: hit" "$WORK/bot.headers" || fail "the bot's second fetch wasn't from the page cache"
+! grep -qi "$CHILD_ID" <(grep -vi '^cache-tag:' "$WORK/bot.headers") || fail "a header but Cache-Tag names the entry"
+READ_ID="$(curl -fsS "$PROD/api/query/v1/sites/main/resolve?path=$READ" | json '$.entry.id')"
+for _ in $(seq 1 30); do
+  prod_op statistics.entry entry="$READ_ID" >"$WORK/stats-entry.json" || { cat "$WORK/stats-entry.json" >&2; fail "statistics.entry failed"; }
+  [[ "$(json '[$.data.views, $.data.fetches]' <"$WORK/stats-entry.json")" == "[1,2]" ]] && break
+  sleep 1
+done
+[[ "$(json '[$.data.views, $.data.entrances, $.data.fetches]' <"$WORK/stats-entry.json")" == "[1,1,2]" ]] || { cat "$WORK/stats-entry.json" >&2; fail "the page doesn't have one view and two fetches"; }
+prod_op statistics.site site=main >"$WORK/stats-site.json" || { cat "$WORK/stats-site.json" >&2; fail "statistics.site failed"; }
+[[ "$(json '$.data.fetches' <"$WORK/stats-site.json")" == "2" ]] || { cat "$WORK/stats-site.json" >&2; fail "the site doesn't have the bot's two fetches"; }
+prod_op statistics.searches site=main >"$WORK/stats-searches.json" || { cat "$WORK/stats-searches.json" >&2; fail "statistics.searches failed"; }
+[[ "$(json '$.data.items.map((i) => [i.term, i.searches, i.clicks])' <"$WORK/stats-searches.json")" == '[["workshop",1,1]]' ]] || { cat "$WORK/stats-searches.json" >&2; fail "the search and its click aren't counted"; }
+prod_op statistics.missing site=main >"$WORK/stats-missing.json" || { cat "$WORK/stats-missing.json" >&2; fail "statistics.missing failed"; }
+expect_contains "$WORK/stats-missing.json" '/no-such-page' "the missing page is listed"
+ok "aronia op statistics.entry has one view, an entrance, and GPTBot's two fetches (the second from the page cache), and statistics.searches the search with its click"
 kill "$PROD_WEB_PID" 2>/dev/null; wait "$PROD_WEB_PID" 2>/dev/null; PROD_WEB_PID=""
 kill "$PROD_PID" 2>/dev/null; wait "$PROD_PID" 2>/dev/null; PROD_PID=""
 

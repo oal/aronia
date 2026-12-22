@@ -9,6 +9,7 @@ import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { RecentUse } from "../statistics/WorthALook.js";
 import type { PlainKey } from "../../i18n/types.js";
 
 export type EntryAction = "unpublish" | "delete" | "restore" | "duplicate";
@@ -141,6 +142,7 @@ export function EntryActionDialog({
                 </p>
                 <p>{t(TEXTS[action])}</p>
                 <p className="muted">{changeset ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
+                {action === "unpublish" || action === "delete" ? <RecentUse entry={entry} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (
                   <p data-testid="entry-action-effects">{t("content.action.effects", { count: effects.length })}</p>

@@ -1,12 +1,14 @@
 using System.Text.Json.Nodes;
 using Example.Model;
 using Example.Razor;
+using Example.Razor.Templates;
 using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Razor;
 using Aronia.Sqlite;
+using Aronia.Statistics;
 
 // The sample site in Razor: the CMS, its admin and the site in one process, without Node. It is the same site as
 // samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
@@ -33,6 +35,8 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
     // The uploads of samples/Example.Cms, which has the same database.
     .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "..", "Example.Cms", "data", "blobs"))
     .AddAdmin()
+    // How people and AI find and read the site, by page. Counted outside development, or with Aronia:Statistics:Enabled.
+    .AddStatistics()
     .AddRazorSite<App>(site =>
     {
         // For the structured data in every page's head.
@@ -45,4 +49,5 @@ var app = builder.Build();
 app.MapStaticAssets();
 // The CMS's own addresses (/api, /admin, …) and, behind every other endpoint, the site's pages, sitemap.xml and robots.txt.
 app.MapAronia();
+app.MapMethods("/search", ["GET", "HEAD"], (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
 app.Run();

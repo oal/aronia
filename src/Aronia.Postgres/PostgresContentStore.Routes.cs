@@ -672,11 +672,11 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             """
-            SELECT entry_id, position, type, changeset_id, payload::text FROM events
+            SELECT entry_id, position, type, changeset_id, payload::text, at FROM events
             WHERE entry_id = ANY($1) AND type IN ('entry.published', 'entry.unpublished', 'entry.deleted', 'entry.restored')
             ORDER BY entry_id, position
             """,
-            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            r => new PublicationEventRow(r.GetGuid(0), r.GetInt64(1), r.GetString(2), r.GetUuid(3), r.GetObject(4), r.GetTime(5)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
         CancellationToken ct)
@@ -1170,6 +1170,16 @@ internal sealed partial class PostgresContentStore
             ) c
             ORDER BY p.n, c.path LIMIT $6
             """;
+    }
+
+    public async ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct,
+            """
+            SELECT EXISTS (SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                           WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind = 'anchor' AND a.anchor_entry_id = $4 AND r.entry_id <> ALL ($5))
+            """, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.UuidArray(except));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>

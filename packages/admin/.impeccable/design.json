@@ -207,6 +207,20 @@
         "dark": "#7fb8e6",
         "cssVar": "--person"
       },
+      "chart-people": {
+        "role": "chart",
+        "displayName": "People Violet",
+        "canonical": "#4a40b4",
+        "dark": "#aeb3f7",
+        "cssVar": "--chart-people"
+      },
+      "chart-ai": {
+        "role": "chart",
+        "displayName": "AI Grey",
+        "canonical": "#6a688a",
+        "dark": "#9496b6",
+        "cssVar": "--chart-ai"
+      },
       "site-1-soft": {
         "role": "site",
         "displayName": "Site Blue (a site's letter tile)",
@@ -676,6 +690,22 @@
       "description": "The / menu in rich text: a listbox at the caret, grouped (In the text, Elsewhere in this article), each item an icon tile, its name and its shortcut or where it lands.",
       "html": "<div class=\"ds-slash\" role=\"listbox\" aria-label=\"Insert into Text\"><div class=\"ds-slash-g\">In the text</div><div class=\"ds-slash-i ds-on\" role=\"option\" aria-selected=\"true\"><b>H</b> Heading 2 <small>## and a space</small></div><div class=\"ds-slash-g\">Elsewhere in this article</div><div class=\"ds-slash-i\" role=\"option\" aria-selected=\"false\"><b>+</b> Banner <small>→ Sections</small></div></div>",
       "css": ".ds-slash{width:340px;padding:6px;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-lg)}.ds-slash-g{font-size:.75rem;color:var(--text-2);padding:6px 8px}.ds-slash-i{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px}.ds-slash-i small{margin-left:auto;color:var(--text-3)}.ds-on{background:var(--accent-soft)}"
+    },
+    {
+      "name": "Finding",
+      "kind": "custom",
+      "refersTo": "stats-finding",
+      "description": "Statistics, To do: a count with its unit, what it is and why, one action and a quiet Dismiss.",
+      "html": "<div class=\"ds-finding\"><span class=\"ds-finding-n\">41<small>searches</small></span><span><strong>“gift card” finds nothing</strong><small>The site's search gives no results for it.</small></span><button class=\"ds-finding-a\">Create a page</button></div>",
+      "css": ".ds-finding{display:flex;gap:20px;align-items:center;padding:14px 20px;background:var(--surface);color:var(--text)}.ds-finding small{display:block;font-size:.8125rem;font-weight:400;color:var(--text-3)}.ds-finding-n{font-size:1.375rem;font-weight:700}.ds-finding-a{margin-left:auto;min-height:32px;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text)}"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "What was just done, with Undo; it stays until it is closed or the next takes its place.",
+      "html": "<div class=\"ds-toast\" role=\"status\">Dismissed for everyone. <button>Undo</button></div>",
+      "css": ".ds-toast{display:inline-flex;gap:12px;align-items:center;padding:10px 14px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-lg)}.ds-toast button{min-height:32px;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text)}"
     }
   ],
   "narrative": {

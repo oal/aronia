@@ -86,7 +86,7 @@ public sealed class AdminFoundationTests : IDisposable
         // A viewer with an admin-scoped token: what its grants allow, the scope notwithstanding.
         using var viewer = await ClientAsync(host, Viewer);
         var theirs = (await viewer.GetJson("access")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(["content.read"], JsonAssert.Strings(theirs["permissions"]));
+        Assert.Equal(["content.read", "statistics.read"], JsonAssert.Strings(theirs["permissions"]));
         Assert.False((bool)theirs["publishDirectly"]!);
         Assert.False((bool)theirs["approve"]!);
         Assert.DoesNotContain("entries.update", JsonAssert.Strings(theirs["operations"]));
@@ -98,7 +98,7 @@ public sealed class AdminFoundationTests : IDisposable
         // An editor whose token carries content:read only: grants ∩ scopes.
         using var reading = await ClientAsync(host, Editor, "content:read");
         var narrowed = (await reading.GetJson("access")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(["content.read"], JsonAssert.Strings(narrowed["permissions"]));
+        Assert.Equal(["content.read", "statistics.read"], JsonAssert.Strings(narrowed["permissions"]));
         Assert.Equal(["content:read"], JsonAssert.Strings(narrowed["scopes"]));
         Assert.False((bool)narrowed["approve"]!);
         // The editor lacks the SEO permission: the article's SEO field is read-only for them.

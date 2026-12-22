@@ -12,6 +12,7 @@ using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.Statistics;
 
 namespace Aronia.IntegrationTests;
 
@@ -34,15 +35,15 @@ public sealed partial class AuthorizationMatrixTests
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
     {
         ["admin"] = ["*"],
-        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "assistant.use"],
-        ["viewer"] = ["content.read"],
+        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "assistant.use", "statistics.read"],
+        ["viewer"] = ["content.read", "statistics.read"],
     };
 
     private static readonly HashSet<string> BuiltIn = new(StringComparer.Ordinal)
     {
         "content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "schema.apply",
         "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
-        "graphql.register", "sync.readPersonalData", "content.backdate", "assistant.use",
+        "graphql.register", "sync.readPersonalData", "content.backdate", "assistant.use", "statistics.read",
     };
 
     /// <summary>
@@ -57,6 +58,12 @@ public sealed partial class AuthorizationMatrixTests
 
     /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>, <c>content.backdate</c>).</summary>
     private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData", "content.backdate" };
+
+    /// <summary>The statistics that aren't about an entry: a grant limited to some of a site's types can't read them.</summary>
+    private static readonly HashSet<string> WholeSite = new(StringComparer.Ordinal)
+    {
+        "statistics.site", "statistics.searches", "statistics.missing", "statistics.referrers", "statistics.bots", "statistics.dismiss",
+    };
 
     private enum Kind { Anonymous, ReadToken, PreviewToken, LocalDeveloper, User }
 
@@ -74,6 +81,7 @@ public sealed partial class AuthorizationMatrixTests
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms
             .AddSite<MainSite>().AddSite<DocsSite>()
             .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default)
+            .AddStatistics()
             .AddIdentity(),
             configuration: new Dictionary<string, string?>
             {
@@ -141,7 +149,7 @@ public sealed partial class AuthorizationMatrixTests
     private static bool ScopeCovers(string[] scopes, string permission) =>
         scopes.Contains("admin") || permission switch
         {
-            "content.read" or "sync.readPersonalData" => scopes.Contains("content:read"),
+            "content.read" or "sync.readPersonalData" or "statistics.read" => scopes.Contains("content:read"),
             "content.write" or "assets.upload" or "content.visibility" or "content.backdate" or "assistant.use" => scopes.Contains("content:write"),
             "content.publish" => scopes.Contains("content:publish"),
             "content.delete" => scopes.Contains("content:delete"),
@@ -230,6 +238,11 @@ public sealed partial class AuthorizationMatrixTests
                     var problem = CheckShape(reply, label, failures);
                     var actual = problem is null ? (Outcome)new Allowed() : problem;
                     counts[$"{(expected is Allowed ? "allowed" : "refused")}"] = counts.GetValueOrDefault(expected is Allowed ? "allowed" : "refused") + 1;
+                    // Numbers about a whole site need the permission on all of it (docs/plans/statistics.md, item 9).
+                    if (credential.Label == "editor limited to tags" && WholeSite.Contains(operation.Name) && expected is Allowed)
+                    {
+                        expected = new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+                    }
                     // A limited grant may refuse a call the policy lets through for the entries it touches: the refusal names them.
                     if (credential.Limited && expected is Allowed && actual is Problem { Reason: "missingPermission" } &&
                         reply.Body?["errors"]?.AsArray().All(e => ((string?)e?["pointer"])?.StartsWith("/entries/", StringComparison.Ordinal) == true) == true &&

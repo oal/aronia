@@ -153,6 +153,7 @@ public sealed partial class SiteLocalePlanTests
             }
             Assert.True(found == entry, $"{path} leads to {(found is null ? "nothing" : names.GetValueOrDefault(found, found))} at {at}, not {names[entry]}");
         }
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "docs", "/missing", "/old/setup", "/gone", "/both")).Differences);
 
         // A page below a live one publishes without naming locales, as on a fresh site.
         var guide = names.Single(n => n.Value == "guide").Key;
@@ -182,6 +183,7 @@ public sealed partial class SiteLocalePlanTests
         var moved = (await Routes.ResolveAsync(host, "/old/setup", "docs")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("/nb/guide/setup", (string?)moved["location"]);
         Assert.Equal("nb", (string?)moved["locale"]);
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "docs", "/missing", "/old/setup", "/gone", "/both")).Differences);
     }
 
     /// <summary>
@@ -211,6 +213,7 @@ public sealed partial class SiteLocalePlanTests
         var both = (await Routes.ResolveAsync(host, "/both", "docs")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal($"/{winner}/guide", (string?)both["location"]);
         Assert.Equal(winner, (string?)both["locale"]);
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "docs", "/missing", "/old/setup", "/gone", "/both")).Differences);
     }
 
     /// <summary>

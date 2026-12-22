@@ -125,6 +125,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>Users, OAuth clients' metadata, authorizations, codes and refresh tokens.</summary>
     IIdentityStore Identity { get; }
 
+    /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
+    IStatisticsStore Statistics { get; }
+
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
@@ -640,6 +643,9 @@ public interface IContentStore
 
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetAnchoredEntriesAsync(string siteId, string locale, string key, Guid? anchorEntry, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Whether an entry not among <paramref name="except"/> has a route (canonical or fallback) stored below a reference prefix.</summary>
+    ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
 
     /// <summary>The anchor rows of a key at a path in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken cancellationToken);
@@ -1280,6 +1286,13 @@ public interface IQueryStore
     /// another after the site's default locale or URL strategy changed.
     /// </summary>
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRouteAsync"/> for many paths, each in its locale, in a constant number of statements (one read on SQLite): what each matches, in their order.</summary>
+    ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRedirectsAsync(string, IReadOnlyList{string}, string, DateTimeOffset, CancellationToken)"/> for many paths, each in locales of its own.</summary>
+    ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// The stack's overlap in a site: entries that more than one of its layers drafts or records a change of (with a document

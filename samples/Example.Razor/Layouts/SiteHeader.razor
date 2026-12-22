@@ -1,4 +1,4 @@
-@* The wordmark, the `main` menu and the language switch. *@
+@* The wordmark, the `main` menu, the search page and the language switch. *@
 @inherits SiteComponent
 
 <header class="site-header">
@@ -31,6 +31,11 @@
                     }
                 </ul>
             </nav>
+        }
+        @* The search page is in the default locale alone (Templates/SearchPage.razor). *@
+        @if (Request.Locale == Site.Scope.Site.DefaultLocale)
+        {
+            <a class="search-link" href="/search" aria-current="@(Request.HttpContext.Request.Path == "/search" ? "page" : null)">Search</a>
         }
         <nav class="language" aria-label="@Request.Words().Language">
             <ul>

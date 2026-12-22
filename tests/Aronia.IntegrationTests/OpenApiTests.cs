@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
 using Aronia.Operations;
+using Aronia.Statistics;
 
 namespace Aronia.IntegrationTests;
 
@@ -11,6 +12,9 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class OpenApiTests
 {
+    /// <summary>The core's operations and the statistics module's: what the document and the typed client describe.</summary>
+    private static OperationCatalog Catalog() => new([.. CoreOperations.Descriptors, .. StatisticsOperations.Descriptors], [StatisticsJsonContext.Default]);
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -26,7 +30,7 @@ public sealed class OpenApiTests
     [Fact]
     public void The_committed_openapi_document_is_current()
     {
-        var generated = OpenApiDocument.Build(new OperationCatalog(CoreOperations.Descriptors)).ToJsonString(OpenApiDocument.WriteOptions) + "\n";
+        var generated = OpenApiDocument.Build(Catalog()).ToJsonString(OpenApiDocument.WriteOptions) + "\n";
         var path = Path.Combine(RepoRoot(), "docs", "openapi", "authoring.v1.json");
         if (Environment.GetEnvironmentVariable("ARONIA_UPDATE_SNAPSHOTS") == "1")
         {
@@ -60,7 +64,7 @@ public sealed class OpenApiTests
     [Fact]
     public void Every_operation_has_a_path_typed_responses_and_its_reasons()
     {
-        var catalog = new OperationCatalog(CoreOperations.Descriptors);
+        var catalog = Catalog();
         var document = OpenApiDocument.Build(catalog);
         Assert.Equal("3.1.1", (string?)document["openapi"]);
         foreach (var operation in catalog.Operations)
@@ -72,6 +76,11 @@ public sealed class OpenApiTests
             Assert.NotNull(item["responses"]![http.SuccessStatus.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
             Assert.Equal(operation.Metadata.Reasons.Count, item["x-aronia-reasons"]!.AsArray().Count);
         }
+        // A module's operations say whose they are, and the document says what that means.
+        Assert.Equal(StatisticsOperations.Descriptors.Select(d => d.Name).Order(StringComparer.Ordinal),
+            document["paths"]!.AsObject().SelectMany(p => p.Value!.AsObject()).Where(o => (string?)o.Value!["x-aronia-module"] == "statistics").Select(o => (string?)o.Value!["operationId"]).Order(StringComparer.Ordinal));
+        Assert.Contains("x-aronia-module", (string?)document["info"]!["description"], StringComparison.Ordinal);
+        Assert.DoesNotContain("x-aronia-module", OpenApiDocument.Build(new OperationCatalog(CoreOperations.Descriptors)).ToJsonString(), StringComparison.Ordinal);
         // If-Match is an entry's draft revision or a changeset's version, and each says its own.
         string? IfMatch(string path, string method) => (string?)document["paths"]![path]![method]!["parameters"]!.AsArray()
             .SingleOrDefault(p => (string?)p!["name"] == "If-Match")?["description"];
@@ -95,7 +104,7 @@ public sealed class OpenApiTests
     public void Request_bodies_leave_the_paths_parameters_out_and_say_when_they_are_required()
     {
         // v1 readiness #10: a body listed its path parameters (required, too), and every body was optional.
-        var document = OpenApiDocument.Build(new OperationCatalog(CoreOperations.Descriptors));
+        var document = OpenApiDocument.Build(Catalog());
         var schemas = document["components"]!["schemas"]!;
         foreach (var (path, item) in document["paths"]!.AsObject())
         {

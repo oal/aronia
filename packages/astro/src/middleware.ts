@@ -5,6 +5,7 @@
 
 import type { MiddlewareHandler } from "astro";
 import {
+  ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
   budgetTags,
@@ -21,6 +22,7 @@ import {
   type TagCache,
   type Visitor,
 } from "@aronia-cms/client";
+import { createCollector } from "@aronia-cms/client/collector";
 import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, siteOfRequest, withMarksInTextOnly } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
@@ -81,6 +83,12 @@ export interface AroniaMiddlewareOptions {
    * Without the hook every request reads as a visitor who isn't signed in.
    */
   visitor?: (context: Parameters<MiddlewareHandler>[0]) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
+  /**
+   * The statistics module's part (docs/spec/07-frontend.md#statistics): `/__aronia/collect`, which `AroniaStatistics.astro`
+   * and `SearchStatistics.astro` post to, and the count of what bots fetch, sent to the CMS with
+   * `ARONIA_STATISTICS_TOKEN` (without it nothing is counted). `false` leaves both out. Default true.
+   */
+  statistics?: boolean;
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -127,6 +135,7 @@ function publicUrlOf(request: Request): URL {
  *   `@aronia-cms/preview`; `POST /__aronia/revalidate` verifies the signed webhook and purges the page cache (and `purge`).
  *   Astro's own origin check (`security.checkOrigin`) runs before middleware, so a form post to enter preview must come
  *   from the site's origin, as the bootstrap page's does.
+ * - `POST /__aronia/collect` takes what the page's statistics components count (`statistics`).
  * - Everything else: `Astro.locals.aronia` gets the client bound to the request's preview token (checked with the CMS)
  *   and a tag collector; a response that read from the CMS gets `Cache-Tag` (failed reads included, so a 404 is purged
  *   when the page appears) and `Cache-Control` (`private, no-store` in preview, which is set on every response then;
@@ -154,26 +163,34 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   const warnedDefaultOff = options.cache === undefined && cache === null && !isDevelopment();
   let warnedNoCache = false;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
-  /** Caps a response's tag header on the way out (the page cache has already capped a kept page) and drops the site header. */
+  /** Caps a response's tag header on the way out (the page cache has already capped a kept page) and drops the site and entry headers. */
   const capped = (response: Response, site: string | null): Response => {
     const bound = response.headers.get(SITE_HEADER)?.trim() || site;
     const value = response.headers.get(tagHeader);
     const tags = tagsOf(value);
     const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    const hasSiteHeader = response.headers.has(SITE_HEADER);
-    if ((value === null || header === value) && !hasSiteHeader) return response;
+    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER);
+    if ((value === null || header === value) && !internal) return response;
     const headers = new Headers(response.headers);
     if (value !== null) {
       if (cappedTags.length > 0) headers.set(tagHeader, header);
       else headers.delete(tagHeader);
     }
     headers.delete(SITE_HEADER);
+    headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
+  const collector = options.statistics === false ? null : createCollector({
+    url: baseUrl,
+    token: () => env("ARONIA_STATISTICS_TOKEN"),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
+  const missed = new WeakSet<Request>();
 
   return async (context, next) => {
     if (context.isPrerendered) {
@@ -214,6 +231,14 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return revalidate(address);
     }
 
+    const inPreview = previewTokenOfRequest(address) !== null;
+    const collected = await collector?.handle(address, {
+      publicUrl: url,
+      site: async () => (await siteOfRequest(cms, { url: url.href }, { site: options.site ?? null })).site,
+      preview: inPreview,
+    });
+    if (collected) return collected;
+
     // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
     // a page read with groups is the visitor's alone, and one read without them may be cached publicly.
     const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
@@ -250,9 +275,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       // template's own class name, URL or head can't break. Islands are left as rendered, since they hydrate from them.
       const unmarked = stega && body instanceof ArrayBuffer ? withMarksInTextOnly(new TextDecoder().decode(body), { keep: ["astro-island"] }) : null;
       if (unmarked !== null) body = unmarked;
+      const entry = added.get(ENTRY_HEADER);
       if (tags.tags.length === 0 && !session && !signedIn) {
-        if (!html && !response.headers.has(tagHeader)) return response;
+        if (!html && !response.headers.has(tagHeader) && entry === null) return response;
         const headers = new Headers(response.headers);
+        if (entry !== null) headers.set(ENTRY_HEADER, entry);
         if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
         return new Response(body, { status: response.status, statusText: response.statusText, headers });
       }
@@ -264,6 +291,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
       const noStore = added.get("Cache-Control");
       if (noStore !== null) headers.set("Cache-Control", noStore);
+      if (entry !== null) headers.set(ENTRY_HEADER, entry);
       const origin = added.get(ORIGIN_HEADER);
       if (origin !== null) headers.set(ORIGIN_HEADER, origin);
       const merged = [...new Set([...tagsOf(headers.get(tagHeader)), ...tags.tags])];
@@ -283,8 +311,15 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     };
 
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
-    const inPreview = previewTokenOfRequest(address) !== null;
     const response = cache && !inPreview && !signedIn ? await cache.handle(address, render) : await render();
+    // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
+    // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
+    if (collector && !missed.has(request)) {
+      const becomesPage = response.status === 404 && response.body === null;
+      if (becomesPage) missed.add(request);
+      const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
+      collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
+    }
     return capped(response, renderedSite);
   };
 }
