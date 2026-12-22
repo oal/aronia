@@ -22,7 +22,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         if (op.BaseRevision is { } baseRevision && baseRevision != loaded.Revision(locale))
         {
             var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "review its conflicts, and resolve them with that sys.revision as baseRevision");
-            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The entry is at revision {loaded.Revision(locale)} in {BaseRevisions.View(target)}, not {baseRevision}.", hint, fix: fix);
+            throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The entry is at revision {loaded.Revision(locale)} in {BaseRevisions.View(ctx, target)}, not {baseRevision}.", hint, fix: fix);
         }
 
         var set = new JsonObject();

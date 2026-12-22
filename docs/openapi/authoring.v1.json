@@ -477,7 +477,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -588,7 +588,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1230,7 +1230,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1457,7 +1457,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1572,7 +1572,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -1686,7 +1686,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The changeset version the change is based on; fills version."
           },
           {
             "name": "dryRun",
@@ -3110,7 +3110,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -3620,7 +3620,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -4878,7 +4878,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -5658,15 +5658,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
           }
         ],
         "responses": {
@@ -5755,7 +5746,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The draft revision (or changeset version) the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision (or version)."
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",

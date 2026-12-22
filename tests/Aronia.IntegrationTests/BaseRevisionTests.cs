@@ -71,6 +71,52 @@ public sealed class BaseRevisionTests
     }
 
     [Fact]
+    public async Task A_refusal_says_that_a_part_never_published_is_forked_from_the_shared_draft()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var (author, shared) = await AuthorAsync(host, "never published", changeset);
+        Task<Reply> Send(string entry, long revision) => host.Authoring.PatchJson($"entries/{entry}",
+            new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari N." }, ["changeset"] = changeset, ["baseRevision"] = revision });
+        var problem = (await Send(author, shared)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("was never published", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.Contains("takes the shared draft's values for the fields it doesn't set", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("shows what is published", (string?)problem["hint"], StringComparison.Ordinal);
+
+        // A full replace gives every field, so it takes nothing from the shared draft and isn't told that it does.
+        var replaced = (await host.Authoring.PutJson($"entries/{author}/parts/invariant",
+            new JsonObject { ["fields"] = new JsonObject { ["name"] = "Kari N." }, ["changeset"] = changeset, ["baseRevision"] = shared })).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("was never published", (string?)replaced["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("takes the shared draft's values", (string?)replaced["hint"], StringComparison.Ordinal);
+
+        // As the hint says: the read doesn't show the handle, which only the shared draft has, and the write brings it along.
+        var read = await FollowAsync(host.Authoring, problem);
+        Assert.Equal(0, (long)read["sys"]!["revision"]!);
+        Assert.Null(read["fields"]!["handle"]);
+        (await Send(author, 0)).Expect(HttpStatusCode.OK);
+        var fields = (await Cs.EntryAsync(host, author, changeset))["fields"]!;
+        Assert.Equal("Kari N.", (string?)fields["name"]);
+        Assert.Equal("shared", (string?)fields["handle"]);
+
+        // One unpublished since shows what it was last published as, and is forked from the shared draft too.
+        var (down, _) = await AuthorAsync(host, "published", changeset);
+        (await host.Authoring.PostConfirmed($"entries/{down}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, down, null, new JsonObject { ["handle"] = "shared after" })).Expect(HttpStatusCode.OK);
+        var unpublished = (await Send(down, await RevisionAsync(host, down))).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("as it was last published", (string?)unpublished["hint"], StringComparison.Ordinal);
+        read = await FollowAsync(host.Authoring, unpublished);
+        Assert.Null(read["fields"]!["handle"]);
+        (await Send(down, (long)read["sys"]!["revision"]!)).Expect(HttpStatusCode.OK);
+        Assert.Equal("shared after", (string?)(await Cs.EntryAsync(host, down, changeset))["fields"]!["handle"]);
+
+        // A published one is forked from what is published, and the refusal says that instead.
+        var (published, revision) = await AuthorAsync(host, "published", changeset);
+        var other = (await Send(published, revision)).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("shows what is published", (string?)other["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("never published", (string?)other["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_write_to_the_shared_draft_with_a_changesets_revision_is_told_to_read_the_shared_draft()
     {
         await using var host = await Hosts.StartAsync();
@@ -140,12 +186,25 @@ public sealed class BaseRevisionTests
         var shared = (long)(await agent.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK).Json["sys"]!["revision"]!;
         var problem = (await agent.PatchJson($"entries/{author}{(dryRun ? "?dryRun=true" : "")}", Body(shared))).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
         Assert.Empty((await host.Authoring.GetJson("changesets?kind=agent")).Json["items"]!.AsArray());
+        Assert.Contains("in a new changeset of your own", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.DoesNotMatch("[0-9a-f]{8}-[0-9a-f]{4}-", (string)problem["detail"]!);
+        Assert.Contains("use one you already created", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.Contains("in every later write", (string?)problem["hint"], StringComparison.Ordinal);
         Assert.Equal("changesets.create", (string?)problem["fix"]!["operation"]);
         var created = (string)(await agent.PostJson("changesets", problem["fix"]!["input"]!.DeepClone().AsObject())).Expect(HttpStatusCode.Created).Json["id"]!;
         var read = (await agent.GetJson($"entries/{author}?changeset={created}")).Expect(HttpStatusCode.OK).Json;
         var body = Body((long)read["sys"]!["revision"]!);
         body["changeset"] = created;
         (await agent.PatchJson($"entries/{author}", body)).Expect(HttpStatusCode.OK);
+
+        // The work's next entry is told the same, and goes into the changeset it created: no second one opens.
+        var second = await Entries.CreateAsync(host, Entries.Author("Per"));
+        var next = (await agent.PatchJson($"entries/{second}", Body(await RevisionAsync(host, second)))).Problem(HttpStatusCode.Conflict, "conflict", "revisionMismatch");
+        Assert.Contains("use one you already created", (string?)next["hint"], StringComparison.Ordinal);
+        body = Body((long)(await agent.GetJson($"entries/{second}?changeset={created}")).Expect(HttpStatusCode.OK).Json["sys"]!["revision"]!);
+        body["changeset"] = created;
+        (await agent.PatchJson($"entries/{second}", body)).Expect(HttpStatusCode.OK);
+        Assert.Equal(created, (string?)Assert.Single((await host.Authoring.GetJson("changesets")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!["id"]);
 
         // With its own changeset open, an untargeted write names it.
         (await agent.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["handle"] = "kari" } })).Expect(HttpStatusCode.OK);
