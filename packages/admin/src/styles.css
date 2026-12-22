@@ -10321,6 +10321,11 @@ table.stats-pages-table :is(th, td):last-child {
     grid-column: 2;
     grid-row: 2;
   }
+  /* No wider than the views above it, or it takes the title's room. */
+  .stats-pages-table .stats-change-early {
+    max-width: 6rem;
+    text-align: right;
+  }
   table.stats-searches-table tbody tr:not(.stats-opened) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2) var(--space-3);
