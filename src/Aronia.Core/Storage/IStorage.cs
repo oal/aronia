@@ -699,8 +699,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
 
-    /// <summary>Whether a live entry of a type, other than those in <paramref name="except"/>, has a field value in a site and locale (for <c>[Unique]</c>).</summary>
-    ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+    /// <summary>
+    /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a
+    /// site and locale (for <c>[Unique]</c>), or null. One statement, whose cost is the type's published documents there, however many values it asks for.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson, IReadOnlyCollection<Guid> except,
+        CancellationToken cancellationToken);
 
 
     /// <summary>Replaces the reference rows of a draft (the shared draft when <paramref name="changesetId"/> is null).</summary>
@@ -1162,6 +1166,14 @@ public interface IEventStore
 {
     /// <summary>Appends events in the session's transaction, so they commit (or roll back) with the change.</summary>
     ValueTask AppendAsync(IReadOnlyList<EventRecord> events, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the log says that an entry's <paramref name="revision"/> was written in another layer than
+    /// <paramref name="changeset"/> (null: the shared draft): a draft saved, or a part added to a changeset, there. False for a
+    /// revision the log doesn't place: one a publish or a schema plan took (each layer may show it), or whose event retention
+    /// removed. Reads the entry's events back from the newest to the revision's, so the caller holds the entry's lock.
+    /// </summary>
+    ValueTask<bool> IsRevisionOfAnotherLayerAsync(Guid entryId, long revision, Guid? changeset, CancellationToken cancellationToken);
 
     // Event handlers (docs/spec/10-platform.md#event-handlers, ADR 0030): a handler's consumer is claimed, read and moved in
     // the transaction that holds the handler's writes, so they commit together.

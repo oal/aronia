@@ -957,16 +957,11 @@ internal static class Routing
         }
         else
         {
-            target = (string?)(values["to"] as JsonObject)?["href"];
+            target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
             row = row with { Location = target };
         }
 
-        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
-        var manual = (await ctx.Content.GetManualRedirectsAsync(site.Id, ct).ConfigureAwait(false))
-            .Where(r => r.SourceEntryId is { } source && !state.Entries.ContainsKey(source))
-            .Concat(state.PlannedRedirects.Where(p => p.Key != entry.Id).SelectMany(p => p.Value).Where(r => r.SiteId == site.Id))
-            .ToList();
-        if (manual.FirstOrDefault(r => r.Locale == locale && r.Path == path && (r.Kind == RouteRow.PrefixRedirect) == prefix) is { SourceEntryId: { } duplicate })
+        if (await state.ManualRedirectAsync(site.Id, locale, path, prefix, entry.Id, ct).ConfigureAwait(false) is { SourceEntryId: { } duplicate })
         {
             throw Fail.Conflict(ConflictReason.RouteTaken, $"The redirect '{duplicate}' already redirects '{from}' in '{site.Id}'; two redirects from one path would leave it to chance which applies.",
                 "Change that redirect instead, or unpublish it first.", [new ProblemError("/fields/from", "routeTaken", $"'{from}' is already redirected")],
@@ -978,6 +973,7 @@ internal static class Routing
             throw RedirectFromPage(path, holder);
         }
 
+        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var next = target; next is not null && next.StartsWith('/') && seen.Add(next);)
         {
@@ -990,8 +986,8 @@ internal static class Routing
             }
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(normalized) : locale;
-            var hop = manual.FirstOrDefault(r => r.Kind == RouteRow.Redirect && r.Path == normalized && r.Locale == hopLocale);
-            next = hop is null ? null : hop.Location ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            var hop = await state.ManualRedirectAsync(site.Id, hopLocale, normalized, prefix: false, entry.Id, ct).ConfigureAwait(false);
+            next = hop is null ? null : RouteRow.CleanLocation(hop.Location) ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);

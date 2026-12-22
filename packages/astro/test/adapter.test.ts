@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { APIContext } from "astro";
 import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
@@ -66,6 +67,13 @@ async function page(context: ReturnType<typeof contextFor>): Promise<Response> {
   const attributes = Object.entries(editable(result.page.entry, "heading")).map(([k, v]) => ` ${k}="${v}"`).join("");
   return new Response(`<h1${attributes}>${result.page.entry.fields.heading}</h1>`, { headers: { "content-type": "text/html" } });
 }
+
+/** The rest of a path as a visitor wrote it, as the router has it, and as resolve keeps it; the CMS's own tests run the same. */
+const { rests, froms, misses } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/redirects/paths.json", import.meta.url), "utf8")) as {
+  rests: { sent: string; start: string; kept: string }[];
+  froms: { sent: string; start: string }[];
+  misses: { sent: string; start: string }[];
+};
 
 describe("aroniaMiddleware and resolvePage", () => {
   const options = { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "" };
@@ -359,6 +367,24 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect((await get()).text).toBe("v1");
     expect((await post({ "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) })).status).toBe(204);
     expect(await get()).toEqual({ text: "v2", cache: "miss" });
+  });
+
+  it("asks for the path as the visitor wrote it, and redirects to the location as it is", async () => {
+    const paths = [...rests.map(({ sent, kept }) => ({ sent: `/old/${sent}`, kept })), ...[...froms, ...misses].map(({ sent }) => ({ sent: `/${sent}`, kept: "" }))];
+    for (const { sent, kept } of paths) {
+      const asked: (string | null)[] = [];
+      const redirecting: typeof fetch = async (input, init) => {
+        const url = new URL(new Request(input, init).url);
+        if (!url.pathname.endsWith("/resolve")) return cms(input, init);
+        asked.push(url.searchParams.get("path"));
+        return Response.json({ kind: "redirect", location: `/new/${kept}`, status: 301, meta: { cacheTags: [] } });
+      };
+      const middleware = aroniaMiddleware(createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: redirecting }), { ...options, cache: null });
+      const context = contextFor(new Request(`https://www.example.com${sent}?page=2`));
+      const response = (await middleware(context, () => page(context))) as Response;
+      expect(asked).toEqual([sent]);
+      expect(response.headers.get("Location")).toBe(`/new/${kept}`);
+    }
   });
 
   it("redirects an alias to the origin, also when the origin's page is in the cache", async () => {

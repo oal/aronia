@@ -708,7 +708,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site, the locale, the visitor's groups and a preview token. Groups are trusted as given (the caller has checked the
   visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
   too, so there is one definition of what a token or a group may read.
-- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`).
+- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`). A path that
+  is already decoded goes in as a `RequestedPath`, so that a prefix redirect keeps the rest as the visitor wrote it.
   `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
   the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
   (`where[id][in]`) per 100 and up to a page of the tree (500), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,

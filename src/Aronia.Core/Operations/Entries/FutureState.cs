@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Schema;
@@ -32,8 +33,24 @@ internal sealed class FutureState
     // The sections of _sections by where they are now; made when first asked after one was added or removed.
     private ILookup<(string, string, string), MovedSection>? _sectionsAt;
 
+    // The redirect routes in _redirects, by where they are from: at most one each, since planning refuses a second.
+    private readonly Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> _redirectsFrom;
+
     // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
     private Dictionary<(string, string, string), List<Guid>>? _planned;
+
+    // The overlaid entries' required references, by the entry they point to; made when first asked after an entry was applied.
+    private ILookup<Guid, ReferenceRow>? _requiring;
+
+    // The overlaid entries that will be live with each value of a [Unique] field, by id; a field's made when first asked after an entry was applied.
+    private Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, List<Guid>>>? _values;
+
+    // The overlaid singletons without a key, by type and site; made when first asked after an entry was applied.
+    private Dictionary<(string Type, string SiteId), Guid>? _singletons;
+
+    // The first other live entry storage has with a value of a [Unique] field (null for none), by type, site, locale and field; read when first
+    // asked (FindDuplicateAsync), and again once another entry is laid over the state, whose entries it leaves out.
+    private readonly Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, Guid?>> _duplicates = [];
 
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
@@ -42,6 +59,9 @@ internal sealed class FutureState
         public Dictionary<Guid, PlacementRow?> Placements { get; } = [];
         public Dictionary<Guid, string> Effective { get; } = [];
         public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
+
+        /// <summary>By site, the live manual redirects' stored routes by where they are from (<see cref="StoredRedirectsAsync"/>).</summary>
+        public Dictionary<string, ILookup<(string Locale, string Path, bool Prefix), RouteRow>> Redirects { get; } = new(StringComparer.Ordinal);
 
         /// <summary>By site, the locale of each live manual redirect's stored route (<see cref="StoredRedirectLocalesAsync"/>).</summary>
         public Dictionary<string, IReadOnlyDictionary<Guid, string>> RedirectLocales { get; } = [];
@@ -57,6 +77,12 @@ internal sealed class FutureState
 
         /// <summary>The published references to entries (<see cref="PrefetchReferrersAsync"/>), but for an entry's own to itself.</summary>
         public Dictionary<Guid, IReadOnlyList<StoredReferrer>> Referrers { get; } = [];
+
+        /// <summary>
+        /// The required references each after-state's published values hold (<see cref="RequiredOf"/>): of the instance, not the entry, so
+        /// one laid over it later has its own, while the copies of a state that share it walk its values once.
+        /// </summary>
+        public Dictionary<LoadedEntry, IReadOnlyList<ReferenceRow>> Required { get; } = new(ReferenceEqualityComparer.Instance);
 
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
@@ -146,13 +172,14 @@ internal sealed class FutureState
     public string? TargetType(Guid id) => _stored.TargetTypes.GetValueOrDefault(id);
 
     public FutureState(OperationContext ctx)
-        : this(ctx, [], [], [], [], [], new StoredCache())
+        : this(ctx, [], [], [], [], [], [], new StoredCache())
     {
     }
 
     private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
         Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections,
-        Dictionary<Guid, (RouteRow Anchor, string? Path)> anchors, StoredCache stored)
+        Dictionary<Guid, (RouteRow Anchor, string? Path)> anchors, Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
+        StoredCache stored)
     {
         _ctx = ctx;
         _entries = entries;
@@ -160,6 +187,7 @@ internal sealed class FutureState
         _redirects = redirects;
         _sections = sections;
         _anchors = anchors;
+        _redirectsFrom = redirectsFrom;
         _stored = stored;
     }
 
@@ -173,7 +201,8 @@ internal sealed class FutureState
         _before = null;
         return new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
             new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
-            new Dictionary<Guid, (RouteRow Anchor, string? Path)>(_anchors), _stored)
+            new Dictionary<Guid, (RouteRow Anchor, string? Path)>(_anchors),
+            new Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow>(_redirectsFrom), _stored)
         {
             _before = this,
         };
@@ -216,9 +245,26 @@ internal sealed class FutureState
     public IReadOnlyList<RouteRow>? PlannedRoutes(Guid entryId) => _routes.GetValueOrDefault(entryId);
 
     /// <summary>The redirect routes planned for an overlaid manual redirect entry.</summary>
-    public void SetRedirects(Guid entryId, IReadOnlyList<RouteRow> rows) => _redirects[entryId] = rows;
+    public void SetRedirects(Guid entryId, IReadOnlyList<RouteRow> rows)
+    {
+        RemoveRedirects(entryId);
+        _redirects[entryId] = rows;
+        foreach (var row in rows)
+        {
+            _redirectsFrom.Add((row.SiteId, row.Locale, row.Path, row.Kind == RouteRow.PrefixRedirect), row);
+        }
+    }
 
-    public IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> PlannedRedirects => _redirects;
+    private void RemoveRedirects(Guid entryId)
+    {
+        if (_redirects.Remove(entryId, out var rows))
+        {
+            foreach (var row in rows)
+            {
+                _redirectsFrom.Remove((row.SiteId, row.Locale, row.Path, row.Kind == RouteRow.PrefixRedirect));
+            }
+        }
+    }
 
     public bool Contains(Guid id) => _entries.ContainsKey(id);
 
@@ -233,7 +279,11 @@ internal sealed class FutureState
         _entries[after.Entry.Id] = after;
         _routes.Remove(after.Entry.Id);
         _planned = null;
-        _redirects.Remove(after.Entry.Id);
+        _requiring = null;
+        _values = null;
+        _singletons = null;
+        _duplicates.Clear();
+        RemoveRedirects(after.Entry.Id);
     }
 
     public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes)
@@ -371,32 +421,53 @@ internal sealed class FutureState
     /// <summary>
     /// The required references published content will hold to any of these entries: the reference index's published rows from
     /// entries the state doesn't overlay, required as the model says now (<see cref="PrefetchReferrersAsync"/>), plus the
-    /// references in the overlaid entries' published values.
+    /// references in the overlaid entries' published values (worked out once however many are asked about, one at a time too).
+    /// For each entry asked about, the stored rows come first, then the overlaid entries' in the order they were first applied.
     /// </summary>
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         await PrefetchReferrersAsync(entryIds, ct).ConfigureAwait(false);
-        var targets = entryIds.ToHashSet();
-        var rows = targets.SelectMany(id => _stored.Referrers[id]).Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required).ToList();
-        foreach (var (id, after) in _entries)
+        _requiring ??= _entries.Values.SelectMany(RequiredOf).ToLookup(r => r.ToEntryId);
+        return [.. entryIds.Distinct().SelectMany(id => _stored.Referrers[id]
+            .Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required)
+            .Concat(_requiring[id]))];
+    }
+
+    /// <summary>The required references to other entries in an after-state's published values; none when it is deleted or exists only in a changeset.</summary>
+    private IReadOnlyList<ReferenceRow> RequiredOf(LoadedEntry after)
+    {
+        if (!_stored.Required.TryGetValue(after, out var rows))
         {
-            if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
-            {
-                continue;
-            }
-            foreach (var part in after.AllParts.Where(p => p.Published is not null))
-            {
-                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
-                {
-                    if (reference.Required && reference.Target != id && targets.Contains(reference.Target))
-                    {
-                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true));
-                    }
-                }
-            }
+            var id = after.Entry.Id;
+            _stored.Required[after] = rows = after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null ? [] :
+                [.. from part in after.AllParts
+                    let version = part.Published
+                    where version is not null
+                    from reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(version.Data))
+                    where reference.Required && reference.Target != id
+                    select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true)];
         }
         return rows;
     }
+
+    /// <summary>A site's stored manual redirects by where they are from: a publish of many asks about each of them, so they are read once per validation.</summary>
+    private async ValueTask<ILookup<(string Locale, string Path, bool Prefix), RouteRow>> StoredRedirectsAsync(string siteId, CancellationToken ct)
+    {
+        if (!_stored.Redirects.TryGetValue(siteId, out var redirects))
+        {
+            _stored.Redirects[siteId] = redirects = (await _ctx.Content.GetManualRedirectsAsync(siteId, ct).ConfigureAwait(false))
+                .ToLookup(r => (r.Locale, r.Path, r.Kind == RouteRow.PrefixRedirect));
+        }
+        return redirects;
+    }
+
+    /// <summary>
+    /// The manual redirect from a path (or, with <paramref name="prefix"/>, from everything below it) in this state: a stored one the state
+    /// doesn't overlay, or the one planned there, unless it is <paramref name="except"/>'s.
+    /// </summary>
+    public async ValueTask<RouteRow?> ManualRedirectAsync(string siteId, string locale, string path, bool prefix, Guid except, CancellationToken ct) =>
+        (await StoredRedirectsAsync(siteId, ct).ConfigureAwait(false))[(locale, path, prefix)].FirstOrDefault(r => !_entries.ContainsKey(r.SourceEntryId!.Value))
+            ?? (_redirectsFrom.GetValueOrDefault((siteId, locale, path, prefix)) is { } planned && planned.SourceEntryId != except ? planned : null);
 
     /// <summary>
     /// The locale each published manual redirect of a site answers in: its stored route's, which reads go by, also after a
@@ -406,28 +477,86 @@ internal sealed class FutureState
     {
         if (!_stored.RedirectLocales.TryGetValue(siteId, out var locales))
         {
-            var routes = await _ctx.Content.GetManualRedirectsAsync(siteId, ct).ConfigureAwait(false);
-            locales = routes.ToDictionary(r => r.SourceEntryId!.Value, r => r.Locale);
+            var routes = await StoredRedirectsAsync(siteId, ct).ConfigureAwait(false);
+            locales = routes.SelectMany(r => r).ToDictionary(r => r.SourceEntryId!.Value, r => r.Locale);
             _stored.RedirectLocales[siteId] = locales;
         }
         return locales;
     }
 
-    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
+    /// <summary>
+    /// The first live entry of a type, other than <paramref name="except"/> (one the state overlays), with a <c>[Unique]</c> field's value in a site and
+    /// locale. The first question about a field there reads what storage has of every value the overlaid entries will have in it, in one statement.
+    /// </summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
-        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        var place = (type, siteId, locale, field);
+        var overlaid = OverlaidValues(type, siteId, locale, field);
+        if (overlaid.TryGetValue(value, out var holders))
         {
-            if (id == except || after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale))
+            foreach (var id in holders)
             {
-                continue;
-            }
-            if (JsonNode.DeepEquals(after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field], value))
-            {
-                return id;
+                if (id != except)
+                {
+                    return id;
+                }
             }
         }
-        return await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, value.ToJsonString(), [except, .. _entries.Keys], ct).ConfigureAwait(false);
+        if (!_duplicates.TryGetValue(place, out var stored))
+        {
+            _duplicates[place] = stored = new(JsonValueComparer.Instance);
+        }
+        if (!stored.TryGetValue(value, out var duplicate))
+        {
+            JsonNode[] asked = [value, .. overlaid.Keys.Where(v => !stored.ContainsKey(v) && !JsonValueComparer.Instance.Equals(v, value))];
+            var found = await _ctx.Content.FindLiveDuplicatesAsync(type, siteId, locale, field, [.. asked.Select(v => v.ToJsonString())], _entries.Keys, ct).ConfigureAwait(false);
+            for (var i = 0; i < asked.Length; i++)
+            {
+                stored[asked[i]] = found[i];
+            }
+            duplicate = found[0];
+        }
+        return duplicate;
+    }
+
+    /// <summary>The overlaid entries that will be live with each value of a field in a site and locale, by id.</summary>
+    private Dictionary<JsonNode, List<Guid>> OverlaidValues(string type, string? siteId, string locale, string field)
+    {
+        _values ??= [];
+        if (!_values.TryGetValue((type, siteId, locale, field), out var values))
+        {
+            _values[(type, siteId, locale, field)] = values = new(JsonValueComparer.Instance);
+            foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+            {
+                if (after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale) ||
+                    after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field] is not { } value)
+                {
+                    continue;
+                }
+                if (!values.TryGetValue(value, out var ids))
+                {
+                    // A copy: the value itself holds the whole document it is in.
+                    values[value.DeepClone()] = ids = [];
+                }
+                ids.Add(id);
+            }
+        }
+        return values;
+    }
+
+    /// <summary><see cref="JsonNode.DeepEquals"/> as a key: whatever it holds equal hashes alike, however a node was made or its number written.</summary>
+    private sealed class JsonValueComparer : IEqualityComparer<JsonNode>
+    {
+        public static JsonValueComparer Instance { get; } = new();
+
+        public bool Equals(JsonNode? x, JsonNode? y) => JsonNode.DeepEquals(x, y);
+
+        public int GetHashCode(JsonNode node) => node.GetValueKind() switch
+        {
+            JsonValueKind.String => (node.AsValue().TryGetValue<string>(out var text) ? text : JsonNode.Parse(node.ToJsonString())!.GetValue<string>()).GetHashCode(StringComparison.Ordinal),
+            JsonValueKind.Number => FieldValues.AsDouble(node).GetHashCode(),
+            var kind => (int)kind,
+        };
     }
 
     /// <summary>A stored canonical route (full path), cached for the validation.</summary>
@@ -661,12 +790,21 @@ internal sealed class FutureState
     /// <summary>The singleton of a type in a site (overlaid, or stored).</summary>
     public async ValueTask<Guid?> SingletonAsync(string type, string siteId, CancellationToken ct)
     {
-        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        // Every page below a mount asks.
+        if (_singletons is null)
         {
-            if (after.Type.Key == type && after.Entry.SiteId == siteId && after.Entry.SingletonKey == "")
+            _singletons = [];
+            foreach (var (id, after) in _entries.OrderBy(e => e.Key))
             {
-                return id;
+                if (after.Entry is { SiteId: { } site, SingletonKey: "" })
+                {
+                    _singletons.TryAdd((after.Type.Key, site), id);
+                }
             }
+        }
+        if (_singletons.TryGetValue((type, siteId), out var overlaid))
+        {
+            return overlaid;
         }
         if (!_stored.Singletons.TryGetValue((type, siteId, ""), out var stored))
         {

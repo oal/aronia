@@ -104,6 +104,9 @@ internal static partial class EntryLoader
             JobList jobs => jobs with { Items = [.. jobs.Items.Select(Job)] },
             JobDetail job => job with { Job = Job(job.Job), Runs = [.. job.Runs.Select(JobRun)] },
             DeliveryList deliveries => deliveries with { Items = [.. deliveries.Items.Select(Delivery)] },
+            WebhookView webhook => Webhook(webhook),
+            WebhookCreated created => created with { Webhook = Webhook(created.Webhook) },
+            WebhookList webhooks => webhooks with { Items = [.. webhooks.Items.Select(Webhook)] },
             _ => result,
         };
 
@@ -197,12 +200,17 @@ internal static partial class EntryLoader
             ? conflict with { Detail = "It can't be published here as it is. The details are withheld: the entry holds personal data." }
             : conflict;
 
-        // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer.
+        // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer,
+        // unless it says that a header kept the delivery from being sent.
         static DeliveryView Delivery(DeliveryView delivery) => delivery with
         {
             LastResponse = delivery.LastResponse is null ? null : WithheldText,
-            LastError = delivery.LastError is null || delivery.LastStatus is not null ? delivery.LastError : WithheldText,
+            LastError = delivery.LastError is not { } error || delivery.LastStatus is not null || WebhookRules.IsUnsendable(error) ? delivery.LastError : WithheldText,
         };
+
+        // Disabled after repeated failures, it keeps the last one's error.
+        static WebhookView Webhook(WebhookView webhook) =>
+            webhook.DisabledReason is { } reason ? webhook with { DisabledReason = WebhookRules.WithOwnErrorOnly(reason, WithheldText) } : webhook;
 
         static HandlerFailureView Failure(HandlerFailureView failure) => failure with { Error = WithheldText };
 
@@ -363,7 +371,7 @@ internal static partial class EntryLoader
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
-    [GeneratedRegex("^'[^']+' (?:must be |must have |can't be null|can't hold |can't contain |is required |doesn't match the pattern |holds a value that )|^(?:Set when created|Couldn't be computed)$",
+    [GeneratedRegex(@"^'[^']+' (?:must be |must have |can't be null|can't hold |can't contain |is required |doesn't match the pattern |took too long to check against the pattern |holds a value that )|^(?:Set when created|Couldn't be computed)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex AcceptedOnly();
 }

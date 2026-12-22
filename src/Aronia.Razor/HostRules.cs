@@ -31,7 +31,7 @@ internal static class HostRules
         {
             // Any host name shows the page (its canonical URL names the origin); an alias goes to the origin.
             return !preview && own is { Alias: true } && address.Origin is { } origin && url is not null && !IsProbe(url)
-                ? new RequestTarget(null, origin + url.PathAndQuery) : new RequestTarget(null);
+                ? new RequestTarget(null, origin + RequestedPath.PathAndQuery(url)) : new RequestTarget(null);
         }
         if (previewLocale is not null && site.Locales.Contains(previewLocale))
         {
@@ -48,7 +48,7 @@ internal static class HostRules
         }
         if (own is { Alias: true, Locale: { } aliased } && address.OriginOf(aliased) is { } to && url is not null)
         {
-            return new RequestTarget(aliased, to + url.PathAndQuery);
+            return new RequestTarget(aliased, to + RequestedPath.PathAndQuery(url));
         }
         // Nobody's host name: where pages are indexed it would show one locale on every host a proxy made up.
         return address.Indexable && (url is null || !IsProbe(url))
