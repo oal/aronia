@@ -115,12 +115,17 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
         // published, from the shared draft), unless the changeset already has them.
         var working = loaded;
+        // A part the changeset doesn't draft is shown as it was last published (its defaults when never published), and a
+        // write is compared with that. The fork takes the shared draft's fields, but not those the write gives whole, which
+        // are as given; a list operation or a nested path starts from the shared draft's field, which has what it names.
+        HashSet<string>? kept = null;
         // A fork made before the patch is known to change anything: it is made again with the entry's next revision
         // only when the patch changes something, so a write that changes nothing takes no revision.
-        Func<long, LoadedEntry>? fork = null;
+        Func<long, IEnumerable<PartState>, IReadOnlySet<string>?, LoadedEntry>? fork = null;
+        List<PartState> touched = [];
         if (target.Changeset is { } changeset)
         {
-            var touched = TouchedParts(loaded, locale, op);
+            touched = TouchedParts(loaded, locale, op);
             var changes = ctx.PlanEntries is { } planned
                 ? await planned.ChangesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
                 : await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
@@ -136,10 +141,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                     Forking.EnsureNotTakenDown(part, changes);
                 }
                 // The fork's values don't depend on the revision, which only marks what it changed.
-                fork = revision => Forking.ForkForWrite(ctx, loaded, touched, changes, revision);
+                fork = (revision, parts, keep) => Forking.ForkForWrite(ctx, loaded, parts, changes, revision, keep);
                 if (touched.Any(ForkChangesView))
                 {
-                    working = fork(loaded.Entry.Revision + 1);
+                    kept = WholeFields(type, op);
+                    working = fork(loaded.Entry.Revision + 1, touched, kept);
                 }
             }
             else
@@ -150,16 +156,25 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 }
             }
         }
-        var current = working.CurrentFields(locale);
-
-        var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
+        // What the write is compared with: what its layer shows.
+        var current = loaded.CurrentFields(locale);
+        PatchOutcome outcome;
+        if (kept is null)
+        {
+            var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
+            outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
+        }
+        else
+        {
+            outcome = await PatchForkAsync(op, ctx, working, current, fork!(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale), locale, kept, stored, ct).ConfigureAwait(false);
+        }
         CheckBaseRevision(op, loaded, locale, current, outcome);
         if (outcome.ChangedFields.Contains("parent"))
         {
             await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
         }
-        if (type.SingletonKey is { } singletonKey && outcome.ChangedFields.Contains(singletonKey))
+        if (type.SingletonKey is { } singletonKey && outcome.ChangedFields.Contains(singletonKey) &&
+            !JsonNode.DeepEquals(outcome.Snapshot[singletonKey], working.CurrentFields(locale)[singletonKey]))
         {
             throw Fail.Usage(UsageReason.BadInput, $"'{singletonKey}' names this {type.Key} within its site, so it is set when the entry is created and doesn't change.",
                 $"Create another {type.Key} with the new '{singletonKey}' instead.", [new ProblemError("/fields/" + singletonKey, "badInput", "Set when created")]);
@@ -185,7 +200,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         if (fork is not null)
         {
-            working = fork(revision);
+            // A part this write leaves as the changeset shows it isn't forked: the shared draft's other fields would come with it.
+            working = fork(revision, touched.Where(p => outcome.ChangedFields.Any(f => p.Schema.FindField(f) is not null)), kept);
         }
         var after = working;
         foreach (var schema in new[] { type.Invariant, type.Variant })
@@ -238,7 +254,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Target = target.ToResult(),
             Draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision),
             Changes = outcome.Changes,
-            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
             Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision, target),
             Unchanged = false,
@@ -262,28 +278,94 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         return new DraftInfo(revision, [.. drafts.SelectMany(d => d.Draft!.ChangedFields)], conflicts);
     }
 
-    /// <summary>The parts a patch writes to: the invariant part for invariant fields, the locale's variant for localized ones.</summary>
-    private static List<global::Aronia.Schema.FieldSchema> TouchedFields(LoadedEntry loaded, UpdateEntry op) =>
+    /// <summary>
+    /// A patch of a part the changeset forks from the shared draft with this write. <paramref name="working"/> is the entry
+    /// with the fork (the <paramref name="whole"/> fields as shown), <paramref name="shown"/> what the changeset shows until
+    /// then, <paramref name="shared"/> the shared draft's view. The outcome is relative to <paramref name="shown"/>: the
+    /// fields the patch names whose value differs from it, although the snapshot has the fork's other fields too.
+    /// </summary>
+    private static async ValueTask<PatchOutcome> PatchForkAsync(UpdateEntry op, OperationContext ctx, LoadedEntry working, JsonObject shown, JsonObject shared, string? locale,
+        HashSet<string> whole, JsonObject? stored, CancellationToken ct)
+    {
+        var type = working.Type;
+        var before = working.CurrentFields(locale);
+        var start = (JsonObject)before.DeepClone();
+        foreach (var field in (op.Set ?? []).Select(p => (Field: FindField(type, p.Key), p.Value))
+            .Where(g => g.Field is { } f && whole.Contains(f.Key) && JsonNode.DeepEquals(shown[f.Key], f.CreateDefault()) && !EntryWrites.LooseEquals(g.Value, shown[f.Key]))
+            .Select(g => g.Field!.Key))
+        {
+            // The changeset shows nothing there, so what the write gives builds on the shared draft's value, if any: its items
+            // keep their keys, and read-only fields inside it that the write leaves out keep their values.
+            start[field] = shared[field]?.DeepClone();
+        }
+        var set = FieldOps.Apply(type, start, op.Set, op.Ops, op.Unset);
+        var patched = await EntryWrites.PatchAsync(ctx, working, start, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads, new HeldValues(before, [shown, shared])).ConfigureAwait(false);
+
+        var snapshot = patched.Snapshot;
+        var changes = new List<FieldChange>();
+        var changed = new List<string>();
+        foreach (var field in TouchedFields(type, op).Distinct())
+        {
+            var key = field.Key;
+            if (JsonNode.DeepEquals(snapshot[key], shown[key]))
+            {
+                if (IsFixed(type, field))
+                {
+                    // A field that can't change, sent back as shown: the fork has the shared draft's, as of a field not named.
+                    snapshot[key] = before[key]?.DeepClone();
+                }
+                continue;
+            }
+            changed.Add(key);
+            if (JsonNode.DeepEquals(start[key], shown[key]))
+            {
+                changes.AddRange(patched.Changes.Where(c => EntryWrites.TopField(c.Path) == key));
+            }
+            else
+            {
+                FieldChanges.Of(field, key, shown[key], snapshot[key], item: false, changes);
+            }
+        }
+        return patched with { Snapshot = snapshot, Changes = changes, ChangedFields = changed };
+    }
+
+    /// <summary>
+    /// The top-level fields a patch gives whole (set or unset), without those that can't change (read-only fields and a
+    /// singleton's key): the fork takes these from the shared draft, whether the write sends them as shown or as they are there.
+    /// </summary>
+    private static HashSet<string> WholeFields(ContentTypeSchema type, UpdateEntry op) =>
+        [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Where(path => EntryWrites.TopField(path) == path)
+            .Select(path => FindField(type, path)).OfType<FieldSchema>().Where(f => !IsFixed(type, f)).Select(f => f.Key)];
+
+    /// <summary>Whether no write changes the field: it is read-only, or a singleton's key.</summary>
+    private static bool IsFixed(ContentTypeSchema type, FieldSchema field) => EntryWrites.ReadOnly(field) || field.Key == type.SingletonKey;
+
+    /// <summary>The top-level fields a patch names.</summary>
+    private static List<FieldSchema> TouchedFields(ContentTypeSchema type, UpdateEntry op) =>
         [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? []).Select(EntryWrites.TopField)
-            .Select(f => loaded.Type.FindField(f)).OfType<global::Aronia.Schema.FieldSchema>()];
+            .Select(f => FindField(type, f)).OfType<FieldSchema>()];
+
+    /// <summary>A field by its key, or by one it had before a rename (a patch may name it so).</summary>
+    private static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
 
     /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
     private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>
-        loaded.Type.HasVariants && locale is not null && loaded.Variant(locale) is null && TouchedFields(loaded, op).Any(f => f.Localized);
+        loaded.Type.HasVariants && locale is not null && loaded.Variant(locale) is null && TouchedFields(loaded.Type, op).Any(f => f.Localized);
 
     /// <summary>
     /// Whether forking <paramref name="part"/> into its changeset changes what the changeset's view of it shows, so the
     /// patch must be compared with the fork. A part the changeset has no draft of shows its base (the published version,
     /// else the last one, else the defaults), and its fork copies that base with no changed fields, which shows the same
-    /// values (<see cref="Forking.Fork"/>), unless the part was never published and has a shared draft, whose changed
-    /// fields the fork takes. Otherwise the patch is compared with the view as loaded, and the fork is made only when the
-    /// patch changes something.
+    /// values (<see cref="Forking.Fork"/>), unless the part isn't published and has a shared draft, whose changed fields the
+    /// fork takes (all but those the patch gives whole). Otherwise the patch is compared with the view as loaded, and the
+    /// fork is made only when the patch changes something.
     /// </summary>
     private static bool ForkChangesView(PartState part) => part.Draft is null && part.Published is null && part.SharedDraft is not null;
 
+    /// <summary>The parts a patch writes to: the invariant part for invariant fields, the locale's variant for localized ones.</summary>
     private static List<PartState> TouchedParts(LoadedEntry loaded, string? locale, UpdateEntry op)
     {
-        var fields = TouchedFields(loaded, op);
+        var fields = TouchedFields(loaded.Type, op);
         var parts = new List<PartState>();
         if (fields.Any(f => !f.Localized || !loaded.Type.HasVariants))
         {
