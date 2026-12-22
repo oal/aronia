@@ -2,6 +2,8 @@
 // it is there at all, its tabs and states, what a limited grant sees, dismissing with Undo, what a finding is answered
 // with, the charts by keyboard and as a table, and what the numbers say elsewhere without ever holding anything up.
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axisTop } from "../src/components/Charts.js";
@@ -192,7 +194,7 @@ describe("the redirect dialog", () => {
   });
 
   it("writes a counted address as a URL has it, so the redirect is from that one", () => {
-    const { written } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/statistics/text.json", import.meta.url), "utf8")) as { written: { counted: string; written: string }[] };
+    const { written } = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/statistics/text.json"), "utf8")) as { written: { counted: string; written: string }[] };
     expect(written.map((c) => writtenPath(c.counted))).toEqual(written.map((c) => c.written));
   });
 
