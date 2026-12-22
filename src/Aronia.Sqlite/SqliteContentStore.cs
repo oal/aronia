@@ -1023,10 +1023,24 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """
             SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r INDEXED BY routes_prefix_redirect
             WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id IN (SELECT value FROM json_each($1))
-              AND NOT EXISTS (SELECT 1 FROM routes m
-                              WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.path = r.path AND m.kind = 'prefixRedirect' AND m.source_entry_id IS NOT NULL)
             """,
             r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, Guid? exceptAnchor,
+        DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
+            FROM routes x INDEXED BY routes_prefix_redirect
+            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            WHERE x.site_id = $1 AND x.locale = $2 AND x.path IN (SELECT value FROM json_each($3)) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
+              AND x.anchor_route_id IS NOT $4 AND (x.expires_at IS NULL OR x.expires_at > $5)
+            """,
+            r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
+            {
+                AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
+            },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.Uuid(exceptAnchor), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
     {
@@ -1037,9 +1051,15 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
                 SELECT $1, $2, $3, $4, 'redirect', 301, $5, $6
                 WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM routes p
+                                  WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
+                                    AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
+                                        ELSE p.created_at >= $6 AND EXISTS (
+                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                              AND c.path = CASE WHEN p.path = '/' THEN substr($3, 2) ELSE substr($3, length(p.path) + 2) END) END)
                 """,
-                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt))
-                .ConfigureAwait(false);
+                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt),
+                Sql.Text(redirect.AnchorPath), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(redirect.Path))).ConfigureAwait(false);
         }
     }
 

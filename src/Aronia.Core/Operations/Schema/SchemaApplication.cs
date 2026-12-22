@@ -511,7 +511,9 @@ internal static class SchemaApplication
             if (reroutes.Any(a => a.Kind == SchemaActionKind.RerouteType))
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
-                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
+                var behind = new List<RouteRow>();
+                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], behind, ct).ConfigureAwait(false);
+                await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
                 // And one it names anew leaves nothing under the earlier key, published or in a layer (#191).
                 await Routing.PruneMountsAsync(ctx, ct).ConfigureAwait(false);
             }
@@ -989,6 +991,7 @@ internal static class SchemaApplication
 
         var moves = await PrefixMovesAsync(ctx, types, [.. actions.Select(a => a.Site).OfType<string>()], ct).ConfigureAwait(false);
         var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
+        var behind = new List<RouteRow>();
         var earlierFallbacks = new Dictionary<Guid, Dictionary<(string, string), string>>();
         if (moves.Count > 0)
         {
@@ -1017,7 +1020,7 @@ internal static class SchemaApplication
             }
             foreach (var (anchor, path) in moves)
             {
-                await ctx.Content.SetAnchorAsync(anchor with { Path = path, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
+                await Routing.MoveAnchorAsync(ctx, anchor, anchor with { Path = path, CreatedAt = ctx.Now }, behind, ct).ConfigureAwait(false);
                 tags.Add($"a:{anchor.Id}");
                 tags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
             }
@@ -1036,10 +1039,11 @@ internal static class SchemaApplication
         }
         if (plans.Count > 0)
         {
-            await Publisher.RunAsync(ctx, plans, ct, rerouted).ConfigureAwait(false);
+            await Publisher.RunAsync(ctx, plans, ct, rerouted, behind).ConfigureAwait(false);
         }
         else
         {
+            await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
             // Nothing live moves, but a scheduled changeset's pages do.
             var state = new FutureState(ctx);
             await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);

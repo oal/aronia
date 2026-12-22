@@ -569,8 +569,18 @@ public interface IContentStore
     ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Inserts redirects of route history (one per path) for paths other pages may have left since: one already there is newer
-    /// and stays, unlike with <see cref="InsertRedirectAsync"/>.
+    /// The URLs that only the prefix redirects from route history at <paramref name="paths"/> know: for each page still below an anchor (other than
+    /// <paramref name="exceptAnchor"/>) that left one of the paths while the page was there, a redirect to the page from its URL then
+    /// (<see cref="RouteRow.AnchorPath"/> is the path left), dated and ending as the prefix redirect is.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetPathsBehindPrefixRedirectsAsync(string siteId, string locale, IReadOnlyCollection<string> paths, Guid? exceptAnchor, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Inserts redirects of route history (one per path, below the earlier path of an anchor that <see cref="RouteRow.AnchorPath"/>
+    /// names) for paths other pages may have left since. Unlike with <see cref="InsertRedirectAsync"/>, one already there is newer and
+    /// stays. None is inserted either where a page left the path later together with its own anchor (that one's prefix redirect
+    /// answers), or below an editor's prefix redirect at the anchor's earlier path or longer.
     /// </summary>
     ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken cancellationToken);
 

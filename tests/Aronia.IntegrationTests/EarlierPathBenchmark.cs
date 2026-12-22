@@ -66,6 +66,46 @@ public sealed class EarlierPathBenchmark(ITestOutputHelper output)
             "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND (path LIKE '/news/%' OR path LIKE '/stories/%')"));
     }
 
+    /// <summary>
+    /// A category that comes to the path a mount left, with 100 000 pages still below the mount (#278): each gets a redirect of its own.
+    /// Then the category moves on, and the mount returns, which clears them.
+    /// </summary>
+    [Fact]
+    public async Task A_prefix_comes_to_the_path_a_large_mount_left()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the earlier-path benchmark (docs/perf/v1.md).");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var products = await Routes.PageAsync(host, "products", root);
+        var news = await Routes.PageAsync(host, "news", products);
+        await Routes.SettingsAsync(host, news);
+        await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var category = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "vans", ["slug"] = "vans" } });
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "other-1", ["name"] = "Van", ["category"] = category },
+        });
+        await SeedAsync(host, null);
+        foreach (var (what, entry, slug, locale) in new[]
+        {
+            ("the mount leaves", news, "stories", null), ("a category comes to its old path", category, "news", "en"),
+            ("the category moves on", category, "trucks", "en"), ("the mount returns", news, "news", null),
+        })
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+            (await Cs.PatchAsync(host, entry, null, new JsonObject { ["slug"] = slug }, locale)).Expect(System.Net.HttpStatusCode.OK);
+            var started = Stopwatch.GetTimestamp();
+            await Routes.PublishAsync(host, entry);
+            output.WriteLine($"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {Others} pages below the mount, {what}: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+            if (slug == "news" && entry == category)
+            {
+                // The story, and every other page but the one whose URL the category's product has now.
+                Assert.Equal(Others, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND path LIKE '/products/news/%'"));
+            }
+        }
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND path LIKE '/products/news/%'"));
+    }
+
     /// <summary>Entries with routes only, straight into the tables: below the mount, or as pages below a section of the tree.</summary>
     private static async Task SeedAsync(AroniaTestHost host, string? section)
     {

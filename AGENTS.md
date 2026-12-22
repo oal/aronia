@@ -270,7 +270,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   requests), checked against an in-memory model (`NoteModel`,
   which predicts every refusal's reason) and storage invariants after every step; route programs (moves, renames,
   mounts) checked against the route invariants; and concurrent rounds of both (`ConcurrentProperties`), where the model
-  must explain each round in some order (linearizability). The note programs also make throwaway entries in changesets
+  must explain each round in some order (linearizability). `UrlHistoryProperties` moves reference prefixes and a mount over a few
+  paths and checks that every URL a page ever had leads to the page that had it last, published and in the changeset's preview. The note programs also make throwaway entries in changesets
   (`CreateIn`) and run the search indexer after every step, checking the draft search documents against the draft
   documents (`Invariants.CheckDraftSearchAsync`), so a removal path that forgets a derived table fails there.
   `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure

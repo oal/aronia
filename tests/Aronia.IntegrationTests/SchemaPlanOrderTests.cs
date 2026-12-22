@@ -247,6 +247,27 @@ public sealed class SchemaPlanOrderTests
         }
     }
 
+    /// <summary>A plan that moves a prefix onto a path that another prefix left before it: the URLs from there still lead to their pages (#278).</summary>
+    [Fact]
+    public async Task A_type_that_comes_to_a_prefixs_old_path_leaves_the_urls_from_there()
+    {
+        EditedModel.Use(Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:b", "ref:category:slug", "slug"]));
+        await using var older = await EditedModel.StartAsync();
+        var first = await CategoryAsync(older);
+        var (left, shared) = (await PageAsync(older, "product", "p", first), await PageAsync(older, "product", "x", first));
+        Later(older);
+        (await Cs.PatchAsync(older, first, null, new JsonObject { ["slug"] = "cycles" }, "en")).Expect(System.Net.HttpStatusCode.OK);
+        await Routes.PublishAsync(older, first);
+        var story = await PageAsync(older, "story", "x", await CategoryAsync(older));
+        Later(older);
+
+        await using var host = await ApplyAsync(older, Patterns(["literal:a", "ref:category:slug", "slug"], ["literal:a", "ref:category:slug", "slug"]));
+
+        Assert.Equal((story, shared), (await Routes.EntryAtAsync(host, "/a/bikes/x"), await Routes.EntryAtAsync(host, "/a/cycles/x")));
+        Assert.Equal(("/a/cycles/p", 301), await Routes.RedirectAsync(host, "/a/bikes/p"));
+        Assert.Equal(left, await Routes.EntryAtAsync(host, "/a/cycles/p"));
+    }
+
     /// <summary>Another page at the same path in the end state refuses the plan, whichever type is first, and nothing is applied.</summary>
     [Fact]
     public async Task Types_that_end_up_on_one_path_refuse_the_plan()

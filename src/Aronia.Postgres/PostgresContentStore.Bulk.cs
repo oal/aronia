@@ -113,11 +113,7 @@ internal sealed partial class PostgresContentStore
             """,
             r => (Index: (int)r.GetInt64(15) - 1, Route: MapRoute(r)), ct,
             Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path)),
-            new NpgsqlParameter
-            {
-                Value = paths.Select(p => new System.Text.Json.Nodes.JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p.Path).Select(x => (System.Text.Json.Nodes.JsonNode?)x)]).ToJsonString()).ToArray(),
-                NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
-            }).ConfigureAwait(false);
+            PrefixesOf(paths.Select(p => p.Path))).ConfigureAwait(false);
         var result = paths.Select(_ => new List<RouteRow>()).ToArray();
         foreach (var (index, route) in rows)
         {
@@ -125,6 +121,13 @@ internal sealed partial class PostgresContentStore
         }
         return result;
     }
+
+    /// <summary>Each path's prefixes (where an anchor or a prefix redirect that covers it is), as a JSON array per path.</summary>
+    private static NpgsqlParameter PrefixesOf(IEnumerable<string> paths) => new()
+    {
+        Value = paths.Select(p => new System.Text.Json.Nodes.JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p).Select(x => (System.Text.Json.Nodes.JsonNode?)x)]).ToJsonString()).ToArray(),
+        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
+    };
 
     public async ValueTask<ILookup<Guid, RouteRow>> GetAnchorsOfEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ids.Count == 0 ? Array.Empty<RouteRow>().ToLookup(r => r.AnchorEntryId!.Value) : (await ListAsync(

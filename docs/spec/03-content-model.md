@@ -1027,9 +1027,14 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
   does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
   reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
-  too, unless another page is there or was there later, or a manual redirect covers that whole prefix (one row per move, dated and expiring as that move's prefix
+  too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
+  below (one row per move, dated and expiring as that move's prefix
   redirect): a prefix redirect only leads below the prefix's present path, where the page's old path is unknown once the
-  prefix moves again. A publish works these out once for all its pages.
+  prefix moves again. A path has one prefix redirect from history, so another mount or reference prefix that comes to the
+  path, or leaves it, takes the place of the earlier one's: each page still below the earlier prefix that was there with it then
+  gets the same kind of redirect of its own. A URL so leads to the page that had it last, whichever prefixes have been at
+  its path since. A publish works these out once for all its pages, and a schema plan does the same. A preview leads each old URL
+  to the page that publishing the preview's changes would.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a
