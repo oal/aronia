@@ -48,6 +48,38 @@ export const PREVIEW_SLOT_STORAGE = "aronia:preview";
  */
 export const PREVIEW_SLOT_WINDOW_NAME = "aronia:preview=";
 
+/** The prefix of the sessionStorage key where a frame keeps what it last refreshed for, before its slot. */
+const PREVIEW_REFRESHED_STORAGE = "aronia:preview-refreshed:";
+
+/**
+ * Where a frame's page is, for its stream: the cursor it was rendered at, or, when the frame already refreshed that page
+ * and got it back as it was (from a cache, say), the later cursor it refreshed for. So it isn't reloaded for the same change
+ * over and over. Null when the stream shouldn't say what the page missed: the frame can't remember (storage is blocked), or
+ * it refreshed for this very cursor, which so many transactions were running at that the host left some out.
+ */
+export function refreshedCursor(win: Window, page: string): string | null {
+  try {
+    const key = PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? "");
+    const kept = win.sessionStorage.getItem(key) ?? "";
+    // Written back, so storage that reads but doesn't write counts as blocked.
+    win.sessionStorage.setItem(key, kept);
+    const [from, to] = kept.split(" ");
+    if (from !== page || !to) return page;
+    return to === page ? null : to;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps that the frame refreshes a page rendered at one cursor for what its stream had seen at another. */
+export function keepRefreshedCursor(win: Window, page: string, seen: string): void {
+  try {
+    win.sessionStorage.setItem(PREVIEW_REFRESHED_STORAGE + (readSlotState(win)?.slot ?? ""), `${page} ${seen}`);
+  } catch {
+    // Storage is blocked: `refreshedCursor` says so too.
+  }
+}
+
 /** The cookie that holds a slot's token. */
 export function slotCookieName(slot: string): string {
   return `${PREVIEW_COOKIE}_s_${slot}`;

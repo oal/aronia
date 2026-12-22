@@ -45,6 +45,7 @@
     "astro": ">=7"
   },
   "devDependencies": {
-    "astro": "7.4.13"
+    "astro": "7.4.13",
+    "happy-dom": "21.0.4"
   }
 }

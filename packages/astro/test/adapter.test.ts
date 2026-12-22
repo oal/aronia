@@ -23,7 +23,7 @@ const cms: typeof fetch = async (input, init) => {
   const preview = request.headers.get("authorization") === `Bearer ${token}`;
   if (url.pathname === "/api/query/v1/preview") {
     return preview
-      ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
+      ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, cursor: "40", expiresAt: null })
       : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
   }
   if (url.pathname === "/api/query/v1/sites/main") {
@@ -204,6 +204,8 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(await response.text()).toBe('<h1 data-aronia="0195-home:en:heading">Draft home</h1>');
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(context.locals.aronia?.preview?.changesets).toEqual(["cs"]);
+    // Checked before the page reads anything, for the bridge to give its stream.
+    expect(context.locals.aronia?.preview?.cursor).toBe("40");
     expect(cache.size).toBe(0);
   });
 

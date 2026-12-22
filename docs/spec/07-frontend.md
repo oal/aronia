@@ -1208,7 +1208,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   tool) makes the token and the link: the host puts the token in the site's preview address (`url`, from
   `Aronia:Sites:{site}:PreviewUrl` or the site's origin, [03](03-content-model.md#sites)). The adapter's route validates the token it was
   posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
-  shared, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
+  shared, cursor, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
   then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
   send the cookie's token as the bearer token.
 - As built (M6-B), `@aronia-cms/preview` (framework-free, Request in and Response out) with `handlePreviewRequest(request,
@@ -1230,6 +1230,69 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   burst of changes (and reloads when the token expires); `mountPreviewOverlay({ session })` shows the badge (the stack,
   "shared drafts + 1 changeset", the expiry, and an Exit link) and outlines editable regions. `@aronia-cms/react`'s
   `PreviewBridge` mounts both in preview.
+
+### A change the stream missed
+
+The stream sends what happens after it opened. A draft saved after the page's content was read and before that (an autosave
+while the page reloads) would send nothing, and the page would show the old content until the next change. So the page says
+which events it was rendered with, and the stream says whether there have been others:
+
+- **The page's cursor** is `cursor` in the preview session: which events of the token's stack (shared drafts, publishing and
+  its changesets) there were, read with the token's check, *before* the page's content. `GET /api/query/v1/preview` answers it,
+  `checkPreviewToken` and `previewSessionOf` pass it on, and `Aronia.Razor` reads it in process. The loaders of a page that
+  TanStack Start renders on the server share one check per request, so it is older than what any of them read.
+- **The rule** (`startPreviewBridge({ cursor, refresh })`): the bridge opens the stream with `?since=` the page's cursor, and
+  when `ready` says `changed`, the page refreshes once, as after a `change`. Each event's `id` is the cursor the stream is at,
+  so a page updated in place moves along with it. When the stream drops, the browser's reconnect names the last one
+  (`Last-Event-ID`, which goes before `since`); a stream the bridge opens again itself is new to the browser, so its `?since=`
+  names it. Either way `ready` answers for the time in between. The adapters' proxies pass both on.
+- **A cursor isn't a position.** Positions are given out when an event is written, not when it commits, so on Postgres a write
+  can commit after another one with a higher position, and comparing positions would never show it. The cursor is the read's
+  snapshot: where transaction ids had come to, and those still running. A change is an event of a transaction that snapshot
+  couldn't see, whatever its position. So `change` is sent as soon as each write commits, and unlike the event log's consumers
+  ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)) the preview never waits for another transaction. On
+  SQLite, with one writer, it is the newest position.
+- **After a dump is restored on another server**, its events keep the transaction ids of the server they were written on, usually far
+  ahead of the new one's. They aren't changes. Once the new server's ids come to where the old ones are, such an event can
+  refresh a page once more than needed.
+- **A cursor is at most 1000 characters**, as it goes in a URL and lists the transactions running at the read (room for some
+  hundreds). Where that is too few, it lists the oldest, and everything from the first that doesn't fit counts as unseen: a change may
+  refresh the page once more than needed, and none is missed. The running stream compares with the whole snapshot. The stream
+  refuses a longer cursor, or one its storage can't read, with `badCursor` (400, which the proxies pass on).
+- **No loops.** A frame remembers which page it last refreshed and the stream's cursor then (`sessionStorage`, per slot). A page
+  that comes back from the reload as it was (from a cache, say) asks for changes since the remembered one, so it isn't reloaded
+  for the same change again; a frame that can't store it names no cursor, and neither does one that comes back at the very cursor
+  it was refreshed for (a bounded one, above). A change to an entry the page doesn't show is one
+  refresh, as it is from `change`, and a series of autosaves at most one for each.
+- **Older versions.** Without a cursor on the page (an older host) the page is taken to be current when the stream starts, as
+  before; an older `@aronia-cms/preview` ignores the field.
+
+### A stream that ended
+
+A browser opens a dropped stream again by itself (after the host's `retry`, 3 s), but gives up for good on an answer that isn't
+an event stream: the 502 the adapter's proxy, or one in front of a Razor site, gives while the CMS restarts. The bridge then
+asks the stream's address once with `fetch`, since `EventSource` doesn't say why it ended, and goes by the status:
+
+- **The token stopped working** (401): as with `expired`, the page reloads and shows published content. A page whose stream
+  never started does nothing, so it can't reload over and over.
+- **There is no stream there** (another answer below 500, except 408 and 429, on a page whose stream never started): the bridge
+  stops. Once a stream has started, such an answer comes from a proxy that has lost the site for now.
+- **The host can't read the cursor** (400 to a stream that named one; the content was moved to another storage, say): the next
+  stream names none, and the page refreshes once when it starts.
+- **Anything else** (no answer, 5xx, 429 as `tooManyStreams`): the bridge opens a new stream after 2 s, then 4, 8, 16 and every
+  30 s, for as long as the page is open; a `ready` starts the waits over. What was saved meanwhile shows by the rule above.
+
+The CMS may also go just as the page is about to show a change the stream had already sent:
+
+- A refresh that comes due while the stream is away waits for the next `ready`: the CMS is likely away too, and the page would
+  become an error page.
+- A refresh may have started just before, and a framework's refresh doesn't say whether it got its answers. So when one for a
+  change started less than 10 s before the stream ended, the page refreshes once more at the next `ready`. That refresh doesn't
+  count for this rule, so a stream that keeps ending causes no more.
+- In TanStack Start a loader that fails puts the route's error page in the place of the page, its bridge included. `AroniaPreview`
+  then runs the loaders again after 2 s, then 4, 8, 16 and every 30 s, until they succeed or the person goes to another page.
+- A page that reloads (Razor, Astro) and loses its CMS in the middle of that shows the browser's or the site's error page, which
+  has no bridge: it is loaded again by hand.
 
 ### The admin preview pane
 
@@ -1261,7 +1324,7 @@ admin's origin and the site must let the admin frame it.
   in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
   headers; a site that adds them adds the admin's origin.
 - **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
-  session changes), so no `change` event is lost between renders.
+  session changes in more than its cursor), so no `change` event is lost between renders.
 
 *As built (M14-A)*: the carry-overs from M13-B's verification.
 

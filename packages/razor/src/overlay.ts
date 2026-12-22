@@ -11,7 +11,7 @@ class AroniaPreviewElement extends HTMLElement {
     if (!session) return;
     const unmount = mountPreviewOverlay({ session });
     // A full reload that names the admin pane's slot: what the visitor sees is always what the host renders.
-    const stop = startPreviewBridge({ refresh: () => reloadPreview() });
+    const stop = startPreviewBridge({ cursor: session.cursor, refresh: () => reloadPreview() });
     this.#stop = () => {
       stop();
       unmount();

@@ -9,7 +9,10 @@ const headers = new Map<string, string>();
 let status = 200;
 let cookie: string | undefined;
 let requestUrl = "https://www.example.com/";
+/** The request being rendered, as the server functions of one page see it; null is a request of its own per call. */
+let rendering: Request | null = null;
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => rendering ?? new Request("https://www.example.com/"),
   getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
   getRequestUrl: () => new URL(requestUrl),
   getResponseHeader: (name: string) => headers.get(name),
@@ -667,5 +670,34 @@ describe("stega marks in the admin's pane (M17-A)", () => {
     const page = { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys: { ...sys, title: `Home${mark}` }, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] } as unknown as ResolvedEntry<Page>;
     const head = seoHead(page, { description: `About${mark}` });
     expect(head.meta).toEqual([{ title: "Home" }, { name: "description", content: "About" }]);
+  });
+});
+
+describe("the cursor a page in preview was rendered at", () => {
+  it("is the one before any of its loaders read, checked once per request", async () => {
+    let cursor = 40;
+    let checks = 0;
+    const counting: typeof fetch = async (input, init) => {
+      const answer = await cms(input, init);
+      if (new URL(new Request(input, init).url).pathname !== "/api/query/v1/preview") return answer;
+      checks++;
+      return Response.json({ ...((await answer.json()) as object), cursor: String(cursor++) });
+    };
+    const options = { baseUrl: "https://cms.example.com", fetch: counting };
+    const site = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: counting });
+    cookie = `aronia_preview=${token}`;
+    try {
+      rendering = new Request("https://www.example.com/");
+      // The menus' loader, then the page's: an edit between the two is newer than what the bridge is given.
+      const menus = await withRequest(site, async (_, preview) => preview, options);
+      const page = await loadPage(site, "/", options);
+      expect([menus?.cursor, page.preview?.cursor, checks]).toEqual(["40", "40", 1]);
+      // The next request (a refresh's loader) reads its own.
+      rendering = new Request("https://www.example.com/");
+      expect((await loadPage(site, "/", options)).preview?.cursor).toBe("41");
+    } finally {
+      rendering = null;
+      cookie = undefined;
+    }
   });
 });

@@ -5,6 +5,7 @@ import { createTagCache, signWebhook } from "@aronia-cms/client";
 const state = vi.hoisted(() => ({ development: false }));
 vi.mock("@aronia-cms/client", async (importOriginal) => ({ ...(await importOriginal<object>()), isDevelopment: () => state.development }));
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("https://www.example.com/"),
   getRequestHeader: () => undefined,
   getRequestUrl: () => new URL("https://www.example.com/"),
   getResponseHeader: () => undefined,
