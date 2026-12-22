@@ -350,6 +350,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   doesn't register are ignored, so a referenced host project's `appsettings.Development.json` doesn't break a test
   that serves another site; a site named in the test's own `configuration` argument is still refused, as a typo there
   should be (real hosts refuse either).
+  The host reads its appsettings files once and doesn't watch them: on Linux each watching host would hold an inotify instance,
+  and many test runs at once would use up what a user has (`fs.inotify.max_user_instances`).
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
