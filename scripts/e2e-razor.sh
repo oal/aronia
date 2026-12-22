@@ -124,7 +124,7 @@ start_host() {
   fail "the host didn't become ready"
 }
 
-# Starts the site-only host over the same database and files: the same app, with one setting more.
+# Starts the site-only host over the same database and files: the same app, which sends what it counts to the CMS with TOKEN.
 start_alone() {
   # Its database user may only read, as docs/spec/02-architecture.md makes it.
   "$CONTAINER_CLI" exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U postgres -d aronia_e2e >"$WORK/site-user.log" 2>&1 <<'SQL' || { cat "$WORK/site-user.log" >&2; fail "making the site-only host's database user failed"; }
@@ -139,7 +139,8 @@ SQL
     exec env ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$ALONE" Aronia__Roles=site \
       "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=aronia_site;Password=reads;Database=aronia_e2e" \
       "Blobs__Root=$WORK/blobs" "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
-      Aronia__Sites__main__Indexable=true dotnet Example.Razor.dll
+      Aronia__Sites__main__Indexable=true Aronia__Statistics__Enabled=true "Aronia__Statistics__Forward__Url=$SITE" "Aronia__Statistics__Forward__Token=$1" \
+      dotnet Example.Razor.dll
   ) >"$WORK/host-site-only.log" 2>&1 &
   ALONE_PID=$!
   for _ in $(seq 1 120); do
@@ -234,8 +235,10 @@ fi
 
 if runs siteonly && [[ "$STORAGE" != sqlite ]]; then
   step "The site in a host of its own, beside the one with the CMS"
-  start_host with-cms Development "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE"
-  start_alone
+  start_host with-cms Development "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
+    Aronia__Statistics__Enabled=true Aronia__Statistics__FlushInterval=00:00:01
+  aronia op tokens.create name="Website statistics" kind=service 'scopes=["statistics:collect"]' 'roles=["viewer"]' --env "$SITE" --json >"$WORK/stats-token.json" || { cat "$WORK/stats-token.json" >&2; fail "making the statistics token failed"; }
+  start_alone "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).data.secret' "$WORK/stats-token.json")"
   E2E_SITE="$ALONE" check siteonly
   E2E_SITE="$ALONE" E2E_LABEL=site-only check preview
   stop_alone

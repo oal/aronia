@@ -127,7 +127,9 @@ async function comparePages(parser, target) {
     same(path, 'status', razor.status, web.status);
     const location = (r) => r.headers.get('location') && new URL(r.headers.get('location'), base + path).href.replace(WEB, base);
     same(path, 'location', location(razor), location(web));
-    same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
+    // The search page is the app's own rather than an entry: Razor keeps those out of caches until the app says otherwise.
+    if (new URL(path, base).pathname === '/search') same(path, 'Cache-Control', razor.headers.get('cache-control'), 'no-store');
+    else same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
     // Both serve two sites and pick one by the host name, so what is at a path depends on it.
     const variesByHost = (r) => (r.headers.get('vary') ?? '').toLowerCase().split(',').map((n) => n.trim()).includes('host');
     same(path, 'Vary: Host', variesByHost(razor), variesByHost(web));
@@ -181,13 +183,14 @@ async function compare() {
     ...hidden,
     '/nope', '/nb/nope', '/about/nope/deeper', '/en', '/en/about', '/n%C3%B8pe', '/about%2Fworkshop', '/%3Cscript%3E', '/nb/about',
     '/about-us', '/nb/om-halvard', '/blog', '/blog/2026/layering-for-autumn-hikes', '/nb/blogg/2026/nope',
+    '/search', '/search?q=layering', '/search?q=Workshop+', '/search?q=xyzzy', '/search?q=2027', '/search?q=%3Cscript%3E%22', `/search?q=${'a'.repeat(101)}`, '/search?q=%00',
     '/About', '/about?utm_source=x', '/?page=2', '/journal?page=2', '/favicon.ico', '/index.html',
   ];
 
   // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus), ten articles
   // for the front page's three, and each article's tags as entries, where the Razor one shows their reference's title.
   const entriesOf = async (type) => (await (await fetch(`${SITE}/api/query/v1/entries?site=main&locale=en&type=${type}&limit=100`)).json()).items.map((e) => `e:${e.id}`);
-  const settingsTags = new Set([`e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`]);
+  const settingsTags = new Set(['l:main:siteSettings:en', 'l:main:siteSettings:nb', `e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`]);
   const tagTags = new Set(await entriesOf('tag'));
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
@@ -210,7 +213,8 @@ async function compare() {
   const [docsRobots, docsWebRobots] = await Promise.all([docsRazor('/robots.txt'), docsWeb('/robots.txt')]);
   same('docs /robots.txt', 'text', docsRobots.body.trim(), docsWebRobots.body.trim());
   expect(docsRobots.body.includes(`${DOCS}/sitemap.xml`), `the help centre's robots.txt reads ${docsRobots.body}`);
-  const docsEdges = ['/nope', '/nb/nope', '/care/nope', '/vask', '/journal', '/about', '/journal/2026/layering-for-autumn-hikes', '/en', '/Care'];
+  const docsEdges = ['/nope', '/nb/nope', '/care/nope', '/vask', '/journal', '/about', '/journal/2026/layering-for-autumn-hikes', '/en', '/Care',
+    '/search', '/search?q=washing', '/search?q=layering'];
   await comparePages(parser, { base: DOCS, razor: docsRazor, web: docsWeb, paths: [...docsPaths, ...docsEdges], images, same, differ, onlyWeb: () => false });
   if (problems.length > 0) fail(`the help centre differs:\n    ${problems.join('\n    ')}`);
   const guide = await parser.evaluate(readPage, { html: (await docsRazor('/care/washing-shells')).body, base: DOCS });
@@ -433,7 +437,7 @@ async function preview() {
 
 /** The site's pages as visitors see them: pictures of both sites, axe, and nothing logged. */
 async function look() {
-  const paths = ['/', '/nb', '/about/workshop', '/journal', '/journal/2026/layering-for-autumn-hikes', '/nope'];
+  const paths = ['/', '/nb', '/about/workshop', '/journal', '/journal/2026/layering-for-autumn-hikes', '/search?q=layering', '/nope'];
   // The help centre in the browser at its own host name (*.localhost is the loopback): the Razor site only, since the
   // TanStack one answers it at another port.
   const docsPaths = ['/', '/care', '/care/washing-shells', '/nb/stell/vask-skalljakker'];
@@ -584,6 +588,25 @@ async function siteonly() {
   // And nothing of the site's is where the CMS is.
   for (const path of ['/', '/about', '/__aronia/preview?path=/']) expect((await get(ADMIN, path)).status === 404, `${path} answers on the CMS's host name`);
   ok('no admin, sign-in, MCP server or Authoring API here, and no pages on the CMS\'s host name');
+
+  // What the site counts reaches the CMS, by its database user that may only read: a browser's view, and a bot's fetch.
+  const read = '/about/workshop';
+  const id = (await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=${read}`)).json()).entry.id;
+  const visitor = await open();
+  const posted = visitor.page.waitForResponse((r) => new URL(r.url()).pathname === '/__aronia/collect');
+  await visitor.page.goto(SITE + read);
+  expect((await posted).status() === 204, `the view was answered ${(await posted).status()}`);
+  await visitor.page.waitForTimeout(500);
+  expect(visitor.errors.length === 0, `the page logged ${visitor.errors.join(' | ')}`);
+  await visitor.context.close();
+  await fetch(SITE + read, { headers: { 'user-agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; +https://openai.com/gptbot)' } });
+  let counted;
+  await until(() => `the CMS has counted ${JSON.stringify(counted)}`, async () => {
+    const { views, fetches } = await author('GET', `statistics/entries/${id}`);
+    counted = { views, fetches };
+    return views === 1 && fetches === 1;
+  }, 30);
+  ok('a view and a bot\'s fetch are counted in the CMS, sent by a host whose database user may only read');
 
   // The page at /admin is the site's now.
   const entry = await adminPage();
