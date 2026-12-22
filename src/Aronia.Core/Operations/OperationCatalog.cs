@@ -138,7 +138,7 @@ public sealed class OperationCatalog
             }
             if (provider.GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.AllowedValuesAttribute), true) is [System.ComponentModel.DataAnnotations.AllowedValuesAttribute allowed, ..])
             {
-                described["enum"] = new JsonArray([.. allowed.Values.Select(v => JsonValue.Create(v?.ToString()))]);
+                described["enum"] = new JsonArray([.. allowed.Values.Select(v => v is int number ? JsonValue.Create(number) : JsonValue.Create(v?.ToString()))]);
             }
             // A [Range] is the schema's minimum and maximum, which binding checks (a page size's bounds, say).
             if (provider.GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.RangeAttribute), true) is [System.ComponentModel.DataAnnotations.RangeAttribute range, ..]

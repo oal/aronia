@@ -185,6 +185,7 @@ export function CreateStep({
   onBack,
   scope,
   parent: fixedParent,
+  title: given = "",
 }: {
   types: readonly TypeDef[];
   onCreated: (entry: Entry, type: TypeDef) => void;
@@ -193,6 +194,8 @@ export function CreateStep({
   scope?: CreateScope | undefined;
   /** The parent chosen already (a tree page's New child page): no parent picker. */
   parent?: FixedParent | undefined;
+  /** The title to begin with (a search that found nothing). */
+  title?: string | undefined;
 }) {
   const { t } = useI18n();
   const { api } = useApp();
@@ -201,7 +204,7 @@ export function CreateStep({
   const model = form.model;
   const [typeKey, setTypeKey] = useState(types[0]?.key ?? "");
   const type = model.types.get(typeKey) ?? types[0];
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(given);
   const [slug, setSlug] = useState<string | null>(null);
   const fixed: ParentChoice | null = fixedParent ? { id: fixedParent.id ?? ROOT, label: fixedParent.label } : null;
   const [picked, setParent] = useState<ParentChoice | null>(null);

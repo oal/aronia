@@ -1,5 +1,6 @@
 ---
 // Search, at /search?q=: a page of the site's own rather than an entry, kept out of search engines.
+import SearchStatistics from "@aronia-cms/astro/SearchStatistics.astro";
 import { cardSelect } from "../blog";
 import PostList from "../components/PostList.astro";
 import TagCloud from "../components/TagCloud.astro";
@@ -26,6 +27,11 @@ if (posts.length === 0) status = "Nothing matches that. Try another word, or a t
     </form>
     {query !== "" && <p role="status">{status}</p>}
   </header>
-  {posts.length > 0 && <PostList posts={posts} />}
+  {/* Counts what people search for, how much they find and what they open, for the CMS's statistics. */}
+  {query !== "" && (
+    <SearchStatistics term={query} locale="en" results={posts.length}>
+      {posts.length > 0 && <PostList posts={posts} />}
+    </SearchStatistics>
+  )}
   <TagCloud />
 </Layout>

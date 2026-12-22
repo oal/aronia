@@ -1,3 +1,4 @@
+import { AroniaStatistics } from "@aronia-cms/tanstack-start";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 
 export function NotFoundPage() {
@@ -10,6 +11,7 @@ export function NotFoundPage() {
       <p>
         <a href="/">Go to the front page</a>
       </p>
+      <AroniaStatistics missing />
     </article>
   );
 }

@@ -39,6 +39,8 @@ export function EntryPicker({
   onPick,
   exclude = [],
   assets,
+  site,
+  mayCreate = true,
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -52,6 +54,10 @@ export function EntryPicker({
   exclude?: readonly string[];
   /** An asset field's picker: thumbnails, and uploads made where the form writes (its site and locale). */
   assets?: { site: string | null; locale: string | null } | undefined;
+  /** Only this site's entries. */
+  site?: string | undefined;
+  /** Whether Create new is offered; it needs the open form's scope, so a picker outside a form turns it off. */
+  mayCreate?: boolean;
 }) {
   // Once Create new has made the entry, the dialog closes only through Done, which picks it.
   const [created, setCreated] = useState(false);
@@ -70,6 +76,8 @@ export function EntryPicker({
               title={title}
               exclude={exclude}
               assets={assets}
+              site={site}
+              mayCreate={mayCreate}
               onClose={close}
               onCreated={() => setCreated(true)}
               onPick={(entry) => {
@@ -100,6 +108,8 @@ function PickerBody({
   title,
   exclude,
   assets,
+  site,
+  mayCreate,
   onClose,
   onCreated,
   onPick,
@@ -110,6 +120,8 @@ function PickerBody({
   title: string;
   exclude: readonly string[];
   assets: { site: string | null; locale: string | null } | undefined;
+  site: string | undefined;
+  mayCreate: boolean;
   onClose: () => void;
   onCreated: () => void;
   onPick: (entry: Picked) => void;
@@ -117,7 +129,7 @@ function PickerBody({
   const { t } = useI18n();
   const access = useAccess();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
-  const creatable = creatableTypes(model, targets, access.data);
+  const creatable = mayCreate ? creatableTypes(model, targets, access.data) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
       {step.kind === "search" ? title : t("picker.create.heading")}
@@ -154,6 +166,7 @@ function PickerBody({
       changeset={changeset}
       exclude={exclude}
       assets={assets}
+      site={site}
       onClose={onClose}
       onPick={onPick}
       {...(creatable.length > 0 && !assets ? { onCreate: () => setStep({ kind: "create" }) } : {})}
@@ -168,6 +181,7 @@ function SearchStep({
   changeset,
   exclude,
   assets,
+  site,
   onClose,
   onPick,
   onCreate,
@@ -178,6 +192,7 @@ function SearchStep({
   changeset: string | null;
   exclude: readonly string[];
   assets: { site: string | null; locale: string | null } | undefined;
+  site: string | undefined;
   onClose: () => void;
   onPick: (entry: Picked) => void;
   onCreate?: () => void;
@@ -192,9 +207,9 @@ function SearchStep({
   useEffect(() => input.current?.focus(), []);
   const types = targets.length > 0 ? [...targets] : null;
   const results = useQuery({
-    queryKey: ["picker", types, changeset, q],
+    queryKey: ["picker", types, changeset, q, site ?? null],
     queryFn: async (): Promise<Found[]> => {
-      const layer = changeset ? { changeset } : {};
+      const layer = { ...(changeset ? { changeset } : {}), ...(site ? { site } : {}) };
       if (q.length > 0) {
         const found = await api.call("entries.search", { q, ...(types ? { type: types } : {}), ...layer, limit: 20 });
         return found.items.map((i) => i.entry);

@@ -169,6 +169,9 @@ site scale and restart apart from the CMS ([09](09-security.md#a-site-and-the-ad
 preview token used here alone has no "last used", and an image transform that isn't in the cache is made here and kept in memory
 (64 MB, the last used ones). An AVIF there is no room to encode right now is sent as WebP, and isn't queued.
 
+With the [statistics module](10-platform.md#statistics) it sends its counts to the host with the CMS over HTTP, as a JavaScript front end does
+(`Aronia:Statistics:Forward:Url` and `:Token`), and writes none itself; without those settings it counts nothing.
+
 Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
 either order, the CMS's first being the better one, and the only one when the Aronia version changes:
 
@@ -377,6 +380,7 @@ A small computer with a slow disk or an SD card hasn't been tried. Each commit w
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores (the file system store is built in): S3 and S3-compatible stores on `AWSSDK.S3`, Azure Blob on `Azure.Storage.Blobs` with `Azure.Identity` ([10](10-platform.md#media); the v0 gap phase) | Core |
 | `Aronia.Search.Vector` | pgvector embeddings, hybrid search, embedding-provider interface. As built (M10-A): `AddVectorSearch()`; embeddings from a Microsoft.Extensions.AI `IEmbeddingGenerator` (an OpenAI-compatible endpoint and Ollama built in over HTTP), chunked per entry and locale by an event consumer, `mode=semantic` and `mode=hybrid` on the Query API's search ([10](10-platform.md#search)); packed | Core, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.Assistant` | The admin assistant (M22-B, [08](08-agents.md#the-admin-assistant-m22)): `AddAssistant()`, the turn endpoint and loop, the `anthropic` and `openai` clients over HTTP (or the host's own `IChatClient`), `assistant_usage` and budgets. Not in the `Aronia` metapackage | Core, AspNetCore, Postgres, Microsoft.Extensions.AI.Abstractions |
+| `Aronia.Statistics` | The optional [statistics module](10-platform.md#statistics): `AddStatistics()`, the endpoint counts arrive at, counting and its job, the `statistics.*` operations. Its stores are in `Aronia.Postgres` and `Aronia.Sqlite`; a host without the module has none of its tables | Core, AspNetCore |
 | `Aronia.EntityFrameworkCore` | EF Core beside Aronia (2026-12-08, [10](10-platform.md#ef-core-beside-aronia)): `UseAronia()` on the host's own DbContext, `Ref<T>` as a `uuid` column, `db.Published<T>(MainSite.Definition, locale)` (or a site id known at runtime) with typed `Field` reads on the read model's indexes, and `Entry` through the generated reader; reads only | Core, Postgres, Npgsql.EntityFrameworkCore.PostgreSQL |
 | `Aronia.Razor` | The Razor front end (M19-B, [07](07-frontend.md#the-razor-front-end-m19)): `AddRazorSite<App>()`, `PageTemplate<T>` and `ComponentView<T>`, the site's endpoints, the page head, image and rich text components, the preview routes and the overlay's script (the build of `packages/razor`, embedded), and the analyzer for types nothing renders. Typed reading in process, the query included, isn't tied to it and is in `Aronia.Core` (`Aronia.Reading`, M19-A). Not in the `Aronia` metapackage | Core, AspNetCore |
 | `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests; `AroniaSqlite.UseInTests()` runs the hosts on [SQLite files](11-dx-testing.md#net-aroniatesting) instead | all, and both storage providers |
@@ -609,7 +613,7 @@ from source, a source generator included, which can't take it.
 
 | | |
 |---|---|
-| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Sqlite`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
+| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Statistics`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Sqlite`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
 | Not supported | The Razor front end (`Aronia.Razor` finds templates by reflection) and the EF Core bridge (`Aronia.EntityFrameworkCore` builds types at runtime). `AddRazorSite` and `UseAronia` say so as a warning in a project with `PublishAot` |
 
 The host's own code has to be AOT-safe as well, and so do the packages it adds: JSON through source-generated contexts (as a

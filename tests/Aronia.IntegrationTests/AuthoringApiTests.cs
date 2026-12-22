@@ -116,7 +116,7 @@ public sealed class AuthoringApiTests
         var meta = (await reader.GetJson("meta")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("local-developer", (string?)meta["actor"]!["id"]);
         // content:read covers reading personal data unscrubbed, which the local developer (development only) holds.
-        Assert.Equal(["content.read", "sync.readPersonalData"], JsonAssert.Strings(meta["permissions"]));
+        Assert.Equal(["content.read", "statistics.read", "sync.readPersonalData"], JsonAssert.Strings(meta["permissions"]));
         (await reader.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK);
         (await reader.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "No" } })).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
         Assert.True(await Database.CountEventsAsync(host, "operation.refused") >= 1);

@@ -6,6 +6,7 @@ using Example.Model;
 using Aronia.Operations;
 using Aronia.Problems;
 using Aronia.Testing;
+using Aronia.Statistics;
 
 namespace Aronia.Cli.IntegrationTests;
 
@@ -49,14 +50,14 @@ internal static class SampleHost
         return folder;
     }
 
-    /// <summary>A host for the sample model and both its sites, as the sample host serves them, with the sample module's operation.</summary>
+    /// <summary>A host for the sample model and both its sites, as the sample host serves them, with the sample module's operation and the statistics module.</summary>
     public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, bool module = true) =>
         AroniaTestHost.StartAsync<ExampleModel>(cms =>
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Blobs).UseNetVips();
             if (module)
             {
-                cms.AddOperations(SampleModuleOperations.Descriptors, SampleModuleOperations.AddHandlers, SampleModuleJsonContext.Default);
+                cms.AddOperations(SampleModuleOperations.Descriptors, SampleModuleOperations.AddHandlers, SampleModuleJsonContext.Default).AddStatistics();
             }
         }, configuration: configuration, listen: listen);
 }

@@ -32,6 +32,7 @@ import {
 } from "../testing/fixtures.js";
 import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createDemoStatistics, statisticsOperations, withRedirects } from "./statistics.js";
 import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
@@ -66,6 +67,8 @@ export const scenes = {
   "media-list": library("/assets?view=list"),
   asset: library(`/entries/${assetIds.blossom}`),
   people: library("/people"),
+  statistics: library("/statistics"),
+  "statistics-pages": library("/statistics/pages"),
   handlers: library("/system/handlers"),
   webhooks: library("/system/webhooks"),
   jobs: library("/system/jobs"),
@@ -333,8 +336,10 @@ type ListedRow = {
   fields?: { [key: string]: Json };
 };
 
+const redirects = (withRedirects({ types: [] }) as { types: Json[] }).types;
+
 const manifestTypes = (): Map<string, { localized: boolean; kind: string; assetKind: string | null; hasRoute: boolean }> => {
-  const types = ((manifest as { types?: Json[] }).types ?? []) as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
+  const types = [...((manifest as { types?: Json[] }).types ?? []), ...redirects] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
   return new Map(
     types.map((t) => [t.key, { localized: t.localized === true, kind: t.kind, assetKind: typeof t.assetKind === "string" ? t.assetKind : null, hasRoute: typeof t.route === "object" && t.route !== null }]),
   );
@@ -384,6 +389,8 @@ function fieldsForEntry(row: ListedRow): { [key: string]: Json } {
         return { key: title };
       case "siteSettings":
         return { name: "The library" };
+      case "redirect":
+        return { from: title };
       default:
         return { title };
     }
@@ -562,6 +569,7 @@ export function libraryWorld(): Handler {
     actor: { kind: "user", id: people.ola.id, client: null },
     fields: ["title", "summary", "slug", "place", "starts", "seats", "body", "image", "speaker", "signUp", "alt"],
   });
+  const statistics = createDemoStatistics("library");
   const review = changesetHost(changesets.newsletter);
   const blossom = editable(assets, assetIds.blossom);
   const gardenTalk = editable(editor, ids.gardenTalk);
@@ -643,7 +651,7 @@ export function libraryWorld(): Handler {
     }
     if (def !== undefined) {
       const id = newId();
-      const title = typeof fields["title"] === "string" && fields["title"].length > 0 ? fields["title"] : typeof fields["name"] === "string" && fields["name"].length > 0 ? fields["name"] : "Untitled";
+      const title = typeof fields["title"] === "string" && fields["title"].length > 0 ? fields["title"] : typeof fields["name"] === "string" && fields["name"].length > 0 ? fields["name"] : typeof fields["from"] === "string" ? fields["from"] : "Untitled";
       const localized = def.localized;
       const locale = localized ? (typeof body["locale"] === "string" && body["locale"].length > 0 ? body["locale"] : "en") : null;
       const parent = typeof body["parent"] === "string" && body["parent"].length > 0 ? body["parent"] : null;
@@ -841,7 +849,7 @@ export function libraryWorld(): Handler {
     answer?.body?.operations?.forEach((o) => ops.add(o));
     answer?.body?.permissions?.forEach((p) => permissions.add(p));
   }
-  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences"]) ops.add(op);
+  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", ...statisticsOperations]) ops.add(op);
   permissions.add("roles.manage");
 
   return async (call: Call): Promise<Answer> => {
@@ -858,7 +866,11 @@ export function libraryWorld(): Handler {
           approve: true,
         }) as Json,
       };
-    if (path === "/schema") return assets(call);
+    if (path === "/schema") {
+      const answer = await assets(call);
+      const body = bodyOf(answer);
+      return body === null ? answer : ok({ ...body, manifest: withRedirects(body["manifest"] ?? null) });
+    }
     if (path === "/uploads" && call.method === "POST") {
       const name = call.file ?? "upload.jpg";
       const lower = name.toLowerCase();
@@ -885,6 +897,7 @@ export function libraryWorld(): Handler {
     if (path === "/users/me/preferences") return settingsStateHost(call);
     if (path.startsWith("/users") || path.startsWith("/roles")) return peopleState(call);
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
+    if (path.startsWith("/statistics/")) return statistics(call);
     if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
     if (path === "/entries" && call.method === "POST") return createEntry(call);
     if (path === `/sites/${"main"}/tree` && call.method === "GET") return treeAnswer(call);

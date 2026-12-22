@@ -88,6 +88,10 @@ internal static class Statistics
         ["search_documents_key"] = ("search_documents", "20000 10000 2 1"),
         ["search_documents_newest"] = ("search_documents", "20000 10000 2 1 1"),
         ["search_documents_wordless"] = ("search_documents", "10000 10000"),
+        // The statistics module's (docs/plans/statistics.md, item 8), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
+        ["statistics_bot_pages_entry"] = ("statistics_bot_pages", "50000 100 5"),
+        ["statistics_search_clicks_entry"] = ("statistics_search_clicks", "50000 100 5"),
+        ["statistics_views_entry"] = ("statistics_views", "200000 400 2"),
         ["versions_changeset"] = ("versions", "10000 50"),
         ["versions_checkpoints_created"] = ("versions", "50000 2"),
         ["versions_entry_history"] = ("versions", "200000 10 1 1 1"),
@@ -102,6 +106,9 @@ internal static class Statistics
 
     /// <summary>Of a field's index (<c>aronia_f_…</c>): a scalar's goes on with the value, the entry and who may see it; a list's stops at the locale.</summary>
     public static string OfField(bool scalar) => scalar ? "2000 2000 1000 5 1 1" : "2000 2000 1000";
+
+    /// <summary>Of an index a module makes at startup.</summary>
+    public static string Of(string index) => System[index].Numbers;
 
     /// <summary>Writes the numbers of every index the file has, unless it has them already.</summary>
     public static void Refresh(SqliteDb db)

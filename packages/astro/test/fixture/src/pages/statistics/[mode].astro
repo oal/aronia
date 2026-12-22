@@ -1,0 +1,20 @@
+---
+// The statistics components as the middleware's locals make them: a page, a page of no entry, and a preview.
+import AroniaStatistics from "../../../../../components/AroniaStatistics.astro";
+import SearchStatistics from "../../../../../components/SearchStatistics.astro";
+
+export const getStaticPaths = () => ["page", "none", "preview"].map((mode) => ({ params: { mode } }));
+
+const { mode } = Astro.params;
+const page = mode === "none" ? null : { entry: { id: "0195-home", locale: "en" } };
+Object.assign(Astro.locals, { aronia: { page, preview: mode === "preview" ? {} : null } });
+---
+<html lang="en">
+  <body>
+    <main>
+      <AroniaStatistics />
+      <AroniaStatistics missing />
+      <SearchStatistics term="a <b>" locale="en" results={2}><a href="/" data-aronia-entry="0195-home">Home</a></SearchStatistics>
+    </main>
+  </body>
+</html>

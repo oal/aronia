@@ -1001,6 +1001,7 @@ svg text { font-family: var(--font-body); }
       <div class="pkg"><code>Aronia.Media.NetVips</code><span>image probing and transforms (libvips; not ImageSharp): WebP, JPEG, PNG, focal-point crops</span></div>
       <div class="pkg"><code>Aronia.Search.Vector</code><span>pgvector, hybrid search (M10-A)</span></div>
       <div class="pkg"><code>Aronia.Assistant</code><span>the admin assistant on the host&rsquo;s own model (M22 done: the host side, the admin&rsquo;s panel, and pointing at the page in the full-screen preview)</span></div>
+      <div class="pkg"><code>Aronia.Statistics</code><span>optional: how people and AI find and read the site, as totals and things to do</span></div>
       <div class="pkg"><code>Aronia.EntityFrameworkCore</code><span>your own EF Core tables joined with published content, on the read model's indexes</span></div>
       <div class="pkg"><code>Aronia.Razor</code><span>a site in static Razor components, read in process, no Node (M19)</span></div>
       <div class="pkg"><code>Aronia.Testing</code><span>Testcontainers, cloned DB per test</span></div>
@@ -1069,6 +1070,7 @@ cd Example &amp;&amp; aspire run                           <span class="c-c"># s
     <div class="ms"><span class="id">M22</span><h3>The admin assistant</h3><p>Done: M22-A (the full-screen preview), M22-B (the endpoint, the loop, the clients, budgets, and the admin&rsquo;s panel) and M22-C (the panel as a window over the full screen, pointing at an element, the preview following the assistant&rsquo;s changeset, working in a chosen changeset). An optional agent in the admin (<code>Aronia.Assistant</code>) on a model and key the host configures: the loop runs in the host, the conversation stays in the browser tab, and its work lands in a changeset per conversation that a person publishes.</p></div>
     <div class="ms"><span class="id">M23</span><h3>Any field in full screen</h3><p>Done. The full-screen preview opens every field the page marks over the page, with the form&rsquo;s own editors and the same autosave, leases and permissions: beside its region, in a dialog where there is no room, and in a drawer from the bottom on a phone. Plain text is still edited in place.</p></div>
     <div class="ms"><span class="id">M24</span><h3>Comparing a changeset on its pages</h3><p>M24-A done (open changesets); M24-B done (the stored version overlay, <code>changesets.compare</code> and the admin's published compare); M24-C done (rich text diffed inline, thumbnails in diffs, before and after pictures on the changeset page, Home&rsquo;s Recently published): M24 is done. A full-screen compare in the admin: the pages a changeset touches before and after, in two preview frames that scroll together with the changed regions outlined, a rail of its entries with reviewed ticks kept in the browser, and approve from there. An open changeset is compared with what is published; a published one as a <b>version overlay</b> on today&rsquo;s site (its entries at the versions it published, or those they replaced), stored once and read like a layer. M24-A open changesets, M24-B published ones, M24-C ways in and better diffs.</p></div>
+    <div class="ms"><span class="id">Next</span><h3>Statistics</h3><p>Done. An optional module that counts searches, missing pages, views and AI&rsquo;s fetches by entry, as totals only, and turns them into things to do in the admin: people counted in the browser, bots on the server.</p></div>
   </div>
   <div class="panel">
     <h3>After v1, deliberately</h3>
@@ -1121,7 +1123,7 @@ cd Example &amp;&amp; aspire run                           <span class="c-c"># s
       <div class="lesson-row"><span>•</span><span>Five block concepts; inline blocks addressed by position</span></div>
       <div class="lesson-row"><span>•</span><span>Rules enforced only in the edit UI</span></div>
       <div class="lesson-row"><span>•</span><span>An in-process event bus after commit; audit as log lines</span></div>
-      <div class="lesson-row"><span>•</span><span>Scope creep: commerce, conversations stored by the CMS, search analytics</span></div>
+      <div class="lesson-row"><span>•</span><span>Scope creep: commerce, conversations stored by the CMS, visitor analytics (the statistics module keeps totals only)</span></div>
     </div>
   </div>
 </section>
