@@ -139,14 +139,17 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
-- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039, the CMS's side so far).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039; the admin isn't built).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
   `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
   `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
   Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with
   `Aronia:Statistics:Enabled=true` (development doesn't). Terms and paths are typed by strangers: never in a log, an exception, a problem or a metric's tag.
   Bots and referrer groups are looked up when reading (`KnownBots`, `KnownReferrers`), so only names are stored; `tests/fixtures/statistics` holds both and
   the text rules. A kind of finding is a row in `FindingRules` and in the plan's table. Test databases are copies of a shared template, which may already
-  have the module's tables.
+  have the module's tables. Its operations are catalogued with `Module = "statistics"` (`x-aronia-module` in the committed OpenAPI document), and tests over
+  all operations add `AddStatistics()` to their hosts. The site's side is `packages/client`'s `statistics.ts` and `collector.ts`, and `Aronia.Razor`'s
+  `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`).
+  `StatisticsBenchmark` (`ARONIA_PERF=1`) holds `statistics.pages` to 300 ms at 100 000 pages.
 
 ## Build and test
 
@@ -835,6 +838,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`ARONIA_E2E_PROD_PORT`, default 5186) and a second front end against it (`ARONIA_E2E_PROD_WEB_PORT`, 3186): the
   article page's GraphQL author card renders there only through the registered trusted document. The front ends run
   with `NODE_ENV=production`, so the client sends ids.
+  The same pair proves the statistics (issue 254): the front end sends counts with a service token the CLI made as a user (`bootstrap-token`), headless Chromium
+  (playwright-core in `ARONIA_E2E_PLAYWRIGHT`, default `~/.cache/aronia/playwright`) reads a page and searches, and GPTBot fetches it twice.
 - `scripts/e2e-admin.sh` is the M8-C proof: the review UI in headless Chromium (`playwright-core` and its headless
   shell installed once into `ARONIA_E2E_ADMIN_PLAYWRIGHT`, default `~/.cache/aronia/playwright`, never into the repo or
   globally), driven by `scripts/admin-e2e.mjs` with the virtual WebAuthn authenticator: passkey sign-in from an

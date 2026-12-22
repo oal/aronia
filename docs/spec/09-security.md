@@ -1246,8 +1246,7 @@ lists files finds it: make the asset restricted too).
 
 ## Statistics
 
-The optional [statistics module](10-platform.md#statistics) takes counts from outside. The CMS's side is as built; the site's
-side is designed ([plan](../plans/statistics.md)).
+The optional [statistics module](10-platform.md#statistics) takes counts from outside.
 
 - **The credential** is a service token with the scope `statistics:collect`, which the site's server holds, never the browser. It can send counts and nothing
   else: every operation refuses it. The scope has to be named: no token has it by default, and neither `*` nor `admin` stands for it at the endpoint. Whoever holds

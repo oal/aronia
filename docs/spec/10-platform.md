@@ -931,8 +931,7 @@ var rows = await (
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
-things to do. As built so far: the module on the CMS's side, without `statistics.entry` and `statistics.pages`; the front ends and the admin are designed
-([plan](../plans/statistics.md), the exact contract).
+things to do. The module and the front ends are built; the admin is designed ([plan](../plans/statistics.md), the exact contract).
 
 - **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
   bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together
