@@ -226,4 +226,78 @@ public sealed class ReusedEnumMemberTests
             await AssertDraftedAsync(now, drafted, null, "calm");
         }
     }
+    /// <summary>
+    /// Two plain object classes that become one, where only one's member key has been used again: refused while the other has values stored that would be read by it, also when
+    /// they are under an earlier key of the field.
+    /// </summary>
+    [Theory]
+    [InlineData("mood")]
+    [InlineData("tone")]
+    public async Task Classes_that_become_one_are_refused_while_a_stored_value_would_be_misread(string key)
+    {
+        EditedModel.Use(Two(1, ["calm", "loud"], renamed: false, key));
+        await using var first = await EditedModel.StartAsync();
+        var note = await Entries.CreateAndPublishAsync(first, new JsonObject
+        {
+            ["type"] = "note", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = "Note", ["link"] = new JsonObject { ["mood"] = "calm" }, ["card"] = new JsonObject { [key] = "calm" } },
+        });
+        EditedModel.Use(Two(2, ["quiet", "loud"], renamed: true, "mood", key));
+        await using var second = await first.RestartAsync();
+        EditedModel.Use(Two(3, ["quiet", "loud", "calm"], renamed: true, "mood", key));
+        await using var third = await second.RestartAsync();
+        var fields = (await third.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal(("quiet", "calm"), ((string?)fields["link"]!["mood"], (string?)fields["card"]!["mood"]));
+
+        EditedModel.Use(m =>
+        {
+            Objects(m, ["quiet", "loud", "calm"], renamed: false, ("Nav", Enum("mood", "Mood", "tone")));
+            Holders(m, 4, "Nav", "Nav");
+        });
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
+        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", error.ToString(), StringComparison.Ordinal);
+
+        static Action<JsonObject> Two(int version, string[] members, bool renamed, string cardKey, string? from = null) => m =>
+        {
+            Objects(m, members, renamed, ("Link", Enum("mood", "Mood")), ("Card", Enum(cardKey, "Pace", from == cardKey ? null : from)));
+            Holders(m, version, "Link", "Card");
+        };
+
+        static void Objects(JsonObject m, string[] members, bool renamed, params (string Name, JsonNode Field)[] objects)
+        {
+            m["enums"]!.AsArray().Add(new JsonObject
+            {
+                ["name"] = "Mood", ["values"] = new JsonArray([.. members.Select(v => (JsonNode)v)]), ["renamedFrom"] = renamed ? new JsonObject { ["quiet"] = new JsonArray("calm") } : null,
+            });
+            m["enums"]!.AsArray().Add(new JsonObject { ["name"] = "Pace", ["values"] = new JsonArray("calm", "quiet"), ["renamedFrom"] = null });
+            foreach (var (name, field) in objects)
+            {
+                m["objects"]!.AsArray().Add(new JsonObject { ["name"] = name, ["fields"] = new JsonArray(field) });
+            }
+        }
+
+        static void Holders(JsonObject m, int version, string link, string card)
+        {
+            var fields = SchemaPlanTests.Type(m, "note")["fields"]!.AsArray();
+            fields.Add(Of("link", "object", link));
+            fields.Add(Of("card", "object", card));
+            EditedModel.Field(m, "note", "tagline")["placeholder"] = $"Model {version}";
+        }
+
+        static JsonNode Enum(string key, string name, string? from = null)
+        {
+            var field = Of(key, "enum", name);
+            if (from is not null)
+            {
+                field["renamedFrom"] = new JsonArray(from);
+            }
+            return field;
+        }
+
+        static JsonNode Of(string key, string kind, string name) => new JsonObject
+        {
+            ["key"] = key, ["kind"] = kind, ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, [kind] = name,
+        };
+    }
 }

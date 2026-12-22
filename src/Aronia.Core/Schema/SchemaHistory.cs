@@ -900,9 +900,12 @@ public sealed class SchemaHistory
             foreach (var (obj, earlier) in code.EarlierObjects(applied))
             {
                 // Classes that become one: a plan is refused where a value stored in one of them would read as another's (SchemaPlanner.PlanMergedObjects).
-                objectMembersTaken[obj.Name] = earlier.SelectMany(o => FoldMembers(o, obj, previous.ObjectMembersTaken?.GetValueOrDefault(o.Name), enumsBefore, enums, revision))
-                    .GroupBy(f => f.Key, f => f.Value, StringComparer.Ordinal)
-                    .ToDictionary(g => g.Key, g => g.SelectMany(m => m).DistinctBy(m => m.Key).ToDictionary(StringComparer.Ordinal), StringComparer.Ordinal);
+                // One of before #345 didn't refuse it, so only what every class with the field says is certain.
+                var folded = earlier.Select(o => (Of: o, Members: FoldMembers(o, obj, previous.ObjectMembersTaken?.GetValueOrDefault(o.Name), enumsBefore, enums, revision))).ToList();
+                objectMembersTaken[obj.Name] = obj.Fields.Select(field => KeyValuePair.Create(field.Key, folded.SelectMany(f => f.Members.GetValueOrDefault(field.Key) ?? []).DistinctBy(m => m.Key)
+                    .Where(m => !before345 || folded.Where(f => obj.EarlierField(field, f.Of) is not null)
+                        .All(f => f.Members.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) is { } its && Alike(its, m.Value)))
+                    .ToDictionary(StringComparer.Ordinal))).Where(f => f.Value.Count > 0).ToDictionary(StringComparer.Ordinal);
             }
         }
 

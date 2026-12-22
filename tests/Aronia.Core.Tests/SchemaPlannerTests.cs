@@ -1398,7 +1398,7 @@ public sealed class SchemaPlannerTests
         applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
 
         var step = Assert.Single(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
-        Assert.Equal((SchemaStepKind.Unsupported, "Nav", "mood", SchemaCheck.MergedObjects, "Card"), (step.Kind, step.Object, step.Field, step.Check, string.Join(' ', step.StoredObjects)));
+        Assert.Equal((SchemaStepKind.Unsupported, "Nav", "mood", SchemaCheck.MergedMembers, "Card"), (step.Kind, step.Object, step.Field, step.Check, string.Join(' ', step.StoredObjects)));
         Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", step.Description, StringComparison.Ordinal);
 
         // With the same enum in both, they read alike.
@@ -1407,6 +1407,25 @@ public sealed class SchemaPlannerTests
         applied = models[^1];
         applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
         Assert.DoesNotContain(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
+    }
+
+    /// <summary>A version of Aronia before #345 made such classes one without a word. Completing its history leaves what they hold as that version read it, since only one of them says otherwise.</summary>
+    [Fact]
+    public void Object_classes_an_earlier_version_made_one_keep_their_members()
+    {
+        static ContentSchema Model(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Pace", mood: "Unused", enums: [$"Mood {mood}", "Pace calm quiet"]);
+        ContentSchema[] models = [Model("calm loud"), Model("quiet<calm loud"), Model("quiet<calm loud calm"),
+            Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])];
+        var (history, revisions) = (new SchemaHistoryData(), new Dictionary<string, int>());
+        for (var i = 0; i < models.Length; i++)
+        {
+            history = SchemaHistory.Fold(history, i == 0 ? null : models[i - 1], models[i], i + 1, before345: true);
+            revisions[models[i].Hash] = i + 1;
+        }
+
+        var read = new SchemaHistory(history, revisions).Rekey(models[^1].FindType("article")!, new JsonObject { ["b"] = new JsonObject { ["mood"] = "calm" } }, models[0].Hash);
+
+        Assert.Equal("calm", (string?)read["b"]!["mood"]);
     }
 
     /// <summary>The model with one field of a type (<c>article.own</c>) or an object type (<c>Link.label</c>) changed.</summary>

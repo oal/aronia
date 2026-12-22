@@ -194,6 +194,9 @@ internal enum SchemaCheck
     /// </summary>
     MergedObjects,
 
+    /// <summary>Plain object types that become one, where an enum field of one (<see cref="SchemaStep.Field"/>) would be misread: refused only when it has stored values, under any key it has had.</summary>
+    MergedMembers,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -932,7 +935,7 @@ public static class SchemaPlanner
                     {
                         steps.Add(new SchemaStep
                         {
-                            Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, Check = SchemaCheck.MergedObjects, StoredObjects = [of.Name],
+                            Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, Check = SchemaCheck.MergedMembers, StoredObjects = [of.Name],
                             Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's in '{field.Key}' of one of them, and " +
                                 $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as '{merged[key][0].Fields[0]}' (keep '{of.Name}' on the fields that hold it, add new fields of type " +
                                 $"'{obj.Name}', migrate the content with a content migration, then retire the old ones)",
