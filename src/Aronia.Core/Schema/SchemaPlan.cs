@@ -194,7 +194,7 @@ internal enum SchemaCheck
     /// </summary>
     MergedObjects,
 
-    /// <summary>Plain object types that become one, where an enum field of one (<see cref="SchemaStep.Field"/>) would be misread: refused only when it has stored values, under any key it has had.</summary>
+    /// <summary>Plain object types that become one, where an enum field of one (<see cref="SchemaStep.Field"/>) would be misread: refused only when it has the member key (<see cref="SchemaStep.From"/>) stored, under any key it has had.</summary>
     MergedMembers,
 
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
@@ -218,7 +218,7 @@ public sealed record SchemaStep
     /// <summary>A step about a plain object type's field (a rename, an earlier key no longer served, a kind change, a rule or enum members that change, a prune, a stored key object types that become one read differently): the object type's name.</summary>
     public string? Object { get; init; }
 
-    /// <summary>A rename's earlier key.</summary>
+    /// <summary>A rename's earlier key; in a step that refuses to make object types one for an enum's member, that member's key.</summary>
     public string? From { get; init; }
 
     public required string Description { get; init; }
@@ -928,17 +928,32 @@ public static class SchemaPlanner
                 applied.History.Data.Enums, history.Data.Enums, Next))).ToList();
             foreach (var field in obj.Fields)
             {
-                foreach (var (of, taken) in members)
+                var merged = history.MembersTakenIn(obj, field.Key);
+                var keys = members.SelectMany(m => m.Taken.GetValueOrDefault(field.Key)?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).ToList();
+                foreach (var (of, taken) in members.Where(m => obj.EarlierField(field, m.Of) is not null))
                 {
-                    if (obj.EarlierField(field, of) is { } old && history.MembersTakenIn(obj, field.Key) is { } merged &&
-                        merged.FirstOrDefault(m => !m.Value.Select(r => (r.Until, r.Fields[0])).SequenceEqual((taken.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) ?? []).Select(r => (r.Until, r.Fields[0])))) is { Key: { } key })
+                    var (old, member) = (obj.EarlierField(field, of)!, field.Item ?? field);
+                    List<KeyReading> Its(string key) => taken.GetValueOrDefault(field.Key)?.GetValueOrDefault(key) ?? [];
+                    List<KeyReading> Reads(string key) => merged?.GetValueOrDefault(key) ?? [];
+                    // Where the merged type says nothing of a key, it is what the enum's history has it as: none, once that member is gone.
+                    string? Other(string key) => Reads(key) is [var first, ..] ? first.Fields.FirstOrDefault() : history.Data.Enums?.GetValueOrDefault(member.Manifest.Enum!)?.GetValueOrDefault(key);
+                    bool Foreign(string key) => Its(key).Count == 1 && SchemaHistory.IsForeign(Its(key)) && Reads(key).Count == 0;
+                    var misread = keys.Where(k => Foreign(k) ? member.EnumValues.Contains(Other(k)) : !SchemaHistory.MembersAlike(Its(k), Reads(k))).ToHashSet(StringComparer.Ordinal);
+                    foreach (var key in keys)
                     {
+                        // A value under a key that was another's is read under that one's, which can be the one misread.
+                        if (Its(key).SelectMany(r => r.Fields).Prepend(key).FirstOrDefault(misread.Contains) is not { } read)
+                        {
+                            continue;
+                        }
                         steps.Add(new SchemaStep
                         {
-                            Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, Check = SchemaCheck.MergedMembers, StoredObjects = [of.Name],
-                            Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's in '{field.Key}' of one of them, and " +
-                                $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as '{merged[key][0].Fields[0]}' (keep '{of.Name}' on the fields that hold it, add new fields of type " +
-                                $"'{obj.Name}', migrate the content with a content migration, then retire the old ones)",
+                            Kind = SchemaStepKind.Unsupported, Object = obj.Name, Field = old.Key, ConsumerSafe = false, Supported = false, From = key, Check = SchemaCheck.MergedMembers, StoredObjects = [of.Name],
+                            Description = $"Make the object types {Names(previous)} one, '{obj.Name}': the member key '{key}' has been another member's, or a removed one's, in '{field.Key}' of one of them, and " +
+                                $"'{obj.Name}' would read values stored under it in '{of.Name}.{old.Key}' as {(Other(read) is { } other ? $"'{other}'" : "a removed member's")} (keep '{of.Name}' on the fields that hold it, add new fields of type " +
+                                $"'{obj.Name}', migrate the content with a content migration, then retire the old ones" +
+                                // The attribute makes the key that member's in every class, where nothing else was read from it.
+                                (read == key && Foreign(key) ? $"; or, if they are the same member, put [RenamedFrom(\"{key}\")] back on '{Other(key)}')" : ")"),
                         });
                     }
                 }
@@ -1161,8 +1176,8 @@ public static class SchemaPlanner
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterType, Type = type?.Key, Object = obj?.Name, ConsumerSafe = true, ExpandCompatible = true,
-                    Description = $"Read published values of {string.Join(", ", fields.Select(f => $"'{type?.Key ?? obj!.Name}.{f.Key}'"))} stored under a member key another member has taken since as " +
-                        "the renamed member's: the documents of the entries that have any are written again (a draft doesn't say which member it means, and stays as it is)",
+                    Description = $"Read published values of {string.Join(", ", fields.Select(f => $"'{type?.Key ?? obj!.Name}.{f.Key}'"))} stored under a member key another member has taken since, or that the field's enum renamed before the field was of it, as " +
+                        "the member's they were written as: the documents of the entries that have any are written again (a draft doesn't say which member it means, and stays as it is)",
                     Actions = type is not null ? RebuildForRename(code, type) : RebuildEmbedding(code, null, obj!.Name),
                 });
             }
@@ -1620,7 +1635,7 @@ public static class SchemaPlanner
             foreach (var field in set.Fields)
             {
                 var taken = (history.MembersTakenIn(set, field.Key) ?? new Dictionary<string, List<KeyReading>>())
-                    .SelectMany(m => m.Value.Where(r => r.Until == Next).Select(r => (Key: m.Key, Owner: r.Fields[0]))).ToList();
+                    .SelectMany(m => m.Value.Where(r => r.Until == Next && r.Fields.Count > 0).Select(r => (Key: m.Key, Owner: r.Fields[0]))).ToList();
                 if (taken.Count == 0)
                 {
                     continue;

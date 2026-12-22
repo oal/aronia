@@ -21,7 +21,7 @@ internal sealed class StoredPath
     /// <summary>The value itself and everything in it, at any depth.</summary>
     private sealed record Everything : Step;
 
-    /// <summary>Keeps what has one of the values under its key, or for a key with no value given, the key.</summary>
+    /// <summary>Keeps what has one of the values under its key (or in the list there), or for a key with no value given, the key.</summary>
     private sealed record Filter(IReadOnlyList<(string Key, string? Value)> Any) : Step;
 
     private static readonly ConcurrentDictionary<string, StoredPath> Parsed = new(StringComparer.Ordinal);
@@ -68,7 +68,7 @@ internal sealed class StoredPath
                 return value is JsonObject of && of.TryGetPropertyValue(key, out var member) && Exists(member, step + 1);
             case Filter(var any):
                 return value is JsonObject filtered && any.Any(a => filtered.TryGetPropertyValue(a.Key, out var held)
-                    && (a.Value is null || (held is JsonValue v && v.TryGetValue<string>(out var text) && text == a.Value))) && Exists(value, step + 1);
+                    && (a.Value is null || (held is JsonArray list ? list : (IEnumerable<JsonNode?>)[held]).Any(h => h is JsonValue v && v.TryGetValue<string>(out var text) && text == a.Value))) && Exists(value, step + 1);
             default:
                 return false;
         }

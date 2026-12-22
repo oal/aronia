@@ -232,8 +232,10 @@ ones the model declares. When the query engine reads an entry, they carry what i
   - a reference to an entry of a removed type keeps its `Title` and `Url`, and its `Entry` is `null`; a page of one is nothing
     (a 404), as over HTTP.
 
-  The host logs a warning once for each. Reading the same fields any other way (a write, a migration, an event handler) is
-  still an error.
+  The host logs a warning once for each. Computed values are worked out from a removed enum member in the same way (#407), and
+  where a getter fails on a value the model's rules refuse since, a plan that projects the entry again stores null for the
+  type's computed values until the entry is published again. Reading the same fields any other way (a write, a migration, an
+  event handler) is still an error.
 - **Required fields that lost their target** are never `null` where the type says they can't be: a required `Component<T>`
   (shared, and not live or hidden) is one whose `Value` is `null`, which renders nothing; a required plain object has every
   field empty; a required file (`AssetBlob`) has an empty `Sha256`. `Value` is nullable, so the compiler asks a template for
@@ -688,7 +690,11 @@ key is another field's (or was one's that is pruned) the attribute doesn't claim
 
 An **enum member's** key changes hands in the same way (#352): a version from before reads as the renamed member, in a field, a list, a component, a plain object or rich text, and the plan rewrites drafts.
 The history says it for each field, not for the enum: a field can move from one enum to another, and enum classes can become one, and what a field held is always of the enum it had then. Two plain object
-classes whose fields read a member's key differently don't become one while the one that would be misread has values stored in the field: the plan refuses it, as for a field's key. Three things differ from a field. A member that takes the key back once the renamed one is gone has the values from before the rename again:
+classes whose fields read a member's key differently don't become one while the one that would be misread has that key stored in the field: the plan refuses it, as for a field's key. The class that knows the key as a member's is the one that has it.
+Nor do the members the other enum renamed before the field moved to it count for what the field held (#402): a key that isn't a member there is a removed member's, as the plan's step says, and not the renamed one's that once had the same key.
+It is served as it is stored until the entry is published again, which asks for a member the enum has. Only where the enum still names the key with `[RenamedFrom]` does it read as that member, and the plan has a `rename` step for it.
+One case is left: when the renamed member is gone while the field's class becomes one with a class that knew it, and is added again later, the key reads as that member in both.
+Three things differ from a field. A member that takes the key back once the renamed one is gone has the values from before the rename again:
 nothing else can. When the member that took the key is removed while the renamed one still names it with `[RenamedFrom]`, its values become the renamed one's, and the plan has a `rename` step that says so. And
 when two new members name the key of one that goes in the same deploy, it is the last one's.
 
@@ -712,7 +718,8 @@ the entry's history (restore the field's version, or discard the draft to go bac
 An enum value in a draft is never moved: a value from before the member's key was used again looks just like a new one, so in databases an earlier version left it reads as the member that has the key now, as it did.
 Published values are corrected as fields are, from the versions, and only as far as those tell. An entry the earlier version published again after the key was used again has the new member stored under the new model,
 whether somebody chose it or the earlier version misread the renamed one, so it stays. After the upgrade, look through both the open drafts and the published entries of the types the plan step names that have the new member,
-for a value that should be the renamed one.
+for a value that should be the renamed one. The same goes for a field that moved to an enum that had renamed the key it held: what the earlier version only showed as that enum's member is read as it was stored from the first start,
+and what it published, or stored in a draft, as that member stays.
 
 The correction writes values, not routes. Where a route pattern has a segment from the enum field and the earlier version recomputed a page's URL from the misread member, the page keeps that URL until it is published again,
 and then moves back (the other path redirects). It isn't moved at startup, where a path another page has taken since would stop the host. Publish such pages again after the upgrade.

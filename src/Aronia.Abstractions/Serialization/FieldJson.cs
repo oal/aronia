@@ -104,17 +104,44 @@ public static class FieldJson
 
     public static JsonNode? FromEnum<T>(T? value, Func<T, string> toKey) where T : struct, Enum => value is { } v ? FromEnum(v, toKey) : null;
 
-    public static T? ToEnum<T>(JsonObject fields, string key, Func<string, T> fromKey) where T : struct, Enum =>
+    public static T? ToEnum<T>(JsonObject fields, string key, Func<string, T> fromKey) where T : struct, Enum
+    {
         // A member removed from the enum is no value in a read (the field's default, or the first member of a required
-        // one), so a page outlives it; everywhere else it is an error.
-        Get(fields, key) is { } node && node.GetValue<string>() is var member && t_level?.HasMember(key, member) != false ? fromKey(member) : null;
+        // one), so a page outlives it, and where values are computed; everywhere else it is an error.
+        if (Get(fields, key) is not { } node || (node.GetValue<string>() is var member && t_level?.HasMember(key, member) == false))
+        {
+            return null;
+        }
+        try
+        {
+            return fromKey(member);
+        }
+        catch (JsonException) when (t_removedMembers > 0)
+        {
+            return null;
+        }
+    }
 
     public static JsonNode FromList<T>(IReadOnlyList<T>? values, Func<T, JsonNode?> write) => new JsonArray([.. (values ?? []).Select(write)]);
 
     public static IReadOnlyList<T> ToList<T>(JsonObject fields, string key, Func<JsonNode, T> read) =>
         Get(fields, key) is not JsonArray items ? []
         : t_level is { } level ? [.. items.OfType<JsonNode>().Where(i => i is not JsonValue v || !v.TryGetValue<string>(out var member) || level.HasMember(key, member)).Select(read)]
-        : [.. items.Select(i => read(i ?? throw Missing(key)))];
+        : [.. items.Select(i => i ?? throw Missing(key)).Where(i => t_removedMembers == 0 || !IsRemovedMember(i, read)).Select(read)];
+
+    /// <summary>Whether a list's item is a member its enum no longer has: the only text a generated reader refuses as JSON.</summary>
+    private static bool IsRemovedMember<T>(JsonNode item, Func<JsonNode, T> read)
+    {
+        try
+        {
+            _ = item is JsonValue ? read(item) : default;
+            return false;
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+    }
 
     public static string ItemString(JsonNode node) => node.GetValue<string>();
 
@@ -295,6 +322,9 @@ public static class FieldJson
     private static int t_lenient;
 
     [ThreadStatic]
+    private static int t_removedMembers;
+
+    [ThreadStatic]
     private static ReadLevel? t_level;
 
     /// <summary>
@@ -358,13 +388,15 @@ public static class FieldJson
     /// default of a value type) instead of failing: content migrations read entries published before a field became
     /// required this way, so they can backfill it. Only for synchronous reads (<c>FromFields</c>) inside the scope.
     /// </summary>
-    public static IDisposable Lenient()
+    /// <param name="removedMembers">Whether a member its enum no longer has is no value too, as in a read of the query engine; a list leaves it out.</param>
+    public static IDisposable Lenient(bool removedMembers = false)
     {
         t_lenient++;
-        return new LenientScope();
+        t_removedMembers += removedMembers ? 1 : 0;
+        return new LenientScope(removedMembers);
     }
 
-    private sealed class LenientScope : IDisposable
+    private sealed class LenientScope(bool removedMembers) : IDisposable
     {
         private bool _disposed;
 
@@ -374,6 +406,7 @@ public static class FieldJson
             {
                 _disposed = true;
                 t_lenient--;
+                t_removedMembers -= removedMembers ? 1 : 0;
             }
         }
     }

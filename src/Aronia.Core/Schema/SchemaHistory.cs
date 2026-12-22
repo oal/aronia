@@ -55,7 +55,8 @@ public sealed record SchemaHistoryData
 
     /// <summary>
     /// Per type and field: enum member keys that mean another member now than they did, with the member that values stored under them before each change are, oldest first (#352).
-    /// By the field, not the enum: a field can move from one enum to another, and what it held then is of the enum it had. Null too in a history that #345 alone completed, which no release did.
+    /// By the field, not the enum: a field can move from one enum to another, and what it held then is of the enum it had. A last reading of no member says that the key isn't one the
+    /// field's enum renamed while the field was of it (#402): <see cref="Enums"/> doesn't count for it there. Null too in a history that #345 alone completed, which no release did.
     /// </summary>
     public Dictionary<string, Dictionary<string, Dictionary<string, List<KeyReading>>>>? MembersTaken { get; init; }
 
@@ -282,6 +283,19 @@ public sealed class SchemaHistory
         ObjectSchema obj => Data.ObjectMembersTaken?.GetValueOrDefault(obj.Name),
         _ => null,
     })?.GetValueOrDefault(field);
+
+    /// <summary>
+    /// The earlier member keys an enum field reads, by the member they read as: those its enum had while the field was of it. One the enum renamed before the field moved to it
+    /// is of no member there (#402), though the field may have held the same key as a member of the enum it had.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> EarlierMembers(IFieldSet set, FieldSchema field)
+    {
+        var taken = MembersTakenIn(set, field.Key);
+        return (Data.Enums?.GetValueOrDefault((field.Item ?? field).Manifest.Enum!) ?? []).Where(m => !IsForeign(taken?.GetValueOrDefault(m.Key))).ToDictionary(StringComparer.Ordinal);
+    }
+
+    /// <summary>Whether a member key's readings end with that of no member: the enum the field has now renamed it before the field was of it.</summary>
+    internal static bool IsForeign(List<KeyReading>? readings) => readings is [.., { Fields.Count: 0 }];
 
     /// <summary>The member a stored enum value of a field (<paramref name="its"/>: the field, or its list's items) is, when its key went to another one since; else null.</summary>
     private string? Member(IFieldSet set, FieldSchema field, FieldSchema its, JsonNode? value, Rekeying how) =>
@@ -902,10 +916,9 @@ public sealed class SchemaHistory
                 // Classes that become one: a plan is refused where a value stored in one of them would read as another's (SchemaPlanner.PlanMergedObjects).
                 // One of before #345 didn't refuse it, so only what every class with the field says is certain.
                 var folded = earlier.Select(o => (Of: o, Members: FoldMembers(o, obj, previous.ObjectMembersTaken?.GetValueOrDefault(o.Name), enumsBefore, enums, revision))).ToList();
-                objectMembersTaken[obj.Name] = obj.Fields.Select(field => KeyValuePair.Create(field.Key, folded.SelectMany(f => f.Members.GetValueOrDefault(field.Key) ?? []).DistinctBy(m => m.Key)
-                    .Where(m => !before345 || folded.Where(f => obj.EarlierField(field, f.Of) is not null)
-                        .All(f => f.Members.GetValueOrDefault(field.Key)?.GetValueOrDefault(m.Key) is { } its && Alike(its, m.Value)))
-                    .ToDictionary(StringComparer.Ordinal))).Where(f => f.Value.Count > 0).ToDictionary(StringComparer.Ordinal);
+                objectMembersTaken[obj.Name] = obj.Fields.Select(field => KeyValuePair.Create(field.Key, MergeMembers(
+                    [.. folded.Where(f => (obj.EarlierField(field, f.Of) ?? CopiedFrom(f.Of, obj, field)) is not null).Select(f => f.Members.GetValueOrDefault(field.Key) ?? [])], before345)))
+                    .Where(f => f.Value.Count > 0).ToDictionary(StringComparer.Ordinal);
             }
         }
 
@@ -949,7 +962,8 @@ public sealed class SchemaHistory
     /// <summary>
     /// The enum fields of a set: wherever a key stored in one would now read as another member than it did, whether the enum gave it to another one or the field has another
     /// enum, it keeps saying whose the values from before are. When that member is gone, nothing else can have the values: one that comes back under the earlier key reads
-    /// them, as a member that is removed and added again does.
+    /// them, as a member that is removed and added again does. And wherever the enum a field has now renamed a key before the field was of it, it says that the key isn't that
+    /// member's there (#402), unless the model itself does with <c>[RenamedFrom]</c>.
     /// </summary>
     /// <param name="taken">What the earlier set recorded, by field and member key.</param>
     /// <param name="before">Per enum: the earlier member keys until now, by the member they read as.</param>
@@ -971,14 +985,32 @@ public sealed class SchemaHistory
             {
                 Retarget(readings, from, to);
             }
-            var reads = now.DeclaredEnum.Reads(after?.GetValueOrDefault(now.Manifest.Enum!));
-            foreach (var (key, member) in (before?.GetValueOrDefault(was.Manifest.Enum!) ?? []).Where(p => !was.EnumValues.Contains(p.Key) && was.EnumValues.Contains(p.Value))
-                .Concat(was.EnumValues.Select(m => KeyValuePair.Create(m, m))))
+            // What each key the field may have stored has meant, also as a member that is gone.
+            var meant = (before?.GetValueOrDefault(was.Manifest.Enum!) ?? []).Where(p => !was.EnumValues.Contains(p.Key) && !IsForeign(taken?.GetValueOrDefault(old.Key)?.GetValueOrDefault(p.Key)))
+                .Concat(was.EnumValues.Select(m => KeyValuePair.Create(m, m))).ToDictionary(StringComparer.Ordinal);
+            var recorded = after?.GetValueOrDefault(now.Manifest.Enum!) ?? [];
+            var foreign = recorded.Where(p => !now.EnumValues.Contains(p.Key) && !renames.ContainsKey(p.Key) &&
+                !(meant.TryGetValue(p.Key, out var member) && (now.EnumValues.Contains(member) ? member : renames.GetValueOrDefault(member, member)) == p.Value))
+                .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+            var reads = now.DeclaredEnum.Reads(recorded.Where(p => !foreign.Contains(p.Key)).ToDictionary(StringComparer.Ordinal));
+            foreach (var key in readings.Where(r => IsForeign(r.Value) && !foreign.Contains(r.Key)).Select(r => r.Key).ToList())
+            {
+                readings[key].RemoveAt(readings[key].Count - 1);
+                if (readings[key].Count == 0)
+                {
+                    readings.Remove(key);
+                }
+            }
+            foreach (var (key, member) in meant.Where(p => was.EnumValues.Contains(p.Value)))
             {
                 if ((now.EnumValues.Contains(member) ? member : renames.GetValueOrDefault(member)) is { } its && its != (now.EnumValues.Contains(key) ? key : reads.GetValueOrDefault(key)))
                 {
                     Get(readings, key).Add(new KeyReading(revision, [its]));
                 }
+            }
+            foreach (var key in foreign.Where(k => !IsForeign(readings.GetValueOrDefault(k))))
+            {
+                Get(readings, key).Add(new KeyReading(revision, []));
             }
             if (readings.Count > 0)
             {
@@ -987,6 +1019,23 @@ public sealed class SchemaHistory
         }
         return result;
     }
+
+    /// <summary>
+    /// What the member keys of a field read as when classes become one: as in a class that knows the member, over one where the key is no member (#402), which may never have
+    /// had it stored. The plan refuses the others where they do (<see cref="SchemaCheck.MergedMembers"/>).
+    /// </summary>
+    /// <param name="classes">Those of each class that has the field; a key one doesn't say anything of reads there as the enum's history has it.</param>
+    /// <param name="certain">Only what all of them say.</param>
+    private static Dictionary<string, List<KeyReading>> MergeMembers(IReadOnlyList<Dictionary<string, List<KeyReading>>> classes, bool certain) =>
+        classes.SelectMany(c => c.Keys).Distinct(StringComparer.Ordinal).Select(key =>
+        {
+            var says = classes.Select(c => c.GetValueOrDefault(key) ?? []).ToList();
+            return KeyValuePair.Create(key, says.All(s => MembersAlike(s, says[0])) ? says[0] : certain ? [] : says.FirstOrDefault(s => s.Count > 0 && !IsForeign(s)) ?? says.FirstOrDefault(s => s.Count == 0) ?? says[0]);
+        }).Where(m => m.Value.Count > 0).ToDictionary(StringComparer.Ordinal);
+
+    /// <summary>Whether a member key reads the same by both: since when it is no member's doesn't matter, as it reads so after that too.</summary>
+    internal static bool MembersAlike(List<KeyReading> a, List<KeyReading> b) =>
+        IsForeign(a) == IsForeign(b) && (IsForeign(a) ? Alike(a[..^1], b[..^1]) : Alike(a, b));
 
     /// <summary>The enum of the earlier model that is this one: the one of its name, else, when the class was renamed, the one the same fields had.</summary>
     private static ManifestEnum? EarlierEnum(ManifestEnum declared, ContentSchema code, ContentSchema applied)
