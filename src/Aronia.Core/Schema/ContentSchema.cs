@@ -337,11 +337,20 @@ public sealed class FieldSchema
     /// An embedded component in the current shape: a renamed component type's earlier key becomes its current one. It is a
     /// component field's value (its type in <c>type</c>) or a rich-text node's attrs (<c>componentType</c>).
     /// </summary>
-    private static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
+    internal static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
     {
         var result = (JsonObject)component.DeepClone();
         var typeKey = component.ContainsKey("componentType") ? "componentType" : "type";
-        if ((string?)component[typeKey] is { } type && schema.FindTypeOrAlias(type) is { IsComponent: true } componentType)
+        if ((string?)component[typeKey] is not { } type)
+        {
+            return result;
+        }
+        var found = schema.FindTypeOrAlias(type);
+        if (found is null && result["fields"] is JsonObject left)
+        {
+            schema.History.UpgradeRemoved(schema, type, left);
+        }
+        else if (found is { IsComponent: true } componentType)
         {
             result[typeKey] = componentType.Key;
             if (component["fields"] is JsonObject fields)

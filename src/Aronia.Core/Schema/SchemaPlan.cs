@@ -206,6 +206,9 @@ internal enum SchemaCheck
     /// <summary>Embedded components of a type an earlier deploy (or this one) removed, which another type names with <c>[RenamedFrom]</c> from this plan on (#419): with none, the step isn't in the plan.</summary>
     FormerType,
 
+    /// <summary>A field key the former type and the one its components become read differently: refused where such a component is stored with it.</summary>
+    FormerField,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -623,7 +626,7 @@ public static class SchemaPlanner
             if (previous is null)
             {
                 // Components from when the model had the type before are its own again.
-                var again = type.IsComponent && applied?.History.KnowsFieldsOf(type.Key) == true;
+                var again = type.IsComponent && applied?.History.WasRemoved(type.Key) == true;
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
@@ -664,6 +667,10 @@ public static class SchemaPlanner
         {
             return;
         }
+        if (previous is not null && previous.Key != type.Key && applied.History.WasRemoved(type.Key))
+        {
+            Refuse(type.Key, $"rename '{previous.Key}' to a key no removed type had");
+        }
         foreach (var former in type.RenamedFrom.Where(k => k != previous?.Key && history.Data.Types?.GetValueOrDefault(k) == type.Key &&
             (previous is null || applied.History.Data.Types?.GetValueOrDefault(k) != previous.Key) &&
             (history.Data.TypesTaken?.GetValueOrDefault(k) is not [.., var last] || last.Fields.Contains(type.Key))))
@@ -675,6 +682,24 @@ public static class SchemaPlanner
                 // All of its own: the analysis leaves out the steps nothing is stored for.
                 Actions = RewriteEmbedding(code, type.Key, null),
             });
+            Refuse(former, $"leave '{former}' out of [RenamedFrom], have a component type '{former}' with the fields it had last, and move its components to '{type.Key}' with a content migration");
+        }
+
+        // Nothing stored says which of the two a component was once both are read as one.
+        void Refuse(string former, string instead)
+        {
+            var held = (applied.History.Data.Fields?.GetValueOrDefault(former)?.Values ?? Enumerable.Empty<string>()).Concat(applied.FindType(former)?.Fields.Select(f => f.Key) ?? []).ToHashSet(StringComparer.Ordinal);
+            foreach (var key in applied.History.FieldKeysOf(former).Concat(history.FieldKeysOf(type.Key)).Concat(type.Fields.Select(f => f.Key)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var meant = applied.History.ReadingsOf(former, key, f => history.FieldOf(type.Key, f));
+                // Nor can two of its fields become one.
+                var (field, its) = (applied.History.FieldOf(former, key), meant[^1].Fields.FirstOrDefault());
+                if (!Alike(meant, Before(history.ReadingsOf(type.Key, key))) || (its is not null && its != field && held.Any(f => f != field && history.FieldOf(type.Key, f) == its)))
+                {
+                    steps.Add(Unsupported(type.Key, key, $"Read the components of the removed type '{former}' as '{type.Key}': the stored key '{key}' isn't the same field in both (one of them renamed or " +
+                        $"removed a field under it), so values would be read as another field's or a removed one's ({instead})") with { From = former, Check = SchemaCheck.FormerField });
+                }
+            }
         }
     }
 
@@ -790,7 +815,7 @@ public static class SchemaPlanner
                     Kind = SchemaStepKind.Rename, Type = key, Field = field.Key, From = renamed.Key, RenamesField = true, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Rename '{key}.{renamed.Key}' to '{field.Key}' (stored values are read through the rename, and documents are projected again under " +
                         $"the new key; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)" + Reused(previous, type, field.Key, renamed),
-                    Actions = [.. actions, .. EarlierOwner(previous, field.Key) is { } taken && taken != renamed ? Rewrite(code, type) : []],
+                    Actions = [.. actions, .. (EarlierOwner(previous, field.Key) is { } taken ? taken != renamed : previous.Schema!.History.HasLeft(previous.Key, field.Key)) ? Rewrite(code, type) : []],
                 });
                 if (Indexed(renamed) && Indexed(field))
                 {
@@ -1023,13 +1048,6 @@ public static class SchemaPlanner
             }
         }
 
-        // What counts only once the plan is applied is of nothing stored yet.
-        static List<(int Until, IReadOnlyList<string> Fields)> Before(IReadOnlyList<(int Until, IReadOnlyList<string> Fields)> readings) =>
-            [.. readings.Take(readings.TakeWhile(r => r.Until < Next).Count() + 1)];
-
-        static bool Alike(List<(int Until, IReadOnlyList<string> Fields)> a, List<(int Until, IReadOnlyList<string> Fields)> b) =>
-            a.Count == b.Count && a.Zip(b).All(p => p.First.Until == p.Second.Until && p.First.Fields.SequenceEqual(p.Second.Fields));
-
         SchemaStep Refused(ObjectSchema obj, IReadOnlyList<ObjectSchema> previous, List<ObjectSchema> known, List<ObjectSchema> misread, string key, FieldSchema? read)
         {
             // The type that may take the name: the others stay beside it.
@@ -1054,6 +1072,13 @@ public static class SchemaPlanner
 
         static string Names(IEnumerable<ObjectSchema> objects) => string.Join(" and ", objects.Select(o => $"'{o.Name}'"));
     }
+
+    /// <summary>The readings that go for what is stored: what counts only once the plan is applied is of nothing yet.</summary>
+    private static List<(int Until, IReadOnlyList<string> Fields)> Before(IReadOnlyList<(int Until, IReadOnlyList<string> Fields)> readings) =>
+        [.. readings.Take(readings.TakeWhile(r => r.Until < Next).Count() + 1)];
+
+    private static bool Alike(IReadOnlyList<(int Until, IReadOnlyList<string> Fields)> a, IReadOnlyList<(int Until, IReadOnlyList<string> Fields)> b) =>
+        a.Count == b.Count && a.Zip(b).All(p => p.First.Until == p.Second.Until && p.First.Fields.SequenceEqual(p.Second.Fields));
 
     /// <summary>The former members an object's enum fields read as a member from this plan on (<see cref="FormerMembers"/>), with the classes that may have them stored.</summary>
     private static void PlanFormerMembers(IReadOnlyList<ObjectSchema> earlier, ObjectSchema obj, ContentSchema code, SchemaHistory history, List<SchemaStep> steps)

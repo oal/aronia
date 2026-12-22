@@ -536,7 +536,7 @@ public sealed class SchemaPlannerTests
         }
     }
 
-    /// <summary>A model whose articles have sections of the component types given, as <c>key&lt;earlier|earlier:field,field&lt;earlier</c>.</summary>
+    /// <summary>A model whose articles have sections of the component types given, as <c>key&lt;earlier|earlier:field,field&lt;earlier</c>. A field <c>in</c> has components of them too.</summary>
     private static ContentSchema WithComponents(string spec, int revision)
     {
         var manifest = JsonNode.Parse(Holding("p", "Link url").Json)!;
@@ -547,16 +547,23 @@ public sealed class SchemaPlannerTests
             (type["name"], type["kind"]) = ((string)type["key"]!, "component");
             type["fields"] = new JsonArray([.. fields.Split(',').Select(Named).Select(f =>
             {
+                if ((string?)f["key"] == "in")
+                {
+                    (f["kind"], f["components"]) = ("components", Keys());
+                    return (JsonNode)f;
+                }
                 (f["kind"], f["nullable"]) = ("text", true);
-                return (JsonNode)f;
+                return f;
             })]);
             manifest["types"]!.AsArray().Add(type);
         }
         manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["fields"]!.AsArray().Add(new JsonObject
         {
-            ["key"] = "sections", ["kind"] = "components", ["components"] = new JsonArray([.. types.Select(t => (JsonNode)(string)t.Type["key"]!)]),
+            ["key"] = "sections", ["kind"] = "components", ["components"] = Keys(),
         });
         return ContentSchema.Parse(manifest.ToJsonString());
+
+        JsonArray Keys() => [.. types.Select(t => (JsonNode)(string)t.Type["key"]!)];
 
         static JsonObject Named(string named) => named.Split('<') is var names && names.Length > 1
             ? new() { ["key"] = names[0], ["renamedFrom"] = new JsonArray([.. names[1].Split('|').Select(k => (JsonNode)k)]) } : new() { ["key"] = names[0] };
@@ -693,8 +700,6 @@ public sealed class SchemaPlannerTests
     [InlineData("hero:a / hero:b<a / banner:c / banner<hero:c<b", "a", "c")]
     [InlineData("hero:a,b / hero:b / banner:b / banner<hero:b / banner<hero:b,a", "a", null)]
     [InlineData("hero:a / hero:b<a / tile / banner<hero:a,b", "a", "b")]
-    // But for a key the type has had a field under.
-    [InlineData("hero:a / hero:b<a / banner:a,b / banner<hero:a,b", "a", "a")]
     // The type itself comes back.
     [InlineData("hero:a / hero:b<a / tile / hero:b", "a", "b")]
     [InlineData("hero:a / hero:b<a / tile / hero:a,b", "a", "b")]
@@ -706,6 +711,226 @@ public sealed class SchemaPlannerTests
         var fields = article.Upgrade(model.History.Rekey(article, Section("hero", field, "x"), "sha256:1"))["sections"]![0]!["fields"]!.AsObject();
 
         Assert.Equal(reads, fields.FirstOrDefault(f => (string?)f.Value == "x").Key);
+    }
+
+    [Theory]
+    // The types read the keys differently, whichever of them renamed or removed a field: there, or in the same deploy.
+    [InlineData("hero:a / hero:b<a / banner:a,b / banner<hero:a,b", "hero a")]
+    [InlineData("hero:b,a / hero:a / banner:a,b / banner<hero:a,b", "hero b")]
+    [InlineData("hero:b,a / hero:a / hero:a banner:a,b / banner<hero:a,b", "hero b")]
+    [InlineData("hero:a banner:a / hero:a banner:b<a / hero:a banner:b,a / banner<hero:b,a", "hero a")]
+    // A type takes the key of a removed one, or comes back and names another.
+    [InlineData("banner:b,a / banner:a / hero:a,b / banner<hero:a,b", "banner b")]
+    [InlineData("banner:b,a hero:b,a / banner:a hero:b,a / tile / banner<hero:a", "")]
+    [InlineData("banner:a hero:a / banner:b<a hero:a,b / tile / banner<hero:b", "hero a")]
+    [InlineData("banner:a hero:a,b / banner:b<a hero:a,b / tile / banner<hero:a,b", "hero a")]
+    // They read them alike, or only one of them knows the key.
+    [InlineData("hero:a,b / banner:a,b / banner<hero:a,b", "")]
+    [InlineData("hero:a / hero:b<a / banner:b / banner<hero:b", "")]
+    [InlineData("hero:a / banner:b / banner<hero:b,a", "")]
+    [InlineData("hero:b,a / hero:a / banner:a / banner<hero:a,b", "")]
+    [InlineData("hero:a / hero:b<a / tile / banner<hero:a,b", "")]
+    [InlineData("hero:b,a / hero:a / hero:a,b / banner:a,b / banner<hero:a,b", "hero b")]
+    // What the step says to do instead.
+    [InlineData("hero:a / hero:b<a / banner:a,b / banner:a,b hero:b", "")]
+    [InlineData("hero:b,a / hero:a / banner:a,b / banner:a,b hero:a", "")]
+    public void A_removed_component_type_isnt_named_by_one_that_reads_its_keys_differently(string deploys, string refused)
+    {
+        var steps = Deploy(deploys.Split(" / ")).Plans[^1].Steps.Where(s => !s.Supported).ToList();
+
+        Assert.Equal(refused, string.Join(", ", steps.Select(s => $"{s.From} {s.Field}")));
+        Assert.All(steps, s => Assert.Equal(SchemaCheck.FormerField, s.Check));
+    }
+
+    /// <summary>What a removed type's components hold, in it and in the components in them, reads as it did when the type went, whatever is planned after.</summary>
+    [Theory]
+    // Its own fields, and components in it of the same type.
+    [InlineData("hero:b,a,in / hero:a,in / tile:c / tile:d<c", "hero(a=1,hero(a=1))")]
+    [InlineData("hero:a,b,in / hero:c<a,b,in / tile", "hero(b=2,c=1,hero(b=2,c=1))")]
+    [InlineData("hero:a,b,in / banner<hero:b,a,in / poster", "banner(b=2,a=1,banner(b=2,a=1))")]
+    [InlineData("hero:a,b,in / hero:b,c<a,in / hero:a,b,c<a,in / tile", "hero(b=2,c=1,hero(b=2,c=1))")]
+    public void A_removed_component_type_keeps_what_it_held(string deploys, string expected)
+    {
+        var (models, _) = Deploy(deploys.Split(" / "));
+        JsonObject Hero(params JsonNode[] inside) => new() { ["type"] = "hero", ["key"] = "a", ["fields"] = new JsonObject { ["a"] = "1", ["b"] = "2", ["in"] = new JsonArray(inside) } };
+        var article = models[^1].FindType("article")!;
+
+        var read = article.Upgrade(models[^1].History.Rekey(article, new JsonObject { ["sections"] = new JsonArray(Hero(Hero())) }, "sha256:1"));
+
+        Assert.Equal(Sorted(expected), Sorted(Text(read["sections"]![0]!)));
+
+        static string Text(JsonNode component) => $"{component["type"]}({string.Join(',', component["fields"]!.AsObject().Where(f => f.Key != "in").Select(f => $"{f.Key}={f.Value}")
+            .Concat(component["fields"]!["in"]!.AsArray().Select(c => Text(c!))))})";
+        static string Sorted(string text) => string.Concat(text.Order());
+    }
+
+    /// <summary>A component of the random programs below: the type and the fields its values are of now, by value; those in none are gone.</summary>
+    private sealed record Tracked(string Type, Dictionary<string, string> Fields);
+
+    /// <summary>
+    /// Random deploys that add, rename, remove and bring back component types and their fields, and name removed types with [RenamedFrom] (#419), over components in entries and in each other: a version,
+    /// a draft and a document read alike after each, every value as the field it was written as, unless that is removed. Deploys the plan refuses for what is stored aren't applied.
+    /// </summary>
+    [Fact]
+    public void Every_value_in_a_component_is_of_the_field_it_was_written_as()
+    {
+        string[] typeKeys = ["p", "q", "r", "s"], fieldKeys = ["a", "b", "c"];
+        var (refusals, named, back) = (0, 0, 0);
+        for (var seed = 0; seed < 600; seed++)
+        {
+            var random = new Random(seed);
+            T Pick<T>(IEnumerable<T> of) => of.OrderBy(_ => random.Next()).First();
+            string[] Some() => [.. fieldKeys.Where(_ => random.Next(3) > 0).DefaultIfEmpty("a")];
+            var specs = new List<string>();
+            var types = new Dictionary<string, (string[] From, Dictionary<string, string?> Fields)>();
+            var last = new Dictionary<string, Dictionary<string, string?>>();
+            var stored = new List<(JsonObject Version, int Revision, List<Tracked> Components, JsonObject Draft, JsonObject Document)>();
+            for (var attempt = 0; attempt < 9; attempt++)
+            {
+                var next = new Dictionary<string, (string[] From, Dictionary<string, string?> Fields)>();
+                foreach (var (key, type) in types)
+                {
+                    var free = typeKeys.Where(k => !types.ContainsKey(k) && !next.ContainsKey(k)).ToList();
+                    var (now, from) = (key, random.Next(3) == 0 ? [] : type.From);
+                    switch (random.Next(9))
+                    {
+                        case 0 when free.Count > 0:
+                            (now, from) = (Pick(free), [key]);
+                            break;
+                        case 1 or 2 when types.Count > 1:
+                            continue;
+                        case 3 or 4 when free.Count > 0:
+                            from = [.. from.Append(Pick(free)).Distinct()];
+                            break;
+                    }
+                    var fields = type.Fields.ToDictionary(f => f.Key, f => random.Next(3) == 0 ? null : f.Value);
+                    var unused = fieldKeys.Where(k => !fields.ContainsKey(k)).ToList();
+                    switch (random.Next(5))
+                    {
+                        case 0 when unused.Count > 0:
+                            fields[Pick(unused)] = null;
+                            break;
+                        case 1 when unused.Count > 0:
+                            var old = Pick(fields.Keys);
+                            fields.Remove(old);
+                            fields[Pick(unused)] = old;
+                            break;
+                        case 2 when fields.Count > 1:
+                            fields.Remove(Pick(fields.Keys));
+                            break;
+                    }
+                    next[now] = (from, fields);
+                }
+                if ((next.Count == 0 || random.Next(3) == 0) && typeKeys.Where(k => !types.ContainsKey(k) && !next.ContainsKey(k)).ToList() is { Count: > 0 } unusedTypes)
+                {
+                    var (key, former) = (Pick(unusedTypes), last.Keys.Where(k => !types.ContainsKey(k) && !next.ContainsKey(k)).ToList());
+                    string[] from = random.Next(2) == 0 && former.Any(k => k != key) ? [Pick(former.Where(k => k != key))] : [];
+                    // Often with the fields the one it brings back or names had.
+                    next[key] = (from, random.Next(2) == 0 && last.TryGetValue(from.FirstOrDefault() ?? key, out var its) ? new(its) : Some().ToDictionary(f => f, _ => (string?)null));
+                }
+                if (next.Count == 0)
+                {
+                    continue;
+                }
+                // Two types that name one key, or two fields, say nothing certain of it.
+                var claimed = new HashSet<string>(next.Keys);
+                foreach (var key in next.Keys.ToList())
+                {
+                    var fields = new HashSet<string>(next[key].Fields.Keys);
+                    next[key] = ([.. next[key].From.Where(claimed.Add)], next[key].Fields.ToDictionary(f => f.Key, f => f.Value is { } k && fields.Add(k) ? k : null));
+                }
+                var spec = string.Join(' ', next.Select(t => t.Key + (t.Value.From.Length > 0 ? "<" + string.Join('|', t.Value.From) : "") + ":" +
+                    string.Join(',', t.Value.Fields.Select(f => f.Value is null ? f.Key : $"{f.Key}<{f.Value}")) + ",in"));
+                var (models, plans) = Deploy([.. specs, spec]);
+                var (model, article, before) = (models[^1], models[^1].FindType("article")!, models.ElementAtOrDefault(models.Count - 2));
+                var revision = models.Count;
+                var where = $"Seed {seed}: {string.Join(" / ", [.. specs, spec])}";
+                Assert.All(plans[^1].Steps.Where(s => !s.Supported), s => Assert.Equal(SchemaCheck.FormerField, s.Check));
+                if (plans[^1].Steps.Any(s => s.Check == SchemaCheck.FormerField && stored.Any(e => new[] { e.Version, e.Draft }.Any(d => Components(d).Zip(e.Components).Any(c =>
+                    c.Second.Type == s.From && c.First["fields"]!.AsObject().ContainsKey(s.Field!))))))
+                {
+                    refusals++;
+                    continue;
+                }
+                specs.Add(spec);
+                named += plans[^1].Steps.Count(s => s.Check == SchemaCheck.FormerType);
+                back += next.Keys.Count(k => !types.ContainsKey(k) && last.ContainsKey(k));
+                var actions = plans[^1].Steps.SelectMany(s => s.Actions).Where(a => a.Type == "article").Select(a => a.Kind).ToHashSet();
+                for (var i = 0; i < stored.Count; i++)
+                {
+                    var (version, written, components, draft, document) = stored[i];
+                    components = [.. components.Select(c => After(c, before!, last, types, next))];
+                    var read = article.Upgrade(model.History.Rekey(article, version, $"sha256:{written}"));
+                    draft = actions.Contains(SchemaActionKind.RewriteDrafts) ? article.Upgrade(model.History.Rekey(article, draft, revision - 1)) : draft;
+                    document = actions.Contains(SchemaActionKind.RebuildDocuments) ? read : document;
+                    stored[i] = (version, written, components, draft, document);
+                    var expected = string.Join(" ", components.Select(c => Text(c.Type, c.Fields.Select(f => (f.Value, f.Key)))));
+
+                    // Of a known type, only what a field of the model has.
+                    string Text(string type, IEnumerable<(string Field, string Value)> fields) =>
+                        $"{type}({string.Join(",", fields.Where(f => !next.TryGetValue(type, out var known) || known.Fields.ContainsKey(f.Field)).Select(f => $"{f.Field}={f.Value}").Order(StringComparer.Ordinal))})";
+                    foreach (var (name, data) in new[] { ("version", read), ("draft", article.Upgrade(draft)), ("document", article.Upgrade(document)) })
+                    {
+                        var found = string.Join(" ", Components(data).Select(c => Text((string)c["type"]!, c["fields"]!.AsObject().Where(f => f.Key != "in" && f.Value is not null).Select(f => (f.Key, (string)f.Value!)))));
+                        Assert.True(expected == found, $"{where}: the {name} of revision {written} has {found}, not {expected}");
+                    }
+                }
+                types = next;
+                foreach (var (key, type) in types)
+                {
+                    last[key] = type.Fields;
+                }
+                foreach (var key in types.Keys)
+                {
+                    var tracked = new List<Tracked>();
+                    JsonObject Of(string type, int deeper)
+                    {
+                        var fields = types[type].Fields.Keys.Where(_ => random.Next(4) > 0).ToDictionary(f => $"{type}.{f}.{stored.Count}.{deeper}", f => f);
+                        tracked.Add(new Tracked(type, fields));
+                        var values = new JsonObject();
+                        foreach (var (value, field) in fields)
+                        {
+                            values[field] = value;
+                        }
+                        values["in"] = deeper == 0 ? new JsonArray() : new JsonArray(Of(Pick(types.Keys), deeper - 1));
+                        return new JsonObject { ["type"] = type, ["key"] = "a", ["fields"] = values };
+                    }
+                    var data = new JsonObject { ["sections"] = new JsonArray(Of(key, random.Next(3))) };
+                    stored.Add((data, revision, tracked, data, data));
+                }
+            }
+        }
+        Assert.True(refusals > 50 && named > 100 && back > 100, $"{refusals} refused, {named} named, {back} back");
+
+        static IEnumerable<JsonObject> Components(JsonObject values) => (values["sections"] ?? values["in"])!.AsArray().Select(c => c!.AsObject()).SelectMany(c => Components(c["fields"]!.AsObject()).Prepend(c));
+
+        static Tracked After(Tracked component, ContentSchema before, Dictionary<string, Dictionary<string, string?>> last, Dictionary<string, (string[] From, Dictionary<string, string?> Fields)> was, Dictionary<string, (string[] From, Dictionary<string, string?> Fields)> now)
+        {
+            var key = now.ContainsKey(component.Type) ? component.Type : now.FirstOrDefault(t => t.Value.From.Contains(component.Type)).Key;
+            if (key is null)
+            {
+                return component;
+            }
+            var fields = component.Fields.AsEnumerable();
+            // The type of before whose own record goes for it now.
+            var previous = was.ContainsKey(key) ? key : now[key].From.FirstOrDefault(was.ContainsKey);
+            var own = previous ?? (before.History.WasRemoved(key) ? key : null);
+            if (own is not null && own != component.Type)
+            {
+                fields = fields.Select(f => KeyValuePair.Create(f.Key, before.History.Data.Fields?.GetValueOrDefault(own)?.GetValueOrDefault(f.Value) ?? f.Value))
+                    .Where(f => before.History.Data.Pruned?.GetValueOrDefault(own)?.ContainsKey(f.Value) != true);
+            }
+            var earlier = previous is null ? [] : was[previous].Fields;
+            var current = now[key].Fields;
+            // A field that was there beside the one it names doesn't take that one's values over.
+            bool Beside(string named, string field) => earlier.ContainsKey(named) || (previous is not null && previous == component.Type) ? earlier.ContainsKey(field) : last[component.Type].ContainsKey(field) || before.History.HasLeft(component.Type, field);
+            // One of a removed type's that no field has taken over ends where a field is renamed to its key.
+            fields = fields.Where(f => earlier.ContainsKey(f.Value) || !current.TryGetValue(f.Value, out var from) || from is null || !earlier.ContainsKey(from));
+            return new Tracked(key, fields.Select(f => KeyValuePair.Create(f.Key, current.ContainsKey(f.Value) ? f.Value : current.FirstOrDefault(c => c.Value == f.Value && !Beside(f.Value, c.Key)).Key ?? (earlier.ContainsKey(f.Value) || current.ContainsValue(f.Value) ? "" : f.Value)))
+                .Where(f => f.Value.Length > 0)
+                // A value the field had itself counts before one it names.
+                .GroupBy(f => f.Value).Select(g => g.OrderByDescending(f => component.Fields[f.Key] == g.Key).First()).ToDictionary());
+        }
     }
 
     /// <summary>

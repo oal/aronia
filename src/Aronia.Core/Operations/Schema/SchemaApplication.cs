@@ -168,11 +168,11 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
-            if (step.Check == SchemaCheck.FormerType && !await HasFormerTypeAsync(ctx, plan, step, applied, ct).ConfigureAwait(false))
+            if (step.Check is SchemaCheck.FormerType or SchemaCheck.FormerField && !await HasFormerTypeAsync(ctx, plan, step, applied, ct).ConfigureAwait(false))
             {
                 continue;
             }
-            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
+            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerField or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
     }
@@ -430,13 +430,15 @@ internal static class SchemaAnalysis
         return false;
     }
 
-    /// <summary>Whether a version or a draft of an entry that can embed a step's type has a component of the former one, under any key that reads as it.</summary>
+    /// <summary>Whether a version or a draft of an entry the step rewrites has a component of the former type, under any key that reads as it; or, of any entry, one with a value under the step's field key.</summary>
     private static async ValueTask<bool> HasFormerTypeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, CancellationToken ct)
     {
         var named = string.Join(" || ", applied.History.TypeKeysReadAs(step.From!).SelectMany(k => new[] { $"@.\"type\" == \"{k}\"", $"@.\"componentType\" == \"{k}\"" }));
-        foreach (var type in step.Actions.Select(a => StoredKey(plan, a.Type!)).Distinct(StringComparer.Ordinal))
+        var (types, path) = step.Check == SchemaCheck.FormerField ? (applied.Types.Where(t => t.CanBeEntry).Select(t => t.Key), $"$.** ? ({named}).\"fields\" ? (exists(@.\"{step.Field}\"))")
+            : (step.Actions.Select(a => StoredKey(plan, a.Type!)).Distinct(StringComparer.Ordinal), $"$.** ? ({named})");
+        foreach (var type in types)
         {
-            if (await ctx.Content.HasStoredValuesAsync(type, $"$.** ? ({named})", ct).ConfigureAwait(false))
+            if (await ctx.Content.HasStoredValuesAsync(type, path, ct).ConfigureAwait(false))
             {
                 return true;
             }
