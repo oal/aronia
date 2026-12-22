@@ -383,7 +383,8 @@ internal sealed class FutureState
                 }
                 if (!values.TryGetValue(value, out var ids))
                 {
-                    values[value] = ids = [];
+                    // A copy: the value itself holds the whole document it is in.
+                    values[value.DeepClone()] = ids = [];
                 }
                 ids.Add(id);
             }
