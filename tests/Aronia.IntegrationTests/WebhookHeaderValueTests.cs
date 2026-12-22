@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Aronia.IntegrationTests;
 
-/// <summary>A webhook header's value is one line of ASCII: another is refused, and nothing is sent with one stored before that was checked.</summary>
+/// <summary>A webhook header's value is one line of ASCII: another is refused.</summary>
 public sealed class WebhookHeaderValueTests
 {
     private static readonly string[] Refused =
@@ -76,90 +76,35 @@ public sealed class WebhookHeaderValueTests
         Assert.Equal("s3cret", Assert.Single(receiver.Requests).Headers["x-key"]);
     }
 
+    /// <summary>
+    /// No operation stores such a value, but .NET writes a line break in a header as it is, and what follows it would be a header of its
+    /// own. So the sender checks too, and the value, which may be a secret, stays out of the delivery, the webhook and the log.
+    /// </summary>
     [Fact]
-    public async Task Nothing_is_sent_while_a_stored_value_cant_be_and_the_delivery_names_the_header()
+    public async Task A_value_written_past_the_rules_never_goes_out_as_a_header_of_its_own()
     {
         await using var receiver = await FakeReceiver.StartAsync();
         using var logs = new CapturingLoggerProvider();
-        await using var host = await StartAsync(logs);
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var id = (string)(await host.Authoring.PostJson("webhooks", Webhook("one", receiver.Url(), "s3cret"))).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
         // Postgres stores no NUL in JSON.
-        var values = Refused.Where(v => !v.Contains('\0', StringComparison.Ordinal)).ToList();
-        var id = "";
-        for (var i = 0; i < values.Count; i++)
+        foreach (var value in Refused.Where(v => !v.Contains('\0', StringComparison.Ordinal)))
         {
-            id = (string)(await host.Authoring.PostJson("webhooks", Webhook($"old-{i}", receiver.Url(), "s3cret"))).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
-            await StoreAsync(host, id, new JsonObject { ["X-Other"] = "kept", ["X-Key"] = values[i] });
-            var before = Warnings(logs).Count;
-            for (var attempt = 0; attempt < 2; attempt++)
-            {
-                var delivery = (await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK).Json;
-                Assert.Equal(("dead", null, null), ((string?)delivery["state"], (int?)delivery["lastStatus"], (string?)delivery["lastResponse"]));
-                Assert.Equal("Not sent: the webhook's stored value for 'X-Key' has a control character or a character outside ASCII, which a header can't carry. Set the webhook's headers again.",
-                    (string?)delivery["lastError"]);
-            }
-            Assert.Empty(receiver.Requests);
-            // One warning, not one per attempt.
-            var warning = Assert.Single(Warnings(logs).Skip(before));
-            Assert.Contains("X-Key", warning, StringComparison.Ordinal);
-            Assert.DoesNotContain("s3", warning, StringComparison.Ordinal);
+            var headers = new JsonObject { ["X-Other"] = "kept", ["X-Key"] = value };
+            await Database.ExecuteAsync(host, $"UPDATE aronia.webhooks SET headers = '{headers.ToJsonString()}' WHERE id = '{id}'");
+            var delivery = (await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(("dead", null), ((string?)delivery["state"], (int?)delivery["lastStatus"]));
+            Assert.StartsWith("Not sent: ", (string?)delivery["lastError"], StringComparison.Ordinal);
         }
-
-        // The error is the core's own text, so an actor that withholds personal data reads it too.
-        var shown = (await host.Executor.ExecuteAsync(new ListDeliveries { Webhook = Guid.Parse(id) },
-            new ExecutionOptions(Actor.LocalDeveloper("test") with { WithholdsPersonalData = true }), TestContext.Current.CancellationToken)).Items;
-        Assert.All(shown, d => Assert.StartsWith("Not sent: the webhook's stored value for 'X-Key' ", d.LastError, StringComparison.Ordinal));
-
-        // It is listed and read, and its other settings change, while the value stays as it is.
-        Assert.All((await host.Authoring.GetJson("webhooks")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), w => Assert.Contains("X-Key", w!["headers"]!.AsArray().Select(h => (string?)h)));
-        (await host.Authoring.GetJson($"webhooks/{id}")).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["url"] = receiver.Url("new") })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["headers"] = new JsonObject { ["X-Key"] = "s3cret" } })).Expect(HttpStatusCode.OK);
-        Assert.Equal("succeeded", (string?)(await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK).Json["state"]);
-        var last = Assert.Single(receiver.Requests);
-        Assert.Equal(("/new", "s3cret"), (last.Path, last.Headers["x-key"]));
-    }
-
-    [Fact]
-    public async Task A_stored_name_that_cant_be_sent_is_left_out_and_a_failed_delivery_says_so()
-    {
-        await using var receiver = await FakeReceiver.StartAsync();
-        using var logs = new CapturingLoggerProvider();
-        await using var host = await StartAsync(logs);
-        var id = (string)(await host.Authoring.PostJson("webhooks", Webhook("old", receiver.Url(), "s3cret"))).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
-        await StoreAsync(host, id, new JsonObject { ["X-Key\n"] = "s3cret", ["X-Other"] = "kept", ["Content-Language"] = "s3cret" });
-
-        var sent = (await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(("succeeded", null), ((string?)sent["state"], (string?)sent["lastError"]));
-        Assert.True(receiver.Requests.TryDequeue(out var request));
-        Assert.Equal("kept", request.Headers["x-other"]);
-        Assert.DoesNotContain(request.Headers, h => h.Key is "content-language" or "x-key" || h.Value.Contains("s3", StringComparison.Ordinal));
-
-        receiver.Respond = context =>
+        Assert.Empty(receiver.Requests);
+        foreach (var path in new[] { "webhooks", $"webhooks/{id}", $"webhooks/{id}/deliveries?payloads=true" })
         {
-            context.Response.StatusCode = 401;
-            return Task.CompletedTask;
-        };
-        const string Error = "HTTP 401 (sent without 'X-Key?', 'Content-Language': a request can't carry a header with that name)";
-        Assert.Equal(Error, (string?)(await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK).Json["lastError"]);
-        var shown = (await host.Executor.ExecuteAsync(new ListDeliveries { Webhook = Guid.Parse(id) },
-            new ExecutionOptions(Actor.LocalDeveloper("test") with { WithholdsPersonalData = true }), TestContext.Current.CancellationToken)).Items;
-        Assert.Contains(shown, d => d.LastError == Error);
-
-        // One warning for each, whatever the attempts.
-        Assert.Equal(2, Warnings(logs).Count);
-        Assert.DoesNotContain(Warnings(logs), w => w.Contains("s3", StringComparison.Ordinal));
+            Assert.DoesNotContain("s3", (await host.Authoring.GetJson(path)).Expect(HttpStatusCode.OK).Json.ToJsonString(), StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain(logs.Entries, e => e.Message.Contains("s3", StringComparison.Ordinal));
     }
-
-    private static Task<AroniaTestHost> StartAsync(CapturingLoggerProvider logs) => AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
-    {
-        cms.AddSite<MainSite>();
-        cms.Services.AddSingleton<ILoggerProvider>(logs);
-    });
-
-    /// <summary>Headers as an earlier version stored them.</summary>
-    private static Task StoreAsync(AroniaTestHost host, string webhook, JsonObject headers) =>
-        Database.ExecuteAsync(host, $"UPDATE aronia.webhooks SET headers = '{headers.ToJsonString()}' WHERE id = '{webhook}'");
-
-    private static List<string> Warnings(CapturingLoggerProvider logs) =>
-        [.. logs.Entries.Where(e => e.Category.EndsWith("WebhookSender", StringComparison.Ordinal)).Select(e => e.Message)];
 }

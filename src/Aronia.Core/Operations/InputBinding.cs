@@ -189,7 +189,7 @@ public static class InputBinding
             {
                 var text = v.GetValue<string>();
                 if (schema.TryGetProperty("pattern", out var pattern) && pattern.GetString() is { } regex &&
-                    !PatternOf(Content.PatternEnd.For(regex, text)).IsMatch(text))
+                    !Content.PatternEnd.IsMatch(PatternOf(regex), text))
                 {
                     // A schema can name the reason its pattern stands for (an entry reference's is badRef).
                     var code = schema.TryGetProperty("x-aronia-reason", out var reason) ? reason.GetString() ?? "badInput" : "badInput";

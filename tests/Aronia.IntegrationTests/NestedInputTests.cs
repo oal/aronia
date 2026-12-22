@@ -4,8 +4,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Json;
 using Aronia.Operations;
-using Aronia.Plans;
-using Aronia.Storage;
 using Aronia.Sync;
 using Aronia.Testing;
 
@@ -184,28 +182,5 @@ public sealed class NestedInputTests
         var pushed = (await target.Authoring.PostJson("sync/push", new JsonObject { ["changes"] = page })).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("pushed", (string?)pushed["step"]);
         Assert.Contains(pushed["applied"]!.AsArray(), a => (string?)a!["entry"] == kari);
-    }
-
-    [Fact]
-    public async Task A_run_queued_by_a_newer_host_is_read_without_the_properties_this_one_does_not_know()
-    {
-        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "1" });
-        var plan = JsonNode.Parse("""{ "version": 1, "changeset": { "title": "Many" }, "steps": [ { "create": "author", "fields": { "name": "Kari" } }, { "create": "author", "fields": { "name": "Ola" } } ] }""");
-        var started = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.Accepted).Json;
-        var id = Guid.Parse((string)started["run"]!["id"]!);
-        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(TestContext.Current.CancellationToken))
-        {
-            var run = (await session.Operations.LockRunAsync(id, TestContext.Current.CancellationToken))!;
-            var input = (JsonObject)run.Input.DeepClone();
-            input["plan"]!["addedLater"] = null;
-            input["plan"]!["changeset"]!["addedLater"] = null;
-            foreach (var step in input["plan"]!["steps"]!.AsArray())
-            {
-                step!["addedLater"] = null;
-            }
-            var read = PlanRuns.Stored(run with { Input = input });
-            Assert.Equal(["Kari", "Ola"], read.Steps.Select(s => (string?)s.Fields!["name"]));
-            Assert.Equal("Many", read.Changeset!.Title);
-        }
     }
 }

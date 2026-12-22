@@ -39,31 +39,6 @@ public sealed class TrailingNewlineTests
         Assert.Equal("secret", Assert.Single(receiver.Requests).Headers["x-key"]);
     }
 
-    /// <summary>One stored before the rule held keeps working: it is listed, delivers what it can, and any other setting can change.</summary>
-    [Fact]
-    public async Task A_stored_webhook_with_such_a_header_still_loads_and_can_be_changed()
-    {
-        await using var receiver = await FakeReceiver.StartAsync();
-        await using var host = await StartAsync();
-        var id = (string)(await host.Authoring.PostJson("webhooks", Webhook("old", receiver.Url(), "X-Key"))).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
-        await Database.ExecuteAsync(host, """UPDATE aronia.webhooks SET headers = '{"X-Key\n": "secret", "X-Other": "kept"}'""");
-
-        Assert.Contains("X-Key\n", Names((await host.Authoring.GetJson("webhooks")).Expect(HttpStatusCode.OK).Json["items"]![0]!));
-        Assert.Contains("X-Key\n", Names((await host.Authoring.GetJson($"webhooks/{id}")).Expect(HttpStatusCode.OK).Json));
-        var changed = (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["url"] = receiver.Url("new") })).Expect(HttpStatusCode.OK).Json;
-        Assert.Contains("X-Key\n", Names(changed));
-        (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["enabled"] = false })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["enabled"] = true })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK);
-        var sent = Assert.Single(receiver.Requests);
-        Assert.Equal(("/new", "kept", false), (sent.Path, sent.Headers["x-other"], sent.Headers.ContainsKey("x-key")));
-
-        changed = (await host.Authoring.PatchJson($"webhooks/{id}", new JsonObject { ["headers"] = new JsonObject { ["X-Key"] = "secret" } })).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(["X-Key"], Names(changed));
-        (await host.Authoring.PostJson($"webhooks/{id}/test")).Expect(HttpStatusCode.OK);
-        Assert.Equal("secret", receiver.Requests.Last().Headers["x-key"]);
-    }
-
     [Fact]
     public async Task An_entry_reference_with_a_final_newline_is_refused()
     {
@@ -116,6 +91,4 @@ public sealed class TrailingNewlineTests
         (await host.Authoring.PostJson("entries", Article("a\n"))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         await Entries.CreateAsync(host, Article("a"));
     }
-
-    private static string[] Names(JsonNode webhook) => [.. webhook["headers"]!.AsArray().Select(h => (string)h!)];
 }

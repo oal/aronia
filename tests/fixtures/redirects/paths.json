@@ -1,5 +1,5 @@
 {
-  "about": "The rest of a path below a prefix redirect: 'sent' in the visitor's URL (also what Astro's adapter passes to resolve?path=), 'start' as TanStack Start's router has it and its adapter passes it, 'kept' in the location. 'froms' are redirects from the path 'from' (and from everything below it) that a visitor finds at 'sent' (and 'start'); 'misses' are paths that aren't it.",
+  "about": "The rest of a path below a prefix redirect: 'sent' in the visitor's URL (also what Astro's adapter passes to resolve?path=), 'start' as TanStack Start's router has it and its adapter passes it, 'kept' in the location. 'froms' are redirects from the path 'from', as a person wrote it, (and from everything below it) that a visitor finds at 'sent' (and 'start'); 'misses' are paths that aren't it.",
   "rests": [
     { "sent": "a", "start": "a", "kept": "a" },
     { "sent": "2026/a-post", "start": "2026/a-post", "kept": "2026/a-post" },
@@ -14,6 +14,10 @@
     { "sent": "a%2Fb/c", "start": "a%2Fb/c", "kept": "a%2Fb/c" },
     { "sent": "a%2F", "start": "a%2F", "kept": "a%2F" },
     { "sent": "a%252Fb", "start": "a%252Fb", "kept": "a%252Fb" },
+    { "sent": "%2F%2Fexample.org", "start": "%2F%2Fexample.org", "kept": "%2F%2Fexample.org" },
+    { "sent": "%252F%252Fexample.org", "start": "%252F%252Fexample.org", "kept": "%252F%252Fexample.org" },
+    { "sent": "%25252Fexample.org", "start": "%25252Fexample.org", "kept": "%25252Fexample.org" },
+    { "sent": "..%2Fexample.org", "start": "..%2Fexample.org", "kept": "..%2Fexample.org" },
     { "sent": "a%20b", "start": "a b", "kept": "a%20b" },
     { "sent": "bl%C3%A5b%C3%A6r", "start": "blåbær", "kept": "bl%C3%A5b%C3%A6r" },
     { "sent": "%F0%9F%AB%99", "start": "🫙", "kept": "%F0%9F%AB%99" },
@@ -37,15 +41,29 @@
     { "from": "a+b", "sent": "a+b", "start": "a+b" },
     { "from": "c+d", "sent": "c%2Bd", "start": "c%2Bd" },
     { "from": "100%", "sent": "100%25", "start": "100%25" },
-    { "from": "a%41", "sent": "a%2541", "start": "a%2541" },
+    { "from": "a%2541", "sent": "a%2541", "start": "a%2541" },
     { "from": "a\\b", "sent": "a%5Cb", "start": "a%5Cb" },
-    { "from": "å%FF", "sent": "%C3%A5%FF", "start": "%C3%A5%FF" }
+    { "from": "å%FF", "sent": "%C3%A5%FF", "start": "%C3%A5%FF" },
+    { "from": "gr%C3%B8nn", "sent": "gr%C3%B8nn", "start": "grønn" },
+    { "from": "r%c3%b8d%20bil/a", "sent": "r%C3%B8d%20bil/a", "start": "rød bil/a" },
+    { "from": "%74wo", "sent": "two", "start": "two" },
+    { "from": "q%3Fr", "sent": "q%3Fr", "start": "q%3Fr" },
+    { "from": "h%23i", "sent": "h%23i", "start": "h%23i" },
+    { "from": "50%25", "sent": "50%25", "start": "50%25" },
+    { "from": "%C3%B8%FF", "sent": "%C3%B8%FF", "start": "%C3%B8%FF" },
+    { "from": "e%CC%81t", "sent": "e%CC%81t", "start": "e\u0301t" },
+    { "from": "d%252Fe", "sent": "d%2Fe", "start": "d%2Fe" },
+    { "from": "f%2Fg", "sent": "f%252Fg", "start": "f%252Fg" },
+    { "from": "m%25FF", "sent": "m%FF", "start": "m%FF" }
   ],
   "misses": [
     { "from": "plus sign", "sent": "plus+sign", "start": "plus+sign" },
     { "from": "caf", "sent": "caf%C3%A9", "start": "café" },
     { "from": "bB", "sent": "b%2542", "start": "b%2542" },
     { "from": "x y", "sent": "x%2520y", "start": "x%2520y" },
+    { "from": "e%CC%81t", "sent": "%C3%A9t", "start": "ét" },
+    { "from": "p/q", "sent": "p%2Fq", "start": "p%2Fq" },
+    { "from": "n%2Fo", "sent": "n/o", "start": "n/o" },
     { "from": "news", "sent": "news%3Fb", "start": "news%3Fb" },
     { "from": "news", "sent": "news%23b", "start": "news%23b" }
   ]

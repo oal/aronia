@@ -19,6 +19,21 @@ export function redirectType(model: FormModel): TypeDef | null {
   return [...model.types.values()].find((type) => type.redirects === true) ?? null;
 }
 
+/**
+ * A counted address as a redirect's `from`, which is read as written in a URL: the path is counted decoded, so a `?` or `#` in it
+ * is a character, and a `%` too, but in one that couldn't be decoded, which is counted as it was asked for. A `*` is one too (a
+ * redirect from `/a/*` would be from everything below), and white space at the end is encoded, or the field would lose it.
+ */
+export function writtenPath(path: string): string {
+  let decoded = true;
+  try {
+    decodeURIComponent(path);
+  } catch {
+    decoded = false;
+  }
+  return (decoded ? path.replaceAll("%", "%25") : path).replaceAll("?", "%3F").replaceAll("#", "%23").replaceAll("*", "%2A").replace(/\s+$/u, encodeURIComponent);
+}
+
 export function RedirectDialog({ isOpen, onClose, model, site, address }: { isOpen: boolean; onClose: () => void; model: FormModel; site: string; address: MissingAddress }) {
   const { t } = useI18n();
   return (
@@ -54,7 +69,7 @@ function RedirectForm({ onClose, model, site, address }: { onClose: () => void; 
     setBusy(true);
     setError(null);
     const fields: Record<string, JsonValue> = {
-      from: address.path,
+      from: writtenPath(address.path),
       to: { kind: "internal", ref: { id: target.id, type: target.type }, anchor: null, query: null },
       ...(address.locale ? { fromLocale: address.locale } : {}),
     };
