@@ -131,10 +131,12 @@ As built (M5-A), where a stack's layers overlap the engine first builds an **ove
 amended): `FindStackOverlapAsync` names the entries that more than one layer changes (by their drafts and recorded changes,
 since a layer may change an entry it has no document of: the invariant part of one whose variants are drafted only in
 another layer), the pages drafted in one layer whose parent has a canonical draft route in another, and the pages drafted in one
-layer that another derives a route for (it moves a page above their published place); the domain core merges and projects those
+layer that another derives a route for (it moves a page above their published place), and the drafted settings that say where a
+mount is; the domain core merges and projects those
 entries, reads everything above them in the stack in one statement (`GetStackAncestorsAsync`), and gives the pages below one
 whose path changed theirs level by level, following the stack's own tree (`GetStackChildrenAsync`: two statements a level, three
-where a layer drafts a page there without an address of its own); and the merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
+where a layer drafts a page there without an address of its own), and the pages below a mount that isn't where the layers have it
+theirs (four statements a mount, SQLite reading the drafted ones' documents one by one in its process); and the merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
 'UTF8')::jsonb)`. In `Relation` they replace the layers' rows of their keys (those keys are already out of the
 published branch); in `Effective` an overlay route (or a null path, meaning "no path in the stack") wins over every
 other route of its (site, locale, entry). Without overlap the statements are unchanged. An overlay document's

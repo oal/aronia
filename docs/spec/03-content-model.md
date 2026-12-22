@@ -455,8 +455,9 @@ comes due.
   moves or creates takes its path under the parent's path in the stack, and so does everything below a merged page,
   however deep, along the stack's own tree: a page that has an address only once the layers are read together gives the
   pages below it theirs. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
-  category whose slug changes) drafted in a layer moves the pages below it in that layer; a mounted page takes its
-  mount's path from the highest layer that moves the mount (else the published one); reference prefixes of a merged
+  category whose slug changes) drafted in a layer moves the pages below it in that layer. A mount is at the path, in the
+  stack, of the page the merged settings point to, whichever layers point the settings there and rename or move that page,
+  and the mounted pages, published or drafted in any layer, are below it. Reference prefixes of a merged
   entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
   the rest read as their highest layer has them and the response carries an `overlayLimited` warning
   ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`

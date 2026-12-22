@@ -79,7 +79,7 @@ public sealed class ListingTests
         PreviewStack.Open(session.Db, new StackSource([shared ? StackSource.SharedLayer : Guid.NewGuid(), Guid.NewGuid()]));
         try
         {
-            var plan = session.Db.List("EXPLAIN QUERY PLAN " + SqliteQueryStore.StackOverlapSql(shared), r => r.GetString(3), Sql.Text("main"));
+            var plan = session.Db.List("EXPLAIN QUERY PLAN " + SqliteQueryStore.StackOverlapSql(shared), r => r.GetString(3), Sql.Text("main"), Sql.TextArray(["settings"]));
             Assert.Contains(plan, step => step.Contains("draft_documents_layer_entry (layer_id=?", StringComparison.Ordinal));
             Assert.Contains(plan, step => step.Contains("drafts_changeset (changeset_id=?", StringComparison.Ordinal));
             Assert.DoesNotContain(plan, step => step.Contains("AUTOMATIC", StringComparison.Ordinal));

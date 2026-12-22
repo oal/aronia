@@ -41,8 +41,9 @@ merged:
   the request's site: entries that more than one of the stack's layers changes (by drafts and changes, not by documents: a
   layer that drafts only the invariant part of a never-published entry has no document of it), pages drafted in one
   layer whose tree parent has a canonical draft route in another, pages drafted in one layer that another derives a route
-  for (one moves the page, the other renames a page above its published place), and mounted pages with a route in one layer under a
-  mount another layer moves (M5-A2).
+  for (one moves the page, the other renames a page above its published place), mounted pages with a route in one layer under a
+  mount another layer moves (M5-A2), and drafted settings that say where a mount is (#301), which come first so the limit below
+  never leaves them out.
 - For those entries only, the domain core (`StackOverlayBuilder`) merges the layers' drafts field by field, bottom
   layer first, and projects the result with the projection every layer uses (computed values, `sys.title`, reference
   ids, the route with each tree page's parent path read from the stack, the overlay's own when the parent is in it);
@@ -62,9 +63,11 @@ merged:
   invalidate. A batch builds it once per site.
 
 The materialised layers stay the basis: the overlay is empty (one query) for a single-layer stack or layers that don't
-overlap, and small otherwise. Mounted pages in an overlay entry take their mount's path from the highest layer of the
-stack that moves the mount (else the published one); reference prefixes take their anchor from the entry's highest
-layer.
+overlap, and small otherwise. A mount's path is that of the page the merged settings point to, in the stack; mounted pages
+whose layers (or the published site) have the mount elsewhere are routed below it (#301; until then the highest layer's own
+mount was taken, which is wrong when one layer points the settings at another page and a higher one renames the old). That is a
+fixed number of statements plus four per mount whose path differs, however many pages are below it. Reference prefixes take
+their anchor from the entry's highest layer.
 
 **Cost and its cap (M5-A2).** The overlay's entries are loaded set-based (`IContentStore.GetEntryInputsAsync`: seven
 statements whatever the overlap), merged and projected in memory, on the Query API's connection pool, so its

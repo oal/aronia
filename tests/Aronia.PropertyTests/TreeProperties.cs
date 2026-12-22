@@ -17,7 +17,7 @@ namespace Aronia.PropertyTests;
 /// pages live in one locale, both or neither, visibilities a reader may or may not see, and random roots, depths, page
 /// sizes and work budgets. Paging through the walk must give the reference's pages in depth-first pre-order (siblings by
 /// sort key, then id) with the same depth, parent and hasChildren, published and through a preview stack; and a preview
-/// stack with changes (pages created, moved, renamed, taken down) must walk as publishing it does, with the same addresses.
+/// stack with changes (pages created, moved, renamed, taken down, the mount of the stories pointed elsewhere) must walk as publishing it does, with the same addresses.
 /// </summary>
 public sealed class TreeProperties
 {
@@ -373,6 +373,15 @@ public sealed class TreeProperties
     private sealed record Rename(int Layer, int Page) : Change(Layer);
 
     /// <summary>
+    /// The settings pointed in a layer at another page to mount the stories under: one of the case's, or (<c>Page</c> from its
+    /// page count on) a new one the layer sees. Only one layer of a case does, or the settings would conflict.
+    /// </summary>
+    private sealed record Repoint(int Layer, int Page) : Change(Layer);
+
+    /// <summary>A story created in a layer: its address starts with that of the page the settings point to.</summary>
+    private sealed record NewStory(int Layer) : Change(Layer);
+
+    /// <summary>
     /// A page the shared draft created (none published yet) moved right before or after another page in the shared draft
     /// (<c>Next</c> indexes the case's pages, then the shared draft's new ones): it takes that place when it publishes.
     /// </summary>
@@ -401,8 +410,10 @@ public sealed class TreeProperties
                 (2, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 5], (l, under) => (Change)new CreateBelow(l, under))),
                 (2, Gen.Select(Gen.Int[1, 2], Gen.Int[0, count - 1], Gen.Int[0, 5], (l, page, under) => (Change)new MoveBelow(l, page, under))),
                 (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, count - 1], (l, page) => (Change)new Rename(l, page))),
+                (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, count + 5], (l, page) => (Change)new Repoint(l, page))),
+                (2, Gen.Select(Gen.Int[0, 2], l => (Change)new NewStory(l))),
                 (2, Gen.Select(Gen.Int[0, 7], Gen.Int[0, count + 7], Gen.Bool, (page, next, before) => (Change)new SharedMove(page, next, before))),
-                (2, Gen.Select(Gen.Int[-1, count - 1], Gen.Int[0, count - 1], Gen.Int[0, count - 1], Gen.Bool, (parent, a, b, shared) => (Change)new Tie(parent, a, b, shared)))).Array[0, 8],
+                (2, Gen.Select(Gen.Int[-1, count - 1], Gen.Int[0, count - 1], Gen.Int[0, count - 1], Gen.Bool, (parent, a, b, shared) => (Change)new Tie(parent, a, b, shared)))).Array[0, 9],
             Gen.Frequency((2, Gen.Int[0, 2]), (2, Gen.Const(64))),
             Gen.Frequency((2, Gen.Int[1, 3]), (1, Gen.Int[4, 50])),
             Gen.Frequency((2, Gen.Int[1, 4]), (1, Gen.Const(QueryOptions.DefaultTreeBudget))),
@@ -415,6 +426,8 @@ public sealed class TreeProperties
         var options = host.Services.GetRequiredService<QueryOptions>();
         var api = new Api(host);
         var home = await api.CreateAndPublishAsync(Landing("home", null));
+        var settings = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = home } });
+        await api.CreateAndPublishAsync(Story("told"));
         var compared = 0;
         var ties = 0;
         var movedOn = 0L;
@@ -433,6 +446,11 @@ public sealed class TreeProperties
                 {
                     pages.Add(await api.CreateAndPublishAsync(Landing($"p{p}", stack.Parents[p] < 0 ? root : pages[stack.Parents[p]])));
                 }
+                // The stories are below the case's first page, the one its other pages are most often below.
+                await api.SendAsync(HttpMethod.Patch, $"entries/{settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = pages[0] } }, HttpStatusCode.OK);
+                await api.SendAsync(HttpMethod.Post, $"entries/{settings}/publish", null, HttpStatusCode.OK);
+                var stories = new List<string>();
+                int? repointed = null;
                 var changesets = new List<string>();
                 foreach (var title in new[] { "Lower", "Upper" })
                 {
@@ -480,6 +498,35 @@ public sealed class TreeProperties
                             if ((await api.TrySendAsync(HttpMethod.Patch, $"entries/{pages[rename.Page]}", body)).Status == HttpStatusCode.OK && rename.Layer == 0)
                             {
                                 drafted.Add(pages[rename.Page]);
+                            }
+                            break;
+                        }
+                        case Repoint repoint when repointed is null || repointed == repoint.Layer:
+                        {
+                            if ((repoint.Page < pages.Count ? pages[repoint.Page] : Seen(repoint.Layer, repoint.Page - pages.Count)) is not { } page)
+                            {
+                                break;
+                            }
+                            var body = new JsonObject { ["set"] = new JsonObject { ["newsPage"] = page } };
+                            if (repoint.Layer > 0)
+                            {
+                                body["changeset"] = changesets[repoint.Layer - 1];
+                            }
+                            await api.SendAsync(HttpMethod.Patch, $"entries/{settings}", body, HttpStatusCode.OK);
+                            repointed = repoint.Layer;
+                            break;
+                        }
+                        case NewStory story:
+                        {
+                            var body = Story($"story-{n}-{fresh++}");
+                            if (story.Layer > 0)
+                            {
+                                body["changeset"] = changesets[story.Layer - 1];
+                            }
+                            var id = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                            if (story.Layer == 0)
+                            {
+                                stories.Add(id);
                             }
                             break;
                         }
@@ -585,7 +632,9 @@ public sealed class TreeProperties
                 // (a page taken down that still has children, say) leaves nothing to compare. The shared draft's new pages
                 // publish at their draft keys (moved on past a placed sibling that holds one), each a publish of its own; a
                 // stack places them in id order within the layer, so they publish in that order, after the pages above them.
-                foreach (var id in drafted.Order(StringComparer.Ordinal).Concat(shared.OrderBy(d => depths.GetValueOrDefault(d)).ThenBy(d => d, StringComparer.Ordinal)))
+                // Then the settings that may point to one, and the stories below it.
+                foreach (var id in drafted.Order(StringComparer.Ordinal).Concat(shared.OrderBy(d => depths.GetValueOrDefault(d)).ThenBy(d => d, StringComparer.Ordinal))
+                    .Concat(repointed == 0 ? [settings] : []).Concat(stories))
                 {
                     await api.SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
                 }
@@ -663,6 +712,12 @@ public sealed class TreeProperties
             throw new PropertyFailure($"{stale} published documents have a parent or sort key that isn't their placement's.");
         }
     }
+
+    private static JsonObject Story(string slug) => new()
+    {
+        ["type"] = "story", ["site"] = "main",
+        ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = slug, ["publishedOn"] = "2027-03-01" },
+    };
 
     private static JsonObject Landing(string slug, string? parent)
     {

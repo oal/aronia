@@ -1438,7 +1438,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   whose page the stack takes down is `gone`, as route history would after publishing the stack. Trees, routes,
   breadcrumbs, reference stubs and field fallback read the stack too. **Stack semantics:** a stack reads as publishing
   its layers in order would: an entry drafted in one layer as that layer has it, and the overlap (an entry drafted in
-  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves) merged per
+  several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves, settings that say where a mount is) merged per
   request, field by field (ADR 0013, amended in M5-A and M5-A2); a batch builds the overlay once per site. The overlay
   runs on the Query API's pool and `statement_timeout` (`unavailable`/`queryTimeout`), and merges at most
   `Aronia:Query:OverlayLimit` entries (default 200): above it the rest read as their highest layer has them, and the

@@ -132,7 +132,7 @@ internal static class DraftProjection
     /// </summary>
     internal delegate ValueTask<string?> ParentPath(Guid parentId, string locale, CancellationToken ct);
 
-    /// <summary>A mount's path for an overlay (the highest layer of the stack that moves it, else the published one); null when it has none.</summary>
+    /// <summary>A mount's path for an overlay (where the page the stack's merged settings point to is in the stack); null when it has none.</summary>
     internal delegate ValueTask<string?> MountPath(string key, string locale, CancellationToken ct);
 
     /// <summary>
@@ -631,14 +631,24 @@ internal static class DraftProjection
         {
             return null;
         }
+        if (RestOfPath(loaded.Type, fields) is not { } rest)
+        {
+            return null;
+        }
+        return Make(anchorPath is null ? site.PathPrefix(locale) + "/" + rest : RouteRow.Join(anchorPath, rest)) with { AnchorKey = route.AnchorKey, AnchorEntryId = anchorEntry };
+    }
+
+    /// <summary>The part of a page's path after its anchor (the whole of it after the site's prefix without one), from its values; null while one it needs is missing.</summary>
+    internal static string? RestOfPath(ContentTypeSchema type, JsonObject fields)
+    {
         var rest = new List<string>();
-        foreach (var token in route.AfterAnchor)
+        foreach (var token in type.Route!.AfterAnchor)
         {
             var segment = token.Kind switch
             {
                 RouteTokenKind.Literal => token.Text,
-                RouteTokenKind.Slug => slug.Length > 0 ? slug : null,
-                RouteTokenKind.Field => Routing.Segment(loaded.Type.FindField(token.Field!), fields[token.Field!], token.Format),
+                RouteTokenKind.Slug => (string?)fields["slug"] is { Length: > 0 } slug ? slug : null,
+                RouteTokenKind.Field => Routing.Segment(type.FindField(token.Field!), fields[token.Field!], token.Format),
                 _ => null,
             };
             if (segment is null)
@@ -647,8 +657,7 @@ internal static class DraftProjection
             }
             rest.Add(segment);
         }
-        var path = anchorPath is null ? site.PathPrefix(locale) + "/" + string.Join('/', rest) : RouteRow.Join(anchorPath, string.Join('/', rest));
-        return Make(path) with { AnchorKey = route.AnchorKey, AnchorEntryId = anchorEntry };
+        return string.Join('/', rest);
     }
 
     /// <summary>

@@ -12,19 +12,20 @@ namespace Aronia.Operations.Entries;
 /// A preview stack's overlay (ADR 0013): where a stack's layers overlap, what publishing them in order would give. The
 /// query store names the overlap (entries changed in more than one layer, pages drafted in one layer whose parent has a
 /// route in another or that another derives a route for, mounted pages drafted in one layer whose mount another layer
-/// moves); for each such entry this
+/// moves, the settings that say where a mount is); for each such entry this
 /// merges its layers' drafts field by field, bottom layer first (a higher layer's change to a field wins, the others
 /// keep the lower layers' changes, as publishing merges them), takes the structural changes as publishing them in order
 /// would (a lower layer's delete holds unless a higher layer restores the entry; its unpublish holds in a locale unless a
 /// higher layer restores the entry or the higher layers draft every part it needs to be live there), and projects the result
 /// with <see cref="DraftProjection.BuildAsync"/>, the projection every layer uses, with each tree page's parent path
 /// and each mount's path read from the stack. The pages below one whose path the merge changes, or gives it, follow the
-/// stack's own tree, level by level: each has its parent's path in the stack and its own slug.
+/// stack's own tree, level by level: each has its parent's path in the stack and its own slug. A mount is at the stack's
+/// path of the page the merged settings point to, and the pages below one that isn't where the layers have it follow.
 /// </summary>
 /// <remarks>
 /// The entries are loaded set-based (<see cref="IContentStore.GetEntryInputsAsync"/>: a fixed number of statements
 /// whatever the overlap) on the Query API's connections, so its <c>statement_timeout</c> applies, and everything above them
-/// in one statement; the pages below take at most three statements per level, however many they are. Above
+/// in one statement; the pages below take at most three statements per level, and those below a moved mount four per mount, however many they are. Above
 /// <see cref="QueryOptions.OverlayLimit"/> overlapping entries the rest read as their highest layer has them and the
 /// overlay says how many it left out (<see cref="StackOverlay.LeftOut"/>, a warning in <c>meta</c> and the
 /// <c>Aronia-Overlay</c> header). Nothing is stored: the overlay is built per request, so there is nothing to
@@ -51,7 +52,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
     private async ValueTask<StackOverlay> BuildCoreAsync(StackSource stack, SiteDefinition site, SchemaView view, CancellationToken ct)
     {
         var naive = stack with { Overlay = null };
-        var overlap = await storage.Query.FindStackOverlapAsync(naive, site.Id, ct).ConfigureAwait(false);
+        var overlap = await storage.Query.FindStackOverlapAsync(naive, site.Id, MountSettings(view.Schema), ct).ConfigureAwait(false);
         if (overlap.Count == 0)
         {
             return StackOverlay.Empty;
@@ -67,11 +68,20 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             await run.EntryAsync(id, ct).ConfigureAwait(false);
         }
         await run.RewriteBelowAsync(ct).ConfigureAwait(false);
+        await run.RewriteMountedAsync(ct).ConfigureAwait(false);
         return new StackOverlay(run.Documents, [.. run.Routes.Values]) { LeftOut = overlap.Count - merged.Count };
     }
 
     /// <summary>An overlay entry, merged and ready to project.</summary>
     private sealed record Prepared(LoadedEntry Loaded, Guid TopLayer, long Priority, IReadOnlyList<ChangeRow> Structural);
+
+    /// <summary>
+    /// A mount in a locale: its path in the stack (null: it has none there), and those the layers alone have, highest layer first,
+    /// with the published one last.
+    /// </summary>
+    private sealed record StackMount(string? Path, IReadOnlyList<string?> Alone);
+
+    private static HashSet<string> MountSettings(ContentSchema schema) => schema.Types.Select(t => t.Route?.Mount?.SettingsType).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>One overlay build: the entries merged so far and their routes.</summary>
     private sealed class Run(StackOverlayBuilder owner, OperationContext ctx, StackSource stack, SiteDefinition site, HashSet<Guid> overlap)
@@ -91,8 +101,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         /// <summary>The paths, in the stack, of the pages looked at that the overlay doesn't merge.</summary>
         private readonly Dictionary<(string Locale, Guid Entry), string?> _paths = [];
 
-        private readonly Dictionary<(string Key, string Locale), string?> _mounts = [];
-        private IReadOnlyList<RouteRow>? _anchors;
+        private Dictionary<(string Key, string Locale), StackMount>? _mounts;
 
         private IQueryStore Queries => owner.Storage.Query;
 
@@ -100,9 +109,6 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 
         /// <summary>Overlay routes by (locale, entry).</summary>
         public Dictionary<(string Locale, Guid Entry), OverlayRoute> Routes { get; } = [];
-
-        /// <summary>Overlay pages whose path in the stack differs from what the layers alone give: (locale, old path, new path).</summary>
-        private readonly List<(string Locale, string From, string? To)> _moved = [];
 
         /// <summary>The overlay pages that the pages below may have another path under than the layers alone give them.</summary>
         private readonly HashSet<Guid> _changed = [];
@@ -146,7 +152,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, unrouted, site.Locales, ct, Cut(ctx.Schema.Types.Where(t => t.IsTreePage), ["slug"]))
                 .ConfigureAwait(false))
             {
-                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document)["slug"] is { } slug)
+                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document.DocumentJson)["slug"] is { } slug)
                 {
                     _slugs[(document.Locale, document.EntryId)] = slug;
                 }
@@ -157,8 +163,8 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         private static DocumentFieldCut Cut(IEnumerable<ContentTypeSchema> types, IReadOnlyCollection<string> fields) =>
             new(types.ToDictionary(t => t.Key, t => (IReadOnlyList<string>?)[.. fields.SelectMany(f => t.FindField(f)?.ReadKeys ?? [f]).Distinct(StringComparer.Ordinal)], StringComparer.Ordinal));
 
-        private static JsonObject Fields(ContentTypeSchema type, DocumentHit document) =>
-            JsonNode.Parse(document.DocumentJson)!["fields"] is JsonObject fields ? type.Upgrade(fields) : [];
+        private static JsonObject Fields(ContentTypeSchema type, string documentJson) =>
+            JsonNode.Parse(documentJson)!["fields"] is JsonObject fields ? type.Upgrade(fields) : [];
 
         /// <summary>An entry's drafts merged across the stack's layers, bottom first, with the structural changes that hold; null when no layer has it.</summary>
         private Prepared? Merge(Guid id, EntryInputs inputs)
@@ -332,10 +338,6 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                     {
                         _changed.Add(id);
                     }
-                    if (old is not null)
-                    {
-                        _moved.Add((document.Locale, old, route?.Path));
-                    }
                 }
             }
             // Also where the page is where its highest layer has it: a layer below may have derived routes from another place.
@@ -373,25 +375,82 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             return _paths[(locale, id)] = above is null ? null : RoutePaths.TreePath(site, locale, above, naive is null ? _slugs[(locale, id)] : naive[(naive.LastIndexOf('/') + 1)..]);
         }
 
-        /// <summary>A mount's path in the stack: the highest layer that has the mount (moved there, or none), else the published one.</summary>
-        private async ValueTask<string?> MountPathAsync(string key, string locale, CancellationToken ct)
+        /// <summary>A mount's path in the stack: where the page the merged settings point to is there; null without one.</summary>
+        private async ValueTask<string?> MountPathAsync(string key, string locale, CancellationToken ct) =>
+            (await MountsAsync(ct).ConfigureAwait(false)).GetValueOrDefault((key, locale))?.Path;
+
+        /// <summary>
+        /// The site's mounts in the stack, worked out once: a layer's own mount is the page its settings point to at the path it has
+        /// there, and neither has to be the stack's (one layer points the settings elsewhere, another renames the page).
+        /// </summary>
+        private async ValueTask<Dictionary<(string Key, string Locale), StackMount>> MountsAsync(CancellationToken ct)
         {
-            if (_mounts.TryGetValue((key, locale), out var known))
+            if (_mounts is { } known)
             {
                 return known;
             }
-            string? path = null;
-            for (var i = stack.Layers.Count - 1; i >= 0 && path is null; i--)
+            _mounts = [];
+            var tokens = ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => (Key: t.Route!.AnchorKey!, Token: t.Route.Mount!)).DistinctBy(m => m.Key).ToList();
+            if (tokens.Count == 0)
             {
-                path = (await ctx.Content.GetLayerMountAsync(stack.Layers[i], site.Id, locale, key, ct).ConfigureAwait(false))?.Path;
+                return _mounts;
             }
-            if (path is null)
+            var settings = new Dictionary<string, Guid>(StringComparer.Ordinal);
+            foreach (var type in tokens.Select(m => m.Token.SettingsType!).Distinct(StringComparer.Ordinal))
             {
-                _anchors ??= await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false);
-                path = _anchors.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == key && a.Locale == locale)?.Path;
+                if (await ctx.Content.FindSingletonAsync(type, site.Id, "", ct).ConfigureAwait(false) is { } id)
+                {
+                    settings[type] = id;
+                }
             }
-            // The highest layer with a mount of its own has none there: no page has a path below it in the stack.
-            return _mounts[(key, locale)] = path == DraftProjection.NoPath ? null : path;
+            // The settings as merged where the overlay has them, else as the layers or the published state do.
+            var values = new Dictionary<(Guid Entry, string Locale), JsonObject>();
+            foreach (var id in settings.Values.Where(_prepared.ContainsKey))
+            {
+                await EntryAsync(id, ct).ConfigureAwait(false);
+            }
+            var merged = Documents.Where(d => settings.ContainsValue(d.EntryId)).ToList();
+            foreach (var document in merged.Where(d => !d.Tombstone))
+            {
+                values[(document.EntryId, document.Locale)] = Fields(ctx.Schema.FindType(document.Type)!, document.DocumentJson);
+            }
+            foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, [.. settings.Values.Except(merged.Select(d => d.EntryId))], site.Locales, ct,
+                Cut(settings.Keys.Select(ctx.Schema.FindType).OfType<ContentTypeSchema>(), [.. tokens.Select(m => m.Token.Field!)])).ConfigureAwait(false))
+            {
+                if (ctx.Schema.FindType(document.Type) is { } type)
+                {
+                    values[(document.EntryId, document.Locale)] = Fields(type, document.DocumentJson);
+                }
+            }
+            // As publishing reads them (FutureState.MountAsync): the first locale of the fallback chain the settings are live in.
+            var pages = new Dictionary<(string Key, string Locale), Guid>();
+            foreach (var (key, token) in tokens)
+            {
+                foreach (var locale in site.Locales)
+                {
+                    if (settings.TryGetValue(token.SettingsType!, out var id)
+                        && site.FallbackChain(locale).Select(l => values.GetValueOrDefault((id, l))).FirstOrDefault(v => v is not null) is { } fields
+                        && Routing.RefId(fields[token.Field!]) is { } page)
+                    {
+                        pages[(key, locale)] = page;
+                    }
+                }
+            }
+            await LookAtAsync(await Queries.GetStackAncestorsAsync(stack, site.Id, [.. pages.Values.Distinct().Where(p => !_parents.ContainsKey(p))], ct).ConfigureAwait(false), [], ct)
+                .ConfigureAwait(false);
+            var layers = (await ctx.Content.GetLayerMountsAsync([.. tokens.Select(m => m.Key)], ct).ConfigureAwait(false)).Where(m => m.SiteId == site.Id && stack.Layers.Contains(m.LayerId))
+                .OrderByDescending(m => stack.Layers.ToList().IndexOf(m.LayerId)).ToLookup(m => (m.AnchorKey!, m.Locale), m => m.Path == DraftProjection.NoPath ? null : m.Path);
+            var published = (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Mount).ToDictionary(a => (a.AnchorKey!, a.Locale), a => a.Path);
+            var mounts = new Dictionary<(string Key, string Locale), StackMount>();
+            foreach (var (key, _) in tokens)
+            {
+                foreach (var locale in site.Locales)
+                {
+                    mounts[(key, locale)] = new StackMount(pages.TryGetValue((key, locale), out var page) ? await PathAsync(page, locale, ct).ConfigureAwait(false) : null,
+                        [.. layers[(key, locale)], published.GetValueOrDefault((key, locale))]);
+                }
+            }
+            return _mounts = mounts;
         }
 
         /// <summary>
@@ -400,7 +459,6 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         /// </summary>
         public async ValueTask RewriteBelowAsync(CancellationToken ct)
         {
-            await RewriteAnchoredAsync(ct).ConfigureAwait(false);
             IReadOnlyCollection<Guid> parents = _changed;
             var seen = new HashSet<Guid>(parents);
             while (parents.Count > 0)
@@ -428,20 +486,46 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             }
         }
 
-        /// <summary>Pages that hang off an anchor below an overlay page whose path moved: their routes as the layers give them, rewritten under the new path.</summary>
-        private async ValueTask RewriteAnchoredAsync(CancellationToken ct)
+        /// <summary>
+        /// The pages below a mount that isn't where the layers have it, at its path in the stack. Only what can move a mount (its
+        /// settings, or a page above others) has the mounts worked out. The published pages no layer drafts are read by their
+        /// routes, the drafted ones by the fields their routes are made of, each in one statement however many they are.
+        /// </summary>
+        public async ValueTask RewriteMountedAsync(CancellationToken ct)
         {
-            foreach (var (locale, from, to) in _moved.Where(m => m.From != "/"))
+            if (_mounts is null && _changed.Count == 0 && !_prepared.Values.Any(p => MountSettings(ctx.Schema).Contains(p.Loaded.Type.Key)))
             {
-                foreach (var below in await Queries.GetRoutesBelowAsync(stack, site.Id, locale, from, ct).ConfigureAwait(false))
+                return;
+            }
+            foreach (var mount in (await MountsAsync(ct).ConfigureAwait(false)).Where(m => m.Value.Alone.Any(path => path != m.Value.Path)).GroupBy(m => m.Key.Key, StringComparer.Ordinal).ToList())
+            {
+                var paths = mount.ToDictionary(m => m.Key.Locale, m => m.Value, StringComparer.Ordinal);
+                void Add(Guid id, string locale, string? rest)
                 {
-                    if (below.AnchorKey is null || Routes.ContainsKey((locale, below.EntryId)))
+                    if (!_prepared.ContainsKey(id))
                     {
-                        continue;
+                        var at = paths[locale].Path;
+                        Routes[(locale, id)] = new OverlayRoute(site.Id, locale, id, at is null || rest is null ? null : RouteRow.Join(at, rest), mount.Key, null, at);
                     }
-                    Routes[(locale, below.EntryId)] = new OverlayRoute(site.Id, locale, below.EntryId, to is null ? null : FutureState.Rewrite(below.Path, from, to),
-                        below.AnchorKey, below.AnchorEntryId, below.AnchorPath is { } anchor && to is not null && (anchor == from || anchor.StartsWith(from + "/", StringComparison.Ordinal))
-                            ? FutureState.Rewrite(anchor, from, to) : below.AnchorPath);
+                }
+                var types = ctx.Schema.Types.Where(t => t.Route?.AnchorKey == mount.Key).ToList();
+                // An undrafted page is where its highest layer with a mount of its own has it, or the published state.
+                var published = paths.Values.All(m => m.Alone[0] == m.Path) ? [] : await ctx.Content.GetRoutesBelowMountAsync(site.Id, mount.Key, ct).ConfigureAwait(false);
+                var drafted = (await ctx.Content.GetDraftingLayersAsync([.. published.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false))
+                    .Where(d => stack.Layers.Contains(d.Layer)).Select(d => d.Entry).ToHashSet();
+                foreach (var route in published.Where(r => paths.ContainsKey(r.Locale) && !drafted.Contains(r.EntryId)))
+                {
+                    Add(route.EntryId, route.Locale, RouteRow.RelativeTo(route.AnchorPath!, route.Path));
+                }
+                drafted.UnionWith(await ctx.Content.GetEntriesDraftedInAsync(stack.Layers, [.. types.Select(t => t.Key)], ct).ConfigureAwait(false));
+                drafted.ExceptWith(_prepared.Keys);
+                var fields = types.SelectMany(t => t.Route!.AfterAnchor).Select(t => t.Field).OfType<string>().Append("slug").Distinct(StringComparer.Ordinal).ToList();
+                foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, drafted, [.. paths.Keys], ct, Cut(types, fields)).ConfigureAwait(false))
+                {
+                    if (types.Find(t => t.Key == document.Type) is { } type)
+                    {
+                        Add(document.EntryId, document.Locale, DraftProjection.RestOfPath(type, Fields(type, document.DocumentJson)));
+                    }
                 }
             }
         }

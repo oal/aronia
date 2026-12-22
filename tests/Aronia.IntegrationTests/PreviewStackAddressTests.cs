@@ -6,7 +6,8 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// A preview stack gives every page the address publishing its layers in order would (docs/spec/03-content-model.md#preview),
-/// also where no layer alone has it: pages further down below a page another layer has (#283).
+/// also where no layer alone has it: pages further down below a page another layer has (#283), and pages below a mount that
+/// one layer repoints while another renames a page (#301).
 /// </summary>
 public sealed class PreviewStackAddressTests
 {
@@ -177,5 +178,69 @@ public sealed class PreviewStackAddressTests
         var at = await stack.AddressesAsync();
 
         Assert.Equal((c, below), back ? (at["/a/c"], at["/a/c/below"]) : (at["/g/c"], at["/g/c/below"]));
+    }
+
+    private sealed record Mounted(string Root, string News, string Other, string Settings, string Told);
+
+    private static async Task<Mounted> MountAsync(AroniaTestHost host)
+    {
+        var root = await Routes.PageAsync(host, "home");
+        var (news, other) = (await Routes.PageAsync(host, "news", root), await Routes.PageAsync(host, "other", root));
+        var settings = await Routes.SettingsAsync(host, news);
+        return new Mounted(root, news, other, settings, await Entries.CreateAndPublishAsync(host, Routes.Story("told")));
+    }
+
+    /// <summary>One layer points the mount at another page, and the other only renames the page it was at, or the one it goes to; whichever is on top.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Stories_are_below_the_page_the_merged_settings_point_to(bool repointedBelow, bool renamesOld)
+    {
+        await using var host = await Routes.StartAsync();
+        var page = await MountAsync(host);
+        var stack = await Stack.CreateAsync(host);
+        var (repoints, renames) = repointedBelow ? (stack.Lower, stack.Upper) : (stack.Upper, stack.Lower);
+        await stack.SetAsync(page.Settings, repoints, new JsonObject { ["newsPage"] = page.Other });
+        await stack.RenameAsync(renamesOld ? page.News : page.Other, "renamed", renames);
+        var shared = await stack.NewAsync(Routes.Story("shared"));
+        var (lower, upper) = (await stack.NewAsync(Routes.Story("lower"), stack.Lower), await stack.NewAsync(Routes.Story("upper"), stack.Upper));
+
+        var at = await stack.AddressesAsync();
+
+        var mount = renamesOld ? "/other" : "/renamed";
+        Assert.Equal((page.Told, shared, lower, upper), (at[mount + "/2027/told"], at[mount + "/2027/shared"], at[mount + "/2027/lower"], at[mount + "/2027/upper"]));
+    }
+
+    /// <summary>The mount's page gets its address only in the merged stack: the changeset moves it below a page only the shared drafts have.</summary>
+    [Fact]
+    public async Task Stories_follow_a_mount_page_moved_below_one_only_another_layer_has()
+    {
+        await using var host = await Routes.StartAsync();
+        var page = await MountAsync(host);
+        var stack = await Stack.CreateAsync(host);
+        var x = await stack.PageAsync("x", page.Other);
+        await stack.MoveAsync(page.News, x, stack.Lower);
+        var (lower, upper) = (await stack.NewAsync(Routes.Story("lower"), stack.Lower), await stack.NewAsync(Routes.Story("upper"), stack.Upper));
+
+        var at = await stack.AddressesAsync();
+
+        Assert.Equal((page.Told, lower, upper), (at["/other/x/news/2027/told"], at["/other/x/news/2027/lower"], at["/other/x/news/2027/upper"]));
+    }
+
+    /// <summary>Nothing is mounted yet: a changeset points the settings at a page only the shared drafts have, so no layer alone has a mount.</summary>
+    [Fact]
+    public async Task Stories_are_below_a_mount_no_layer_has_alone()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject() });
+        var stack = await Stack.CreateAsync(host);
+        var news = await stack.PageAsync("news", root);
+        await stack.SetAsync(settings, stack.Lower, new JsonObject { ["newsPage"] = news });
+        var story = await stack.NewAsync(Routes.Story("told"), stack.Lower);
+
+        Assert.Equal(story, (await stack.AddressesAsync())["/news/2027/told"]);
     }
 }
