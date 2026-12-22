@@ -80,7 +80,7 @@ public sealed class PatternTests
         bool? Match(int timeouts, bool matches)
         {
             limits.Clear();
-            return patterns.Matches(limit =>
+            return patterns.Matches("a", limit =>
             {
                 limits.Add(limit);
                 return limits.Count <= timeouts ? throw new RegexMatchTimeoutException() : matches;
@@ -133,12 +133,12 @@ public sealed class PatternTests
         Assert.False(patterns.Explains(Slow));
         Assert.False(patterns.Explains(Slow));
         Assert.Equal([PatternCheck.First], limits);
-        Assert.Null(patterns.Matches(Slow));
+        Assert.Null(patterns.Matches("a", Slow));
         Assert.Equal([PatternCheck.First, PatternCheck.First, PatternCheck.Retry], limits);
     }
 
     [Fact]
-    public void Everything_checked_with_one_check_shares_the_second_tries()
+    public void Everything_checked_with_one_check_shares_a_patterns_second_tries()
     {
         var schema = TestSchemas.With("sha256:pattern", ("""{ "maxLength": 10 }""", """{ "pattern": "^(?=a)(a+)+$" }"""));
         var heading = new JsonObject { ["heading"] = Runaway };
@@ -146,12 +146,17 @@ public sealed class PatternTests
         var set = schema.FindType("article")!;
         Assert.Contains(FieldValues.Check(set, heading, schema, patterns), i => i.Message.Contains("took too long", StringComparison.Ordinal));
         var limits = new List<TimeSpan>();
-        Assert.Null(patterns.Matches(limit =>
+        bool Slow(TimeSpan limit)
         {
             limits.Add(limit);
             throw new RegexMatchTimeoutException();
-        }));
+        }
+        Assert.Null(patterns.Matches("^(?=a)(a+)+$", Slow));
         Assert.Equal([PatternCheck.First], limits);
+        // Another pattern still has its own.
+        limits.Clear();
+        Assert.Null(patterns.Matches("^b+$", Slow));
+        Assert.Equal([PatternCheck.First, PatternCheck.Retry], limits);
         // Computing a draft's values asks only what is missing.
         Assert.DoesNotContain(FieldValues.Check(set, heading, schema, patterns: null), i => i.Path == "/fields/heading");
     }

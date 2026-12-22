@@ -497,7 +497,7 @@ public static partial class FieldValues
     internal static List<FieldIssue> CheckField(FieldSite site, Func<Guid, string?> targetType, PatternCheck patterns) =>
         site.Retired ? [] : CheckField(site.Field, site.Parent, "/fields", targetType, patterns);
 
-    private static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType, PatternCheck patterns)
+    internal static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType, PatternCheck patterns)
     {
         var issues = new List<FieldIssue>();
         var allowed = new AllowedCheck(issues, targetType);
