@@ -432,8 +432,7 @@ export function DeliveryTable({ deliveries, onRedelivered, onError }: { deliveri
                 <span className="cell-detail">{t("webhooks.attempts", { count: d.attempts })}</span>
               </td>
               <td data-label={t("webhooks.col.response")} className="cell-muted">
-                {d.lastStatus !== null ? <span>HTTP {d.lastStatus}</span> : null}
-                {d.lastError && d.lastStatus === null ? <span>{d.lastError}</span> : null}
+                {d.lastError ? <span>{d.lastError}</span> : d.lastStatus !== null ? <span>HTTP {d.lastStatus}</span> : null}
                 {d.lastResponse ? <span className="cell-detail response-snippet">{d.lastResponse}</span> : null}
                 {d.lastStatus === null && !d.lastError ? <span>{t("webhooks.noResponse")}</span> : null}
               </td>

@@ -8,7 +8,7 @@ namespace Aronia.Content;
 /// anyone's who may write a draft, and .NET's engine can take exponential time. A paused thread passes the limit too, so a
 /// match that ran out of time is tried once more with a longer one, and only the second refuses the value. One is shared by
 /// everything an operation checks (<see cref="Operations.OperationContext.Patterns"/>), and a pattern's second tries get about
-/// <see cref="Retry"/> together: many slow values cost a <see cref="First"/> each, however many there are, and at most twice
+/// <see cref="Retry"/> together: many slow values cost a <see cref="First"/> each (two for one that ends with a newline, <see cref="PatternEnd"/>), however many there are, and at most twice
 /// <see cref="Retry"/> on top for each slow pattern. A slow pattern takes nothing from another's second tries.
 /// </summary>
 /// <remarks>

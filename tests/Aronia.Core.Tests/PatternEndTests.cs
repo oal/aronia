@@ -35,15 +35,17 @@ public sealed class PatternEndTests
     [InlineData("^(?m:[a-z]+$)", "main\n", true)]
     [InlineData("^(?m:a$)\n[a-z]+$", "a\nmain\n", false)]
     [InlineData("^(?<m>[a-z]+)$", "main\n", false)]
-    // As in .NET otherwise: \Z is $ by another name.
-    [InlineData(@"^[a-z]+\Z", "main\n", false)]
+    // As in .NET otherwise: \Z allows a final newline, and \z is the end whatever comes before it.
+    [InlineData(@"^[a-z]+\Z", "main\n", true)]
+    [InlineData(@"^a\n\z", "a\n", true)]
+    [InlineData(@"\A(?:- .+\n)+\z", "- a\n- b\n", true)]
+    [InlineData(@"^[\s\S]{1,4}\z", "abc\n", true)]
     public void A_dollar_is_the_end_of_the_text(string pattern, string text, bool matches) =>
         Assert.Equal(matches, PatternEnd.IsMatch(new Regex(pattern, RegexOptions.CultureInvariant), text));
 
-    /// <summary>What the second match costs: a pattern that counts newlines, or looks for the end some other way, sees one more.</summary>
+    /// <summary>What the second match costs: a pattern with a <c>$</c> that counts newlines sees one more.</summary>
     [Theory]
     [InlineData(@"^a(\n\n)?$", "a\n", true)]
-    [InlineData(@"^a\n\z", "a\n", false)]
     [InlineData(@"^(?![\s\S]{3})[\s\S]*$", "a\n", false)]
     public void A_pattern_that_counts_the_last_newlines_can_be_judged_by_one_more(string pattern, string text, bool matches) =>
         A_dollar_is_the_end_of_the_text(pattern, text, matches);

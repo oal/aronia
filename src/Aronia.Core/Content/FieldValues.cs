@@ -547,7 +547,7 @@ public static partial class FieldValues
     {
         var matches = patterns.Matches(pattern, text);
         var onlyBefore = false;
-        if (matches == true && PatternEnd.Again(text) is { } again)
+        if (matches == true && PatternEnd.Again(pattern, text) is { } again)
         {
             matches = patterns.Matches(pattern, again);
             onlyBefore = matches == false;
