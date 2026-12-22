@@ -127,7 +127,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         var defaults = type.CreateDefaults();
-        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, ct, target.Layer, stored).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored).ConfigureAwait(false);
         const long revision = 1;
         // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
         await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);

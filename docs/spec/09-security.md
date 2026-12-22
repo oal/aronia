@@ -499,7 +499,23 @@ changing a user's roles or state drops that cache at once on the replica that ch
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
 permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
-write (sending a value back unchanged needs none; in a changeset, unchanged means what the changeset shows). Grant limits (site,
+write (sending a value back unchanged needs none; in a changeset, unchanged means what the changeset shows). *Left out (#351):* a
+nested field with it that a whole value around it leaves out, and the actor may not change where the entry is, keeps the value the
+write starts from: what the layer has or, where a changeset forks the shared draft with the write, the shared draft's
+([03](03-content-model.md#as-built-m2-b)). It is found in the same plain object, or in the list item, component or rich-text component
+with the same key and type; a new one gets the default. A plain object left out that holds such a field takes its defaults but for
+it (a host on an older model, which doesn't know the field, refuses that instead). A field the actor may change goes to its default when it is left out. This is
+the core's, so patches, `entries.replacePart` (for the values it is sent; a field of the part itself that is left out is set to its
+default, [06](06-api.md#field-patches)), plan steps, sync, restored versions and
+resolved conflicts share it. Naming the field is a write of it, `null` and its default included, and so is setting or unsetting the
+object that holds it to nothing: refused when that changes the value the layer shows (for a write that forks the shared draft, as the
+changeset shows it, also when the shared draft has another; a nested path starts from the shared draft's object). Removing a list item or component is no write of the fields in it, so it
+needs no permission and removes the protected values with it; so does another type of component under the same key. A write's `undo`
+leaves out a value its writer can't change where the write took it from the shared draft, so that value stays and doesn't keep them from
+making the undo. After such a removal the undo gives the item back with its protected value, which is a write of it: someone without
+the permission is refused. Read-only (`[Retired]`) fields are kept the same way
+([04](04-schema.md#schema-migrations)), for every actor and also when sent empty, but only in an object, item or component that is
+sent: leaving out a plain object that holds one with a value is refused (`readOnlyField`). Grant limits (site,
 subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
@@ -610,7 +626,8 @@ As built (M21-A):
   gap: a shared entry shows in every site that refers to it, so a person who may change one site's entries mustn't change
   what the others show.
 - **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
-  the entry's draft write (or a create's place) asks for them where the entry is.
+  the entry's draft write (or a create's place) asks for them where the entry is. Elsewhere the actor may not change the
+  field, so a whole value that leaves it out keeps it ([above](#permissions)).
 - **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
   that gives its permissions with limits no narrower (`GrantLimits.Contains`: the same site, a subtree that contains the
   new one by the shared draft's chain, types and locales that are a superset, and not limited to own entries: since M21-B's verification an own-only grant

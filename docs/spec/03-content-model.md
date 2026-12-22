@@ -492,9 +492,12 @@ comes due.
     draft's items, and read-only values the write leaves out are kept. A list operation or a nested path starts from the shared draft's field, so an agent that read
     the shared draft can address its items by key, and is a change when the result differs from what the changeset
     shows. The other fields are the shared draft's.
-  - **Protected values inside an object.** A whole object that leaves out a nested field with `[RequiresPermission]` gives that
-    field its default in the changeset, also when the shared draft has another value, and needs no permission where the changeset
-    shows the default. A nested path (`social.title`) changes one field and keeps the rest, so prefer it there.
+  - **Protected values inside an object.** A nested field with `[RequiresPermission]` that a whole value leaves out, and the
+    writer may not change, is the shared draft's too ([09](09-security.md#permissions)), so publishing the changeset doesn't
+    drop it; where the shared draft has none (its object is null, or the item gone) it is the default, whatever the changeset
+    showed. A writer who may change it resets it by leaving it out. One the write names is compared with what the changeset
+    shows, like any field: the shown value needs no permission and is written as given, any other does, the shared draft's
+    included.
   - **Read-only values.** Retired fields and a keyed singleton's own key are always the shared draft's in such a fork. A
     write may send them back, as the shared draft or as the changeset has them, without being refused as read-only.
   - The comparison is the core's, so patches, whole-part replacements, `entries.restoreVersion` and plan steps share it.

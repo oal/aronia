@@ -854,7 +854,9 @@ System.Text.Json's default depth with any envelope around it. `PUT …/parts/{lo
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,
-`fields` holds the part's fields (missing ones go back to their defaults; a field of the other part is
+`fields` holds the part's fields (missing ones go back to their defaults, which is a write of them: refused for a field
+the actor may not change that has another value, so send it back; a field missing inside an object that is sent follows
+[09](09-security.md#permissions); a field of the other part is
 `unknownField`), and `baseRevision` (or `If-Match`) must be the current revision of the read in that locale
 (`revisionMismatch` otherwise). It is a patch of every field of the part, so forking, references and conflict
 markers follow the same rules. Computed values in input are ignored, in `PATCH` too: everything returned is accepted
