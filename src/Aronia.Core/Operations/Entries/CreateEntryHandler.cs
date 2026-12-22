@@ -218,7 +218,10 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             if (value is null || value.Trim().Length == 0)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{field}' within its site; set it when creating it.",
-                    $"Send fields.{field}.", [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
+                    type.FindField(field) is { Retired: true }
+                        ? $"'{field}' is retired, so no new {type.Key} can be created. Remove [Retired] in the model to create one."
+                        : $"Send fields.{field}.",
+                    [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
             }
             if (type.FindField(field) is { } keyField)
             {

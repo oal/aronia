@@ -566,8 +566,8 @@ applied manifest and the code's manifest.
 | Any kind change (`string → richText`, `Ref → Refs`, split, merge) | Add a new field, a `ContentMigration`, then `retire` the old one | New drafts in a migration changeset. Changing the field itself is an `unsupported` step, in a plain object as in a type or component (the step names the `object`), also when the class or the field is renamed in the same plan. Lossless kind changes may become automatic read-time conversions after v1. | Safe, if done as expand/contract |
 | `invariant → localized` | `localize` | Reads fall back to the invariant value (published, and an unpublished draft change) until a variant sets its own. When the type gains its first localized field, every entry gets a variant per locale holding the values, published where the entry is (`createVariants`) | Safe |
 | `localized → invariant` | needs a `ContentMigration` | Choose which locale's value wins | Safe |
-| Retire a field (`[Retired]`) | `retire` | The data stays, and holds nothing back: a value that breaks a rule of the field, or of a field inside it (a constraint, a missing required value, `[Unique]`, a type, target, node or mark it doesn't allow), is published as before, and a reference in it needs no live target, also where a field inside it is required, from when the step is applied (the generated types don't change, so such a required reference can read as `null` where its type isn't nullable). The exception is a shared component in it, which is part of the entry and is always required: it can't be unpublished or deleted while the entry is published. The field is read-only and still served, marked deprecated: at any depth (inside a plain object, a list of them or a component), whether a write names its path or a whole value around it. Writing back the value it has is accepted, a whole value written without it keeps it, and copies and synced new entries leave it out. | Safe until pruned |
-| Retire a type (`[Retired]`) | `retire` | No new entries. Refused while live entries exist (unpublish them, or delete them with a migration, first). | Safe until pruned |
+| Retire a field (`[Retired]`) | `retire` | The data stays, and holds nothing back: a value that breaks a rule of the field, or of a field inside it (a constraint, a missing required value, `[Unique]`, a type, target, node or mark it doesn't allow), is published as before, and a reference in it needs no live target, also where a field inside it is required, from when the step is applied (the generated types don't change, so such a required reference can read as `null` where its type isn't nullable). The exception is a shared component in it, which is part of the entry and is always required: it can't be unpublished or deleted while the entry is published. The field is read-only and still served, marked deprecated: at any depth (inside a plain object, a list of them or a component), whether a write names its path or a whole value around it. Writing back the value it has is accepted, a whole value written without it keeps it, and copies and synced new entries leave it out. When new content still needs the field, the step says so ([below](#retired-fields-that-are-still-needed)). | Safe until pruned |
+| Retire a type (`[Retired]`) | `retire` | No new entries. Refused while live entries exist (unpublish them, or delete them with a migration, first). When pages of another type still need the type, the step says so ([below](#retired-fields-that-are-still-needed)). | Safe until pruned |
 | Remove a field or type from the code | `prune` | Removes the field's values from drafts and documents (versions keep their history, and reads and writes drop the pruned key) and its reference-index rows; a type needs no active entries. A component type's or plain object type's field goes from every embedded instance too. When a field names more than one of the removed ones with `[RenamedFrom]`, it takes the first one's values and the others are pruned. Not destructive when nothing is stored, nested values and earlier keys (of the field and of the fields that hold it) included. A field added later under the same key starts empty. A property renamed without `[RenamedFrom]` plans as an `addField` and this `prune`; when exactly one field added to the type has the removed field's definition apart from its key, and no other removed field has it, the step's description names that field and the `[RenamedFrom]` that would keep the values (a hint only: the plan stays an add and a prune). | Breaking |
 | Add or remove `[Filterable]`/`[Sortable]` | `index` | Creates or drops the expression index while the plan is applied. Building large indexes concurrently as a background job comes after v1. | Removing is breaking for queries that filter or sort on it |
 | Change a route pattern | `route` | Recomputes the route of every live page of the type through the publishing pipeline: collisions are refused, old paths become redirects, reference prefixes move in one row each. Switching between tree pages and a collection needs a migration. | Safe (old URLs redirect) |
@@ -583,6 +583,36 @@ applied manifest and the code's manifest.
 | Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
 | Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
 | Add, change or remove a type's `[Visibility]` minimum | `alterType` | Recomputes the type's entries' effective visibility and their subtrees, with the events and cache tags a publish has (the `recomputeVisibility` action) | Narrowing is safe; widening is reported in the plan as the entries it makes readable to more readers, and needs `allowDestructive` |
+
+### Retired fields that are still needed
+
+Nobody can set a retired field, so new content can't have a value there. That holds nothing back, except where the value is
+needed for something other than the field's own rules:
+
+| The retired field | What it holds back |
+|---|---|
+| A field the route pattern uses, a reference included | A page without a value can't be published: every new page, and copies |
+| The field a pattern takes from a referenced entry | A page that refers to an entry without a value, so to any new one |
+| The reference a collection is mounted by | Every page of the collection, in a site where the reference is empty |
+| A singleton's `Key` | No new one can be created |
+
+Nobody can create an entry of a retired type either, and none is live when it is retired, so a whole type can be needed too:
+
+| The retired type | What it holds back |
+|---|---|
+| The settings type a collection is mounted by (`.MountedAt<T>`) | Every page of the collection, in a site without live settings |
+| Every page type that mount can point to | The same, in a site without such a page |
+| Every type the reference of a segment can point to | Every page of the collection that has no published entry to refer to. While one of the types isn't retired, nothing is said: pages can refer to that one |
+
+The build warns of it (`ARN0040`), and so do the descriptions of the plan's steps that make it so (`retire`, `route`, `addType`, and
+`alterType` for a singleton or a type brought back), for a manifest that came another way. When a page's URL can't be made or a singleton
+can't be created for it, the problem's hint names what is retired: the field, the field of each type a segment's reference can point to, or
+the type a mount needs. Take the field out of the pattern first (the old URLs redirect), then retire it. It is a warning and
+the plan isn't refused, because entries that have the value publish and change as before: a collection that only keeps its old pages,
+or one mounted in every site that has it, works. In a project where warnings are errors, `NoWarn` with `ARN0040` keeps such a model
+(`#pragma` doesn't silence the generator's diagnostics). A retired type gets no new entries, so nothing is said of what
+its own pattern or key needs; what other types need of it is said of the type, not of its fields.
+A retired `[Title]` or `[Unique]` field holds nothing back: a new entry has no title from it, and the value isn't checked.
 
 ### Removing a site
 
@@ -880,6 +910,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0037` | A page or entry type, or a standalone component type, has no `[Title]` field (a suggestion, Info: nothing fails). It names the text fields its entries are named by instead ([03](03-content-model.md#system-fields)), or says they will be untitled when it has none. Singletons, inline-only component types and assets aren't reported |
 | `ARN0038` | A `SiteQuery<T>` ([07](07-frontend.md#reading)) filters, sorts or counts on a field the query engine refuses: `Where`, `WhereIn`, `WhereContains` or `WhereExists` on a field that isn't `[Filterable]`, `OrderBy` or `OrderByDescending` on one that isn't `[Sortable]` or is a decimal, `CountByAsync` on one that isn't `[Filterable]` or isn't a reference, reference list, list, enum or boolean, or an operator the field's kind doesn't take (`Is.GreaterThan` on a decimal or a boolean, `Where` on a list, `WhereContains` on text; a comparison that isn't a constant is checked for `[Filterable]` only). An error: the query fails on every read. Over an interface it counts the types that have it: it reports a field one of them without `[AllowedIn]` refuses (that type is in every site), or that all of them refuse. A system field named by a constant (`Where("parent", …)`, `OrderBy("publishedAt")`) is checked too: that the engine can filter or sort on it, and that it takes the operator |
 | `ARN0039` | *Write mode*: `[WriteMode]` doesn't apply: on a component or asset type or a plain object, or on a type with no text, rich-text or component-list field outside a group to write in (every such field grouped, hidden or retired) |
+| `ARN0040` | New content needs something `[Retired]` (a warning). A field, which nobody can set: a field the route pattern uses, or takes from a referenced entry (`.Segment(p => p.Category, c => c.Slug)`), the reference a collection is mounted by (`.MountedAt<T>`), or a singleton's `Key`. Or a type, which nobody can create an entry of: the settings type of a mount, or every type that a mount or a segment's reference can point to. It names the pattern or the singleton and what can't be published or created ([Retired fields that are still needed](#retired-fields-that-are-still-needed)) |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`
