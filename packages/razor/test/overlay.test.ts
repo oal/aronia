@@ -33,4 +33,20 @@ it("mounts the badge and the stream for the element the page renders, and takes 
 
   element.remove();
   expect(FakeEventSource.opened[0]!.closed).toBe(true);
+
+  // A page rendered before what its stream starts at missed a change: it reloads, once.
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+  const behind = (cursor: string) => {
+    element.dataset["session"] = JSON.stringify({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: null, cursor });
+    document.body.append(element);
+    const source = FakeEventSource.opened.at(-1)!;
+    source.dispatchEvent(new MessageEvent("ready", { data: JSON.stringify({ position: 11, changed: !source.url.endsWith("since=11") }), lastEventId: "11" }));
+  };
+  behind("11");
+  await new Promise((r) => setTimeout(r, 250));
+  expect(reload).not.toHaveBeenCalled();
+  element.remove();
+  behind("10");
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  element.remove();
 });

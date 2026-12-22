@@ -1064,11 +1064,11 @@ public sealed class ContentSchema
             }
             obj.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.ObjectPruned?.GetValueOrDefault(obj.Name)?.Keys ?? []).Where(k => obj.FindField(k) is null), StringComparer.Ordinal);
         }
-        foreach (var field in Types.SelectMany(t => t.Fields.Concat(t.Computed)).Concat(Objects.SelectMany(o => o.Fields)))
+        foreach (var (set, field) in Types.SelectMany(t => t.Fields.Concat(t.Computed).Select(f => ((IFieldSet)t, f))).Concat(Objects.SelectMany(o => o.Fields.Select(f => ((IFieldSet)o, f)))))
         {
             foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
             {
-                var merged = withEnum!.DeclaredEnum.Reads(history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!));
+                var merged = withEnum!.DeclaredEnum.Reads(history.EarlierMembers(set, field));
                 withEnum.EnumRenames = merged;
                 HasEnumRenames |= merged.Count > 0;
             }

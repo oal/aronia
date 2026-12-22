@@ -449,7 +449,7 @@ internal static class Publishing
             {
                 ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var values)
                     ? values
-                    : ComputedValues.Published(ctx.Registry, type, fields, entry.Id, key.Locale));
+                    : ComputedValues.Projected(ctx.Registry, type, fields, entry.Id, key.Locale));
             }
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;

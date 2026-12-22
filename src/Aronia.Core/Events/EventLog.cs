@@ -56,6 +56,12 @@ public interface IEventLog
     ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether a cursor kept outside the database (a feed's reader's, another environment's) is one this log gave out. One from before
+    /// the database moved to another server isn't: reading on from it would skip events without saying so.
+    /// </summary>
+    ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Claims the next batch for a consumer (created at the start of the log on first use). Returns null when another
     /// worker holds the consumer's claim.
     /// </summary>

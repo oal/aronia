@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ development: false, cookie: undefined as string | undefined, status: 200 }));
 vi.mock("@aronia-cms/client", async (importOriginal) => ({ ...(await importOriginal<object>()), isDevelopment: () => state.development }));
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("https://www.example.com/"),
   getRequestHeader: (name: string) => (name === "cookie" ? state.cookie : undefined),
   getRequestUrl: () => new URL("https://www.example.com/"),
   getResponseHeader: () => undefined,

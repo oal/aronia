@@ -7,6 +7,7 @@ const headers = new Map<string, string>();
 let cookie: string | undefined;
 let requestUrl = "https://www.example.com/";
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("https://www.example.com/"),
   getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
   getRequestUrl: () => new URL(requestUrl),
   getResponseHeader: (name: string) => headers.get(name),

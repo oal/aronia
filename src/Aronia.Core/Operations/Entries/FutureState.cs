@@ -25,6 +25,9 @@ internal sealed class FutureState
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _redirects;
     private readonly Dictionary<(Guid Root, string SiteId, string Locale), MovedSection> _sections;
     private readonly Dictionary<Guid, (RouteRow Anchor, string? Path)> _anchors;
+
+    // Where the changes so far leave the reference prefixes of the overlaid entries, for one that makes no path any more (AnchorPathAsync).
+    private readonly Dictionary<(string SiteId, string Locale, string Key, Guid Entry), string> _prefixes;
     private readonly StoredCache _stored;
 
     // The state the present change is laid over, which tells where a page was before it; null when that is what is stored.
@@ -172,13 +175,14 @@ internal sealed class FutureState
     public string? TargetType(Guid id) => _stored.TargetTypes.GetValueOrDefault(id);
 
     public FutureState(OperationContext ctx)
-        : this(ctx, [], [], [], [], [], [], new StoredCache())
+        : this(ctx, [], [], [], [], [], [], [], new StoredCache())
     {
     }
 
     private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
         Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, Dictionary<(Guid, string, string), MovedSection> sections,
-        Dictionary<Guid, (RouteRow Anchor, string? Path)> anchors, Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
+        Dictionary<Guid, (RouteRow Anchor, string? Path)> anchors, Dictionary<(string SiteId, string Locale, string Key, Guid Entry), string> prefixes,
+        Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow> redirectsFrom,
         StoredCache stored)
     {
         _ctx = ctx;
@@ -187,6 +191,7 @@ internal sealed class FutureState
         _redirects = redirects;
         _sections = sections;
         _anchors = anchors;
+        _prefixes = prefixes;
         _redirectsFrom = redirectsFrom;
         _stored = stored;
     }
@@ -202,6 +207,7 @@ internal sealed class FutureState
         return new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
             new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), new Dictionary<(Guid, string, string), MovedSection>(_sections),
             new Dictionary<Guid, (RouteRow Anchor, string? Path)>(_anchors),
+            new Dictionary<(string SiteId, string Locale, string Key, Guid Entry), string>(_prefixes),
             new Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow>(_redirectsFrom), _stored)
         {
             _before = this,
@@ -342,6 +348,15 @@ internal sealed class FutureState
             _anchors[id] = (anchor, path);
         }
         return returns;
+    }
+
+    /// <summary>Notes where a change leaves a reference prefix of an entry the state overlays, which is where it stays when a later one takes its value away.</summary>
+    public void SetPrefix(string siteId, string locale, string key, Guid entry, string? path)
+    {
+        if (path is not null && _entries.ContainsKey(entry))
+        {
+            _prefixes[(siteId, locale, key, entry)] = path;
+        }
     }
 
     /// <summary>Adds a section whose pages were checked where they move to, until its page's routes are planned again.</summary>
@@ -858,7 +873,8 @@ internal sealed class FutureState
 
     /// <summary>
     /// An anchor's path in this state: a mount's, or a reference prefix's (recomputed when its referenced entry is
-    /// overlaid; otherwise <paramref name="stored"/>).
+    /// overlaid; otherwise <paramref name="stored"/>). An entry that makes no prefix any more, as the field is empty, leaves it
+    /// where it was for the pages still below it, as the publish does (<see cref="Routing.SyncAnchorsAsync"/>).
     /// </summary>
     public async ValueTask<string?> AnchorPathAsync(string siteId, string locale, string key, Guid? anchorEntry, string? stored, CancellationToken ct)
     {
@@ -872,7 +888,8 @@ internal sealed class FutureState
         }
         if (anchorEntry is { } target && _entries.ContainsKey(target))
         {
-            return await Routing.ReferencePrefixAsync(_ctx, this, site, locale, key, target, ct).ConfigureAwait(false);
+            return await Routing.ReferencePrefixAsync(_ctx, this, site, locale, key, target, ct).ConfigureAwait(false)
+                ?? _prefixes.GetValueOrDefault((siteId, locale, key, target)) ?? stored;
         }
         return stored;
     }

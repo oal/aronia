@@ -79,6 +79,11 @@ export interface PreviewSession {
    * know it previews the same pages, since reads go by the token.
    */
   versions?: PreviewVersions;
+  /**
+   * Which events of the stack there were when the session was checked, before the page's content was read. The bridge
+   * gives it to its stream, which says whether there have been others since. Opaque. Optional: an older CMS doesn't send it.
+   */
+  cursor?: string;
   expiresAt: string | null;
   /**
    * The admin's origin (`https://cms.example.com`): from `checkPreviewToken`, the one the CMS serves its admin at (its
@@ -194,6 +199,7 @@ export async function checkPreviewToken(token: string, options: Pick<PreviewOpti
     shared: session.shared === true,
     ...(session.published === true ? { published: true } : {}),
     ...(versionsOf(session.versions) ?? {}),
+    ...(typeof session.cursor === "string" && session.cursor !== "" ? { cursor: session.cursor } : {}),
     expiresAt: session.expiresAt ?? null,
     adminOrigin: normalizeOrigin(session.adminOrigin),
   };
@@ -413,14 +419,25 @@ export function exitPreview(request: Request, options: Pick<PreviewOptions, "sec
 /** Proxies the CMS's preview event stream with the cookie's token (EventSource can't send it, and must not read it). */
 export async function previewStream(request: Request, options: PreviewOptions): Promise<Response> {
   // The bridge names its slot in the URL, so a stream (and its reconnects) keeps reading its own frame's token.
-  const slot = new URL(request.url).searchParams.get("slot");
+  const params = new URL(request.url).searchParams;
+  const slot = params.get("slot");
   const token = previewTokenFrom(request.headers.get("cookie"), isPreviewSlot(slot) ? slot : null);
   if (!token) return problemResponse(401, "Not in preview.");
-  const upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-    signal: request.signal,
-  });
-  if (!upstream.ok || !upstream.body) return problemResponse(upstream.status === 401 ? 401 : 502, "The preview stream isn't available.");
+  // Where the page is (the bridge's `since`), and where a dropped stream left off (the browser's own header).
+  const since = params.get("since");
+  const left = request.headers.get("last-event-id");
+  let upstream: Response | null;
+  try {
+    upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream${since ? `?since=${encodeURIComponent(since)}` : ""}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream", ...(left ? { "Last-Event-ID": left } : {}) },
+      signal: request.signal,
+    });
+  } catch {
+    // The CMS is away: the bridge asks again later, so this isn't an error of the site's to log each time.
+    upstream = null;
+  }
+  // A 401 is final for the bridge, and a 400 is about its cursor, which it then leaves out; anything else it takes as passing.
+  if (!upstream?.ok || !upstream.body) return problemResponse(upstream?.status === 401 || upstream?.status === 400 ? upstream.status : 502, "The preview stream isn't available.");
   return new Response(upstream.body, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": NO_STORE, "X-Accel-Buffering": "no" },
   });

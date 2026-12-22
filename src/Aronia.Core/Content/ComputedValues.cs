@@ -9,7 +9,8 @@ namespace Aronia.Content;
 /// <c>[Computed]</c> values: evaluated by the model's generated code from an entry's complete fields when it is
 /// published, stored in its published documents beside the fields, and returned (and typed) with them. Authoring reads
 /// and draft documents compute them too, as null when the draft can't be read as the C# type yet. A required value missing inside a retired
-/// field, which nobody can fill in, stops neither: there a getter reads null, or a value type's default (<see cref="FieldJson.Lenient"/>).
+/// field, which nobody can fill in, stops neither: there a getter reads null, or a value type's default (<see cref="FieldJson.Lenient"/>). Nor does
+/// an enum member the model no longer has (#407), which is no value: publishing refuses it by the field's own check.
 /// </summary>
 public static class ComputedValues
 {
@@ -57,7 +58,7 @@ public static class ComputedValues
             // Publishing has refused a value missing from a field that is written in the parts it publishes, so what is missing is in a
             // retired one, or in a part that isn't being published (or, where a plan projects published values again, in any), whose
             // field was made required since: that holds back only the part's next publish.
-            using (FieldJson.Lenient())
+            using (FieldJson.Lenient(removedMembers: true))
             {
                 return info.Compute(fields);
             }
@@ -69,6 +70,37 @@ public static class ComputedValues
                 $"'{type.Key}' couldn't compute {string.Join(", ", type.Computed.Select(c => $"'{c.Key}'"))} of '{entry}'{(variant is null ? "" : $" in '{variant}'")}: {ex.Message}",
                 "Check the fields it is computed from, or the computed property in the model (a value missing from a retired field reads as null there).",
                 [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", NotComputed) { Entry = entry, Locale = variant })]);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Published"/> where a plan projects published values again, or a version overlay builds earlier ones for comparing a changeset, which
+    /// nobody can change first (#407): when a value the model's rules refuse since, or can't read (a member that is gone, a missing required one, in a
+    /// retired field too), keeps them from being computed they are null, until the entry is published again. A getter that fails on anything else still throws.
+    /// </summary>
+    public static JsonObject? Projected(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, Guid entry, string locale)
+    {
+        try
+        {
+            return Published(registry, type, fields, entry, locale);
+        }
+        catch (ProblemException) when (FieldValues.Check(type, fields, registry.Schema, patterns: null).Count > 0 || !Reads(Info(registry, type)!, fields))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether the fields can be read as the C# type as they are, with nothing missing or removed read as null.</summary>
+    private static bool Reads(IContentTypeInfo info, JsonObject fields)
+    {
+        try
+        {
+            info.FromFields(fields);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
         }
     }
 
@@ -93,7 +125,7 @@ public static class ComputedValues
         }
         try
         {
-            using (FieldJson.Lenient())
+            using (FieldJson.Lenient(removedMembers: true))
             {
                 return info.Compute(fields);
             }

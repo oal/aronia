@@ -158,7 +158,8 @@ internal static class SchemaAnalysis
         foreach (var step in plan.Steps)
         {
             if (step.Check is SchemaCheck.MergedObjects or SchemaCheck.MergedMembers && !await HasInObjectsAsync(ctx, applied, step.StoredObjects,
-                step.Check == SchemaCheck.MergedObjects ? [step.Field!] : applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.VersionKeys, ct).ConfigureAwait(false))
+                step.Check == SchemaCheck.MergedObjects ? [step.Field!] : applied.Objects.First(o => o.Name == step.StoredObjects[0]).FindField(step.Field!)!.VersionKeys, ct,
+                step.Check == SchemaCheck.MergedMembers ? step.From : null).ConfigureAwait(false))
             {
                 // Nothing the merge would misread is stored.
                 continue;
@@ -374,11 +375,11 @@ internal static class SchemaAnalysis
 
     public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
 
-    private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct)
+    private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct, string? member = null)
     {
         foreach (var obj in objects)
         {
-            if (await HasNestedAsync(ctx, applied, null, obj, keys, ct).ConfigureAwait(false))
+            if (await HasNestedAsync(ctx, applied, null, obj, keys, ct, member).ConfigureAwait(false))
             {
                 return true;
             }
@@ -386,14 +387,14 @@ internal static class SchemaAnalysis
         return false;
     }
 
-    /// <summary>Whether any stored instance of a component type or a plain object type (in any version or draft) has a value under one of the keys.</summary>
-    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, IEnumerable<string> keys, CancellationToken ct)
+    /// <summary>Whether any stored instance of a component type or a plain object type (in any version or draft) has a value under one of the keys, or the enum <paramref name="member"/> (also as an item of a list).</summary>
+    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, IEnumerable<string> keys, CancellationToken ct, string? member = null)
     {
         foreach (var (type, path) in SchemaPlanner.InstancePaths(applied, component, obj))
         {
             foreach (var key in keys)
             {
-                if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{key}\"))", ct).ConfigureAwait(false))
+                if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? ({(member is null ? $"exists(@.\"{key}\")" : $"@.\"{key}\" == \"{member}\"")})", ct).ConfigureAwait(false))
                 {
                     return true;
                 }

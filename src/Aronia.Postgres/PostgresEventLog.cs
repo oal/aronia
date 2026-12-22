@@ -50,6 +50,15 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSo
         return await ReadAsync(connection, null, after, limit, ct).ConfigureAwait(false);
     }
 
+    public async ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(MovedEventLog.Knows, connection);
+        command.Parameters.Add(Sql.Xid8(cursor.TxId));
+        command.Parameters.Add(Sql.Long(cursor.Position));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     public async ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
