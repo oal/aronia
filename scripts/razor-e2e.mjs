@@ -174,8 +174,8 @@ async function compare() {
 
   // Beyond them: a page that asks not to be found, nothing at all (per locale, deep, with odd characters), redirects (one page,
   // a whole section), other spellings of an address, queries, and what neither site may let through.
-  const settings = await (await fetch(`${SITE}/api/query/v1/sites/main/routes?limit=500`)).json();
-  const hidden = settings.items.map((r) => r.path).filter((p) => !paths.includes(p));
+  const routes = await (await fetch(`${SITE}/api/query/v1/sites/main/routes?limit=500`)).json();
+  const hidden = routes.items.map((r) => r.path).filter((p) => !paths.includes(p));
   expect(hidden.length > 0, 'no page is hidden from search engines, so nothing here checks one');
   const edges = [
     ...hidden,
@@ -184,15 +184,17 @@ async function compare() {
     '/About', '/about?utm_source=x', '/?page=2', '/journal?page=2', '/favicon.ico', '/index.html',
   ];
 
-  // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus), ten articles
-  // for the front page's three, and each article's tags as entries, where the Razor one shows their reference's title.
+  // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus; a singleton
+  // is tagged by its entry and by its type's list in the page's locale), ten articles for the front page's three, and each
+  // article's tags as entries, where the Razor one shows their reference's title.
   const entriesOf = async (type) => (await (await fetch(`${SITE}/api/query/v1/entries?site=main&locale=en&type=${type}&limit=100`)).json()).items.map((e) => `e:${e.id}`);
-  const settingsTags = new Set([`e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`]);
+  const settings = `e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`;
+  const settingsTags = (path) => [settings, `l:main:siteSettings:${/^\/nb(\/|$)/.test(path) ? 'nb' : 'en'}`];
   const tagTags = new Set(await entriesOf('tag'));
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
   const images = new Set();
-  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags.has(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
+  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
   ok(`${paths.length + edges.length} addresses say the same on both front ends`);
 
