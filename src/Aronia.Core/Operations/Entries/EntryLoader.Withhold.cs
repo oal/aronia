@@ -104,6 +104,9 @@ internal static partial class EntryLoader
             JobList jobs => jobs with { Items = [.. jobs.Items.Select(Job)] },
             JobDetail job => job with { Job = Job(job.Job), Runs = [.. job.Runs.Select(JobRun)] },
             DeliveryList deliveries => deliveries with { Items = [.. deliveries.Items.Select(Delivery)] },
+            WebhookView webhook => Webhook(webhook),
+            WebhookCreated created => created with { Webhook = Webhook(created.Webhook) },
+            WebhookList webhooks => webhooks with { Items = [.. webhooks.Items.Select(Webhook)] },
             _ => result,
         };
 
@@ -204,6 +207,10 @@ internal static partial class EntryLoader
             LastResponse = delivery.LastResponse is null ? null : WithheldText,
             LastError = delivery.LastError is not { } error || delivery.LastStatus is not null || WebhookRules.IsUnsendable(error) ? delivery.LastError : WithheldText,
         };
+
+        // Disabled after repeated failures, it keeps the last one's error.
+        static WebhookView Webhook(WebhookView webhook) =>
+            webhook.DisabledReason is { } reason ? webhook with { DisabledReason = WebhookRules.WithOwnErrorOnly(reason, WithheldText) } : webhook;
 
         static HandlerFailureView Failure(HandlerFailureView failure) => failure with { Error = WithheldText };
 
