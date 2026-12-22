@@ -145,7 +145,11 @@ public interface IStorageSession : IAsyncDisposable
 public interface ISchemaStore
 {
     /// <summary>Serialises schema changes across replicas for the rest of the transaction.</summary>
-    ValueTask AcquireSchemaLockAsync(CancellationToken cancellationToken);
+    /// <param name="waits">
+    /// Called when another session has the lock, before waiting for it. The wait has no limit of its own: a plan (or putting right what an earlier version of
+    /// Aronia misread, #345) takes as long as there is content to write.
+    /// </param>
+    ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken cancellationToken);
 
     ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken cancellationToken);
 
@@ -155,6 +159,9 @@ public interface ISchemaStore
     ValueTask<IReadOnlyList<SchemaRevisionRow>> GetRevisionsAsync(bool withManifests, CancellationToken cancellationToken);
 
     ValueTask InsertRevisionAsync(SchemaRevisionRow revision, CancellationToken cancellationToken);
+
+    /// <summary>Records a revision's key history again, completed from the manifests: one written by a version of Aronia that recorded less.</summary>
+    ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken cancellationToken);
 
     ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken cancellationToken);
 
@@ -1056,6 +1063,9 @@ public interface IContentStore
 
     /// <summary>Entries of the type whose published documents share a non-empty value of the field with another entry's, in one site and locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
+
+    /// <summary>A page of the entries of a type, deleted ones included, that have a draft in any layer, after <paramref name="after"/>, in id order.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesWithDraftsAsync(string type, Guid? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with

@@ -318,6 +318,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
+  with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
+  in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
+  revision, so a plan step that gives a key away rewrites both. `SchemaPlannerTests`' random programs of renames, removals and reuse check every version, draft and document;
+  `ReusedFieldKeyTests` the surfaces. Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
+  what is under a key, since plans rewrite drafts and keep it. `HistoryBefore345` is that version's reading, for the tests' random programs; keep it unchanged.
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.

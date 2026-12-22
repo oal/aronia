@@ -44,6 +44,8 @@ internal static class VariantCreation
             baseVersion = (await ctx.Content.GetLastVersionsAsync(id, [PartRow.Invariant], ct).ConfigureAwait(false)).FirstOrDefault();
         }
 
+        baseVersion = baseVersion is null ? null : baseVersion with { Data = ctx.Schema.History.Rekey(type, baseVersion.Data, baseVersion.SchemaHash) };
+
         var revision = await ctx.Content.NextRevisionAsync(id, ct).ConfigureAwait(false);
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
         foreach (var locale in locales)
@@ -58,7 +60,7 @@ internal static class VariantCreation
             }
             var data = type.Variant.Upgrade(baseVersion.Data);
             var version = new VersionRow(ctx.NewId(), id, locale, await ctx.Content.GetLastVersionNumberAsync(id, locale, ct).ConfigureAwait(false) + 1,
-                "published", data, null, ctx.Schema.Hash, [], null, ctx.Actor.ToRef(), ctx.Now);
+                "published", data, null, ctx.VersionHash, [], null, ctx.Actor.ToRef(), ctx.Now);
             await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
             await ctx.Content.InsertVersionReferencesAsync(EntryWrites.VersionReferences(ctx.Schema, type.Variant, id, locale, version.Id, data), ct).ConfigureAwait(false);
             var published = invariant.PublishedVersionId is not null;
