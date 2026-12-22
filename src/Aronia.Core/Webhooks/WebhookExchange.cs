@@ -1,7 +1,7 @@
 namespace Aronia.Webhooks;
 
 /// <summary>
-/// What became of one webhook request on its connection: whether the connection ended with nothing read back. .NET says "the
+/// What became of one webhook request on its connection: whether a kept-alive connection ended with nothing read back. .NET says "the
 /// response ended" as well when a status or half a header had arrived, and doesn't send a request again on its own once its body
 /// has started, so the sender counts what a connection reads itself: in a stream around the connection's plain text
 /// (<see cref="Watch"/>), found from the request by the flow of execution, which writes it.
@@ -16,8 +16,11 @@ internal sealed class WebhookExchange
     /// <summary>Starts watching the request the calling async method sends next (its caller doesn't see it).</summary>
     public static WebhookExchange Begin() => s_current.Value = new WebhookExchange();
 
-    /// <summary>Whether something was sent, and not a byte came back on the connection it went out on.</summary>
-    public bool Unanswered => _connection is { } connection && connection.BytesRead == _readBefore;
+    /// <summary>
+    /// Whether it was sent on a connection that had answered something before, and not a byte came back this time: the receiver
+    /// closed a kept-alive connection. A new connection that ends without an answer is a receiver that failed.
+    /// </summary>
+    public bool KeptAliveClosed => _connection is { } connection && _readBefore > 0 && connection.BytesRead == _readBefore;
 
     /// <summary>Makes the handler's connections tell the exchange they carry what they read.</summary>
     public static SocketsHttpHandler Watch(SocketsHttpHandler handler)

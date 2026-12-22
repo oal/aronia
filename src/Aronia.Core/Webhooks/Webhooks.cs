@@ -321,7 +321,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
 /// <summary>
 /// Sends webhook deliveries (docs/spec/10-platform.md#webhooks): claims due ones with <c>FOR UPDATE SKIP LOCKED</c> under a
 /// lease, posts each signed body through <see cref="SafeHttp"/> (no private targets outside development, no redirects,
-/// a timeout and a capped response read), once more at once when the connection ends without any answer, and records the
+/// a timeout and a capped response read), once more at once when a kept-alive connection ends without any answer, and records the
 /// outcome: succeeded on a 2xx, otherwise pending again with exponential backoff, dead after the last attempt. A webhook
 /// whose consecutive failures reach the threshold is disabled.
 /// </summary>
@@ -431,8 +431,8 @@ public sealed partial class WebhookSender : IDisposable
     public sealed record Attempt(bool Success, int? Status, string? Response, string? Error);
 
     /// <summary>
-    /// Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome. A connection that
-    /// ends without a byte of an answer (one kept alive, closed by the receiver just as the request went out) isn't one yet: the
+    /// Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome. A kept-alive
+    /// connection that ends without a byte of an answer (closed by the receiver just as the request went out) isn't one yet: the
     /// message goes out once more, on a new connection and within the same timeout, and what that gets is the attempt's outcome.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to deliver is recorded on the delivery.")]
@@ -472,7 +472,7 @@ public sealed partial class WebhookSender : IDisposable
         return attempt;
     }
 
-    /// <summary>Posts a message, signed now. Null when its connection ended without any answer, unless this is the <paramref name="last"/> try, which throws.</summary>
+    /// <summary>Posts a message, signed now. Null when a kept-alive connection ended without any answer, unless this is the <paramref name="last"/> try, which throws.</summary>
     private async Task<HttpResponseMessage?> PostAsync(HttpClient client, WebhookRow webhook, string messageId, string body, CancellationToken cancellationToken, bool last = false)
     {
         var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
@@ -493,8 +493,9 @@ public sealed partial class WebhookSender : IDisposable
         {
             return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException) when (!last && exchange.Unanswered && !cancellationToken.IsCancellationRequested)
+        catch (HttpRequestException) when (!last && exchange.KeptAliveClosed && !cancellationToken.IsCancellationRequested)
         {
+            Activity.Current?.AddEvent(new ActivityEvent("aronia.webhook.connection_closed"));
             return null;
         }
     }

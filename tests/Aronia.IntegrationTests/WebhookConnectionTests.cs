@@ -67,25 +67,37 @@ public sealed class WebhookConnectionTests
     [Fact]
     public async Task A_message_goes_out_twice_at_most_and_that_is_one_failed_attempt_retried_later()
     {
-        await using var receiver = new RawReceiver(Reply.Close, Reply.Close, Reply.Send(NoContent));
+        await using var receiver = new RawReceiver(Reply.Send(NoContent), Reply.Close, Reply.Close, Reply.Send(NoContent));
         await using var host = await StartAsync();
         var webhook = await CreateAsync(host, receiver);
+        Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
-        await DeliverAsync(host, () => receiver.Requests.Count >= 2);
+        await DeliverAsync(host, () => receiver.Requests.Count >= 3);
         var sender = host.Services.GetRequiredService<WebhookSender>();
         Assert.Equal(0, await sender.RunAsync(Ct));
 
         var failed = await OnlyDeliveryAsync(host, webhook.Id);
         Assert.Equal(("pending", 1, null), ((string?)failed["state"], (int)failed["attempts"]!, (int?)failed["lastStatus"]));
         Assert.NotNull((string?)failed["lastError"]);
-        Assert.Equal([1, 2], receiver.Requests.Select(r => r.Connection));
+        Assert.Equal([1, 1, 2], receiver.Requests.Select(r => r.Connection));
         Assert.Equal(1, (int)(await host.Authoring.GetJson($"webhooks/{webhook.Id}")).Expect(HttpStatusCode.OK).Json["failures"]!);
 
         host.Clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, await sender.RunAsync(Ct));
         var delivered = await OnlyDeliveryAsync(host, webhook.Id);
         Assert.Equal(("succeeded", 2), ((string?)delivered["state"], (int)delivered["attempts"]!));
-        Assert.Single(receiver.Requests.Select(r => r.Headers["webhook-id"]).Distinct());
+        Assert.Single(receiver.Requests.Skip(1).Select(r => r.Headers["webhook-id"]).Distinct());
+    }
+
+    [Fact]
+    public async Task A_new_connection_that_ends_without_an_answer_is_a_failed_attempt_sent_once()
+    {
+        await using var receiver = new RawReceiver(Reply.Close, Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var failed = await TestAsync(host, (await CreateAsync(host, receiver)).Id);
+        Assert.NotEqual("succeeded", (string?)failed["state"]);
+        Assert.NotNull((string?)failed["lastError"]);
+        Assert.Single(receiver.Requests);
     }
 
     [Fact]
@@ -123,15 +135,16 @@ public sealed class WebhookConnectionTests
             Assert.Single(silent.Requests);
         }
         // Closed after most of the timeout, then silence: what is left of it is all the second send gets.
-        await using (var slow = new RawReceiver(Reply.Close with { After = TimeSpan.FromSeconds(1.5) }, Reply.Nothing))
+        await using (var slow = new RawReceiver(Reply.Send(NoContent), Reply.Close with { After = TimeSpan.FromSeconds(1.5) }, Reply.Nothing))
         {
             await using var host = await StartAsync(configuration);
             var webhook = await CreateAsync(host, slow);
+            Assert.Equal("succeeded", (string?)(await TestAsync(host, webhook.Id))["state"]);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var result = await TestAsync(host, webhook.Id);
             Assert.Equal("No response within 2 seconds.", (string?)result["lastError"]);
             Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(3.4));
-            Assert.Equal(2, slow.Requests.Count);
+            Assert.Equal(3, slow.Requests.Count);
         }
     }
 
@@ -174,7 +187,7 @@ public sealed class WebhookConnectionTests
         (await host.Authoring.PostJson($"webhooks/{webhook}/test")).Expect(HttpStatusCode.OK).Json;
 
     private static async Task<JsonNode> OnlyDeliveryAsync(AroniaTestHost host, Guid webhook) =>
-        Assert.Single((await host.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
+        Assert.Single((await host.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), d => (string?)d!["type"] != "webhook.test")!;
 
     /// <summary>Dispatches and sends until <paramref name="done"/>: the event log's horizon is the cluster's, so an event may come a moment later.</summary>
     private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done)

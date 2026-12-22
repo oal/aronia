@@ -163,11 +163,12 @@ As built (M6-A):
   with the receiver's answer (a concurrent revoke or deletion can't retract a request already going out; recording it
   still needs the operation's checks); `webhooks.redeliver` queues a delivery again, dead ones too.
 - **A connection closed under a delivery** ([#316](https://github.com/oal/aronia/issues/316)). A receiver, or a proxy before
-  it, may close an idle connection just as a delivery goes out on it. When a connection ends with nothing at all read back,
-  the sender posts the message once more at once, on a new connection (its address checked again), with the same
+  it, may close an idle connection just as a delivery goes out on it. When a connection that has answered before ends with
+  nothing at all read back, the sender posts the message once more at once, on a new connection (its address checked again), with the same
   `webhook-id` and a signature made then, and within the attempt's one timeout. Both are one attempt: the delivery's count, the
-  webhook's failures and the metrics see only what the second got. A timeout, a status or any part of an answer is never sent
-  again this way, nor a connection that couldn't be made; those wait for the retry. The receiver may have handled the first
+  webhook's failures and the metrics see only what the second got (the delivery's trace has an `aronia.webhook.connection_closed` event).
+  A timeout, a status or any part of an answer is never sent again this way, nor a connection that couldn't be made or a new one
+  that ends without an answer (a receiver that fails on the message); those wait for the retry. The receiver may have handled the first
   one, so it tells duplicates by `webhook-id` here too.
 - **SSRF guards.** `SafeHttp`'s connect callback resolves the host and connects only to an address it checked:
   private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges (IPv4, IPv6, mapped and NAT64)
