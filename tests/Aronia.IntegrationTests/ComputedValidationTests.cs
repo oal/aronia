@@ -176,6 +176,28 @@ public sealed class ComputedValidationTests
         Assert.Equal("notUnique", Assert.Single((await later.ExecuteAsync(new ValidateChangeset { Changeset = changeset })).Problems).Problem.Reason);
     }
 
+    /// <summary>Approving checks again: code that stopped taking the values since the review was asked for refuses it, whatever it throws.</summary>
+    [Fact]
+    public async Task An_approval_says_what_publishing_would()
+    {
+        CardModel.Refuses = _ => false;
+        await using var host = await StartAsync();
+        var kari = await PublishedAsync(host, "Kari");
+        var changeset = await ChangesetAsync(host, "Names", (kari, null, new() { ["name"] = "Unlucky Kari" }));
+        await host.ExecuteAsync(new RequestChangesetReview { Changeset = changeset });
+
+        CardModel.Refuses = Unlucky;
+        await using (var later = await host.RestartAsync())
+        {
+            var hash = (await later.ExecuteAsync(new GetChangeset { Changeset = changeset })).ContentHash!;
+            IsUncomputed(await RefusedAsync(later, new ApproveChangeset { Changeset = changeset, ContentHash = hash }, actor: await SchemaPlanTests.SteppedUpPersonAsync(later)), kari, "en");
+        }
+
+        CardModel.Refuses = author => Unlucky(author) ? throw new OperationCanceledException("No card for you") : false;
+        await using var last = await host.RestartAsync();
+        IsUncomputed(await RefusedAsync(last, new PublishChangeset { Changeset = changeset }), kari, "en");
+    }
+
     /// <summary>What isn't published doesn't count; what is, does in every locale, since publishing writes all of an entry's documents again.</summary>
     [Fact]
     public async Task Only_the_locales_that_will_be_live_count()

@@ -62,7 +62,7 @@ public static class ComputedValues
                 return info.Compute(fields);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             var variant = type.HasVariants ? locale : null;
             throw Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
