@@ -671,7 +671,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// changed (including going live), so a reader refreshes their answers too. A response names at most <c>limit</c>
     /// entries: an event naming more is reported over several responses (the cursor resumes inside it, after the last
     /// entry named, in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A
-    /// cursor read before a <c>content.reset</c> (<c>system.reset</c>) is refused with <c>badCursor</c>: the reader starts
+    /// cursor read before a <c>content.reset</c> (<c>system.reset</c>), or before the database moved to another Postgres server, is refused with <c>badCursor</c>: the reader starts
     /// over. A preview stack has no feed (it lists published changes).
     /// </summary>
     public async ValueTask<QueryResult> FeedAsync(ReadScope scope, string? since, int? limit, CancellationToken ct)
@@ -703,6 +703,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             cursor = new EventCursor(ulong.Parse(position.Values[0]!, System.Globalization.CultureInfo.InvariantCulture),
                 long.Parse(position.Values[1]!, System.Globalization.CultureInfo.InvariantCulture));
             resume = position.EntryId == Guid.Empty ? null : position.EntryId;
+            if (!await storage.EventLog.KnowsAsync(cursor, ct).ConfigureAwait(false))
+            {
+                throw Fail.Usage(UsageReason.BadCursor, "This cursor is from before the CMS's database moved to another server, so the feed can't go on from it.",
+                    "Read every route again (GET /sites/{site}/routes) and then the feed from the start (leave since out).", [new ProblemError("/since", "badCursor", "database moved")]);
+            }
         }
         var events = await storage.EventLog.ReadAsync(cursor, size, ct).ConfigureAwait(false);
         var changed = new Dictionary<Guid, DateTimeOffset>();

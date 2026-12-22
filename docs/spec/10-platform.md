@@ -82,6 +82,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     entry lock taken after a write.
   - The horizon is cluster-wide: a long transaction in *any* database of the Postgres cluster delays every
     consumer (it never makes one skip).
+  - Transaction ids are the server's own. A database restored on another Postgres server (`pg_dump`, logical replication) has its log numbered
+    again when the first CMS host starts on it, so every consumer goes on where it was: nothing is skipped or delivered twice
+    ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#another-servers-ids-413)). Keep hosts stopped until the restore is
+    done: only a start looks for it. A site-only host doesn't, as it writes nothing.
   - `IStorage.EventLog` (`IEventLog`) reads the log (`ReadAsync`) and hands out batches per consumer (`ClaimAsync`).
     A claim holds a transaction-scoped advisory lock (which needs no transaction id, so it doesn't hold the horizon
     back), so two workers of one consumer never get the same batch; `AcknowledgeAsync` moves the cursor (only
@@ -106,7 +110,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 
   Both feeds refuse a cursor read before a reset with `usage`/`badCursor` when the read reaches `content.reset` (the
   first event of the log `system.reset` leaves): the reset names none of the entries it deleted, so a reader going on
-  would keep them. The refusal tells it to start over ([06](06-api.md#query-api), [11](11-dx-testing.md#the-local-dev-loop)).
+  would keep them. They refuse a cursor from before the database moved to another Postgres server in the same way, at once: its
+  transaction id means nothing there. The refusal tells it to start over ([06](06-api.md#query-api), [11](11-dx-testing.md#the-local-dev-loop)).
 
 ## Webhooks
 

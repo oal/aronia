@@ -8,7 +8,8 @@ namespace Aronia.Postgres;
 /// <summary>
 /// Applies the embedded, numbered SQL migrations of the system schema at startup. Forward-only; each runs in its
 /// own transaction; a session-level advisory lock lets many replicas start at once. A database with a migration this build
-/// doesn't know was upgraded by a newer version: <see cref="NewerDatabase"/> says whether to start on it.
+/// doesn't know was upgraded by a newer version: <see cref="NewerDatabase"/> says whether to start on it. Under the same lock, an
+/// event log from another server gets ids this one can go on from (<see cref="MovedEventLog"/>).
 /// </summary>
 internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schema, NewerDatabase newer, ILogger logger)
 {
@@ -61,6 +62,10 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
             {
                 await VacuumDocumentsAsync(connection, cancellationToken).ConfigureAwait(false);
             }
+            if (await MovedEventLog.RenumberAsync(connection, cancellationToken).ConfigureAwait(false) is { } moved)
+            {
+                LogMoved(logger, schema, moved.Events, moved.Consumers);
+            }
         }
         finally
         {
@@ -87,6 +92,9 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The upgrade is done, but VACUUM (ANALYZE) of published_documents, draft_documents and overlay_documents in schema {Schema} failed. Run it yourself: reads may be slow until then")]
     private static partial void LogNoVacuum(ILogger logger, string schema, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The event log in schema {Schema} came from another Postgres server. Its {Events} events were numbered again, and its {Consumers} consumers go on where they were")]
+    private static partial void LogMoved(ILogger logger, string schema, long events, long consumers);
 
     /// <summary>Whether the database has every migration this build knows. It only reads, so a site-only host's user may ask.</summary>
     public async Task<bool> IsMigratedAsync(CancellationToken cancellationToken)

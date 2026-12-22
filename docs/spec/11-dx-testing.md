@@ -850,6 +850,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   restored mode holds outbound work, not sign-ins (the production rehearsal adopts its staging copy with production's
   admin token, which adopting keeps as the caller's). Keep a restored copy where only the source's people reach it
   until it is adopted.
+- **A database restored on another Postgres server**, whatever its environment, goes on delivering events where the dump left off ([10](10-platform.md#event-log)). Those who
+  kept a cursor in its feed start over: `sync pull` from it is `conflict`/`syncSourceChanged`, and `sync pull --reset` reads the feed from
+  the start (the three-way check still protects the target's changes). A push from it needs `--reset` too.
 
 ## Docs as tested artifacts
 

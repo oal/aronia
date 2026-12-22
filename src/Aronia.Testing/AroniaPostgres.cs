@@ -256,6 +256,36 @@ public sealed class AroniaPostgres : IAsyncDisposable
         return name;
     }
 
+    // The port the server listens on inside its container: the fourth line of its postmaster.pid.
+    private const string Client = "-h 127.0.0.1 -p \"$(sed -n 4p \"$PGDATA/postmaster.pid\")\" -U postgres";
+
+    /// <summary>A database of this server as <c>pg_dump -Fc</c> writes it, made in its container.</summary>
+    internal async Task<byte[]> DumpAsync(string database, CancellationToken cancellationToken = default)
+    {
+        await RunAsync($"pg_dump {Client} -Fc -f /tmp/aronia.dump {database}", cancellationToken).ConfigureAwait(false);
+        return await _container!.ReadFileAsync("/tmp/aronia.dump", cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Restores what <see cref="DumpAsync"/> made, on this server or another, into a database that has none of it.</summary>
+    internal async Task RestoreAsync(string database, byte[] dump, CancellationToken cancellationToken = default)
+    {
+        await _container!.CopyAsync(dump, "/tmp/aronia.dump", ct: cancellationToken).ConfigureAwait(false);
+        await RunAsync($"pg_restore {Client} --exit-on-error -d {database} /tmp/aronia.dump", cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RunAsync(string command, CancellationToken cancellationToken)
+    {
+        if (_container is null)
+        {
+            throw new InvalidOperationException("Aronia: only a server in a container of its own can be dumped and restored.");
+        }
+        var result = await _container.ExecAsync(["sh", "-c", command], cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"'{command}' failed ({result.ExitCode}): {result.Stderr}");
+        }
+    }
+
     private async Task ExecuteAsync(string sql, CancellationToken cancellationToken)
     {
         await using var connection = new NpgsqlConnection(AdminConnectionString);
