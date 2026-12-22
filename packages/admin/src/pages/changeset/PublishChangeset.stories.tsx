@@ -34,5 +34,8 @@ export const Ready: Story = {};
 /** Waiting for a person's approval. */
 export const NeedsApproval: Story = { args: { id: changesets.april }, parameters: { fakeHost: changesetHost(changesets.april, { needsApproval: true }) } };
 
+/** Many entries: the list scrolls and the buttons stay in sight under it. */
+export const ManyEntries: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, long: 25 }) } };
+
 /** Refused: the problems publishing hit, by entry and field. */
 export const Refused: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };

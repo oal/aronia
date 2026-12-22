@@ -812,6 +812,8 @@ export interface ChangesetOptions {
   missing?: boolean;
   /** Publishing is refused for want of approval. */
   needsApproval?: boolean;
+  /** Its text changes hold lines of code far wider than a phone, and publishing lists this many entries. */
+  long?: number;
 }
 
 /** A changeset as changesets.get answers, with its entries, review and conflicts. */
@@ -830,6 +832,16 @@ export function changesetView(id: string, options: ChangesetOptions = {}): { [ke
 }
 
 const rich = (...paragraphs: string[]): Json => doc(...paragraphs.map((p) => para(txt(p))));
+
+const codeBlock = (text: string): Json => ({ type: "codeBlock", attrs: { language: "sh" }, content: [txt(text)] });
+
+const longLine = (year: number): string => `curl --request POST "https://cms.example.com/api/events" --header "Content-Type: application/json" --data '{"title":"Garden talk in April","starts":"${year}-04-21T16:00:00Z","place":"The courtyard"}'`;
+
+/** A text with a line of code far wider than a phone, changed and unchanged. */
+const longCode = {
+  before: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2026)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
+  after: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2027)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
+};
 
 /** What publishing a changeset changes, by entry and locale (changesets.diff). */
 export function changesetDiff(id: string, options: ChangesetOptions = {}): Json {
@@ -853,6 +865,7 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
                     path: "body",
                     before: rich("Bring your questions and a cutting or two. The talk is free.", "Read about our opening hours before you come."),
                     after: rich("Bring your questions and a cutting or two. The talk is free, and there is coffee from half past five.", "Read about our opening hours before you come.", "The courtyard is step-free; ask at the desk for a chair."),
+                    ...(options.long === undefined ? {} : longCode),
                   },
                 ],
                 conflicts: id === changesets.april ? [{ path: "summary" }] : [],
@@ -937,14 +950,16 @@ function validationOf(options: ChangesetOptions): Json {
 }
 
 /** changesets.publish as a dry run: each entry it publishes, with its languages and addresses. */
-function publishPlan(id: string): Json {
+function publishPlan(id: string, long = 0): Json {
   const view = changesetView(id);
+  const more = Array.from({ length: Math.max(0, long - 3) }, (_, i) => ({ entry: ids.springHours, type: "newsStory", published: [{ locale: "en", version: `v${i + 4}`, number: 1 }], unpublished: [], lifecycle: "create", routes: [{ site: "main", locale: "en", path: `/news/spring-opening-hours-${i + 2}` }] }));
   return {
     changeset: view,
     entries: [
       { entry: ids.gardenTalk, type: "eventPage", published: [{ locale: "en", version: "v1", number: 10 }, { locale: "nb", version: "v2", number: 6 }], unpublished: [], lifecycle: "update", routes: [{ site: "main", locale: "en", path: "/garden-talk-in-april" }, { site: "main", locale: "nb", path: "/nb/hagekveld-i-april" }] },
       { entry: ids.springHours, type: "newsStory", published: [{ locale: "en", version: "v3", number: 1 }], unpublished: [], lifecycle: "create", routes: [{ site: "main", locale: "en", path: "/news/spring-opening-hours" }] },
       { entry: ids.board, type: "landingPage", published: [], unpublished: [], lifecycle: "move", routes: [{ site: "main", locale: "en", path: "/about-us/board-members" }] },
+      ...more,
     ],
     dryRun: true,
     warnings: [],
@@ -984,7 +999,7 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
     if (path === `${BASE}/changesets/${id}/publish`) {
       if (options.needsApproval) return problemOf(409, "refused", "approvalRequired", "This changeset needs a person's approval before it is published.", "Request a review.");
       if (options.invalid) return { status: 422, body: (validationOf(options) as { problem: Json }).problem };
-      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id) } : ok({ ...(publishPlan(id) as { [key: string]: Json }), dryRun: false });
+      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id, options.long) } : ok({ ...(publishPlan(id, options.long) as { [key: string]: Json }), dryRun: false });
     }
     if (path === `${BASE}/changesets/${id}/schedule`) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_schedule" }, body: { ...changesetView(id), state: "scheduled" } } : ok(changesetView(id, { state: "scheduled" }));
     if (options.removeRefused && path.startsWith(`${BASE}/changesets/${id}/entries/`) && path.endsWith("/remove") && !path.includes(ids.springHours)) {
