@@ -1172,6 +1172,16 @@ internal sealed partial class PostgresContentStore
             """;
     }
 
+    public async ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct,
+            """
+            SELECT EXISTS (SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                           WHERE a.site_id = $1 AND a.locale = $2 AND a.anchor_key = $3 AND a.kind = 'anchor' AND a.anchor_entry_id = $4 AND r.entry_id <> ALL ($5))
+            """, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry), Sql.UuidArray(except));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     public async ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('mount', 'anchor') AND r.anchor_key = $3 AND r.path = $4",
             MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Text(path)).ConfigureAwait(false);

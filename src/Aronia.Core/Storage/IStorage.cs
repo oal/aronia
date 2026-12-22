@@ -644,6 +644,9 @@ public interface IContentStore
     /// <summary>Entries with a canonical route below an anchor (up to <paramref name="limit"/>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetAnchoredEntriesAsync(string siteId, string locale, string key, Guid? anchorEntry, int limit, CancellationToken cancellationToken);
 
+    /// <summary>Whether an entry not among <paramref name="except"/> has a route (canonical or fallback) stored below a reference prefix.</summary>
+    ValueTask<bool> HasAnchoredRoutesAsync(string siteId, string locale, string key, Guid anchorEntry, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+
     /// <summary>The anchor rows of a key at a path in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindAnchorsAtAsync(string siteId, string locale, string key, string path, CancellationToken cancellationToken);
 
