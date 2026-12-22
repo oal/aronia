@@ -13,7 +13,8 @@ public sealed record Redirect : IEntry
 {
     /// <summary>
     /// The path to redirect, such as <c>/old-page</c>, or <c>/old-blog/*</c> for everything under a prefix. It is a
-    /// path only: a query or fragment in it is refused when the redirect is published.
+    /// path only: a query or fragment in it is refused when the redirect is published. One written percent-encoded
+    /// (<c>/bl%C3%A5</c>) redirects the path it reads as (<c>/blå</c>).
     /// </summary>
     [Title, MaxLength(2048)]
     public required string From { get; init; }

@@ -898,7 +898,6 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             throw Fail.Usage(UsageReason.BadPath, "Resolve needs a path.", "Send ?path=/your/page.");
         }
-        NoNul(requested, "path", UsageReason.BadPath);
         if (requestedLocale is null && !site.PathsNameLocale)
         {
             throw Fail.Usage(UsageReason.MissingLocale, $"'{site.Id}' serves each locale on its own host, so a path doesn't say its locale: name it.",
@@ -906,27 +905,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
         var selection = select;
-        var given = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
-        var found = given;
-        // A path given still encoded (/bl%C3%A5b%C3%A6r) is also the path it decodes to.
-        if (written.Decoded is { } decoded && given.Match is null or { Route.Kind: RouteRow.PrefixRedirect })
-        {
-            var other = await LookUpAsync(scope, decoded, requestedLocale, now, ct).ConfigureAwait(false);
-            if (DecodedWins(given.Match, other.Match))
-            {
-                found = other;
-            }
-            // What comes to be at either path changes the answer.
-            found = found with { Miss = [.. given.Miss.Union(other.Miss)], Both = true };
-        }
-        var (match, locale, path, miss, both) = found;
+        var (match, locale, path, miss) = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
         if (match is null || path is null)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
-                given.Path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{given.Path}' in '{site.Id}'.").Problem, miss);
+                path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
         }
         var route = match.Route;
-        var tags = both ? [.. miss] : new List<string>();
+        var tags = new List<string>();
         switch (route.Kind)
         {
             case RouteRow.Canonical:
@@ -1029,29 +1015,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return leads;
         }
         var site = scope.Site;
-        // Each address is one look-up, or two for a path that decodes to another.
-        var asked = new List<(string Locale, string Path, bool Named)>();
-        var lookups = new List<(int Index, int Given, int Decoded)>();
-        int Ask(string? locale, string? path)
-        {
-            if (path is null)
-            {
-                return -1;
-            }
-            asked.Add((locale ?? site.LocaleOfPath(path), path, locale is not null));
-            return asked.Count - 1;
-        }
+        var asked = new List<(int Index, string Locale, string Path, bool Named)>();
         for (var i = 0; i < leads.Length; i++)
         {
             var (locale, path) = addresses[i];
             // What resolve refuses, no page can have.
-            if (path.Length == 0 || path.Contains('\0', StringComparison.Ordinal) || (locale is null ? !site.PathsNameLocale : !site.Locales.Contains(locale)))
+            if (path.Length == 0 || (locale is null ? !site.PathsNameLocale : !site.Locales.Contains(locale)) || RequestedPath.AsGiven(path).Normalized is not { } normalized)
             {
                 leads[i] = false;
                 continue;
             }
-            var requested = RequestedPath.AsGiven(path);
-            lookups.Add((i, Ask(locale, requested.Normalized), Ask(locale, requested.Decoded)));
+            asked.Add((i, locale ?? site.LocaleOfPath(normalized), normalized, locale is not null));
         }
         var found = asked.Count == 0 ? [] : (await Store.FindRoutesAsync(site.Id, [.. asked.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
         var missed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, asked.Count).Where(i => found[i] is null && !asked[i].Named).ToList();
@@ -1064,16 +1038,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }
         }
         var matches = new List<(int Index, string Locale, RouteMatch Match)>();
-        foreach (var (index, given, decoded) in lookups)
+        for (var i = 0; i < asked.Count; i++)
         {
-            var at = decoded >= 0 && DecodedWins(given < 0 ? null : found[given], found[decoded]) ? decoded : given;
-            if (at >= 0 && found[at] is { } match)
+            if (found[i] is { } match)
             {
-                matches.Add((index, asked[at].Locale, match));
+                matches.Add((asked[i].Index, asked[i].Locale, match));
             }
             else
             {
-                leads[index] = false;
+                leads[asked[i].Index] = false;
             }
         }
 
@@ -1118,19 +1091,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return leads;
     }
 
-    /// <summary>
-    /// Whether what is at the path a given one decodes to answers for it. A page or redirect at the path as it is given comes first;
-    /// one that is only below a prefix redirect gives way to what is at the decoded path, or to a longer prefix of it.
-    /// </summary>
-    private static bool DecodedWins(RouteMatch? given, RouteMatch? decoded) => decoded is not null
-        && (given is null || (given.Route.Kind == RouteRow.PrefixRedirect && (decoded.Route.Kind != RouteRow.PrefixRedirect || Depth(decoded.Route.Path) > Depth(given.Route.Path))));
-
     /// <summary>What was found for a path, in which locale, and the tags an answer that finds nothing there carries.</summary>
-    /// <param name="Both">Whether the path was looked up as it was given and decoded, so that the answer depends on both.</param>
-    private sealed record PathLookup(RouteMatch? Match, string Locale, string? Path, List<string> Miss, bool Both = false);
-
-    /// <summary>The segments of a normalised path.</summary>
-    private static int Depth(string path) => path == "/" ? 0 : path.Count(c => c == '/');
+    private sealed record PathLookup(RouteMatch? Match, string Locale, string? Path, List<string> Miss);
 
     /// <summary>Looks one normalised path up, in the locale named or the path's own; null, a path that can never match, finds nothing.</summary>
     private async ValueTask<PathLookup> LookUpAsync(ReadScope scope, string? path, string? requestedLocale, DateTimeOffset now, CancellationToken ct)

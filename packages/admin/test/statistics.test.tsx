@@ -1,10 +1,14 @@
 // The Statistics section (docs/spec/13-admin.md#statistics, docs/plans/statistics.md item 12) against the fake host: when
 // it is there at all, its tabs and states, what a limited grant sees, dismissing with Undo, what a finding is answered
 // with, the charts by keyboard and as a table, and what the numbers say elsewhere without ever holding anything up.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axisTop } from "../src/components/Charts.js";
 import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type Finding } from "../src/model/statistics.js";
+import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
 import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler } from "./harness.js";
@@ -187,6 +191,11 @@ describe("the redirect dialog", () => {
       fields: { from: "/hours", to: { kind: "internal", ref: { id: ids.hours, type: "landingPage" }, anchor: null, query: null }, fromLocale: "en" },
     });
     expect(create?.idempotencyKey).toBeTruthy();
+  });
+
+  it("writes a counted address as a URL has it, so the redirect is from that one", () => {
+    const { written } = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/statistics/text.json"), "utf8")) as { written: { counted: string; written: string }[] };
+    expect(written.map((c) => writtenPath(c.counted))).toEqual(written.map((c) => c.written));
   });
 
   it("asks for a page when the core suggests none, and shows its refusal", async () => {

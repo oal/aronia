@@ -2013,7 +2013,7 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **Elsewhere**: Home shows the first four findings; the entry editor's Details tab has the page's numbers, with its publishes marked on the chart;
   unpublishing or deleting an entry says how much it was read and fetched in the last 28 days.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
-  layer the person works in.
+  layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.

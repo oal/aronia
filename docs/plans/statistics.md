@@ -358,7 +358,7 @@ entrance is "Direct or unknown", and the admin says AI assistants are counted *a
 ## 6. Privacy rules and caps
 
 One implementation, in the CMS (`StatisticsText`), at the time a count arrives; the site's own process too when it is the CMS. Cases in
-`tests/fixtures/statistics/text.json` for the .NET suite alone.
+`tests/fixtures/statistics/text.json` for the .NET suite alone, but for how a counted path is written as a URL has it (`written`), which the admin's runs too.
 
 **A term**, in order: NFC; control and format characters (Unicode Cc, Cf: line breaks, bidirectional marks, zero-width) become spaces; white space
 collapses; trim; lower case (invariant). Then it is **dropped** when: it has no letter or digit; it is over 100 characters; it has an `@` (of any

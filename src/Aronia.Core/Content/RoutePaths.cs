@@ -19,7 +19,7 @@ public static class RoutePaths
 
     /// <summary>
     /// Normalises a requested path: a leading slash, no trailing slash (except the root), no empty, <c>.</c> or
-    /// <c>..</c> segments. A query string or a fragment ends it. Returns null for a path that can never match a route.
+    /// <c>..</c> segments, no U+0000. A query string or a fragment ends it. Returns null for a path that can never match a route.
     /// </summary>
     public static string? Normalize(string? path) => string.IsNullOrEmpty(path) ? null : NormalizePath(path.Split('?', '#')[0]);
 
@@ -36,7 +36,7 @@ public static class RoutePaths
             trimmed = trimmed.TrimEnd('/');
         }
         // Slashes alone, two or more, are no address either: nothing is left of them.
-        if (trimmed.Length is 0 or > 2048)
+        if (trimmed.Length is 0 or > 2048 || trimmed.Contains('\0', StringComparison.Ordinal))
         {
             return null;
         }
