@@ -80,6 +80,12 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     /// <summary>The references met so far, to resolve before the values are stored.</summary>
     public List<PendingReference> References { get; } = [];
 
+    /// <summary>
+    /// The nested fields with a <c>[RequiresPermission]</c> that the values left out, by the normalised object they are in
+    /// (the object itself, not one equal to it), which has their defaults: a writer who may not change one keeps its value.
+    /// </summary>
+    internal Dictionary<JsonObject, HashSet<string>> LeftOut { get; } = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>The blob values met so far, to check and fill in from <c>blobs</c> before the values are stored.</summary>
     public List<PendingBlob> Blobs { get; } = [];
 
@@ -456,9 +462,16 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         var result = new JsonObject();
         foreach (var inner in set.Fields)
         {
-            result[inner.Key] = given.TryGetPropertyValue(inner.Key, out var innerValue)
-                ? Normalize(inner, innerValue, pointer + "/" + inner.Key, depth)
-                : inner.CreateDefault();
+            if (given.TryGetPropertyValue(inner.Key, out var innerValue))
+            {
+                result[inner.Key] = Normalize(inner, innerValue, pointer + "/" + inner.Key, depth);
+                continue;
+            }
+            result[inner.Key] = inner.CreateDefault();
+            if (inner.RequiredPermissions.Count > 0)
+            {
+                (LeftOut.TryGetValue(result, out var left) ? left : LeftOut[result] = new HashSet<string>(StringComparer.Ordinal)).Add(inner.Key);
+            }
         }
         return result;
     }

@@ -14,6 +14,7 @@ namespace Aronia.Operations.Entries;
 /// Replaces one part's fields whole: every field of the part takes the given value or its default. It is a patch of
 /// every field of the part, so it follows the same rules (forking, conflicts, references), but needs the exact current
 /// revision. Computed values in the input are ignored, so sending back what <c>entries.get</c> returned changes nothing.
+/// A field left out that the actor can't change, at any depth, keeps its value instead of taking its default.
 /// </summary>
 internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryWriteResult>
 {
@@ -62,7 +63,8 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
             Changeset = op.Changeset,
             Target = op.Target,
         };
-        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: true).ConfigureAwait(false);
+        var leftOut = part.Fields.Select(f => f.Key).Where(k => !op.Fields.ContainsKey(k)).ToList();
+        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: true, leftOut: leftOut).ConfigureAwait(false);
     }
 }
 
@@ -94,8 +96,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// <summary>
     /// Applies a patch. With <paramref name="exactRevision"/> (a full replacement), the base revision must be the
     /// current one. <paramref name="stored"/> is what the values were copied from, when that isn't the entry as it is.
+    /// <paramref name="leftOut"/> are the top-level fields the patch sets to their defaults only because the caller left them out.
     /// </summary>
-    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision, JsonObject? stored = null)
+    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision, JsonObject? stored = null,
+        IReadOnlyList<string>? leftOut = null)
     {
         // The changeset (locked for sharing) before the entry: the lock order every write into a changeset uses.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
@@ -112,6 +116,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 extensions: new JsonObject { ["revision"] = loaded.Revision(locale) });
         }
 
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        // What the write is compared with: what its layer shows.
+        var current = loaded.CurrentFields(locale);
+
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
         // published, from the shared draft), unless the changeset already has them.
         var working = loaded;
@@ -119,6 +127,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // write is compared with that. The fork takes the shared draft's fields, but not those the write gives whole, which
         // are as given; a list operation or a nested path starts from the shared draft's field, which has what it names.
         HashSet<string>? kept = null;
+        JsonObject? shared = null;
         // A fork made before the patch is known to change anything: it is made again with the entry's next revision
         // only when the patch changes something, so a write that changes nothing takes no revision.
         Func<long, IEnumerable<PartState>, IReadOnlySet<string>?, LoadedEntry>? fork = null;
@@ -144,6 +153,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 fork = (revision, parts, keep) => Forking.ForkForWrite(ctx, loaded, parts, changes, revision, keep);
                 if (touched.Any(ForkChangesView))
                 {
+                    shared = fork(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale);
+                    op = WithoutUnchangeable(op, leftOut, rights, shared);
                     kept = WholeFields(type, op);
                     working = fork(loaded.Entry.Revision + 1, touched, kept);
                 }
@@ -156,17 +167,16 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 }
             }
         }
-        // What the write is compared with: what its layer shows.
-        var current = loaded.CurrentFields(locale);
         PatchOutcome outcome;
         if (kept is null)
         {
+            op = WithoutUnchangeable(op, leftOut, rights, current);
             var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
-            outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
+            outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, rights, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
         }
         else
         {
-            outcome = await PatchForkAsync(op, ctx, working, current, fork!(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale), locale, kept, stored, ct).ConfigureAwait(false);
+            outcome = await PatchForkAsync(op, ctx, working, current, shared!, locale, kept, rights, stored, ct).ConfigureAwait(false);
         }
         CheckBaseRevision(op, loaded, locale, current, outcome);
         if (outcome.ChangedFields.Contains("parent"))
@@ -256,7 +266,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Changes = outcome.Changes,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision, target),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision, target, rights),
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
@@ -285,7 +295,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// fields the patch names whose value differs from it, although the snapshot has the fork's other fields too.
     /// </summary>
     private static async ValueTask<PatchOutcome> PatchForkAsync(UpdateEntry op, OperationContext ctx, LoadedEntry working, JsonObject shown, JsonObject shared, string? locale,
-        HashSet<string> whole, JsonObject? stored, CancellationToken ct)
+        HashSet<string> whole, FieldRights rights, JsonObject? stored, CancellationToken ct)
     {
         var type = working.Type;
         var before = working.CurrentFields(locale);
@@ -299,7 +309,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             start[field] = shared[field]?.DeepClone();
         }
         var set = FieldOps.Apply(type, start, op.Set, op.Ops, op.Unset);
-        var patched = await EntryWrites.PatchAsync(ctx, working, start, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads, new HeldValues(before, [shown, shared])).ConfigureAwait(false);
+        var patched = await EntryWrites.PatchAsync(ctx, working, start, set, op.Unset, rights, ct, stored, ctx.PlanEntries?.Heads, new HeldValues(before, shown, shared)).ConfigureAwait(false);
 
         var snapshot = patched.Snapshot;
         var changes = new List<FieldChange>();
@@ -420,13 +430,48 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
     }
 
-    /// <summary>An update that sets the changed top-level fields back to what they were.</summary>
-    private static UndoCall Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target)
+    /// <summary>
+    /// The patch without what its caller left out and can't change (<see cref="FieldRights.LeaveOut"/>), where the entry holds
+    /// <paramref name="held"/>: those values are kept rather than set to their defaults.
+    /// </summary>
+    private static UpdateEntry WithoutUnchangeable(UpdateEntry op, IReadOnlyList<string>? leftOut, FieldRights rights, JsonObject held)
+    {
+        if (leftOut is not { Count: > 0 } || op.Set is not { } given)
+        {
+            return op;
+        }
+        var defaults = new JsonObject(given.Where(p => leftOut.Contains(p.Key)).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
+        rights.LeaveOut(defaults, held);
+        var set = new JsonObject();
+        foreach (var (key, value) in given)
+        {
+            if (!leftOut.Contains(key))
+            {
+                set[key] = value?.DeepClone();
+            }
+            else if (defaults.TryGetPropertyValue(key, out var kept))
+            {
+                set[key] = kept?.DeepClone();
+            }
+        }
+        return op with { Set = set };
+    }
+
+    /// <summary>
+    /// An update that sets the changed top-level fields back to what they were, but for what the actor can't change and the
+    /// write took from the shared draft: the undo leaves that out, so it stays. Null when there is nothing else to put back.
+    /// </summary>
+    private static UndoCall? Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target, FieldRights rights)
     {
         var set = new JsonObject();
         foreach (var field in outcome.ChangedFields)
         {
             set[field] = before[field]?.DeepClone();
+        }
+        rights.LeaveOut(set, outcome.Snapshot);
+        if (set.Count == 0)
+        {
+            return null;
         }
         var input = new JsonObject
         {

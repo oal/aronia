@@ -24,15 +24,7 @@ public static class RetiredFields
             {
                 continue;
             }
-            var held = At(current, change.Segments);
-            if (change.Segments[^1].Key is not null)
-            {
-                CarryItem(schema, field, change.Value, held);
-            }
-            else
-            {
-                CarryValue(schema, field, change.Value, held);
-            }
+            Beside(schema, field, change.Value, At(current, change.Segments), change.Segments[^1].Key is not null, (set, written, held) => CarryInto(schema, set, written, held));
         }
     }
 
@@ -85,53 +77,63 @@ public static class RetiredFields
         return inner.Any(set => set.Fields.Any(f => f.Retired || HoldsRetired(schema, f, seen)));
     }
 
-    private static void CarryValue(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? held)
+    /// <summary>
+    /// Calls <paramref name="visit"/> with each object of fields directly under a written value (<paramref name="item"/>: an
+    /// item of the field's list) and the one it is in the held value: the same plain object, or the item, component or
+    /// rich-text component with the same key and type. One the held value doesn't have isn't visited.
+    /// </summary>
+    internal static void Beside(ContentSchema schema, FieldSchema field, JsonNode? written, JsonNode? held, bool item, Action<IFieldSet, JsonObject, JsonObject> visit)
     {
+        if (item)
+        {
+            Item(written, held);
+            return;
+        }
         switch (field.Kind)
         {
             case FieldKind.Object when field.Object is { } obj && written is JsonObject w && held is JsonObject h:
-                CarryFields(schema, obj, w, h);
+                visit(obj, w, h);
                 break;
             case FieldKind.Component:
-                CarryItem(schema, field, written, held);
+                Item(written, held);
                 break;
             case FieldKind.Objects or FieldKind.Components when written is JsonArray w && held is JsonArray h:
                 foreach (var entry in w.OfType<JsonObject>())
                 {
-                    CarryItem(schema, field, entry, Keyed(h.OfType<JsonObject>(), entry));
+                    Item(entry, Keyed(h.OfType<JsonObject>(), entry));
                 }
                 break;
             case FieldKind.RichText when written is JsonObject w && held is JsonObject h:
                 var before = ValueWalker.RichTextComponents(h, "").Select(c => c.Attrs).ToList();
                 foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(w, ""))
                 {
-                    CarryItem(schema, field, attrs, Keyed(before, attrs));
+                    Item(attrs, Keyed(before, attrs));
                 }
                 break;
+        }
+
+        // An item of a list of objects, or a component (list, single or rich-text) of the same key and type.
+        void Item(JsonNode? one, JsonNode? other)
+        {
+            if (one is not JsonObject w || other is not JsonObject h || w["fields"] is not JsonObject wf || h["fields"] is not JsonObject hf
+                || (string?)w["key"] != (string?)h["key"])
+            {
+                return;
+            }
+            var type = (string?)(w["componentType"] ?? w["type"]);
+            IFieldSet? set = field.Kind is FieldKind.Objects ? field.Object
+                : type is not null && type == (string?)(h["componentType"] ?? h["type"]) ? schema.FindType(type) : null;
+            if (set is not null)
+            {
+                visit(set, wf, hf);
+            }
         }
     }
 
     private static JsonObject? Keyed(IEnumerable<JsonObject> items, JsonObject item) =>
         (string?)item["key"] is { } key ? items.FirstOrDefault(i => (string?)i["key"] == key) : null;
 
-    /// <summary>An item of a list of objects, or a component (list, single or rich-text) of the same key and type, written whole.</summary>
-    private static void CarryItem(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? held)
-    {
-        if (written is not JsonObject w || held is not JsonObject h || w["fields"] is not JsonObject wf || h["fields"] is not JsonObject hf
-            || (string?)w["key"] != (string?)h["key"])
-        {
-            return;
-        }
-        var type = (string?)(w["componentType"] ?? w["type"]);
-        IFieldSet? set = field.Kind is FieldKind.Objects ? field.Object
-            : type is not null && type == (string?)(h["componentType"] ?? h["type"]) ? schema.FindType(type) : null;
-        if (set is not null)
-        {
-            CarryFields(schema, set, wf, hf);
-        }
-    }
-
-    private static void CarryFields(ContentSchema schema, IFieldSet set, JsonObject written, JsonObject held)
+    private static void CarryInto(ContentSchema schema, IFieldSet set, JsonObject written, JsonObject held)
     {
         foreach (var field in set.Fields)
         {
@@ -142,9 +144,9 @@ public static class RetiredFields
                     written[field.Key] = value.DeepClone();
                 }
             }
-            else if (written[field.Key] is { } inner)
+            else
             {
-                CarryValue(schema, field, inner, held[field.Key]);
+                Beside(schema, field, written[field.Key], held[field.Key], item: false, (inner, w, h) => CarryInto(schema, inner, w, h));
             }
         }
     }

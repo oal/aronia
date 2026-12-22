@@ -66,7 +66,8 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         }
 
         var current = working.CurrentFields(locale);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, ct, stored: published).ConfigureAwait(false);
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, rights, ct, stored: published).ConfigureAwait(false);
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var after = working;
         foreach (var partLocale in resolved.Keys)
