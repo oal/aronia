@@ -592,7 +592,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   and `changeset.entryAdded` carry the entry, the changeset (none for the shared draft) and the `revision`. A patch that
   changes something is refused (`revisionMismatch`) when its `baseRevision` was written in another layer than the one it
   goes to, even though that number is no newer than the view's own and no field changed since: it says nothing of what
-  this view showed. These are never refused for that:
+  this view showed. That holds when both views show the same values too, as right after a direct publish, when the shared
+  draft still shows its last save's number and a changeset without a draft of the entry shows the publish's. These are
+  never refused for that:
   - a revision the view has shown, however old, whatever has changed in it since;
   - a revision a publish took. A publish changes what every view without a draft of the part shows, and rebases the
     drafts of the others, so its number may have been read in any of them. A base read after a publish in one view is
