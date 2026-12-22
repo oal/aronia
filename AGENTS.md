@@ -1020,6 +1020,30 @@ http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://d
 browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
 root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
 
+## Pull requests
+
+Every pull request shows its change; prose alone isn't enough. Put both of these in the description:
+
+- **An overview, in every pull request.** Open with the smallest visual that makes the change clear: a `diff` sketch of a
+  call tree, component tree or file layout, pseudocode, or a Mermaid diagram, with a sentence or two beside it. Use
+  the `show-me` skill ([.claude/skills/show-me](.claude/skills/show-me/SKILL.md); read the file if your tool doesn't load skills
+  from there). GitHub doesn't render HTML files, so use its Markdown forms, or attach a screenshot of the HTML.
+- **Screenshots, when anything a person sees changes** (the admin, the host's pages and emails, the preview overlay, the
+  sample sites, the starters, the CLI's output): before and after, of the same state at the same size, or only after for something new.
+  Add dark mode, a phone or Norwegian where the change differs there. Attach a short video when a still can't show it: motion,
+  dragging, a flow over several steps. Take them from the running change, never a mock-up, and look at each one before you attach it.
+
+Good sources for the pictures are Storybook, the admin demonstration's scenes (`?scene=`), and the shots the E2E scripts leave in
+`artifacts/`. Never commit them: upload them with `--attach` (`gh pr create`, `gh pr edit` and `gh pr comment` take it, in recent
+versions of `gh`), which rewrites the body's references to local files:
+
+```sh
+gh pr create --title "…" --body-file body.md --attach before.png --attach after.png   # body.md has ![Before: …](before.png)
+```
+
+The repository is public, so pictures show sample content only: no real sites, names, email addresses or tokens. When a
+later push changes what a picture or the overview shows, replace it.
+
 ## Ground rules
 
 - **The spec is the source of truth until code exists.** Once code exists, the spec describes intent and the code
