@@ -1117,15 +1117,13 @@ then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location
 with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
-backslash) is percent-encoded. `resolve?url=` and the Razor front end match the path decoded
-and take the rest from the URL. `resolve?path=` (a batch's `resolve`, GraphQL's and the typed
-reads' too) cuts off a query string or fragment and matches the path a web server would decode the given one to, and then, when nothing is
-there, the path as it is given: `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. It is
-decoded once, `%2F` stays (so `/a%2Fb` is never the page at `/a/b`), and `%3F` and `%23` are characters of the path. When only a
-prefix redirect covers the decoded path, what is at the path as given, or a longer prefix of it, comes first. A manual redirect's `from` is
-converted the same way when it is published ([03](03-content-model.md#as-built-m2-d)), so only one published before that is at an encoded path.
-An answer that took both lookups is tagged with the `r:{site}:{locale}` of both; a path with nothing to decode is looked up once.
-It takes the rest as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
+backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
+and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
+`/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. `%2F` stays (so `/a%2Fb` is never the
+page at `/a/b`), and so do bytes that aren't UTF-8, so `/a%252Fb` is matched as `/a%2Fb` is. `%3F` and `%23` are characters of the path, and
+nothing is at one with a dot segment or `%00`. A manual redirect's `from` is read the same way
+([03](03-content-model.md#as-built-m2-d)).
+`resolve?path=` takes the rest below a prefix as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
 encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
 told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
 written. A path whose page isn't live any more is a 404 with

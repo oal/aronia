@@ -1,6 +1,7 @@
 // The Statistics section (docs/spec/13-admin.md#statistics, docs/plans/statistics.md item 12) against the fake host: when
 // it is there at all, its tabs and states, what a limited grant sees, dismissing with Undo, what a finding is answered
 // with, the charts by keyboard and as a table, and what the numbers say elsewhere without ever holding anything up.
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axisTop } from "../src/components/Charts.js";
@@ -191,7 +192,8 @@ describe("the redirect dialog", () => {
   });
 
   it("writes a counted address as a URL has it, so the redirect is from that one", () => {
-    expect(["/hours", "/blåbær og te", "/bl%C3%A5", "/a?b#c", "/bl%E5b", "/100%"].map(writtenPath)).toEqual(["/hours", "/blåbær og te", "/bl%25C3%25A5", "/a%3Fb%23c", "/bl%E5b", "/100%"]);
+    const { written } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/statistics/text.json", import.meta.url), "utf8")) as { written: { counted: string; written: string }[] };
+    expect(written.map((c) => writtenPath(c.counted))).toEqual(written.map((c) => c.written));
   });
 
   it("asks for a page when the core suggests none, and shows its refusal", async () => {

@@ -67,6 +67,13 @@ public static class StatisticsText
         return IsFile(segments[^1]) || segments.Any(static s => s.StartsWith('.') || NamesSomebody(s)) ? null : path;
     }
 
+    /// <summary>
+    /// A counted path as a URL has it, which is how resolve reads one: it is counted decoded, so a <c>%</c>, <c>?</c> or <c>#</c> in it is a
+    /// character, but for one that couldn't be decoded, whose <c>%</c> is as it was asked for. The admin's <c>writtenPath</c> is the same.
+    /// </summary>
+    internal static string Written(string path) => (Decode(path) == path ? path : path.Replace("%", "%25", StringComparison.Ordinal))
+        .Replace("?", "%3F", StringComparison.Ordinal).Replace("#", "%23", StringComparison.Ordinal);
+
     /// <summary>A referrer's host as it is counted, without its port and a leading <c>www.</c>; empty when it names none.</summary>
     public static string Referrer(string? text) => Host(text) is { } host && host.Contains('.', StringComparison.Ordinal) ? host : "";
 

@@ -148,7 +148,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
         try
         {
             var scope = await scopes.CreateAsync(new ReadRequest { Site = site.Id }, ct).ConfigureAwait(false);
-            found = await engine.LeadsSomewhereAsync(scope, [.. addresses.Select(a => (Named(site, a.Locale), a.Path))], ctx.Now, ct).ConfigureAwait(false);
+            found = await engine.LeadsSomewhereAsync(scope, [.. addresses.Select(a => (Named(site, a.Locale), StatisticsText.Written(a.Path)))], ctx.Now, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
         {
@@ -171,7 +171,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
         try
         {
             var scope = await scopes.CreateAsync(new ReadRequest { Site = site.Id }, ct).ConfigureAwait(false);
-            var found = await engine.ResolveAsync(scope, path, Named(site, locale), null as string, ctx.Now, ct).ConfigureAwait(false);
+            var found = await engine.ResolveAsync(scope, StatisticsText.Written(path), Named(site, locale), null as string, ctx.Now, ct).ConfigureAwait(false);
             return found.Problem is null or { Code: ProblemCode.Unauthenticated or ProblemCode.Refused };
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.Usage or ProblemCode.NotFound)

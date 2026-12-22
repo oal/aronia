@@ -112,6 +112,8 @@ public sealed class RedirectTests
             await LeadsAsync("/" + sent, "/" + start, found ? "https://example.org/to?" + Uri.EscapeDataString(from) : null);
             await LeadsAsync($"/below/{sent}/a%3Fb%20c", $"/below/{start}/a%3Fb c", found ? $"https://example.org/below/{Uri.EscapeDataString(from)}/a%3Fb%20c" : null);
         }
+        // U+0000 is in no path.
+        await LeadsAsync("/a%00b", "/a%00b", null);
 
         async Task LeadsAsync(string sent, string start, string? location)
         {
@@ -143,17 +145,17 @@ public sealed class RedirectTests
     }
 
     [Fact]
-    public async Task An_encoded_path_is_matched_decoded_first_and_then_as_it_is_given()
+    public async Task An_encoded_path_is_matched_decoded_once()
     {
         await using var host = await Routes.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         var news = await Routes.PageAsync(host, "news", root);
         var archive = await Routes.PageAsync(host, "archive", news);
 
-        // Nothing at either: a miss that a route at either path ends.
+        // A miss, which names the path it was matched on.
         var miss = await Routes.ResolveAsync(host, "/gr%C3%B8nn");
         miss.Problem(HttpStatusCode.NotFound, "not_found", "route");
-        Assert.Contains("/gr%C3%B8nn", (string?)miss.Json["detail"] ?? miss.Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("/grønn", (string?)miss.Json["detail"], StringComparison.Ordinal);
         Assert.Contains("r:main:en", miss.Header("Cache-Tag")!.Split(','));
 
         // A page.
@@ -161,26 +163,10 @@ public sealed class RedirectTests
         Assert.Equal((news, "/news"), ((string?)page.Json["entry"]!["id"], (string?)page.Json["route"]!["path"]));
         Assert.DoesNotContain("r:main:en", page.Header("Cache-Tag")!.Split(','));
         Assert.DoesNotContain("r:main:en", (await Routes.ResolveAsync(host, "/news")).Header("Cache-Tag")!.Split(','));
-        // An encoded slash is none, a dot segment leads nowhere, and U+0000 is in no route (as resolve?url= refuses it).
+        // An encoded slash is none, a dot segment leads nowhere, and U+0000 is in no route.
         foreach (var path in new[] { "/news%2Farchive", "/n%65ws%2Farchive", "/news/%2E%2E/news", "/news/%2e", "/news%00", "/news%2F", "/news%3F", "/news%23a", "/news%5Carchive", "/news%2561rchive" })
         {
             (await Routes.ResolveAsync(host, path)).Problem(HttpStatusCode.NotFound, "not_found", "route");
-        }
-
-        // A route stored encoded, as a redirect published before #386 is, answers there until something is at the decoded path.
-        await Entries.CreateAndPublishAsync(host, Redirect("/written", Href("/before")));
-        await Entries.CreateAndPublishAsync(host, Redirect("/written/*", Href("/before")));
-        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET path = '/bl%C3%A5' WHERE path = '/written'");
-        var before = (await Routes.ResolveAsync(host, "/bl%C3%A5")).Expect(HttpStatusCode.OK);
-        Assert.Equal("/before", (string?)before.Json["location"]);
-        Assert.Contains("r:main:en", before.Header("Cache-Tag")!.Split(','));
-        Assert.Equal(("/before/a%3Fb", 301), await Routes.RedirectAsync(host, "/bl%C3%A5/a%3Fb"));
-        await Entries.CreateAndPublishAsync(host, Redirect("/blå", Href("/decoded")));
-        await Entries.CreateAndPublishAsync(host, Redirect("/blå/*", Href("/decoded")));
-        foreach (var path in new[] { "/bl%C3%A5", "/blå" })
-        {
-            Assert.Equal(("/decoded", 301), await Routes.RedirectAsync(host, path));
-            Assert.Equal(("/decoded/a%3Fb", 301), await Routes.RedirectAsync(host, path + "/a%3Fb"));
         }
 
         // A link encoded twice has a redirect to the page it meant, which stays where it is.
@@ -206,7 +192,7 @@ public sealed class RedirectTests
         var moved = (await host.Query.GetJson("sites/main/resolve?path=" + Uri.EscapeDataString("/news/%61rchive"), PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("/news/older", (string?)moved["location"]);
 
-        // The decoded path is looked up in its own locale, and the miss is tagged with both.
+        // The locale is the decoded path's.
         await Entries.CreateAndPublishAsync(host, Redirect("/nb/blå", Href("/nb/ny"), site: "docs"));
         var norwegian = (await Routes.ResolveAsync(host, "/%6Eb/bl%C3%A5", "docs")).Expect(HttpStatusCode.OK);
         Assert.Equal(("/nb/ny", "nb"), ((string?)norwegian.Json["location"], (string?)norwegian.Json["locale"]));
@@ -273,9 +259,12 @@ public sealed class RedirectTests
         var stored = await Entries.CreateAsync(host, Redirect("/e", Href("/d")));
         (await host.Authoring.PostJson($"entries/{stored}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
-        // A from-path that isn't a path, and a status that isn't a redirect.
-        var bad = await Entries.CreateAsync(host, Redirect("old", To(news)));
-        (await host.Authoring.PostJson($"entries/{bad}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        // A from-path that isn't a path or that no request can have, and a status that isn't a redirect.
+        foreach (var from in new[] { "old", "/*", "/old/../a", "/old/%2E%2E/a", "/old/%2e/*", "/old%00" })
+        {
+            var bad = await Entries.CreateAsync(host, Redirect(from, To(news)));
+            (await host.Authoring.PostJson($"entries/{bad}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        }
         var status = await Entries.CreateAsync(host, Redirect("/c", To(news), 304));
         (await host.Authoring.PostJson($"entries/{status}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         // Redirects belong to a site.
@@ -332,6 +321,9 @@ public sealed class RedirectTests
     [InlineData("/rød/*", "/r%C3%B8d/a?page=2")]
     [InlineData("/a%2541", "/a%2541")]
     [InlineData("/a%252Fb", "/a%252Fb")]
+    [InlineData("/v%2Fw", "/v%252Fw")]
+    [InlineData("/v%252Fw", "/v%2Fw")]
+    [InlineData("/v%25FF", "/v%FF")]
     [InlineData("/rød", "/other%20page", "/other page", "/r%C3%B8d")]
     [InlineData("/r%C3%B8d", "/other page#x", "/other%20page", "/rød?x")]
     public async Task A_redirect_that_leads_to_its_own_path_written_another_way_is_a_loop(string from, string to, string? through = null, string? back = null)
@@ -349,7 +341,7 @@ public sealed class RedirectTests
 
     [Theory]
     [InlineData("/a%2Fb", "/a/b")]
-    [InlineData("/a%252Fb", "/a%2Fb")]
+    [InlineData("/n%2565ws", "/n%65ws")]
     [InlineData("/a%2541", "/aA")]
     [InlineData("/a%3Fb", "/a?b")]
     public async Task A_redirect_to_another_path_that_looks_like_its_own_is_no_loop(string from, string to)
@@ -358,6 +350,7 @@ public sealed class RedirectTests
         await Routes.PageAsync(host, "home");
         await Entries.CreateAndPublishAsync(host, Redirect(from, Href(to)));
         Assert.Equal((to, 301), await Routes.RedirectAsync(host, from));
+        (await Routes.ResolveAsync(host, to)).Problem(HttpStatusCode.NotFound, "not_found", "route");
     }
 
     [Fact]

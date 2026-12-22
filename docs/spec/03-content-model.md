@@ -1115,15 +1115,12 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
   one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`. A `from` written percent-encoded is **converted to the
-  path it reads as** when it is published: the route of `/bl%C3%A5b%C3%A6r` is `/blåbær`, so every front end finds it. It is the path a
-  request for that address is matched on ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded
-  and no change of Unicode form, so `%3F`, `%23` and `%25` write a `?`, a `#` and a `%` of the path. A `from` that decoding would make another
-  address's path (`/a%252Fb`, that of `/a%2Fb`) stays as it is written. Only the route is converted: the entry keeps what the editor
-  wrote, in the draft and published. All the rules here go by the converted path, so `/bl%C3%A5` and `/blå` are one path, and for loops a
-  path in `to` is read the same way (its query and fragment left out), while visitors are sent to it as it was written. A redirect published
-  before Aronia converted them keeps its encoded route, found where a front end sends the path encoded, until it is
-  edited and published again. Control characters in an address (a line
+  back to its own path, directly or through other manual redirects, is `redirectLoop`. A `from` is from **the path a request
+  for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of
+  Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
+  and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
+  rules here go by the decoded path, and for loops a path in `to` is read the same way (its query and fragment left out), while visitors
+  are sent to it as it was written. Control characters in an address (a line
   break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. Only the publish of the redirect is refused, an edit of a live one included: a
   page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
   waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one

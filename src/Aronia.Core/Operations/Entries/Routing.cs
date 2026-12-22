@@ -996,7 +996,7 @@ internal static class Routing
 
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
         // person wrote is compared as the path a visitor sent there asks for; a page's path is one already.
-        static string? Led(string? address) => address is not null && address.StartsWith('/') ? RequestedPath.RouteOf(address) : null;
+        static string? Led(string? address) => address is not null && address.StartsWith('/') ? RequestedPath.AsGiven(address).Normalized : null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var next = row.Location is { } written ? Led(written) : target; next is not null && seen.Add(next);)
         {
@@ -1082,14 +1082,13 @@ internal static class Routing
 
     /// <summary>
     /// Reads a manual redirect's from-path and locale from its published values. <see cref="RedirectSource.Path"/> is
-    /// null when `from` isn't a path. One written percent-encoded is from the path it reads as (<see cref="RequestedPath.RouteOf"/>); the
-    /// field keeps what was written.
+    /// null when `from` isn't a path. It is the path a request for `from` is matched on, so decoded; the field keeps what was written.
     /// </summary>
     private static RedirectSource ReadRedirectSource(SiteDefinition site, JsonObject values)
     {
         var from = ((string?)values["from"] ?? "").Trim();
         var prefix = from.EndsWith("/*", StringComparison.Ordinal);
-        var path = RequestedPath.RouteOf(prefix ? from[..^2] : from);
+        var path = from is "" or "/*" ? null : RequestedPath.AsGiven(prefix ? from[..^2] : from).Normalized;
         if (path is null || !from.StartsWith('/'))
         {
             return new RedirectSource(from, prefix, null, null, null);

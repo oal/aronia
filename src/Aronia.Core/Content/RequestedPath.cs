@@ -10,12 +10,9 @@ namespace Aronia.Content;
 /// </summary>
 public sealed partial class RequestedPath
 {
-    /// <summary>Whether a <c>%2F</c> in <see cref="_written"/> is a slash of <see cref="Path"/>.</summary>
-    private readonly bool _slashesDecoded;
-
     private readonly string _written;
 
-    private RequestedPath(string path, string written, bool slashesDecoded) => (Path, _written, _slashesDecoded) = (path, written, slashesDecoded);
+    private RequestedPath(string path, string written) => (Path, _written) = (path, written);
 
     /// <summary>The path routes are matched on, as it was asked for: <see cref="RoutePaths.Normalize"/> hasn't seen it.</summary>
     public string Path { get; }
@@ -24,55 +21,19 @@ public sealed partial class RequestedPath
     internal string? Normalized => RoutePaths.NormalizePath(Path);
 
     /// <summary>
-    /// For a path given as text, which is most often a URL's path still encoded: the path a web server would have decoded it to,
-    /// normalised. Null where that is no other path, or one that can never match a route (a <c>%2F</c> stays, as it can't be told
-    /// from a slash once decoded, and <c>%00</c> is in no route). It is matched first, and <see cref="Path"/> where nothing is at it.
-    /// </summary>
-    internal string? Decoded { get; private init; }
-
-    /// <summary>
-    /// A path given as text, which is matched <see cref="Decoded"/> (then as it is given) and read as written in a URL: a query
-    /// string or a fragment ends it, and a percent-encoded character in it is one.
+    /// A path given as text, read as it is written in a URL: a query string or a fragment ends it, and it is matched decoded once, as a
+    /// web server decodes a request's. A manual redirect is from the path its address is matched on.
     /// </summary>
     public static RequestedPath AsGiven(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
         var cut = path.IndexOfAny(['?', '#']);
         var given = cut < 0 ? path : cut == 0 ? "/" : path[..cut];
-        var decoded = given.Contains('%', StringComparison.Ordinal) ? DecodeAllButSlashes(given) : given;
-        return new RequestedPath(given, given.StartsWith('/') ? given : "/" + given, slashesDecoded: false)
-        {
-            Decoded = decoded == given || decoded.Contains('\0', StringComparison.Ordinal) ? null : RoutePaths.NormalizePath(decoded),
-        };
+        return new RequestedPath(DecodeAllButSlashes(given), given.StartsWith('/') ? given : "/" + given);
     }
-
-    /// <summary>
-    /// The path a manual redirect is from, or leads to, when its address is written as <paramref name="written"/>: the one a request for
-    /// that address is matched on, so the readable form of an encoded one. Null for one that can never match a route.
-    /// <para>One that would decode to the path of another address stays as it is written: <c>/a%252Fb</c> decodes to <c>/a%2Fb</c>, which is
-    /// what a request for <c>/a%2Fb</c> is matched on, and <c>/a%25FF</c> to that of <c>/a%FF</c>.</para>
-    /// </summary>
-    internal static string? RouteOf(string written)
-    {
-        if (string.IsNullOrEmpty(written))
-        {
-            return null;
-        }
-        var given = AsGiven(written);
-        return given.Decoded is { } decoded && Undecodable(decoded) == Undecodable(given.Path) ? decoded : given.Normalized;
-    }
-
-    /// <summary>How many percent-encoded characters of a path stay when it is decoded. A percent sign itself, encoded or not, is none.</summary>
-    private static int Undecodable(string path) => EncodedCharacter().Count(DecodeAllButSlashes(LiteralPercent().Replace(path, "\0")));
 
     /// <summary>The path of an absolute URL, matched decoded (a <c>+</c> stays a <c>+</c>).</summary>
-    public static RequestedPath OfUrl(Uri url)
-    {
-        ArgumentNullException.ThrowIfNull(url);
-        var written = PathAndQuery(url);
-        var query = written.IndexOf('?', StringComparison.Ordinal);
-        return new RequestedPath(Uri.UnescapeDataString(url.AbsolutePath), query < 0 ? written : written[..query], slashesDecoded: true);
-    }
+    public static RequestedPath OfUrl(Uri url) => AsGiven(PathAndQuery(url));
 
     /// <summary>
     /// A path a web server decoded, all but <c>%2F</c>, with the path it had in the request. Where that is another path (rewritten
@@ -84,10 +45,10 @@ public sealed partial class RequestedPath
         ArgumentNullException.ThrowIfNull(path);
         var known = written is not null && DecodeAllButSlashes(written) == path;
         return new RequestedPath(path, known ? written!
-            : path.Replace("%", "%25", StringComparison.Ordinal).Replace("%252F", "%2F", StringComparison.Ordinal).Replace("%252f", "%2f", StringComparison.Ordinal), slashesDecoded: false);
+            : path.Replace("%", "%25", StringComparison.Ordinal).Replace("%252F", "%2F", StringComparison.Ordinal).Replace("%252f", "%2f", StringComparison.Ordinal));
     }
 
-    /// <summary>A path decoded once, as a web server does it: a <c>%2F</c> and what isn't UTF-8 stay as they are.</summary>
+    /// <summary>A path decoded once, as a web server does it: a <c>%2F</c> stays, as it couldn't be told from a slash, and so does what isn't UTF-8.</summary>
     private static string DecodeAllButSlashes(string path) =>
         Uri.UnescapeDataString(path.Replace("%2F", "%252F", StringComparison.Ordinal).Replace("%2f", "%252f", StringComparison.Ordinal));
 
@@ -107,11 +68,6 @@ public sealed partial class RequestedPath
             if (_written[at] == '/')
             {
                 slashes--;
-            }
-            else if (_slashesDecoded && string.Compare(_written, at, "%2F", 0, 3, StringComparison.OrdinalIgnoreCase) == 0)
-            {
-                slashes--;
-                at += 2;
             }
             at++;
         }
@@ -167,10 +123,4 @@ public sealed partial class RequestedPath
 
     [GeneratedRegex("%(?![0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
     private static partial Regex StrayPercent();
-
-    [GeneratedRegex("%25|%(?![0-9A-Fa-f]{2})", RegexOptions.CultureInvariant)]
-    private static partial Regex LiteralPercent();
-
-    [GeneratedRegex("%[0-9A-Fa-f]{2}", RegexOptions.CultureInvariant)]
-    private static partial Regex EncodedCharacter();
 }

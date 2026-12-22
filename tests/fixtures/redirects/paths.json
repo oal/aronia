@@ -14,6 +14,10 @@
     { "sent": "a%2Fb/c", "start": "a%2Fb/c", "kept": "a%2Fb/c" },
     { "sent": "a%2F", "start": "a%2F", "kept": "a%2F" },
     { "sent": "a%252Fb", "start": "a%252Fb", "kept": "a%252Fb" },
+    { "sent": "%2F%2Fexample.org", "start": "%2F%2Fexample.org", "kept": "%2F%2Fexample.org" },
+    { "sent": "%252F%252Fexample.org", "start": "%252F%252Fexample.org", "kept": "%252F%252Fexample.org" },
+    { "sent": "%25252Fexample.org", "start": "%25252Fexample.org", "kept": "%25252Fexample.org" },
+    { "sent": "..%2Fexample.org", "start": "..%2Fexample.org", "kept": "..%2Fexample.org" },
     { "sent": "a%20b", "start": "a b", "kept": "a%20b" },
     { "sent": "bl%C3%A5b%C3%A6r", "start": "blåbær", "kept": "bl%C3%A5b%C3%A6r" },
     { "sent": "%F0%9F%AB%99", "start": "🫙", "kept": "%F0%9F%AB%99" },
@@ -47,7 +51,10 @@
     { "from": "h%23i", "sent": "h%23i", "start": "h%23i" },
     { "from": "50%25", "sent": "50%25", "start": "50%25" },
     { "from": "%C3%B8%FF", "sent": "%C3%B8%FF", "start": "%C3%B8%FF" },
-    { "from": "e%CC%81t", "sent": "e%CC%81t", "start": "e\u0301t" }
+    { "from": "e%CC%81t", "sent": "e%CC%81t", "start": "e\u0301t" },
+    { "from": "d%252Fe", "sent": "d%2Fe", "start": "d%2Fe" },
+    { "from": "f%2Fg", "sent": "f%252Fg", "start": "f%252Fg" },
+    { "from": "m%25FF", "sent": "m%FF", "start": "m%FF" }
   ],
   "misses": [
     { "from": "plus sign", "sent": "plus+sign", "start": "plus+sign" },
@@ -55,8 +62,8 @@
     { "from": "bB", "sent": "b%2542", "start": "b%2542" },
     { "from": "x y", "sent": "x%2520y", "start": "x%2520y" },
     { "from": "e%CC%81t", "sent": "%C3%A9t", "start": "ét" },
-    { "from": "d%252Fe", "sent": "d%2Fe", "start": "d%2Fe" },
-    { "from": "m%25FF", "sent": "m%FF", "start": "m%FF" },
+    { "from": "p/q", "sent": "p%2Fq", "start": "p%2Fq" },
+    { "from": "n%2Fo", "sent": "n/o", "start": "n/o" },
     { "from": "news", "sent": "news%3Fb", "start": "news%3Fb" },
     { "from": "news", "sent": "news%23b", "start": "news%23b" }
   ]

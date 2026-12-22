@@ -146,6 +146,15 @@
     {"name": "markup", "input": "<b>.com", "output": ""},
     {"name": "too long", "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com", "output": ""}
   ],
+  "written": [
+    {"counted": "/hours", "written": "/hours"},
+    {"counted": "/blåbær og te", "written": "/blåbær og te"},
+    {"counted": "/bl%C3%A5", "written": "/bl%25C3%25A5"},
+    {"counted": "/z%41", "written": "/z%2541"},
+    {"counted": "/a?b#c", "written": "/a%3Fb%23c"},
+    {"counted": "/bl%E5b", "written": "/bl%E5b"},
+    {"counted": "/100%", "written": "/100%"}
+  ],
   "groups": [
     {"host": "", "group": "direct", "name": null},
     {"host": "google.com", "group": "search", "name": null},
