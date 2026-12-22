@@ -377,6 +377,9 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
   return { conflict: { path: change.path, mine: change.value, theirs: current, ...unset } };
 }
 
+/** Whether a change only moves an item: it holds nothing of what is in it. */
+const isMove = (change: Change) => change.kind === "op" && change.op.op === "move";
+
 /** Whether a change names other items, which may be ones the changes before it insert. */
 const placing = (change: Change) => change.kind === "op" && change.op.op !== "remove";
 
@@ -559,9 +562,13 @@ export class EditBuffer {
     this.undone = null;
     if (this.inflight) this.inflight = { ...this.inflight, changes: rest.map((r) => r.change) };
     this.pending = this.pending.filter((c) => !at(c));
-    const own = (path: string) => typed.some((c) => isWithin(pathOf(c), path) || isWithin(path, pathOf(c)));
+    // (A move wrote nothing in its item.)
+    const own = (w: Write) => {
+      const path = w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path;
+      return typed.some((c) => isInside(pathOf(c), path) || (isWithin(path, pathOf(c)) && (w.kind === "op" || !isMove(c))));
+    };
     for (const top of Object.keys(shown)) {
-      for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path));
+      for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w));
     }
     // Typed as the draft had it: still the person's, should someone else have written there.
     // (Typed in an item Undo had put back, it is in that insert.)
@@ -570,7 +577,7 @@ export class EditBuffer {
       return writesTo(this.shape, top, after[top], shown[top]).flatMap((w) => (w.kind === "set" && isInside(w.path, pathOf(c)) ? [{ kind: w.unset ? "unset" : "set", path: w.path, value: w.value, base: undefined }] : []));
     };
     for (const c of typed.flatMap((t): Change[] => (t.kind === "op" && t.op.op === "insert" ? inside(t) : [t]))) {
-      if (c.kind !== "op" && !this.pending.some((p) => isWithin(c.path, pathOf(p))) && reachable(this.local(), c.path, this.shape)) this.push({ ...c, base: getAt(this.sentView(), c.path, this.shape) });
+      if (c.kind !== "op" && !this.pending.some((p) => !isMove(p) && isWithin(c.path, pathOf(p))) && reachable(this.local(), c.path, this.shape)) this.push({ ...c, base: getAt(this.sentView(), c.path, this.shape) });
     }
     return rest;
   }
@@ -665,9 +672,39 @@ export class EditBuffer {
   /** Starts sending: the unsent changes become the batch on its way (null when there is nothing, or a batch is out). */
   take(): Batch | null {
     if (this.inflight !== null || this.pending.length === 0) return null;
+    const shown = this.local();
     this.inflight = { changes: this.pending, idempotencyKey: this.newKey(), baseRevision: this.revision };
     this.pending = [];
+    this.placeHeld(shown);
     return this.inflight;
+  }
+
+  /**
+   * Refused items apply after the batch now, and stood before it: where that shows a list in another order (what one was
+   * placed beside went elsewhere), each is placed again beside the item it was shown after.
+   */
+  private placeHeld(shown: JsonObject): void {
+    const keysIn = (fields: JsonObject, path: string) => {
+      const list = getAt(fields, path, this.shape);
+      return (Array.isArray(list) ? list : []).flatMap((i) => keyOf(i) ?? []);
+    };
+    const inserts = this.held.flatMap(({ change: c }) => (c.kind === "op" && c.op.op === "insert" ? [c.op] : []));
+    for (const path of new Set(inserts.map((op) => op.path))) {
+      const keys = keysIn(shown, path);
+      if (keysIn(this.local(), path).join() === keys.join()) continue;
+      const left = new Set(inserts.filter((op) => op.path === path).map(opKey));
+      this.held = this.held.map((h) => {
+        const { change } = h;
+        if (change.kind !== "op" || change.op.op !== "insert" || change.op.path !== path) return h;
+        // Those still to be placed are nothing to be placed beside.
+        const key = opKey(change.op);
+        left.delete(key);
+        const there = keys.filter((k) => !left.has(k));
+        const at = there.indexOf(key);
+        const { after: _, before: __, ...op } = change.op;
+        return { ...h, change: { ...change, op: { ...op, ...(at > 0 ? { after: there[at - 1]! } : there.length > 1 ? { before: there[1]! } : {}) } } };
+      });
+    }
   }
 
   /** Records conflicts (a later one at a path replaces an earlier one: its `mine` is the latest typed) and returns them, one per path. */

@@ -36,31 +36,33 @@ const sameHolder = (at: Position, a: Value, b: Value) => !at.wrapped || (isObjec
 /** Another component put in its place still takes a change made inside the one before (the change went there). */
 const sameType = (a: Value, b: Value) => isObject(a) && isObject(b) && a["type"] === b["type"];
 
-function mergeAt(shape: Shape | undefined, at: Position, base: Value, ours: Value, theirs: Value, win: Win, whole: boolean): Value {
+function mergeAt(shape: Shape | undefined, at: Position, base: Value, ours: Value, theirs: Value, win: Win, whole: boolean, saved: Value): Value {
   if (eq(theirs, base)) return ours;
   if (eq(ours, base) || eq(ours, theirs)) return theirs;
   const [b, o, t] = [listOf(at, base), listOf(at, ours), listOf(at, theirs)];
-  if (b && o && t) return mergeList(shape, at, b, o, t, win, whole);
+  if (b && o && t) return mergeList(shape, at, b, o, t, win, whole, listOf(at, saved) ?? []);
   const [bf, of, tf] = [fieldsIn(at, base), fieldsIn(at, ours), fieldsIn(at, theirs)];
-  if (!bf || !of || !tf || !sameHolder(at, base, ours) || (at.wrapped && !sameType(base, theirs)) || (whole && !sameHolder(at, base, theirs))) return win === "ours" ? ours : theirs;
+  if (!bf || !of || !tf || !sameHolder(at, base, ours) || (at.wrapped && !sameType(base, theirs)) || (whole && !sameHolder(at, base, theirs))) return win === "ours" ? ours : (saved ?? theirs);
+  const sf = sameHolder(at, theirs, saved) ? fieldsIn(at, saved) : null;
   const fields: JsonObject = {};
   for (const key of new Set([...Object.keys(tf), ...Object.keys(of)])) {
-    const value = mergeAt(shape, intoField(shape, at, key, tf[key]), bf[key], of[key], tf[key], win, whole);
+    const value = mergeAt(shape, intoField(shape, at, key, tf[key]), bf[key], of[key], tf[key], win, whole, sf?.[key]);
     if (value !== undefined) fields[key] = value;
   }
   return at.wrapped ? { ...(theirs as JsonObject), fields } : fields;
 }
 
-function mergeList(shape: Shape | undefined, at: Position, base: readonly JsonValue[], ours: readonly JsonValue[], theirs: readonly JsonValue[], win: Win, whole: boolean): JsonValue[] {
+function mergeList(shape: Shape | undefined, at: Position, base: readonly JsonValue[], ours: readonly JsonValue[], theirs: readonly JsonValue[], win: Win, whole: boolean, saved: readonly JsonValue[]): JsonValue[] {
   const byKey = (list: readonly JsonValue[]) => new Map(list.map((i) => [keyOf(i)!, i]));
-  const [b, o, t] = [byKey(base), byKey(ours), byKey(theirs)];
+  const [b, o, t, s] = [byKey(base), byKey(ours), byKey(theirs), byKey(saved)];
   const merged = new Map<string, JsonValue>();
   for (const key of new Set([...t.keys(), ...o.keys()])) {
     const [inBase, inOurs, inTheirs] = [b.get(key), o.get(key), t.get(key)];
-    if (inOurs !== undefined && inTheirs !== undefined) merged.set(key, mergeAt(shape, intoItem(at, inTheirs), inBase, inOurs, inTheirs, win, whole) ?? inTheirs);
+    if (inOurs !== undefined && inTheirs !== undefined) merged.set(key, mergeAt(shape, intoItem(at, inTheirs), inBase, inOurs, inTheirs, win, whole, s.get(key)) ?? inTheirs);
     // On one side only: new there, or taken out on the other, which stands unless this side changed it and wins.
     else if (inTheirs !== undefined) {
-      if (inBase === undefined || (win === "theirs" && !eq(inTheirs, inBase))) merged.set(key, inTheirs);
+      if (inBase === undefined) merged.set(key, inTheirs);
+      else if (win === "theirs" && !eq(inTheirs, inBase)) merged.set(key, s.get(key) ?? inTheirs);
     } else if (inBase === undefined || (win === "ours" && !eq(inOurs, inBase))) merged.set(key, inOurs!);
   }
   // The order of the side that moved something (the winner's, where both did), each item only the other has right after
@@ -81,10 +83,11 @@ function mergeList(shape: Shape | undefined, at: Position, base: readonly JsonVa
 /**
  * A top field's value with two changes of `base` in it, `ours` and `theirs`; where both changed the same value (or one
  * changed an item the other took out), `win` says whose stands. `whole`: a component `theirs` put in another's place is
- * theirs whole, and takes no change made inside the one before.
+ * theirs whole, and takes no change made inside the one before. `saved`: the field without what isn't saved, which
+ * `theirs` may hold too: where theirs stands over `ours`, it stands as it is there.
  */
-export function merge(shape: Shape | undefined, field: string, base: Value, ours: Value, theirs: Value, win: Win, whole = false): Value {
-  return mergeAt(shape, intoField(shape, rootOf(shape), field, theirs), base, ours, theirs, win, whole);
+export function merge(shape: Shape | undefined, field: string, base: Value, ours: Value, theirs: Value, win: Win, whole = false, saved?: Value): Value {
+  return mergeAt(shape, intoField(shape, rootOf(shape), field, theirs), base, ours, theirs, win, whole, saved);
 }
 
 function writesAt(shape: Shape | undefined, at: Position, path: string, from: Value, to: Value, out: Write[]): void {

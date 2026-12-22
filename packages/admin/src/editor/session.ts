@@ -273,7 +273,8 @@ export class EditorSession {
     for (const [top, f] of fields) {
       // Others' changes come with a newer draft; without one, the form only sorted its own changes again.
       if (this.buffer.server !== draft) {
-        f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs");
+        // Theirs in what the person put in themselves goes back to the draft: what they typed there since isn't in it.
+        f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs", false, this.buffer.server[top]);
         f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
       }
       f.last = values[top];

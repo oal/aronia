@@ -305,6 +305,35 @@ describe("a refused batch", () => {
   });
 });
 
+describe("Undo over a batch on its way (#280)", () => {
+  const list = (s1: string) => ({ sections: [{ key: "s1", type: "hero", fields: { headline: s1 } }, { key: "s2", type: "hero", fields: { headline: "Two" } }] });
+  const path = "sections[k:s1].headline";
+  const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }) };
+  /** "Saved" is in the draft and "Sent" on its way when Undo goes back to "First"; the item is moved after. */
+  const undone = (open: string) => {
+    const buffer = new EditBuffer(list("Saved"), 4, keys, shape);
+    buffer.set(path, "Sent");
+    buffer.take();
+    buffer.undo([open], list("First"), new Set(), () => [{ kind: "set", path, value: "First", unset: false }]);
+    buffer.op({ op: "move", path: "sections", key: "s1", after: "s2" });
+    return buffer;
+  };
+
+  it("asks nothing about what Undo wrote in an item the person moved since, where someone else's stays", () => {
+    const buffer = undone("sections");
+    expect(buffer.conflicted(list("Kari's"), 5)).toEqual([]);
+    expect(getAt(buffer.local(), path)).toBe("Kari's");
+    expect((buffer.local()["sections"] as { key: string }[]).map((i) => i.key)).toEqual(["s2", "s1"]);
+    expect(Object.keys(toPatch(buffer.take()!.changes))).toEqual(["ops"]);
+  });
+
+  it("asks about a text typed there after Undo, though the draft held the same", () => {
+    const buffer = undone(path);
+    buffer.set(path, "Saved");
+    expect(buffer.conflicted(list("Kari's"), 5)).toEqual([{ path, mine: "Saved", theirs: "Kari's" }]);
+  });
+});
+
 describe("a single component", () => {
   const shape: Shape = {
     root: { type: "article" },
