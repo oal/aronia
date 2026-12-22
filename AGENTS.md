@@ -522,6 +522,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
+  missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
+  every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.
 - Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either

@@ -1204,6 +1204,13 @@ public interface IQueryStore
     /// </summary>
     ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary><see cref="FindRouteAsync"/> for many paths, each in its locale, in a constant number of statements (one read on SQLite): what each matches, in their order.</summary>
+    ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary><see cref="FindRedirectsAsync(string, IReadOnlyList{string}, string, DateTimeOffset, CancellationToken)"/> for many paths, each in locales of its own.</summary>
+    ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one
     /// layer whose tree parent has a canonical draft route in another (ADR 0013). One indexed query over the layers' rows.

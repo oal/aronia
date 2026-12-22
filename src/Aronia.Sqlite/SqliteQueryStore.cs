@@ -71,25 +71,37 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     private static SqliteParameter Seen(IReadOnlyCollection<string>? visibility) => visibility is null ? Sql.NullTextArray() : Sql.TextArray(visibility);
 
     public ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct) =>
-        ReadAsync(db =>
+        ReadAsync(db => FindRoute(db, siteId, locale, path, now), ct);
+
+    public ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<RouteMatch?>>(db => [.. paths.Select(p => FindRoute(db, siteId, p.Locale, p.Path, now))], ct);
+
+    private static RouteMatch? FindRoute(SqliteDb db, string siteId, string locale, string path, DateTimeOffset now)
+    {
+        var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
+        foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
         {
-            var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
-            foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
+            var routes = db.List(SqliteContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", SqliteContentStore.MapRoute, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path),
+                Sql.Text(kind), Sql.TextArray(prefixes));
+            if (routes.Count > 0)
             {
-                var routes = db.List(SqliteContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", SqliteContentStore.MapRoute, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path),
-                    Sql.Text(kind), Sql.TextArray(prefixes));
-                if (routes.Count > 0)
-                {
-                    return new RouteMatch(routes[0], null, null);
-                }
+                return new RouteMatch(routes[0], null, null);
             }
-            return db.List(RedirectSql, r => new RouteMatch(SqliteContentStore.MapRoute(r), r.GetText(15), r.GetText(16)),
-                Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).FirstOrDefault();
-        }, ct);
+        }
+        return db.List(RedirectSql, r => new RouteMatch(SqliteContentStore.MapRoute(r), r.GetText(15), r.GetText(16)),
+            Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).FirstOrDefault();
+    }
 
     public ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<RouteMatch>>(db => db.List(RedirectsSql, r => new RouteMatch(SqliteContentStore.MapRoute(r), r.GetText(15), r.GetText(16)),
-            Sql.Text(siteId), Sql.TextArray([.. locales]), Sql.Text(path), Sql.Time(now), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path))), ct);
+        ReadAsync<IReadOnlyList<RouteMatch>>(db => FindRedirects(db, siteId, locales, path, now), ct);
+
+    public ValueTask<IReadOnlyList<IReadOnlyList<RouteMatch>>> FindRedirectsAsync(string siteId, IReadOnlyList<(IReadOnlyList<string> Locales, string Path)> paths, DateTimeOffset now,
+        CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<IReadOnlyList<RouteMatch>>>(db => [.. paths.Select(p => FindRedirects(db, siteId, p.Locales, p.Path, now))], ct);
+
+    private static List<RouteMatch> FindRedirects(SqliteDb db, string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now) =>
+        db.List(RedirectsSql, r => new RouteMatch(SqliteContentStore.MapRoute(r), r.GetText(15), r.GetText(16)),
+            Sql.Text(siteId), Sql.TextArray([.. locales]), Sql.Text(path), Sql.Time(now), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path)));
 
     /// <summary><see cref="RedirectSql"/> over several locales ($2), every candidate, the locales in the order given.</summary>
     internal const string RedirectsSql = """

@@ -911,8 +911,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             // catch every miss), and the first locale in the site's order wins.
             var others = site.Locales.Where(l => l != locale).ToList();
             miss.AddRange(others.Select(other => $"r:{site.Id}:{other}"));
-            match = (await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false))
-                .FirstOrDefault(m => site.LocaleOfPath(m.Route.Path) == locale && (m.Route.Kind == RouteRow.Redirect || m.Route.Path != "/"));
+            match = OfAnotherLocale(site, locale, await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false));
         }
         if (match is null)
         {
@@ -935,7 +934,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 // The page isn't live in this locale; its route serves (or redirects to) the first live locale of the chain.
                 var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                var target = site.Fallbacks(locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+                var target = FallbackTarget(site, locale, routes);
                 if (target is null)
                 {
                     return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss);
@@ -963,11 +962,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
                         var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                        // Route history redirects within the locale; a page that isn't live there any more is gone. A manual
-                        // redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
-                        var targetRoute = route.SourceEntryId is null
-                            ? routes.FirstOrDefault(r => r.Locale == route.Locale)
-                            : site.FallbackChain(route.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+                        var targetRoute = RedirectTarget(site, route, routes);
                         target = targetRoute?.Path;
                         targetLocale = targetRoute?.Locale;
                         tags.Add($"e:{route.EntryId}");
@@ -991,6 +986,106 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 return Redirect(location, route.Status ?? 301, tags, targetLocale);
             }
         }
+    }
+
+    /// <summary>The redirect another locale has at a path of <paramref name="locale"/>'s that counts there (see its use in resolve).</summary>
+    private static RouteMatch? OfAnotherLocale(SiteDefinition site, string locale, IReadOnlyList<RouteMatch> redirects) =>
+        redirects.FirstOrDefault(m => site.LocaleOfPath(m.Route.Path) == locale && (m.Route.Kind == RouteRow.Redirect || m.Route.Path != "/"));
+
+    /// <summary>What a fallback route serves: the page in the first locale of the chain where it is live.</summary>
+    private static RouteRow? FallbackTarget(SiteDefinition site, string locale, IReadOnlyCollection<RouteRow> routes) =>
+        site.Fallbacks(locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+
+    /// <summary>
+    /// The page a redirect without a location leads to. Route history redirects within the locale; a page that isn't live there any
+    /// more is gone. A manual redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
+    /// </summary>
+    private static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
+        ? routes.FirstOrDefault(r => r.Locale == redirect.Locale)
+        : site.FallbackChain(redirect.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+
+    /// <summary>
+    /// Whether each of many addresses leads somewhere for the reader, by the rules of <see cref="ResolveAsync(ReadScope, string, string?, Selection, DateTimeOffset, CancellationToken)"/>
+    /// but in a constant number of reads: true for a page (one that is restricted to the reader too) and a redirect, false for
+    /// nothing or something gone, and null for what this doesn't decide, which resolve then does: anything in a preview stack, and a
+    /// page of a type this host doesn't know.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<bool?>> LeadsSomewhereAsync(ReadScope scope, IReadOnlyList<(string? Locale, string Path)> addresses, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+        var leads = new bool?[addresses.Count];
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        if (scope.Source is StackSource)
+        {
+            return leads;
+        }
+        var site = scope.Site;
+        var asked = new List<(int Index, string Locale, string Path)>();
+        for (var i = 0; i < leads.Length; i++)
+        {
+            var (locale, path) = (addresses[i].Locale, RoutePaths.Normalize(addresses[i].Path));
+            // What resolve refuses, no page can have.
+            if (path is null || path.Contains('\0', StringComparison.Ordinal) || (locale is null ? !site.PathsNameLocale : !site.Locales.Contains(locale)))
+            {
+                leads[i] = false;
+                continue;
+            }
+            asked.Add((i, locale ?? site.LocaleOfPath(path), path));
+        }
+        var matches = (await Store.FindRoutesAsync(site.Id, [.. asked.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
+        var missed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, asked.Count).Where(i => matches[i] is null && addresses[asked[i].Index].Locale is null).ToList();
+        if (missed.Count > 0)
+        {
+            var redirects = await Store.FindRedirectsAsync(site.Id, [.. missed.Select(i => ((IReadOnlyList<string>)[.. site.Locales.Where(l => l != asked[i].Locale)], asked[i].Path))], now, ct).ConfigureAwait(false);
+            for (var i = 0; i < missed.Count; i++)
+            {
+                matches[missed[i]] = OfAnotherLocale(site, asked[missed[i]].Locale, redirects[i]);
+            }
+        }
+
+        // Where a redirect or a fallback route goes depends on the page's own routes.
+        static bool ByEntry(RouteMatch match) => match.Route is { Kind: RouteRow.Fallback }
+            || match is { TargetPrefix: null, Route: { Kind: not RouteRow.Canonical, Location: null } route } && route.EntryId != route.SourceEntryId;
+        var entries = matches.OfType<RouteMatch>().Where(ByEntry).Select(m => m.Route.EntryId).Distinct().ToList();
+        var routes = (entries.Count == 0 ? [] : await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, entries, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var pages = new List<(int Index, string Locale, Guid Entry)>();
+        for (var i = 0; i < asked.Count; i++)
+        {
+            var (index, locale, _) = asked[i];
+            switch (matches[i])
+            {
+                case null:
+                    leads[index] = false;
+                    break;
+                case { Route: { Kind: RouteRow.Canonical } route }:
+                    pages.Add((index, route.Locale, route.EntryId));
+                    break;
+                case { Route: { Kind: RouteRow.Fallback } route }:
+                    var target = FallbackTarget(site, locale, [.. routes[route.EntryId]]);
+                    if (target is null || route.Status is not null)
+                    {
+                        leads[index] = target is not null;
+                        break;
+                    }
+                    pages.Add((index, target.Locale, target.EntryId));
+                    break;
+                case { } redirect:
+                    leads[index] = ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
+                        : redirect.TargetPrefix is not null || redirect.Route.Location is not null;
+                    break;
+            }
+        }
+        foreach (var locale in pages.GroupBy(p => p.Locale, StringComparer.Ordinal))
+        {
+            // As stubs: only whether there is a document, and of which type, is asked.
+            var rows = (await Store.GetReferencedAsync(scope.Source, site.Id, [locale.Key], [.. locale.Select(p => p.Entry).Distinct()], [], null, ct).ConfigureAwait(false)).ToDictionary(r => r.Id);
+            foreach (var page in locale)
+            {
+                leads[page.Index] = rows.GetValueOrDefault(page.Entry) is not { DocumentJson: not null, Locale: not null } row ? false
+                    : scope.Schema.FindType(row.Type) is not null ? true : null;
+            }
+        }
+        return leads;
     }
 
     /// <summary>
