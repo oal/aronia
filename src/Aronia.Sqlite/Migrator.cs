@@ -57,6 +57,8 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         {
             // A script that makes a table anew must not delete what refers to it. A pragma that a transaction would ignore.
             db.Run("PRAGMA foreign_keys = OFF");
+            // And while it is made anew, someone's own view or trigger may name a table that isn't there: a rename would refuse to go on.
+            db.Run("PRAGMA legacy_alter_table = ON");
             try
             {
                 foreach (var migration in pending)
@@ -66,6 +68,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
             }
             finally
             {
+                db.Run("PRAGMA legacy_alter_table = OFF");
                 db.Run("PRAGMA foreign_keys = ON");
             }
             LogMigrated(logger, version, Latest);

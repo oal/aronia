@@ -167,7 +167,7 @@ internal enum SchemaCheck
     /// <summary>Published values the field's new rules (constraints, allowed types, nodes, enum members) would refuse.</summary>
     Values,
 
-    /// <summary>Published entries with no value for a field that becomes required.</summary>
+    /// <summary>Published entries with no value for a field that becomes required, or with one that points to an entry that isn't live.</summary>
     Required,
 
     /// <summary>Entries a type that becomes a singleton would have more than one of, per site (and key).</summary>
@@ -591,7 +591,7 @@ public static class SchemaPlanner
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
-                    Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s)",
+                    Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s){RetiredNeeds.OfType(code, type)}",
                     Actions = [.. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
                 });
                 continue;
@@ -640,12 +640,16 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Retire, Type = key, ConsumerSafe = true, ExpandCompatible = true, Check = SchemaCheck.RetireType,
-                Description = $"Retire type '{key}' (no new entries; it can be pruned once nothing live uses it)",
+                Description = $"Retire type '{key}' (no new entries; it can be pruned once nothing live uses it){RetiredNeeds.OfRetiredType(code, type)}",
             });
         }
         else if (previous.Retired && !type.Retired)
         {
-            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true, Description = $"Bring the retired type '{key}' back" });
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true,
+                Description = $"Bring the retired type '{key}' back{RetiredNeeds.OfType(code, type)}",
+            });
         }
         if (previous.IsTreePage != type.IsTreePage)
         {
@@ -657,7 +661,7 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Route, Type = key, ConsumerSafe = true,
-                Description = $"Change the route pattern of '{key}' from {Tokens(previous)} to {Tokens(type)} (every route of the type is recomputed; the old paths redirect)",
+                Description = $"Change the route pattern of '{key}' from {Tokens(previous)} to {Tokens(type)} (every route of the type is recomputed; the old paths redirect){RetiredNeeds.OfRoute(code, type)}",
                 Actions = [new SchemaAction { Kind = SchemaActionKind.RerouteType, Type = key }],
             });
         }
@@ -1120,7 +1124,7 @@ public static class SchemaPlanner
             {
                 Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Check = SchemaCheck.Singleton,
                 Description = type.SingletonKey is { } keyField
-                    ? $"Make '{type.Key}' a singleton per site and '{keyField}' (refused while a site has two with one key)"
+                    ? $"Make '{type.Key}' a singleton per site and '{keyField}' (refused while a site has two with one key){RetiredNeeds.OfSingleton(type)}"
                     : $"Make '{type.Key}' a singleton (refused while a site has more than one)",
                 Actions = [new SchemaAction { Kind = SchemaActionKind.SetSingletonKeys, Type = type.Key }],
             });
@@ -1227,7 +1231,7 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Retire, Type = type, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
-                Description = $"Retire '{path}' (read-only and still served, marked deprecated, until it is pruned)",
+                Description = $"Retire '{path}' (read-only and still served, marked deprecated, until it is pruned){RetiredNeeds.OfField(code, owner, field)}",
             });
         }
         else if (old.Retired && !field.Retired)
@@ -1278,10 +1282,10 @@ public static class SchemaPlanner
     private static SchemaStep Require(string path, FieldSchema field) => new()
     {
         Kind = SchemaStepKind.Require, Field = field.Key, ConsumerSafe = false, Check = SchemaCheck.Required,
-        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again" +
+        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value" +
             (field is { Retired: false, Kind: FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link }
-                ? "; what published entries point to in it can't be unpublished or deleted from then on)"
-                : ")"),
+                ? ", or that point to an entry that isn't live, keep it until they are published again; what published entries point to in it can't be unpublished or deleted from then on)"
+                : " keep it until they are published again)"),
     };
 
     /// <summary>

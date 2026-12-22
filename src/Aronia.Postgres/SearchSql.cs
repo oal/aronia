@@ -113,16 +113,9 @@ internal static class SearchSql
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
         var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         var config = Config(locale);
-        // The tags the configuration's parser reads in the text (ts_headline gives each back as a space), for the section
-        // of the snippet (SearchSections); only looked for where the text has a '<'. The tag's token type is looked up
-        // once per text, in the FROM list: as a subquery in the WHERE it ran once per token.
-        var tags = $"""
-            CASE WHEN strpos(s.src, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n)
-                FROM pg_ts_config c
-                CROSS JOIN LATERAL (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag') tag
-                CROSS JOIN LATERAL ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
-                WHERE c.oid = {config} AND t.tokid = tag.tokid) END
-            """;
+        // For the section of the snippet (SearchSections). Reading a text's words takes longer than excerpting from it, so the tags
+        // are kept with it, and an unfinished word's words come from the search document's (Ts.Headline).
+        var tags = $"CASE WHEN k.text IS NOT NULL THEN k.tags ELSE {Tags("s.src", config)} END";
         // The text a snippet is excerpted from is kept with the search document (Kept). A document without one there (a stack's
         // draft, or before the indexer has built it) has its text built from the whole stored document, and is sent cut to
         // its searchable fields to place the snippet's section, unless the returned document has them.
@@ -165,14 +158,27 @@ internal static class SearchSql
 
     /// <summary>
     /// The text kept with the search document of a published document (<paramref name="row"/>: its <c>entry_id</c>, <c>locale</c> and
-    /// <c>site_id</c>), <c>text</c> and <c>outline</c>, when it was made from the document as it is now (<c>snippet_etag</c>) by
+    /// <c>site_id</c>), <c>text</c>, <c>outline</c>, <c>tags</c> and <c>words</c>, when it was made from the document as it is now (<c>snippet_etag</c>) by
     /// the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The search
     /// document trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
     /// </summary>
     public static string Kept(string row, string stamp) => $"""
-        (SELECT sd.snippet_text AS text, sd.snippet_outline AS outline FROM search_documents sd
+        (SELECT sd.snippet_text AS text, sd.snippet_outline AS outline, sd.snippet_tags AS tags, sd.words FROM search_documents sd
          JOIN published_documents pd ON pd.entry_id = sd.entry_id AND pd.locale = sd.locale AND pd.site_id IS NOT DISTINCT FROM sd.site_id AND pd.etag = sd.snippet_etag
          WHERE sd.entry_id = {row}.entry_id AND sd.locale = {row}.locale AND sd.site_id IS NOT DISTINCT FROM {row}.site_id AND sd.snippet_fields = {stamp})
+        """;
+
+    /// <summary>
+    /// The tags a text-search configuration's parser reads in a text, in order (<c>ts_headline</c> gives each back as a space); only
+    /// looked for where the text has a '&lt;'. The tag's token type is looked up once per text, in the FROM list: as a subquery in the
+    /// WHERE it ran once per token.
+    /// </summary>
+    public static string Tags(string text, string config) => $"""
+        CASE WHEN strpos({text}, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n)
+            FROM pg_ts_config c
+            CROSS JOIN LATERAL (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag') tag
+            CROSS JOIN LATERAL ts_parse(c.cfgparser, {text}) WITH ORDINALITY AS t(tokid, token, n)
+            WHERE c.oid = {config} AND t.tokid = tag.tokid) END
         """;
 
     /// <summary>How much of a document's searchable text a snippet is excerpted from: the first characters, so a long document costs what a short one does.</summary>
@@ -212,7 +218,7 @@ internal static class SearchSql
 
     /// <summary>
     /// The query as SQL: what a document's vectors (<c>{v}</c>, its stems, and <c>{w}</c>, its words as written) must match,
-    /// its rank, and the tsquery its snippet highlights (over the text <c>s.src</c>).
+    /// its rank, and the tsquery its snippet highlights (over the text <c>s.src</c>, kept as <c>k</c> or not).
     /// </summary>
     private sealed record Ts(string Where, string Rank, string Headline);
 
@@ -232,12 +238,12 @@ internal static class SearchSql
             return new Ts($"{{v}} @@ {tsquery}", $"ts_rank_cd({{v}}, {tsquery})", tsquery);
         }
         var starts = $"to_tsquery({Simple}, {param(Sql.Text(prefix.Prefix))})";
-        // The text's words that begin with the last word (at most 32), each quoted as a to_tsquery word. Stop words have no
+        // The text's words that begin with the last word (at most 32), from the search document's when the text is kept there, each quoted as a to_tsquery word. Stop words have no
         // stem to highlight in the locale's configuration: a prefix that begins only those ("th") marks nothing.
         var word = param(Sql.Text(prefix.Word));
         var begun = $"""
             coalesce((SELECT to_tsquery({config}, string_agg('''' || replace(replace(u.lexeme, '\', '\\'), '''', '''''') || '''', ' | '))
-                      FROM (SELECT x.lexeme FROM unnest(to_tsvector({Simple}, s.src)) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
+                      FROM (SELECT x.lexeme FROM unnest(CASE WHEN k.text IS NOT NULL THEN k.words ELSE to_tsvector({Simple}, s.src) END) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
             """;
         if (prefix.Head.Length == 0)
         {
@@ -251,7 +257,7 @@ internal static class SearchSql
     }
 
     /// <summary>The text-search configuration of the query's locale (<c>simple</c> for a locale without one).</summary>
-    private static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
+    public static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
 
     /// <summary>
     /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through

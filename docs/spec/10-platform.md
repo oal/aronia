@@ -561,7 +561,8 @@ public sealed class NotifySlack : IEventHandler
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
     `snippet_outline` which heading each part of it is under. The indexer makes both with the rest of the search document
-    (`SearchSections`), 100 entries a transaction.
+    (`SearchSections`), 100 entries a transaction. On Postgres `snippet_tags` has what the parser reads as tags in the text, for the
+    section, and with `prefix=true` the words to mark are looked up in `words`: reading the text for either took as long as excerpting from it.
   - It is used only while it is the text of the document as published now: `snippet_etag` is the etag of the document it was made
     from, and `snippet_fields` stands for the searchable fields it was made by. After a publish the indexer hasn't reached, or a model
     that searches other fields (one given a visibility, say), the snippet is made from the document instead. So it never shows what the

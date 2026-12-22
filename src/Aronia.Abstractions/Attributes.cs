@@ -355,7 +355,9 @@ public sealed class RenamedFromAttribute(string key) : Attribute
 /// <summary>
 /// The field (or content type) is retired: its data stays and it is still served, read-only and deprecated, until it
 /// is pruned (by removing the property or type once consumers have moved off it). A schema plan records the retirement
-/// as a consumer-safe <c>retire</c> step; removing a retired member is a destructive <c>prune</c> step.
+/// as a consumer-safe <c>retire</c> step; removing a retired member is a destructive <c>prune</c> step. A route pattern that uses
+/// the field, or a singleton whose key it is, still needs a value nobody can set any more, and a pattern that needs an entry of the
+/// type one nobody can create (ARN0040): change the pattern first.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class, Inherited = false)]
 public sealed class RetiredAttribute : Attribute;

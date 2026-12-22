@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Query;
 using Aronia.Storage;
 using Aronia.TestStorage;
 using Npgsql;
@@ -36,8 +38,8 @@ public sealed class DocumentHeadMigrationTests
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private static NpgsqlDataSource Old(string connectionString) =>
-        new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "old", Pooling = false }.ConnectionString).Build();
+    private static NpgsqlDataSource Old(string connectionString, string? options = null) =>
+        new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "old", Pooling = false, Options = options }.ConnectionString).Build();
 
     /// <summary>The system schema as it was before 0019, in a schema of its own, with documents of a few kinds and sizes.</summary>
     private static async Task FillAsync(NpgsqlDataSource database)
@@ -100,6 +102,51 @@ public sealed class DocumentHeadMigrationTests
         Assert.Equal("0", await TextAsync(database, $"SELECT count(*) FROM published_documents WHERE head IS DISTINCT FROM ({Expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
     }
 
+    /// <summary>
+    /// How many of the tables were vacuumed (for index-only scans) and analyzed: one written anew is neither, and autovacuum wouldn't come for long.
+    /// </summary>
+    private const string Vacuumed = "SELECT count(*) FROM pg_stat_user_tables WHERE schemaname = 'old' AND relname IN ('published_documents', 'draft_documents', 'overlay_documents') AND last_vacuum IS NOT NULL AND last_analyze IS NOT NULL";
+
+    /// <summary>
+    /// A host of the version before reads documents in a transaction while this one migrates. In a preview's order (published, then
+    /// drafts) nobody is ended; in the other the database ends the migration for a deadlock, and it begins again.
+    /// </summary>
+    [Theory]
+    [InlineData("published_documents", "draft_documents", false)]
+    [InlineData("draft_documents", "published_documents", true)]
+    public async Task A_replica_that_reads_meanwhile_and_the_migration_both_finish(string first, string second, bool deadlock)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' table locks; on SQLite one process has the file.");
+        await using var host = await Hosts.StartAsync();
+        // Who looks for a deadlock first is ended by it: the migration, whenever the reader comes within five seconds.
+        await using var database = Old(host.ConnectionString, "-c deadlock_timeout=5s");
+        await FillAsync(database);
+        await using var replica = Old(host.ConnectionString, "-c deadlock_timeout=60s");
+        await using var connection = await replica.OpenConnectionAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        async Task ReadAsync(string table)
+        {
+            await using var read = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection, transaction);
+            await read.ExecuteScalarAsync(Ct);
+        }
+        await ReadAsync(first);
+        var migration = Task.Run(() => new Postgres.Migrator(database, "old", new NewerDatabase()).MigrateAsync(Ct), Ct);
+        await using var watch = Old(host.ConnectionString);
+        while (await TextAsync(watch, "SELECT count(*) FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") == "0")
+        {
+            Assert.False(migration.IsCompleted, "The migration didn't wait for the reader.");
+            await Task.Delay(20, Ct);
+        }
+
+        await ReadAsync(second);
+        await transaction.CommitAsync(Ct);
+        await migration;
+
+        await CheckAsync(database, "lz4");
+        // One the database ended is one the migration began again after.
+        Assert.Equal(deadlock ? "1" : "0", await TextAsync(watch, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -119,8 +166,7 @@ public sealed class DocumentHeadMigrationTests
         await new Postgres.Migrator(database, "old", new NewerDatabase()).MigrateAsync(Ct);
 
         await CheckAsync(database, "lz4");
-        // Vacuumed for index-only scans and analyzed: a table written anew is neither, and autovacuum wouldn't come for long.
-        Assert.Equal("3", await TextAsync(database, "SELECT count(*) FROM pg_stat_user_tables WHERE schemaname = 'old' AND relname LIKE '%\\_documents' AND relname <> 'search_documents' AND last_vacuum IS NOT NULL AND last_analyze IS NOT NULL"));
+        Assert.Equal("3", await TextAsync(database, Vacuumed));
         if (viewed)
         {
             Assert.Equal("40", await TextAsync(database, "SELECT count(*) FROM mine"));
@@ -137,7 +183,7 @@ public sealed class DocumentHeadMigrationTests
         await FillAsync(database);
         var sql = Postgres.Migrator.Migrations.Single(m => m.Version == 19).Sql;
         Assert.Contains("'lz4' = ANY (enumvals)", sql, StringComparison.Ordinal);
-        await RunAsync(database, sql.Replace("'lz4' = ANY (enumvals)", "'none' = ANY (enumvals)", StringComparison.Ordinal));
+        await RunAsync(database, $"BEGIN; {sql.Replace("'lz4' = ANY (enumvals)", "'none' = ANY (enumvals)", StringComparison.Ordinal)}; COMMIT");
         await CheckAsync(database, "pglz");
     }
 
@@ -153,17 +199,88 @@ public sealed class DocumentHeadMigrationTests
             INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at)
             SELECT site_id, entry_id, locale, type, visibility, to_tsvector('simple', 'word'), to_tsvector('simple', 'word'), now() FROM published_documents;
             INSERT INTO system_keys (name, value, created_at) VALUES ('search.fts', 'en=simple', now());
+            CREATE VIEW mine AS SELECT * FROM search_documents;
             """);
         await new Postgres.Migrator(database, "old", new NewerDatabase()).MigrateAsync(Ct);
         Assert.Equal("40 40", await TextAsync(database, "SELECT count(*) FILTER (WHERE tsv @@ 'word') || ' ' || count(*) FILTER (WHERE snippet_text IS NULL AND snippet_etag IS NULL) FROM search_documents"));
         Assert.Equal("0", await TextAsync(database, "SELECT count(*) FROM system_keys WHERE name = 'search.fts'"));
+        Assert.Equal("40", await TextAsync(database, "SELECT count(*) FROM mine"));
+    }
+
+    /// <summary>A host stopped between the migration and its VACUUM leaves that to its next start.</summary>
+    [Fact]
+    public async Task A_vacuum_that_wasnt_done_is_done_at_the_next_start()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
+        await using var host = await Hosts.StartAsync();
+        await using var database = Old(host.ConnectionString);
+        await FillAsync(database);
+        await RunAsync(database, $"BEGIN; {Postgres.Migrator.Migrations.Single(m => m.Version == 19).Sql}; COMMIT");
+        await RunAsync(database, "INSERT INTO system_migrations (version, name) VALUES (19, '0019_document_heads')");
+        Assert.Equal("0", await TextAsync(database, Vacuumed));
+
+        await new Postgres.Migrator(database, "old", new NewerDatabase()).MigrateAsync(Ct);
+
+        Assert.Equal("3", await TextAsync(database, Vacuumed));
+        // Once: nothing is pending any more.
+        Assert.Equal("true", await TextAsync(database, "SELECT obj_description('document_head(jsonb)'::regprocedure, 'pg_proc') IS NULL"));
+    }
+
+    /// <summary>
+    /// A listing of <c>sys</c> alone, sorted by title, takes nothing from the documents, which its answer wouldn't show. The plan names
+    /// <c>doc</c> for documents without fields, so what counts is the blocks read of where long ones are stored.
+    /// </summary>
+    [Fact]
+    public async Task A_listing_of_sys_by_title_doesnt_open_the_documents()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' out-of-line storage; SQLite's cut and sort are written over the same head.");
+        await using var host = await Hosts.StartAsync();
+        await using var database = Old(host.ConnectionString);
+        await FillAsync(database);
+        await new Postgres.Migrator(database, "old", new NewerDatabase()).MigrateAsync(Ct);
+        var article = host.Services.GetRequiredService<QueryEngine>().Schema.FindType("article")!;
+
+        async Task<(int Rows, long Blocks)> ListAsync(params string[] keys)
+        {
+            var (sql, _, parameters) = Postgres.QuerySql.Compile(new DocumentQuery(ReadSource.Published, "main", ["en"], ["article"], null, QueryParser.ParseSort("title", [article]), ["public"], 50)
+            {
+                Fields = new DocumentFieldCut(new Dictionary<string, IReadOnlyList<string>?> { ["article"] = keys }),
+            });
+            await using var connection = await database.OpenConnectionAsync(Ct);
+            async Task<long> BlocksAsync()
+            {
+                await using (var flush = new NpgsqlCommand("SELECT pg_stat_force_next_flush()", connection))
+                {
+                    await flush.ExecuteNonQueryAsync(Ct);
+                }
+                await using var read = new NpgsqlCommand("SELECT toast_blks_read + toast_blks_hit FROM pg_statio_user_tables WHERE relid = 'published_documents'::regclass", connection);
+                return (long)(await read.ExecuteScalarAsync(Ct))!;
+            }
+            var before = await BlocksAsync();
+            var rows = 0;
+            await using (var command = new NpgsqlCommand(sql, connection))
+            {
+                command.Parameters.AddRange(parameters.ToArray());
+                await using var reader = await command.ExecuteReaderAsync(Ct);
+                while (await reader.ReadAsync(Ct))
+                {
+                    rows++;
+                }
+            }
+            return (rows, await BlocksAsync() - before);
+        }
+
+        Assert.Equal((40, 0), await ListAsync());
+        // A field of theirs does: the count is of the right thing.
+        var (_, opened) = await ListAsync("n");
+        Assert.True(opened >= 36, $"{opened} blocks");
     }
 
     /// <summary>A reference's stub comes from the head: its plan never opens the document.</summary>
     [Fact]
     public async Task A_stub_is_read_without_the_document()
     {
-        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' own plan; SQLite's statement is SqliteReferenced's, over the same head.");
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' own plan; SQLite's statement is its own Referenced's, over the same head.");
         await using var host = await Hosts.StartAsync();
         await using var database = Old(host.ConnectionString);
         await FillAsync(database);
