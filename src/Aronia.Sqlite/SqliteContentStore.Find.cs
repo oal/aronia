@@ -54,8 +54,8 @@ internal sealed partial class SqliteContentStore
             var like = $"LIKE fold({Param(Sql.Text(pattern))}) ESCAPE '\\'";
             var layers = $"d.layer_id IN ({Param(Sql.Uuid(SharedLayer))}, {changeset ?? "''"})";
             return $"""
-                (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND fold(d.doc -> 'sys' ->> 'title') {like})
-                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND {layers} AND fold(d.doc -> 'sys' ->> 'title') {like})
+                (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND fold(d.head -> 'sys' ->> 'title') {like})
+                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND {layers} AND fold(d.head -> 'sys' ->> 'title') {like})
                  {(unprojected is null ? "" : $"OR EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = {id} AND ud.changeset_id = {changeset} AND fold({unprojected}) {like})")})
                 """;
         }
@@ -209,10 +209,10 @@ internal sealed partial class SqliteContentStore
                 EntrySorts.CreatedAt => "e.created_at",
                 EntrySorts.Title => $"""
                     substr(nullif(fold(coalesce(
-                        (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+                        (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
                          WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone ORDER BY dd.site_id NULLS LAST LIMIT 1),
-                        (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
-                        (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+                        (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
+                        (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
                          WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
                          ORDER BY dd.site_id NULLS LAST LIMIT 1),
                         {Unprojected("e.title_locale")})), ''), 1, 200)

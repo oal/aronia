@@ -6,17 +6,17 @@ namespace Aronia.Sqlite;
 /// <summary>
 /// The SQL expression that cuts a stored document's <c>fields</c> object to the keys a selection reads
 /// (<see cref="DocumentFieldCut"/>): the document's other top-level keys stay whole, and only the kept keys' values
-/// are built into the result, so a listing of titles does not send a rich-text body to the host. SQLite still parses
-/// and rewrites the stored JSON in the process. Type and key sets are JSON array bind parameters; no field key is
-/// spliced into the statement.
+/// are built into the result, so a listing of titles does not send a rich-text body to the host. Everything but the kept
+/// fields comes from <see cref="DocumentHead"/>, so a cut without fields never parses the document. Type and key sets are
+/// JSON array bind parameters; no field key is spliced into the statement.
 /// </summary>
 internal static class DocumentCutSql
 {
-    /// <summary>Cut <paramref name="doc"/> (JSON text) by <paramref name="type"/>'s keys in <paramref name="cut"/>; null returns <paramref name="doc"/> whole.</summary>
-    public static string Expression(string doc, string type, DocumentFieldCut? cut, Func<SqliteParameter, string> param, bool nullForUnlisted = false) =>
-        cut is null ? doc : Build(doc, type, cut, param, nullForUnlisted ? "NULL" : Empty(doc));
+    /// <summary>The document of <paramref name="row"/> (an alias with <c>doc</c> and <c>head</c>) cut by <paramref name="type"/>'s keys in <paramref name="cut"/>; null returns it whole.</summary>
+    public static string Expression(string row, string type, DocumentFieldCut? cut, Func<SqliteParameter, string> param, bool nullForUnlisted = false) =>
+        cut is null ? $"{row}.doc" : Build(row, type, cut, param, nullForUnlisted ? "NULL" : Empty(row));
 
-    private static string Build(string doc, string type, DocumentFieldCut cut, Func<SqliteParameter, string> param, string unlisted)
+    private static string Build(string row, string type, DocumentFieldCut cut, Func<SqliteParameter, string> param, string unlisted)
     {
         var groups = new List<(IReadOnlyList<string>? Keys, List<string> Types)>();
         foreach (var (key, keys) in cut.Types.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -37,9 +37,9 @@ internal static class DocumentCutSql
             var types = param(Sql.TextArray(group.Types));
             var value = group.Keys switch
             {
-                null => doc,
-                { Count: 0 } => Empty(doc),
-                var keys => Cut(doc, param(Sql.TextArray(keys))),
+                null => $"{row}.doc",
+                { Count: 0 } => Empty(row),
+                var keys => Cut(row, param(Sql.TextArray(keys))),
             };
             branches.Add($"WHEN {type} IN (SELECT value FROM json_each({types})) THEN {value}");
         }
@@ -51,18 +51,18 @@ internal static class DocumentCutSql
     private static bool KeysEqual(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
         a is null ? b is null : b is not null && a.SequenceEqual(b, StringComparer.Ordinal);
 
-    private static string Cut(string doc, string keys) => $$"""
-        CASE WHEN json_type({{doc}}, '$.fields') = 'object' THEN
-            json_set({{doc}}, '$.fields', json(coalesce((
-                SELECT json_group_object(f.key, json({{doc}} -> ('$.fields.' || json_quote(f.key))))
-                FROM json_each({{doc}}, '$.fields') f
+    private static string Cut(string row, string keys) => $$"""
+        CASE WHEN json_type({{row}}.head, '$.fields') = 'object' THEN
+            json_set({{row}}.head, '$.fields', json(coalesce((
+                SELECT json_group_object(f.key, json({{row}}.doc -> ('$.fields.' || json_quote(f.key))))
+                FROM json_each({{row}}.doc, '$.fields') f
                 WHERE f.key IN (SELECT value FROM json_each({{keys}}))), '{}')))
-        ELSE {{doc}} END
+        ELSE {{row}}.doc END
         """;
 
-    private static string Empty(string doc) => $$"""
-        CASE WHEN json_type({{doc}}, '$.fields') = 'object' THEN
-            json_set({{doc}}, '$.fields', json('{}'))
-        ELSE {{doc}} END
+    private static string Empty(string row) => $$"""
+        CASE WHEN json_type({{row}}.head, '$.fields') = 'object' THEN
+            json_set({{row}}.head, '$.fields', json('{}'))
+        ELSE {{row}}.doc END
         """;
 }
