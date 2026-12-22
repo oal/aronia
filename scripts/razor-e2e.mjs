@@ -267,6 +267,12 @@ async function until(what, test, seconds = 20) {
   fail(typeof what === 'function' ? await what() : what);
 }
 
+/**
+ * The admin looks for each site's favicon at its origin (/favicon.ico, then /favicon.svg; its mark is its letters without
+ * one), and the sample's Razor site has none: those two 404s are the look, not an error. For pages of the admin only.
+ */
+const isFaviconLook = (error) => /status of 404 .*\/favicon\.(ico|svg)\)$/.test(error);
+
 /** A browser page that collects its errors and CSP violations, its frames' too. */
 async function open(options = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', locale: 'en-US', ...options });
@@ -404,7 +410,8 @@ async function preview() {
   expect(published.body.replace(MARKS, '') === published.body && !published.body.includes('aronia-preview') && !published.body.includes('data-aronia'), 'the published page has preview markup');
   expect(/s-maxage=31536000/.test(published.headers.get('cache-control')) && tagsOf(published).has(`e:${entry}`), 'the published page isn\'t cacheable by its tags');
   ok('published from the editor, the live page shows it, without marks');
-  expect(errors.length === 0, `the admin or its frame logged ${errors.join(' | ')}`);
+  const logged = errors.filter((e) => !isFaviconLook(e));
+  expect(logged.length === 0, `the admin or its frame logged ${logged.join(' | ')}`);
   await context.close();
 
   // A preview of its own, from a link: the badge, the next page still in preview, and out again.
@@ -546,9 +553,7 @@ async function refused() {
   expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
   await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
   // The pane asks for the page at /admin, which is the CMS's own there and never framed: the browser says so, sooner or later.
-  // The admin looks for each site's favicon at its origin (/favicon.ico, then /favicon.svg; its mark is its letters without
-  // one), and the sample's Razor site has none: those two 404s are the look, not an error.
-  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !/status of 404 .*\/favicon\.(ico|svg)\)$/.test(e));
+  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !isFaviconLook(e));
   expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
   await context.close();
   ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');
