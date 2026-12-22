@@ -362,7 +362,7 @@ One implementation, in the CMS (`StatisticsText`), at the time a count arrives; 
 
 **A term**, in order: NFC; control and format characters (Unicode Cc, Cf: line breaks, bidirectional marks, zero-width) become spaces; white space
 collapses; trim; lower case (invariant). Then it is **dropped** when: it has no letter or digit; it is over 100 characters; it has an `@` (of any
-width, or escaped as `%40`, `%2540` and so on); or its digits, ignoring spaces, `.`, `+`, `(`, `)`, `/`, `_` and every dash between them, have a run of 8 or more
+width, or escaped, once or more: `%40`, `%2540`, `%EF%BC%A0`); or its digits, ignoring spaces, `.`, `+`, `(`, `)`, `/`, `_` and every dash between them, have a run of 8 or more
 (phone, account and identity numbers). **Two years beside each other** (1900 to 2099: "skolerute 2026/2027", "budsjett 2025-2026") are no such number, with at most two
 digits more in the run and no `+`. A full date is one: it may be when somebody was born.
 
@@ -672,6 +672,7 @@ lede "How people and AI find and read the site." It follows the site switcher; u
   `RedirectDialog`: the address (fixed), the target (the reference picker, the suggestion chosen), and `entries.create` of a `redirect` (`from`,
   `to`, and `fromLocale` from the row's locale) in the layer the person works in, then the redirect's editor, where it is published as anything is.
   Without the right the action isn't shown.
+- **How it is counted**: every tab ends with one quiet line, that the numbers won't match another analytics tool's, with a link to the documentation's page about why.
 - **States**: *Not collecting yet* (`collecting` all null): what to do, in three lines (a token, the environment variable, the statistics component
   on the site's pages, whose name in each front end is the documentation's), with a link to the documentation; *Off here* (`collecting.on` false: development or a restored copy) says which and shows what is stored; a part switched
   off says so in its tab; *No counts in this period*; and *since {date}* under charts that began within the period. Beside fetches, and only there: "Fetches

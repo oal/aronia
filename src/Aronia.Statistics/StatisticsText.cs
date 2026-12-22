@@ -100,6 +100,9 @@ public static class StatisticsText
     private static bool IsHidden(Rune rune) => Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
         or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
+    /// <summary>What an at sign is escaped as, the fullwidth and the small one included.</summary>
+    private static readonly string[][] EscapedAts = [["40"], ["EF", "BC", "A0"], ["EF", "B9", "AB"]];
+
     /// <summary>An at sign, also of another width or still escaped (<c>%40</c>, <c>%2540</c>: escaped more than once): an email address.</summary>
     private static bool HasAt(string text)
     {
@@ -109,17 +112,38 @@ public static class StatisticsText
         }
         for (var i = text.IndexOf('%', StringComparison.Ordinal); i >= 0; i = text.IndexOf('%', i + 1))
         {
-            var rest = text.AsSpan(i + 1);
-            while (rest.StartsWith("25", StringComparison.Ordinal))
+            foreach (var at in EscapedAts)
             {
-                rest = rest[2..];
-            }
-            if (rest.StartsWith("40", StringComparison.Ordinal))
-            {
-                return true;
+                if (StartsEscaped(text.AsSpan(i), at))
+                {
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    /// <summary>Whether a text begins with these bytes, each escaped once or more.</summary>
+    private static bool StartsEscaped(ReadOnlySpan<char> text, string[] bytes)
+    {
+        foreach (var hex in bytes)
+        {
+            if (!text.StartsWith("%", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            text = text[1..];
+            while (text.StartsWith("25", StringComparison.Ordinal))
+            {
+                text = text[2..];
+            }
+            if (!text.StartsWith(hex, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            text = text[2..];
+        }
+        return true;
     }
 
     /// <summary>

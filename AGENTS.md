@@ -148,7 +148,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the text rules. A kind of finding is a row in `FindingRules` and in the plan's table. Test databases are copies of a shared template, which may already
   have the module's tables. Its operations are catalogued with `Module = "statistics"` (`x-aronia-module` in the committed OpenAPI document), and tests over
   all operations add `AddStatistics()` to their hosts. The site's side is `packages/client`'s `statistics.ts` and `collector.ts`, and `Aronia.Razor`'s
-  `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`).
+  `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`). What looks automated is written twice, on purpose
+  (`looksAutomated` in `collector.ts`, `KnownBots.LooksAutomated`), held by `bots.json`, which both suites run; so are the browser's body and its refusals
+  (`browserEvent`; `StatisticsEventJson`). Which bot it was and what may be stored (`StatisticsText`, `text.json`) are decided once, in the CMS.
   `StatisticsBenchmark` (`ARONIA_PERF=1`) holds `statistics.pages` to 300 ms at 100 000 pages.
   The admin's side ([13](docs/spec/13-admin.md#statistics)) is `packages/admin/src/pages/statistics` with `model/statistics.ts`: no rule of its own, not even
   which findings there are, and nothing on a host without the operations. `components/Charts.tsx` draws with SVG attributes (no `style`), people in

@@ -112,6 +112,7 @@ describe("To do", () => {
     // It is always about 28 days.
     expect(screen.queryByRole("button", { name: /Period/ })).toBeNull();
     expect(await screen.findByRole("heading", { name: "Most read" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /How they are counted/ }).getAttribute("href")).toBe("https://getaronia.com/docs/topics/statistics");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -406,7 +407,7 @@ describe("the states", () => {
     open("/statistics", { neverCounted: true });
     const steps = await screen.findByTestId("stats-setup");
     expect(steps.textContent).toContain("ARONIA_STATISTICS_TOKEN");
-    expect(within(steps).getByRole("link").getAttribute("href")).toContain("#statistics");
+    expect(within(steps).getByRole("link").getAttribute("href")).toBe("https://getaronia.com/docs/how-to/statistics");
     expect(screen.queryByRole("navigation", { name: "Statistics sections" })).toBeNull();
   });
 

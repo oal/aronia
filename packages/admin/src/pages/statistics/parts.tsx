@@ -9,8 +9,9 @@ import { Badge, Button, Notice, Panel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { changeOf, countedBefore, type Collecting, type Days, type Part } from "../../model/statistics.js";
 
-/** Where setting the module up is described. */
-export const STATISTICS_DOCS = "https://github.com/oal/aronia/blob/main/docs/spec/07-frontend.md#statistics";
+/** Where setting the module up is described, and what its numbers count and leave out. */
+const SETUP_DOCS = "https://getaronia.com/docs/how-to/statistics";
+const COUNTING_DOCS = "https://getaronia.com/docs/topics/statistics";
 
 /** A site's findings (the last 28 days), with what it counts and whether the person sees the whole site. */
 export function useFindings(site: string | null, enabled = true) {
@@ -95,13 +96,30 @@ export function SetUp() {
         </ol>
         <p className="muted">{t("stats.setup.when")}</p>
         <p>
-          <a href={STATISTICS_DOCS} target="_blank" rel="noreferrer">
-            {t("stats.setup.docs")}
-            <span className="visually-hidden"> {t("stats.setup.newTab")}</span>
-          </a>
+          <DocsLink href={SETUP_DOCS}>{t("stats.setup.docs")}</DocsLink>
         </p>
       </div>
     </Panel>
+  );
+}
+
+function DocsLink({ href, children }: { href: string; children: ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+      <span className="visually-hidden"> {t("stats.docs.newTab")}</span>
+    </a>
+  );
+}
+
+/** Under every tab: the numbers aren't another analytics tool's, and where it says why. */
+export function HowCounted() {
+  const { t } = useI18n();
+  return (
+    <p className="stats-note" data-testid="stats-how-counted">
+      {t("stats.counted.text")} <DocsLink href={COUNTING_DOCS}>{t("stats.counted.docs")}</DocsLink>
+    </p>
   );
 }
 

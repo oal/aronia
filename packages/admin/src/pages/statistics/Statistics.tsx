@@ -12,7 +12,7 @@ import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { hostOf, siteLabel } from "../../model/site.js";
 import { DAYS, DEFAULT_DAYS, neverCounted, readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type Days, type MissingSearch, type PagesSearch, type SearchesSearch } from "../../model/statistics.js";
-import { OffHere, SetUp, useStatisticsSite } from "./parts.js";
+import { HowCounted, OffHere, SetUp, useStatisticsSite } from "./parts.js";
 
 const TABS = [
   { to: "/statistics", label: "stats.tab.toDo", wholeSite: false, read: readPeriod },
@@ -113,6 +113,7 @@ function Section({ children }: { children?: ReactNode }) {
         {data ? <OffHere collecting={data.collecting} /> : null}
         {/* Afresh for another site or period: what was opened there goes with it. */}
         <Fragment key={`${site} ${period.days ?? DEFAULT_DAYS}`}>{children ?? <Outlet />}</Fragment>
+        <HowCounted />
       </div>
     </div>
   );

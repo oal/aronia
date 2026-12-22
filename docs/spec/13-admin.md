@@ -2003,7 +2003,8 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
-- When nothing is collected yet, or this host doesn't count, the section says why and what to do.
+- When nothing is collected yet, or this host doesn't count, the section says why and what to do. Every tab ends with a line saying that its numbers won't
+  match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
   strangers: they are shown as text, and wrap wherever they are long.
 
