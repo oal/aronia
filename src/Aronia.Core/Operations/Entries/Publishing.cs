@@ -124,7 +124,7 @@ internal static class Publishing
         var was = VisibilityRule.Parse(before.Entry.EffectiveVisibility);
         if (!was.Implies(own))
         {
-            var referrers = await state.RequiredReferrersAsync(after.Entry.Id, ct).ConfigureAwait(false);
+            var referrers = await state.RequiredReferrersAsync([after.Entry.Id], ct).ConfigureAwait(false);
             await state.PrefetchEffectiveAsync(referrers.Select(r => r.FromEntryId), ct).ConfigureAwait(false);
             foreach (var row in referrers)
             {
@@ -161,23 +161,7 @@ internal static class Publishing
     private static async ValueTask CheckDescendantReferrersAsync(OperationContext ctx, FutureState state, Guid root, VisibilityRule rootAfter,
         List<(string Pointer, string Message, Guid Target, VisibilityRule Needs)> problems, CancellationToken ct)
     {
-        var computed = new Dictionary<Guid, VisibilityRule> { [root] = rootAfter };
-        var narrowed = new Dictionary<Guid, VisibilityRule>();
-        foreach (var row in await ctx.Content.GetVisibilityTreeAsync([root], ct).ConfigureAwait(false))
-        {
-            if (state.Get(row.EntryId) is not null)
-            {
-                computed[row.EntryId] = await state.EffectiveVisibilityAsync(row.EntryId, ct).ConfigureAwait(false);
-                continue;
-            }
-            var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
-            var now = Visibilities.Effective(ctx.Schema, row.Type, row.Visibility, above);
-            computed[row.EntryId] = now;
-            if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
-            {
-                narrowed[row.EntryId] = now;
-            }
-        }
+        var (computed, narrowed) = await NarrowedBelowAsync(ctx, state, new() { [root] = rootAfter }, ct).ConfigureAwait(false);
         if (narrowed.Count == 0)
         {
             return;
@@ -198,6 +182,72 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// The placed descendants of tree pages (<paramref name="computed"/>, with what they will be, which it adds the descendants' to) that the
+    /// publish doesn't change itself and whose effective visibility narrows with theirs.
+    /// </summary>
+    private static async ValueTask<(Dictionary<Guid, VisibilityRule> Computed, Dictionary<Guid, VisibilityRule> Narrowed)> NarrowedBelowAsync(OperationContext ctx, FutureState state,
+        Dictionary<Guid, VisibilityRule> computed, CancellationToken ct)
+    {
+        var narrowed = new Dictionary<Guid, VisibilityRule>();
+        foreach (var row in await ctx.Content.GetVisibilityTreeAsync([.. computed.Keys], ct).ConfigureAwait(false))
+        {
+            if (state.Get(row.EntryId) is not null)
+            {
+                computed[row.EntryId] = await state.EffectiveVisibilityAsync(row.EntryId, ct).ConfigureAwait(false);
+                continue;
+            }
+            var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
+            var now = Visibilities.Effective(ctx.Schema, row.Type, row.Visibility, above);
+            computed[row.EntryId] = now;
+            if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
+            {
+                narrowed[row.EntryId] = now;
+            }
+        }
+        return (computed, narrowed);
+    }
+
+    /// <summary>
+    /// Reads what requires the entries a publish takes down or narrows, all at once, for <see cref="CheckReferrersAsync"/> and
+    /// <see cref="CheckReferenceVisibilityAsync"/>: one of many pages listed in the same places would otherwise read each version that lists it again.
+    /// </summary>
+    public static async ValueTask PrefetchReferrersAsync(OperationContext ctx, FutureState state, IEnumerable<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var ids = new HashSet<Guid>();
+        var roots = new Dictionary<Guid, VisibilityRule>();
+        foreach (var (before, after) in outcomes.Select(o => (o.Before, o.After)))
+        {
+            var live = state.LiveKeys(after);
+            if (state.LiveKeys(before).Any(k => !live.Contains(k)))
+            {
+                ids.Add(after.Entry.Id);
+            }
+            if (live.Count == 0)
+            {
+                continue;
+            }
+            var own = await state.EffectiveVisibilityAsync(after.Entry.Id, ct).ConfigureAwait(false);
+            if (!VisibilityRule.Parse(before.Entry.EffectiveVisibility).Implies(own))
+            {
+                ids.Add(after.Entry.Id);
+                if (after.Type.IsTreePage && after.Placement is not null)
+                {
+                    roots[after.Entry.Id] = own;
+                }
+            }
+        }
+        // Alone, its own check reads the same.
+        if (roots.Count > 0 && ids.Count > 1)
+        {
+            ids.UnionWith((await NarrowedBelowAsync(ctx, state, roots, ct).ConfigureAwait(false)).Narrowed.Keys);
+        }
+        if (ids.Count > 0)
+        {
+            await state.PrefetchReferrersAsync(ids, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// The other direction: an entry can't stop being live where published content requires it. Every required
     /// reference published content will hold to the entry must still resolve, through the referrer's locale fallback
     /// chain (a manual redirect's <c>to</c> through its from-path's locale chain), once the change is made (a referrer
@@ -206,7 +256,7 @@ internal static class Publishing
     public static async ValueTask CheckReferrersAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
         var entryId = after.Entry.Id;
-        var referrers = await state.RequiredReferrersAsync(entryId, ct).ConfigureAwait(false);
+        var referrers = await state.RequiredReferrersAsync([entryId], ct).ConfigureAwait(false);
         if (referrers.Count == 0)
         {
             return;
@@ -284,12 +334,12 @@ internal static class Publishing
 
     /// <summary>
     /// Refuses <c>[Unique]</c> values another live entry of the type will have in the same site and locale. Runs under
-    /// the publish lock, so two publishes can't both take a value.
+    /// the publish lock, so two publishes can't both take a value. A retired field's value, which nobody can change, isn't checked.
     /// </summary>
     public static async ValueTask CheckUniqueAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
     {
         var type = after.Type;
-        var unique = type.Fields.Where(f => f.Constraints.Unique).ToList();
+        var unique = type.Fields.Where(f => f.Constraints.Unique && !f.Retired).ToList();
         if (unique.Count == 0)
         {
             return;

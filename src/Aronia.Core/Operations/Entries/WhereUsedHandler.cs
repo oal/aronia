@@ -34,7 +34,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
             After = after,
         }, ct).ConfigureAwait(false);
         var rows = found.Select(r => r.Reference).ToList();
-        var page = rows.Take(limit).ToList();
+        var page = await RequiredReferences.AsNowAsync(ctx, [.. rows.Take(limit)], ct).ConfigureAwait(false);
 
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale) ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId);
         var ids = page.SelectMany(r => new[] { r.FromEntryId, r.ToEntryId }).Append(entryId).Distinct().ToList();

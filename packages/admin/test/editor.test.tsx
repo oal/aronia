@@ -172,6 +172,25 @@ describe("the entry editor's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows everything inside a retired field read-only, with nothing marked as required", async () => {
+    // Only the retired list, the retired object and what is in them.
+    const retired = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { [key: string]: Json }[] }[]; objects: { fields: { [key: string]: Json }[] }[] };
+    const article = retired.types.find((ty) => ty.key === "article")!;
+    article.fields = article.fields
+      .filter((f) => ["heading", "sections", "seo"].includes(f["key"] as string))
+      .map((f) => (f["key"] === "heading" ? { ...f, required: false } : { ...f, retired: true, required: true }));
+    retired.objects[0]!.fields[0]!["required"] = true;
+    const fake = host({
+      more: (call) => (pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: retired as unknown as Json } } : undefined),
+    });
+    await open(fake);
+    for (const name of ["Headline", "Title"]) expect(screen.getByRole("textbox", { name })).toHaveProperty("readOnly", true);
+    expect(screen.getByRole("textbox", { name: "Heading" })).toHaveProperty("readOnly", false);
+    expect(document.querySelector(".field-required-mark")).toBeNull();
+    expect(document.querySelector(".form-legend")?.textContent ?? "").not.toContain("Required");
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("shows the model's labels in Norwegian", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);

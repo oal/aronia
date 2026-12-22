@@ -262,7 +262,8 @@ public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Life
 
 /// <summary>
 /// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the
-/// draft's entry, locale and changeset) to an entry, with its field path.
+/// draft's entry, locale and changeset) to an entry, with its field path. <see cref="Required"/> is as the model had it when the row
+/// was written: a rule goes by <see cref="Aronia.Operations.Entries.RequiredReferences"/>.
 /// </summary>
 public sealed record ReferenceRow(
     Guid FromEntryId,
@@ -274,7 +275,11 @@ public sealed record ReferenceRow(
     string FieldPath,
     Guid ToEntryId,
     string Kind,
-    bool Required);
+    bool Required)
+{
+    /// <summary>The stored type of the referring entry, where a read of the references to an entry, or of a where-used page, says it.</summary>
+    public string? FromType { get; init; }
+}
 
 /// <summary>
 /// What entries.whereUsed reads: the references to <see cref="EntryId"/> (incoming) or from it, published only or with the

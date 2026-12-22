@@ -943,7 +943,7 @@ public static class SchemaPlanner
             }
             if (!old.Required && field.Required)
             {
-                steps.Add(Require(path, field.Key) with { Object = obj.Name });
+                steps.Add(Require(path, field) with { Object = obj.Name });
             }
             var changes = new List<string>();
             var (safe, check) = PlanRules(old, field, renames, changes);
@@ -1241,7 +1241,7 @@ public static class SchemaPlanner
         }
         if (!old.Required && field.Required)
         {
-            steps.Add(Require(path, field.Key) with { Type = type });
+            steps.Add(Require(path, field) with { Type = type });
         }
         if (Indexed(old) != Indexed(field))
         {
@@ -1275,10 +1275,13 @@ public static class SchemaPlanner
             : $"Change '{path}' from {Describe(old)} to {Describe(field)} (add a new field, migrate the content with a content migration, then retire this one)";
 
     /// <summary>The step of a field that becomes required, without what it is a field of.</summary>
-    private static SchemaStep Require(string path, string field) => new()
+    private static SchemaStep Require(string path, FieldSchema field) => new()
     {
-        Kind = SchemaStepKind.Require, Field = field, ConsumerSafe = false, Check = SchemaCheck.Required,
-        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again)",
+        Kind = SchemaStepKind.Require, Field = field.Key, ConsumerSafe = false, Check = SchemaCheck.Required,
+        Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again" +
+            (field is { Retired: false, Kind: FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link }
+                ? "; what published entries point to in it can't be unpublished or deleted from then on)"
+                : ")"),
     };
 
     /// <summary>

@@ -397,7 +397,8 @@ browser's is `writemodeFlow` (`E2E_ONLY=writemode`), and the demonstration's `wr
 Each field shows its label and description from the manifest, falling back to the field's key
 ([Languages](#languages)). Fields are ordered by `[Display(Order)]`, then declaration order, and grouped by
 `[Display(Group)]` into sections, ordered by where each group's first field is. `[Hidden]` fields aren't shown; `[ReadOnly]`,
-`[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks.
+`[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks, each with
+everything inside it; nothing that is read-only is marked as required.
 Required fields and constraints are marked from the manifest; they are hints, and the core decides.
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
@@ -1213,7 +1214,7 @@ conflicts, history and permissions are the form's and nothing is written any oth
   without it** (what was saved stays) and, when there is something to undo, **Undo changes**.
   A link followed on the page is the exception: the page is gone before the admin hears of it.
 - **What can't be changed** is shown read-only with why: someone else is editing the entry, or the person may not. No
-  lease is taken for it. Another entry's region, a shared component's and a hidden field's offer the editor, as before.
+  lease is taken for it. A field inside one that can't be written says why as the form does beside that one ("No longer used"). Another entry's region, a shared component's and a hidden field's offer the editor, as before.
 - **The assistant.** Its window stays usable beside a popover (the popover is drawn over it where they must meet) and
   behind a dialog; the drawer hides it while open, since a phone has no room for both. An open field counts as editing: the
   preview waits with following the assistant's changeset until it closes. Pointing goes to the assistant, not to a field.

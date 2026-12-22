@@ -338,7 +338,8 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
 - **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
   approval, scheduling and publishing. It checks the resulting published state as a whole:
   - field validation on every merged result (required fields, constraints, and the component types, reference targets, and
-    rich-text nodes and marks each field allows now);
+    rich-text nodes and marks each field allows now), apart from retired fields and everything in them
+    ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
@@ -749,7 +750,11 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
-  target of a required `Link`), and always for a shared component. A required reference from a document in locale L
+  target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
+  a field retired, made writable again or made required counts so for what was published before, without publishing it again (the
+  index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
+  field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
+  on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
   is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
   the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
@@ -775,7 +780,9 @@ A `[Computed]` get-only property of an entry type (`public int ReadingMinutes =>
 evaluated by the model's generated code from the entry's complete fields when it is published, stored in its
 published documents beside the fields, and returned and typed with them. A value that can't be computed fails the
 publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
-as the C# type yet (a required field is missing). Computed values in input are ignored. Until a schema change's
+as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
+back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
+and one that fails on that fails the publish as any other failure in it does. Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
 ## Assets
