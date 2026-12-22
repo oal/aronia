@@ -88,11 +88,11 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         }
         await ExecuteAsync("SELECT 1 FROM transform_cache WHERE blob_sha256 = $1 FOR UPDATE", ct, Sql.Text(sha256)).ConfigureAwait(false);
         return await SingleAsync($"""
-            WITH gone AS (DELETE FROM blobs b WHERE b.sha256 = $2 AND {Old} AND NOT {Referenced} RETURNING b.sha256, b.storage_key),
+            WITH gone AS (DELETE FROM blobs b WHERE b.sha256 = $2 AND {Old} AND NOT {Referenced} RETURNING b.sha256, b.storage_key, b.metadata),
             files AS (
-                INSERT INTO removed_files (storage_key, blob_sha256, removed_at)
-                SELECT storage_key, sha256, $3 FROM gone
-                UNION ALL SELECT t.storage_key, t.blob_sha256, $3 FROM transform_cache t JOIN gone ON gone.sha256 = t.blob_sha256
+                INSERT INTO removed_files (storage_key, blob_sha256, removed_at, pending)
+                SELECT storage_key, sha256, $3, metadata ? 'fallthrough' FROM gone
+                UNION ALL SELECT t.storage_key, t.blob_sha256, $3, false FROM transform_cache t JOIN gone ON gone.sha256 = t.blob_sha256
                 ON CONFLICT (storage_key) DO NOTHING)
             SELECT sha256 FROM gone
             """, r => r.GetString(0), ct, Sql.Time(before), Sql.Text(sha256), Sql.Time(at)).ConfigureAwait(false) is not null;

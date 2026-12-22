@@ -414,7 +414,10 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                 await ctx.Platform.ForgetRemovedFilesAsync([key], cancellationToken).ConfigureAwait(false);
                 if (existing.StorageKey != key)
                 {
-                    await ctx.Platform.AddRemovedFileAsync(staged.Sha256, existing.StorageKey, ctx.Now, cancellationToken).ConfigureAwait(false);
+                    // A fetch from a sync source may still be putting its file under the old key: that one waits out the grace.
+                    await (existing.Metadata.ContainsKey("fallthrough")
+                        ? ctx.Platform.AddPendingRemovedFileAsync(staged.Sha256, existing.StorageKey, ctx.Now, cancellationToken)
+                        : ctx.Platform.AddRemovedFileAsync(staged.Sha256, existing.StorageKey, ctx.Now, cancellationToken)).ConfigureAwait(false);
                 }
                 return (existing with { StorageKey = key }, false);
             }

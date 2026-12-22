@@ -701,6 +701,10 @@ decompression-bomb checks):
     before the row commits: the transaction that named it removes the pending row, and otherwise the collector takes the file
     once its grace has passed (an hour), checking again for a row naming it. Its own cleanup after commit runs outside the
     transaction, and a failure there leaves the pending row for the collector.
+  - The file of a blob that falls through to a sync source ([11](11-dx-testing.md#environment-sync)) is put by a fetch that
+    holds no lock and may end after its row is gone. So when the collector removes such a row, or an upload gives it
+    another file, its old key is recorded pending too and its file goes once the grace has passed. A fetch has ended by
+    then (`Aronia:Sync:Timeout`, 30 seconds; keep it well under the hour), and fetching writes nothing for this.
   - A run that stops part way leaves rows in `removed_files`, and the next run of either job finishes them. A file that can't be
     deleted keeps no other from going, and the run fails with its reason.
   - A render is stored before it is recorded. When its blob was collected meanwhile, or another request recorded the same

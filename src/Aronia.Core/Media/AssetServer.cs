@@ -648,13 +648,15 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 /// outside any other. Nothing written since can name one (<see cref="BlobKeys"/>), so it doesn't matter how late a delete
 /// comes or how often; whatever a run leaves, the next one finishes. An upload's key is recorded here <see cref="Pending"/>
 /// before its file is put and taken out when its row commits; one left by a failed write or a stopped host goes once it is
-/// older than <see cref="PendingGrace"/>, so a file an upload is still finishing is never taken.
+/// older than <see cref="PendingGrace"/>, so a file an upload is still finishing is never taken. The key of a removed blob
+/// that fell through to a sync source waits as long: a fetch that began before the row went puts its file by then, and a
+/// delete before the put would leave a file nothing lists.
 /// </summary>
 internal static class RemovedFiles
 {
     private const int Page = 100;
 
-    /// <summary>How long an upload's pending key waits for its row to commit before the collector removes its file.</summary>
+    /// <summary>How long a pending key waits (for an upload's row to commit, or a fetch to end) before the collector removes its file.</summary>
     public static readonly TimeSpan PendingGrace = TimeSpan.FromHours(1);
 
     public static async Task DeleteAsync(JobContext context, IBlobStore? store, CancellationToken cancellationToken)

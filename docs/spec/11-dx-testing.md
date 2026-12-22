@@ -775,9 +775,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     `refused` (restricted there, and the source refused the token the signed URL), `unreachable` or `unknownSource` (the
     source it came from is no longer configured). The fetches happen before the operation's transaction opens (the
     executor's preparation step, `IOperationPreparer`): the page is read in a short read of its own and the sources are
-    asked with no connection, lock or SQLite writer held. The transaction then only writes: a fetched blob's grace
-    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes to
-    `removed_files`), and a present or fetched blob's `metadata.fallthrough` is removed. The answer lists each file and
+    asked with no connection, lock or SQLite writer held. The transaction then only writes: a present or fetched blob's grace
+    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes
+    with [the removed files](10-platform.md#removing-files), after their grace), and its `metadata.fallthrough` is removed. The answer lists each file and
     says how many still fall through from every source (`left`, the failed ones included), with `next` and `more`. Running it again is safe: it looks only at what still falls through, so it fetches what failed
     and nothing twice. A dry run lists what it would fetch (`wouldFetch`). On a restored database it is
     `unavailable`/`restoredDatabase`. Transforms aren't fetched: they are derived, and this host renders them from the
