@@ -566,7 +566,9 @@ comes due.
   shared view's revisions live on the part; a changeset draft carries its own view revisions; a part a changeset
   hasn't forked reads with the published view's revisions (`parts.published_revision`, `published_field_revisions`),
   so a stale patch into a changeset is checked against publishes too. A publish that changes the view under any draft
-  bumps that view's revisions.
+  bumps that view's revisions. A write to a draft takes a number for one layer only (moving a shared draft into a
+  changeset takes two), and its event records which; a publish's number belongs to every view
+  ([06](06-api.md#concurrency-and-idempotency)).
 - **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
   parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
   published base versions (the content of fields the draft doesn't change), own and effective visibility, placement or

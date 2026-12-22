@@ -585,6 +585,19 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   When an agent's untargeted write would have opened its per-client changeset, the refusal rolled that back, so it names
   no id and the `fix` is `changesets.create`: create one changeset for the work, or use one already created for it, read
   the entry there, and name that changeset in every later write (a named changeset doesn't become the per-client one).
+- **Which layer a revision was written in** is read from the event log, the one place that keeps it: `entry.draftSaved`
+  and `changeset.entryAdded` carry the entry, the changeset (none for the shared draft) and the `revision`. A patch that
+  changes something is refused (`revisionMismatch`) when its `baseRevision` was written in another layer than the one it
+  goes to, even though that number is no newer than the view's own and no field changed since: it says nothing of what
+  this view showed. These are never refused for that:
+  - a revision the view has shown, however old, whatever has changed in it since;
+  - a revision a publish took. A publish changes what every view without a draft of the part shows, and rebases the
+    drafts of the others, so its number may have been read in any of them. A base read after a publish in one view is
+    therefore not told from the same number read in another;
+  - a revision with no such event: 0, a schema plan's, and one whose event `Aronia:Retention:DraftEvents` (90 days) has
+    removed. Such a base is checked by the rules above alone.
+
+  The view's current revision needs no lookup; an older one is found by reading the entry's events back to it.
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
   see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,

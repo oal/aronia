@@ -3612,7 +3612,7 @@
           {
             "code": "conflict",
             "reason": "revisionMismatch",
-            "description": "The draft or changeset moved on since the revision or version sent.",
+            "description": "The draft or changeset moved on since the revision or version sent, or the revision was read in another view.",
             "hint": "Read it again where the write goes (an entry with the same changeset, or without one for the shared draft) and retry with that revision (sys.revision, or the ETag)."
           },
           {

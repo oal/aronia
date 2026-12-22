@@ -168,7 +168,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             outcome = await PatchForkAsync(op, ctx, working, current, fork!(loaded.Entry.Revision + 1, touched, null).CurrentFields(locale), locale, kept, stored, ct).ConfigureAwait(false);
         }
-        CheckBaseRevision(ctx, op, loaded, locale, target, current, outcome);
+        await CheckBaseRevisionAsync(ctx, op, loaded, locale, target, current, outcome, ct).ConfigureAwait(false);
         if (outcome.ChangedFields.Contains("parent"))
         {
             await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
@@ -380,9 +380,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
     /// <summary>
     /// A patch applies when the draft moved on since the caller's revision, as long as none of the top-level fields it
-    /// changes changed since then. Identical values are never a conflict. A component list counts as one field.
+    /// changes changed since then. Identical values are never a conflict. A component list counts as one field. A revision
+    /// written in another layer says nothing about what this one showed, so a patch that changes something is refused with it.
     /// </summary>
-    private static void CheckBaseRevision(OperationContext ctx, UpdateEntry op, LoadedEntry loaded, string? locale, ResolvedTarget target, JsonObject current, PatchOutcome outcome)
+    private static async ValueTask CheckBaseRevisionAsync(OperationContext ctx, UpdateEntry op, LoadedEntry loaded, string? locale, ResolvedTarget target, JsonObject current,
+        PatchOutcome outcome, CancellationToken ct)
     {
         if (op.BaseRevision is not { } baseRevision)
         {
@@ -399,6 +401,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var conflicts = outcome.ChangedFields.Where(f => loaded.FieldRevision(f, locale) > baseRevision).ToList();
         if (conflicts.Count == 0)
         {
+            // Its current revision is this view's own, whoever wrote it: most writes need no look at the log.
+            if (baseRevision != revision && outcome.Changes.Count > 0
+                && await ctx.Session.Events.IsRevisionOfAnotherLayerAsync(loaded.Entry.Id, baseRevision, target.Layer, ct).ConfigureAwait(false))
+            {
+                var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "send that sys.revision as baseRevision");
+                throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                    $"The base revision {baseRevision} was read in another view, not in {BaseRevisions.View(ctx, target)}, which is at revision {revision}.", hint, fix: fix);
+            }
             return;
         }
 
