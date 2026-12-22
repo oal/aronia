@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { EditorSession, type Entry } from "../src/editor/session.js";
 import { pointerToPath } from "../src/model/problems.js";
 import { readForm } from "../src/model/form.js";
-import { pathOf } from "../src/model/patch.js";
+import { pathOf, type Shape } from "../src/model/patch.js";
 
 const manifest: JsonValue = {
   types: [
@@ -106,6 +106,62 @@ describe("changes that come to nothing", () => {
     session.op({ op: "remove", path: "sections", key: "n1" });
     await session.flush();
     expect([session.state, session.unsaved]).toEqual(["saved", false]);
+    session.dispose();
+  });
+});
+
+describe("Undo in a field open over the page, once theirs is shown in a conflict", () => {
+  const withBox = (revision: number, fields: { [key: string]: JsonValue }): Entry =>
+    ({ ...entry(revision), fields: { heading: "H", box: { key: "b1", type: "hero", sys: { ref: null }, fields } } }) as unknown as Entry;
+  const kinds: { [type: string]: { [field: string]: string } } = { article: { heading: "text", box: "component" }, hero: { headline: "text", note: "text" } };
+  const shape: Shape = {
+    root: { type: "article" },
+    field: (scope, key) => {
+      const kind = "type" in scope ? kinds[scope.type]?.[key] : undefined;
+      return kind ? { kind, object: null } : undefined;
+    },
+  };
+  const open = (answers: (() => Promise<unknown>)[]) =>
+    new EditorSession({ call: (operation: string) => (operation === "entries.events" ? Promise.resolve({ items: [], next: null }) : answers.shift()!()) } as unknown as AuthoringClient,
+      { entry: "e1", locale: null, changeset: null }, withBox(3, { headline: "Box", note: "N" }), { delay: 1e9, shape });
+
+  it("takes back a text the core saved in another form than it was typed in", async () => {
+    const session = open([() => Promise.resolve({ entry: withBox(4, { headline: "A", note: "N" }), warnings: [] })]);
+    session.trackUndo(["box"]);
+    session.set("box.headline", " A ");
+    await session.flush();
+    session.set("box", null);
+    session.refreshed(withBox(5, { headline: "A", note: "Kari's" }));
+    expect(session.conflictList().map((c) => c.path)).toEqual(["box"]);
+    session.undo();
+    expect([session.valueAt("box.headline"), session.valueAt("box.note")]).toEqual(["Box", "Kari's"]);
+    session.dispose();
+  });
+
+  it("goes back to a text typed before the field was opened as the core saved it", async () => {
+    const session = open([() => Promise.resolve({ entry: withBox(4, { headline: "A", note: "N" }), warnings: [] })]);
+    session.set("box.headline", " A ");
+    session.trackUndo(["box"]);
+    await session.flush();
+    session.set("box", null);
+    session.refreshed(withBox(5, { headline: "A", note: "Kari's" }));
+    session.undo();
+    expect([session.valueAt("box.headline"), session.valueAt("box.note")]).toEqual(["A", "Kari's"]);
+    session.dispose();
+  });
+
+  it("doesn't write a value typed before the field was opened and refused after", async () => {
+    const refused = () => Promise.reject(new AroniaError({ title: "Invalid", status: 400, code: "validation", reason: "fieldInvalid", detail: "Invalid", hint: null, fix: null, errors: [] }));
+    const session = open([refused, () => Promise.resolve(withBox(3, { headline: "Box", note: "N" }))]);
+    session.set("box.headline", "Far too long");
+    session.trackUndo(["box"]);
+    await session.flush();
+    expect(session.heldAt().map((h) => pathOf(h.change))).toEqual(["box.headline"]);
+    session.set("box", null);
+    session.refreshed(withBox(4, { headline: "Box", note: "Kari's" }));
+    session.undo();
+    expect(session.buffer.pending.map((c) => JSON.stringify(c)).filter((c) => c.includes("Far too long"))).toEqual([]);
+    expect(session.valueAt("box.note")).toBe("Kari's");
     session.dispose();
   });
 });
