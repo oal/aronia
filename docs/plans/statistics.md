@@ -8,8 +8,9 @@ in [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.m
 (`packages/client`, `tanstack-start`, `astro`, `razor`, `src/Aronia.Razor`, samples and starters) and **the admin** (`packages/admin`). A change to
 a name, a limit or a rule here is a change for the others: change this page in the same commit.
 
-**Status.** The core and the front ends are built: `Aronia.Statistics` with both stores, every operation with its MCP and assistant tool, the module in
-the committed OpenAPI document and the typed client, the three front ends, the samples and the starters. Not built: the admin.
+**Status.** Built, in all three parts: `Aronia.Statistics` with both stores, every operation with its MCP and assistant tool, the module in
+the committed OpenAPI document and the typed client, the three front ends, the samples and the starters, and the admin with its
+demonstration.
 
 ## What it is
 
@@ -628,9 +629,9 @@ lede "How people and AI find and read the site." It follows the site switcher; u
 | Tab | Route | Calls | Shows |
 |---|---|---|---|
 | **To do** | `/statistics` | `findings`, `site` | "{n} things worth a look, from the last 28 days." or "Nothing needs you right now."; the three groups; each finding with its count and unit, title, why, action and **Dismiss** (then a toast with **Undo**). Beside them "Read by people" and "Fetched by AI" (total, change, a daily chart each) and "Most read" (`pages`, 5; **All numbers**) |
-| **Pages** | `/statistics/pages?filter&sort&entry&locale` | `pages`, `entry` | Filter chips with counts; Page, Views (sortable), a sparkline, Change, Fetched by AI (sortable); `entry` opens the page panel beside it (a sheet on a phone) |
-| **Searches** | `/statistics/searches?filter` | `searches` | Search, Times, Results ("None" as a badge), Led to a click; a row opens the entries people chose; "{n} more searches were made fewer than 3 times" |
-| **Missing pages** | `/statistics/missing?by` | `missing` | Address, Requests, **Create redirect**; a People / AI and other bots switch, never one list |
+| **Pages** | `/statistics/pages?filter&sort&entry&locale` | `pages`, `entry` | Filter chips with counts ("Read less, fetched as much" not for 90 days, which the core can't tell); Page with its type, its language when it isn't the site's default and when it was published, Views (sortable), a sparkline, Change ("New" only where the days before were counted), Fetched by AI (sortable); `entry` opens the page panel. With room beside the list the panel stands there, on the first page until one is chosen; without, it is a sheet |
+| **Searches** | `/statistics/searches?filter&term` | `searches` | Search, Times, Results ("None" as a badge), Led to a click; a row opens the entries people chose, `term`'s at once (To do's **See results**); "{n} more searches were typed only a few times" (how few is the host's `MinTermSearches`) |
+| **Missing pages** | `/statistics/missing?by` | `missing` | Address, Requests, **Create redirect** (the page is chosen by hand: only a finding has a `suggestion`); a People / AI and other bots switch, never one list |
 | **Sources** | `/statistics/sources` | `referrers`, `bots` | "Where people come from" and "Why bots fetch pages", as separate bars; the bots by name, under "Bots are counted by what they identify as." |
 
 - **Period**: `days` in the search parameters: Last 7 days, **Last 28 days**, Last 90 days, kept between tabs. Hidden on To do.

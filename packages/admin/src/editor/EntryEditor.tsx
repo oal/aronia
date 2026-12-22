@@ -50,6 +50,7 @@ import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { handedOver, partKey, received, waitingFor } from "./handOver.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
 import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
+import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
@@ -1270,6 +1271,7 @@ function Editor({
               }}
             />
             {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
+            {(type.kind === "page" || type.hasRoute) && sys.status !== "unpublished" ? <EntryStatisticsPanel site={sys.site ?? scope ?? chosenSite} entry={target.entry} locale={target.locale} /> : null}
           </div>
           </>
         ),
@@ -1300,6 +1302,7 @@ function Editor({
               }}
             />
             {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
+            {(type.kind === "page" || type.hasRoute) && sys.status !== "unpublished" ? <EntryStatisticsPanel site={sys.site ?? scope ?? chosenSite} entry={target.entry} locale={target.locale} /> : null}
           </div>
             </>,
             frame.side,

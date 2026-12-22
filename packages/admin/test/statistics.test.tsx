@@ -1,0 +1,427 @@
+// The Statistics section (docs/spec/13-admin.md#statistics, docs/plans/statistics.md item 12) against the fake host: when
+// it is there at all, its tabs and states, what a limited grant sees, dismissing with Undo, what a finding is answered
+// with, the charts by keyboard and as a table, and what the numbers say elsewhere without ever holding anything up.
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axisTop } from "../src/components/Charts.js";
+import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type Finding } from "../src/model/statistics.js";
+import { ids, libraryHost } from "../testing/fixtures.js";
+import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
+import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler } from "./harness.js";
+
+const BASE = "/api/authoring/v1";
+
+/** How wide everything is laid out (happy-dom lays nothing out). */
+let width = 0;
+beforeEach(() => {
+  width = 0;
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+const calls = (host: FakeHost, part: string) => host.calls.filter((c) => c.path.startsWith(`${BASE}${part}`));
+function open(path: string, options: StatisticsOptions = {}, around: (inner: Handler) => Handler = (h) => h) {
+  const host = fakeHost(around(statisticsHost(options)));
+  return { host, ...renderAt(path, host) };
+}
+const tabs = async () => within(await screen.findByRole("navigation", { name: "Statistics sections" })).getAllByRole("link").map((a) => a.textContent);
+
+describe("the model", () => {
+  it("reads an address, and leaves out what it can't mean", () => {
+    expect(readPeriod({ days: "7" })).toEqual({ days: 7 });
+    expect(readPeriod({ days: "28" })).toEqual({});
+    expect(readPeriod({ days: "31" })).toEqual({});
+    expect(readPagesSearch({ days: 90, filter: "readLess", sort: "fetches" })).toEqual({ days: 90, sort: "fetches" });
+    expect(readPagesSearch({ filter: "rising", sort: "title", locale: "en" })).toEqual({ filter: "rising" });
+    expect(readSearchesSearch({ filter: "nonsense", term: 1984 })).toEqual({ term: "1984" });
+    expect(readMissingSearch({ by: "people" })).toEqual({});
+  });
+
+  it("says a change in the plan's words", () => {
+    expect(changeOf(0.019, 10, true)).toEqual({ kind: "none" });
+    expect(changeOf(-0.4, 10, true)).toEqual({ kind: "down", by: 0.4 });
+    expect(changeOf(5.01, 10, true)).toEqual({ kind: "new" });
+    expect(changeOf(null, 10, true)).toEqual({ kind: "new" });
+    // Nothing is new because the counting is.
+    expect(changeOf(null, 10, false)).toBeNull();
+    expect(countedBefore("2026-11-01", "2026-11-29", 28)).toBe(true);
+    expect(countedBefore("2026-11-02", "2026-11-29", 28)).toBe(false);
+    expect(countedBefore(null, "2026-11-29", 28)).toBe(false);
+  });
+
+  it("keeps a kind it doesn't know, last", () => {
+    const finding = (kind: string): Finding => ({ id: kind, kind, count: 1, unit: "views", locale: null });
+    expect(groupFindings([finding("tomorrow"), finding("notUpdated"), finding("missingPage")]).map((g) => g.id)).toEqual(["find", "old", "other"]);
+  });
+
+  it.each([
+    [0, 4],
+    [4, 4],
+    [5, 6],
+    [100, 100],
+    [101, 200],
+    [2412, 4000],
+  ])("tops the axis for %d at %d", (highest, top) => {
+    expect(axisTop(highest)).toBe(top);
+  });
+});
+
+describe("whether it is there", () => {
+  it("isn't on a host without the module, and nothing is asked", async () => {
+    const host = fakeHost(libraryHost());
+    renderAt("/", host);
+    await screen.findByText("April programme");
+    expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
+    expect(calls(host, "/statistics")).toEqual([]);
+    cleanup();
+    renderAt("/statistics", host);
+    await screen.findByRole("heading", { name: "Page not found" });
+    expect(calls(host, "/statistics")).toEqual([]);
+  });
+
+  it("doesn't show while what the person may do loads", async () => {
+    let answer: (value: Answer) => void = () => {};
+    const inner = statisticsHost();
+    const host = fakeHost((call) => (call.path === `${BASE}/access` ? new Promise<Answer>((resolve) => (answer = resolve)) : inner(call)));
+    renderAt("/statistics", host);
+    await screen.findAllByRole("link", { name: "Home" });
+    expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
+    answer((await inner({ method: "GET", path: `${BASE}/access`, body: null, authorization: null, idempotencyKey: null, file: null, confirmToken: null })) as Answer);
+    await screen.findAllByTestId("finding");
+    expect(screen.getAllByRole("link", { name: "Statistics" }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("To do", () => {
+  it("lists the findings in groups, with the site's numbers beside them", async () => {
+    open("/statistics");
+    expect(await screen.findAllByTestId("finding")).toHaveLength(6);
+    expect(screen.getByTestId("stats-count").textContent).toBe("6 things worth a look, from the last 28 days.");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(expect.arrayContaining(["People can't find it", "AI may be out of date", "Popular, but not updated in a year", "Read by people", "Fetched by AI"]));
+    expect(await tabs()).toEqual(["To do", "Pages", "Searches", "Missing pages", "Sources"]);
+    // It is always about 28 days.
+    expect(screen.queryByRole("button", { name: /Period/ })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Most read" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("dismisses a finding for everyone, and Undo brings it back", async () => {
+    const { host } = open("/statistics");
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss: interlibrary loan" }));
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("Dismissed for everyone.");
+    expect(screen.getAllByTestId("finding")).toHaveLength(5);
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getAllByTestId("finding")).toHaveLength(6));
+    expect(calls(host, "/statistics/findings/dismiss").map((c) => c.body)).toEqual([
+      { site: "main", finding: "f1" },
+      { site: "main", finding: "f1", undo: true },
+    ]);
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("It is back on the list."));
+  });
+
+  it("keeps the finding, and says why, when dismissing is refused", async () => {
+    open("/statistics", {}, (inner) => (call) => (call.path.includes("/dismiss") ? { status: 403, body: { code: "refused", reason: "missingPermission", title: "Refused", status: 403, detail: "Not yours to dismiss.", hint: null } } : inner(call)));
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss: interlibrary loan" }));
+    await screen.findByText(/Not yours to dismiss/);
+    expect(screen.getAllByTestId("finding")).toHaveLength(6);
+  });
+
+  it("says so when nothing needs anybody", async () => {
+    open("/statistics", { empty: true });
+    await screen.findByText("Nothing needs you right now.");
+  });
+
+  it("offers nothing to somebody who only reads", async () => {
+    open("/statistics", { readsOnly: true });
+    await screen.findAllByTestId("finding");
+    expect(screen.queryByRole("button", { name: /^(Dismiss|Create)/ })).toBeNull();
+    expect(screen.getAllByRole("link", { name: /^Open page/ })).toHaveLength(2);
+  });
+
+  it("creates a page through Content's own step, titled with the search", async () => {
+    open("/statistics");
+    fireEvent.click(await screen.findByRole("button", { name: "Create a page: interlibrary loan" }));
+    const dialog = await screen.findByRole("dialog", { name: "New page for “interlibrary loan”" });
+    fireEvent.click(await within(dialog).findByText("Landing page"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("textbox", { name: /Title/ }).value).toBe("interlibrary loan"));
+  });
+
+  it("shows what strangers typed as text", async () => {
+    open("/statistics", { long: true });
+    await screen.findAllByTestId("finding");
+    expect(document.querySelector("main b, main img, main script")).toBeNull();
+    expect(screen.getAllByText(/<b>interlibrary loan<\/b>/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the redirect dialog", () => {
+  const made: Handler = (call: Call) => (call.method === "POST" && call.path === `${BASE}/entries` ? { status: 201, body: { entry: { id: ids.board, type: "redirect", locale: null, sys: {}, fields: {} }, draft: null, changes: [], sideEffects: [], warnings: [] } } : undefined);
+
+  it("makes an ordinary redirect to the suggested page, in the row's locale, and opens it", async () => {
+    const { host } = open("/statistics", {}, (inner) => (call) => made(call) ?? inner(call));
+    fireEvent.click(await screen.findByRole("button", { name: "Create redirect: /hours" }));
+    const dialog = await screen.findByTestId("redirect-dialog");
+    expect(within(dialog).getByTestId("redirect-from").textContent).toBe("/hours");
+    expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Opening hours");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create redirect" }));
+    await waitFor(() => expect(host.calls.some((c) => c.path.startsWith(`${BASE}/entries/${ids.board}`))).toBe(true));
+    const create = host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/entries`);
+    expect(create?.body).toEqual({
+      type: "redirect",
+      site: "main",
+      target: "shared",
+      fields: { from: "/hours", to: { kind: "internal", ref: { id: ids.hours, type: "landingPage" }, anchor: null, query: null }, fromLocale: "en" },
+    });
+    expect(create?.idempotencyKey).toBeTruthy();
+  });
+
+  it("asks for a page when the core suggests none, and shows its refusal", async () => {
+    open("/statistics/missing", {}, (inner) => (call) =>
+      call.method === "POST" && call.path === `${BASE}/entries` ? { status: 409, body: { code: "conflict", reason: "redirectExists", title: "Refused", status: 409, detail: "A redirect from /jobs exists already.", hint: null } } : inner(call),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create redirect: /jobs" }));
+    const dialog = await screen.findByTestId("redirect-dialog");
+    expect(within(dialog).queryByTestId("redirect-to")).toBeNull();
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create redirect" }).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByTestId("redirect-choose"));
+    fireEvent.click((await screen.findAllByText("Garden talk in April")).at(-1)!);
+    await waitFor(() => expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Garden talk in April"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create redirect" }));
+    await within(dialog).findByText(/A redirect from \/jobs exists already/);
+  });
+});
+
+describe("Pages", () => {
+  it("filters and sorts by what is in the address, and keeps the period between tabs", async () => {
+    const { host } = open("/statistics/pages?days=7");
+    await screen.findByRole("table", { name: "Pages by how much they are read" });
+    fireEvent.click(screen.getByRole("button", { name: /Not updated in a year/ }));
+    await waitFor(() => expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Fetched by AI" }));
+    await waitFor(() => expect(calls(host, "/statistics/pages").some((c) => /days=7/.test(c.path) && /filter=notUpdated/.test(c.path) && /sort=fetches/.test(c.path))).toBe(true));
+    await waitFor(() => expect(screen.getByRole("columnheader", { name: "Fetched by AI" }).getAttribute("aria-sort")).toBe("descending"));
+    expect(screen.getByRole("link", { name: "Searches" }).getAttribute("href")).toContain("days=7");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("doesn't offer over 90 days what the core can't tell then", async () => {
+    open("/statistics/pages?days=90");
+    await screen.findByRole("table", { name: "Pages by how much they are read" });
+    expect(screen.queryByRole("button", { name: /Read less/ })).toBeNull();
+  });
+
+  it("opens a page's numbers in a sheet where there is no room beside the list", async () => {
+    width = 600;
+    open("/statistics/pages");
+    fireEvent.click(await screen.findByRole("link", { name: "Contact" }));
+    const sheet = await screen.findByRole("dialog", { name: "Contact" });
+    await within(sheet).findByText("OAI-SearchBot");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close the page's numbers" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows the first page's numbers beside the list where there is", async () => {
+    width = 1000;
+    open("/statistics/pages");
+    const panel = await screen.findByTestId("stats-page-panel");
+    await within(panel).findByText("Before the change");
+    expect(within(panel).getByText("Since the change")).toBeTruthy();
+    expect(within(panel).getByText("Never fetched")).toBeTruthy();
+    expect(within(panel).getByText("Pages served from a CDN's cache aren't counted.")).toBeTruthy();
+    expect(within(panel).getByText("141 clicks")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Searches, Missing pages and Sources", () => {
+  it("opens a search to the pages people chose, the named one at once", async () => {
+    open("/statistics/searches?filter=fewClicks&term=meeting%20room");
+    const opened = await screen.findByTestId("stats-opened");
+    expect(within(opened).getByRole("link", { name: "Home" })).toBeTruthy();
+    const row = screen.getByRole("button", { name: "meeting room" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.queryByTestId("stats-opened")).toBeNull());
+  });
+
+  it("says how many searches it leaves out, and no result as None", async () => {
+    open("/statistics/searches");
+    await screen.findByText(/143 more searches were for words typed only a few times/);
+    expect(screen.getAllByText("None")).toHaveLength(2);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("keeps people and bots in lists of their own", async () => {
+    const { host } = open("/statistics/missing");
+    await screen.findByText("/summer-reading-2025");
+    fireEvent.click(screen.getByRole("radio", { name: "AI and other bots" }));
+    await screen.findByText("GPTBot and OAI-SearchBot");
+    expect(screen.queryByText("/summer-reading-2025")).toBeNull();
+    expect(calls(host, "/statistics/missing").map((c) => /by=(\w+)/.exec(c.path)?.[1])).toEqual(["people", "bots"]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says bots are counted by what they say they are", async () => {
+    open("/statistics/sources");
+    await screen.findByText("Bots are counted by what they identify as.");
+    expect(screen.getByText("At least: their apps often don't say")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Show 2 more" }));
+    expect(screen.getByText("Other sites, not kept apart")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("a grant that doesn't reach the whole site", () => {
+  it("has To do without the site's numbers, and Pages", async () => {
+    const { host } = open("/statistics", { limited: true });
+    expect(await screen.findAllByTestId("finding")).toHaveLength(2);
+    expect(await tabs()).toEqual(["To do", "Pages"]);
+    expect(screen.queryByRole("heading", { name: "Read by people" })).toBeNull();
+    expect(calls(host, "/statistics/site")).toEqual([]);
+  });
+
+  it("offers more when a part of the list held nothing to see", async () => {
+    open("/statistics/pages", { limited: true, reach: true });
+    await screen.findByText(/There are more/);
+    expect(screen.getByRole("button", { name: "All pages" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("link", { name: "Opening hours" });
+  });
+
+  it.each(["searches", "missing", "sources"])("shows the core's refusal at %s, once", async (tab) => {
+    open(`/statistics/${tab}`, { limited: true });
+    await waitFor(() => expect(screen.getAllByText(/needs 'statistics.read' on all of the site/)).toHaveLength(1));
+  });
+});
+
+describe("the states", () => {
+  it("says what is left to do where nothing was ever counted", async () => {
+    open("/statistics", { neverCounted: true });
+    const steps = await screen.findByTestId("stats-setup");
+    expect(steps.textContent).toContain("ARONIA_STATISTICS_TOKEN");
+    expect(within(steps).getByRole("link").getAttribute("href")).toContain("#statistics");
+    expect(screen.queryByRole("navigation", { name: "Statistics sections" })).toBeNull();
+  });
+
+  it.each([
+    ["disabled", "Nothing is counted here"],
+    ["restored", "This is a copy, and nothing is counted here"],
+  ] as const)("says a host is %s, over what is stored", async (off, title) => {
+    open("/statistics", { off });
+    expect((await screen.findByTestId("stats-off")).textContent).toContain(title);
+    expect(screen.getAllByTestId("finding").length).toBeGreaterThan(0);
+  });
+
+  it("says a part is switched off, in its own tab", async () => {
+    open("/statistics/searches", { partsOff: ["search"] });
+    await screen.findByTestId("stats-off-search");
+  });
+
+  it("says since when, and compares nothing, where counting began within the period", async () => {
+    open("/statistics", { since: 9 });
+    expect((await screen.findAllByText(/^Counted since/)).length).toBe(2);
+    expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("asks for a site under All sites, and goes on with the one chosen", async () => {
+    const { host } = open("/statistics", { twoSites: true });
+    const list = await screen.findByTestId("stats-sites");
+    expect(calls(host, "/statistics")).toEqual([]);
+    fireEvent.click(within(list).getByRole("button", { name: /Library/ }));
+    await screen.findAllByTestId("finding");
+    expect(calls(host, "/statistics/findings")[0]?.path).toContain("site=main");
+  });
+
+  it("speaks Norwegian", async () => {
+    renderAt("/statistics", fakeHost(statisticsHost()), { browserLanguages: ["nb"] });
+    expect((await screen.findByTestId("stats-count")).textContent).toBe("6 ting er verdt en titt, fra de siste 28 dagene.");
+  });
+});
+
+describe("a chart", () => {
+  it("is read a day at a time with the arrow keys, and as a table", async () => {
+    open("/statistics");
+    const chart = await screen.findByRole("application", { name: /^Views per day/ });
+    const box = chart.closest<HTMLElement>("[data-testid=chart]")!;
+    const said = () => within(box).getByRole("status").textContent ?? "";
+    expect(said()).toBe("");
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    const last = said();
+    expect(last).toMatch(/: \d+ views/);
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(said()).not.toBe(last);
+    fireEvent.keyDown(chart, { key: "Home" });
+    const first = said();
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(said()).toBe(first);
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(said()).toBe(last);
+    fireEvent.click(within(box).getByRole("button", { name: /Show as table/ }));
+    expect(within(within(box).getByRole("table")).getAllByRole("row")).toHaveLength(29);
+    expect(box.querySelector("svg")).toBeNull();
+  });
+
+  it("names the days the page was published", async () => {
+    width = 1000;
+    open("/statistics/pages");
+    const panel = await screen.findByTestId("stats-page-panel");
+    fireEvent.click(await within(panel).findByRole("button", { name: /Show as table/ }));
+    expect(within(within(panel).getByRole("table")).getAllByText("Published")).toHaveLength(2);
+  });
+});
+
+describe("elsewhere in the admin", () => {
+  it("shows the first four findings on Home, and nothing when the host doesn't count", async () => {
+    open("/");
+    const list = await screen.findByTestId("home-findings");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(list).queryByRole("button")).toBeNull();
+    cleanup();
+    const { host } = open("/", { off: "disabled" });
+    await screen.findByText("April programme");
+    await waitFor(() => expect(calls(host, "/statistics/findings")).toHaveLength(1));
+    expect(screen.queryByTestId("home-findings")).toBeNull();
+  });
+
+  it("asks each site the person reads for Home under All sites, and says whose a finding is", async () => {
+    const { host } = open("/", { twoSites: true });
+    const list = await screen.findByTestId("home-findings");
+    await waitFor(() => expect(calls(host, "/statistics/findings").map((c) => /site=(\w+)/.exec(c.path)?.[1])).toEqual(["main", "events"]));
+    await waitFor(() => expect(within(list).getAllByRole("button", { name: "Events" }).length).toBeGreaterThan(0));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  const deleting = async (options: StatisticsOptions) => {
+    const result = open("/content", options, (inner) => (call) =>
+      call.path.includes("/delete") ? { status: 200, headers: { "aronia-confirm-token": "ct" }, body: { entry: { id: ids.home, type: "landingPage", locale: "en", sys: { title: "Home" }, fields: {} }, draft: null, changes: [], sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null } } : inner(call),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Home" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
+    return { ...result, dialog: await screen.findByRole("alertdialog") };
+  };
+
+  it("says how much a page was used before it is deleted", async () => {
+    const { dialog } = await deleting({});
+    expect((await within(dialog).findByTestId("entry-action-use")).textContent).toBe("1,960 views and 204 fetches by AI in the last 28 days.");
+  });
+
+  it.each(["fails", "hangs"] as const)("never holds a delete up when reading that %s", async (entry) => {
+    const { dialog, host } = await deleting({ entry });
+    const button = within(dialog).getByRole<HTMLButtonElement>("button", { name: /Delete/ });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(within(dialog).queryByTestId("entry-action-use")).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(host.calls.some((c) => c.method === "POST" && c.path.includes("/delete") && !c.path.includes("dryRun"))).toBe(true));
+    await act(async () => {});
+  });
+});

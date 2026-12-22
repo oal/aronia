@@ -92,6 +92,14 @@ export function showsPeople(access: Access | undefined): boolean {
   return access !== undefined && access.permissions.includes("users.manage");
 }
 
+/**
+ * Whether the host has the statistics module (docs/spec/13-admin.md#statistics): access.mine names its operations. False
+ * while access.mine is unknown, so nothing of it flashes on a host without it.
+ */
+export function showsStatistics(access: Access | undefined): boolean {
+  return access !== undefined && access.operations.includes("statistics.findings");
+}
+
 /** The System section's tabs, each for whoever holds its permission (docs/spec/13-admin.md#system). */
 export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage" } as const;
 

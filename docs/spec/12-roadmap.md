@@ -279,8 +279,8 @@ Open decisions, deferred until a site needs them:
 ## Statistics
 
 An optional module that counts how people and AI find and read a site and turns it into things to do
-([10](10-platform.md#statistics), [plan](../plans/statistics.md), [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md)). The core and the
-front ends of all four phases are built; the admin isn't. Each phase covers both storages, the three front ends and the admin.
+([10](10-platform.md#statistics), [plan](../plans/statistics.md), [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md)). All four
+phases are built. Each phase covers both storages, the three front ends and the admin.
 
 | Phase | Contents | Done when |
 |---|---|---|

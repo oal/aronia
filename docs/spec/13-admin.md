@@ -33,11 +33,11 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 
 | Section | What it holds |
 |---|---|
-| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C) |
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C); the first four findings of [Statistics](#statistics) |
 | **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
-| **Statistics** | *Designed:* what people and AI find and read, as things to do; only on a host with the module ([Statistics](#statistics)) |
+| **Statistics** | What people and AI find and read, as things to do; only on a host with the module ([Statistics](#statistics)) |
 | **People** | Users, invitations and roles, for administrators ([People](#people)) |
 | **Settings** | The person's own language, passkeys and connections, and the sites as configured ([Settings](#settings)) |
 | **System** | Webhooks, jobs and event handlers, for whoever holds their permissions ([System](#system), M18-C) |
@@ -1989,7 +1989,7 @@ Stories: `src/pages/system/*.stories.tsx` (every page and dialog, on `systemHost
 ## Statistics
 
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
-operations. Designed ([plan](../plans/statistics.md#12-the-admin)), not built.
+operations. Each word and state is in the [plan](../plans/statistics.md#12-the-admin).
 
 - **The section** (`/admin/statistics`) follows the site switcher and opens on **To do**: findings, each with a count, why it matters and an action, in three
   groups (people can't find it; AI may be out of date; popular, but not updated in a year). A finding can be dismissed, for everyone on the site; it comes back when its count has
@@ -2002,6 +2002,15 @@ operations. Designed ([plan](../plans/statistics.md#12-the-admin)), not built.
   layer the person works in.
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - When nothing is collected yet, or this host doesn't count, the section says why and what to do.
+- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
+  strangers: they are shown as text, and wrap wherever they are long.
+
+*As built*: `pages/statistics` (`Statistics.tsx` is the frame, one file per tab, `PagePanel.tsx` the page's numbers here and in the editor, `WorthALook.tsx`
+Home's panel and what unpublishing and deleting say, `RedirectDialog.tsx`), `model/statistics.ts` for the addresses and what a change reads as, and two components of
+general use: `Charts.tsx` (a line by day, a spark and bars, drawn as SVG attributes; the days by arrow keys, or as a table) and `Toast.tsx` (what was just done, with
+Undo; it stays until closed). The filter, sorting, period and opened page are in the address. Tests: `test/statistics.test.tsx`, the stories (on
+`testing/statisticsFixtures.ts`), the demonstration's scenes `statistics` and `statistics-pages`, and `statisticsFlow` in the browser (`E2E_ONLY=statistics`), which
+posts counts to a real host's collect endpoint.
 
 ## Permissions in the admin
 
