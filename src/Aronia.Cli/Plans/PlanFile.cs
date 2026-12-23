@@ -126,46 +126,38 @@ internal static class PlanFile
         }
         if (!File.Exists(target))
         {
-            throw new CliProblemException(new CliProblem("usage", "fileNotFound", $"{display}: the file '{relative}' doesn't exist.",
-                Hint: filesGiven ? "File references are relative to the folder given with --files." : "File references are relative to the plan file's folder."));
+            throw Missing();
         }
-        // A symbolic link (the file or a folder on the way) must resolve inside its folder too.
-        var resolved = Resolve(target);
-        var resolvedRoot = Resolve(root);
+        // A symbolic link (the file, a folder on the way, or anything their targets go through) must stay inside its folder too.
+        string resolved, resolvedRoot;
+        try
+        {
+            resolved = RealPath.Of(target);
+            resolvedRoot = RealPath.Of(root);
+        }
+        catch (IOException)
+        {
+            // Links in a loop lead to no file.
+            throw Missing();
+        }
         if (!Inside(resolvedRoot, resolved))
         {
             throw Escapes(reference, display, asset, filesGiven);
         }
+        if (!File.Exists(resolved))
+        {
+            throw Missing();
+        }
         return target;
+
+        CliProblemException Missing() => new(new CliProblem("usage", "fileNotFound", $"{display}: the file '{relative}' doesn't exist.",
+            Hint: filesGiven ? "File references are relative to the folder given with --files." : "File references are relative to the plan file's folder."));
     }
 
     private static bool Inside(string root, string path)
     {
         var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         return path.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-    }
-
-    /// <summary>The path with every symbolic link along it resolved.</summary>
-    private static string Resolve(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var parts = full.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-        var current = Path.GetPathRoot(full) ?? "/";
-        foreach (var part in parts.Skip(OperatingSystem.IsWindows() ? 1 : 0))
-        {
-            current = Path.Combine(current, part);
-            var info = new FileInfo(current);
-            if (info.LinkTarget is not null)
-            {
-                var target = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-                current = target ?? current;
-            }
-            else if (new DirectoryInfo(current) is { LinkTarget: not null } directory)
-            {
-                current = directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? current;
-            }
-        }
-        return current;
     }
 
     private static CliProblemException Escapes(string reference, string display, bool asset, bool filesGiven) =>

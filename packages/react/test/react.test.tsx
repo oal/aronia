@@ -13,6 +13,10 @@ const fixtures = readdirSync(root)
   .sort()
   .map((f) => [f, JSON.parse(readFileSync(join(root, f), "utf8")) as { doc: RichTextValue; html: string }] as const);
 
+const read = JSON.parse(readFileSync(join(root, "../html/read.json"), "utf8")) as {
+  cases: { description: string; doc: RichTextValue; links?: { locale: string; origins: Record<string, string> }; html: string }[];
+};
+
 /**
  * React writes void elements as `<br/>`, attribute names as their DOM properties (`colSpan`; HTML ignores case) and
  * escapes apostrophes in text; otherwise the markup must be toHtml's.
@@ -25,6 +29,10 @@ describe("RichText", () => {
   it.each(fixtures)("renders %s exactly as toHtml does", (_, fixture) => {
     expect(normalize(renderToStaticMarkup(<RichText value={fixture.doc} />))).toBe(normalize(fixture.html));
     expect(normalize(toHtml(fixture.doc))).toBe(normalize(fixture.html));
+  });
+
+  it.each(read.cases)("as read: $description", ({ doc, links, html }) => {
+    expect(normalize(renderToStaticMarkup(<RichText value={doc} {...(links ? { links } : {})} />)).replaceAll("&quot;", '"')).toBe(normalize(html).replaceAll("&quot;", '"'));
   });
 
   type Hero = Component<"hero", { headline: string }>;
@@ -167,5 +175,8 @@ describe("templates and editable", () => {
     const withFallback = defineTemplates<Schema>()({ article: ArticlePage, fallback: ({ entry }) => <p>{entry.type}</p> });
     const landing: ResolvedEntry<Article | LandingPage> = { ...page, entry: { ...article, type: "landingPage", fields: { heading: "Land" } } };
     expect(renderToStaticMarkup(<PageTemplate<Schema> templates={withFallback} page={landing} />)).toBe("<p>landingPage</p>");
+    // A type named as something every object has is one without a template like any other.
+    const named = { ...landing, entry: { ...landing.entry, type: "constructor" } } as unknown as typeof landing;
+    expect(renderToStaticMarkup(<PageTemplate<Schema> templates={withFallback} page={named} />)).toBe("<p>constructor</p>");
   });
 });

@@ -60,7 +60,9 @@ export function toHtml<C extends ComponentLike = never>(doc: RichText<C>, option
 
 function component<C extends ComponentLike>(node: ComponentNode<C>, options: ToHtmlOptions<C>): string {
   const renderers = options.components as Record<string, ComponentHtmlRenderer<C> | undefined> | undefined;
-  const render = renderers?.[node.attrs.componentType];
+  const type = node.attrs.componentType;
+  // An own renderer only: a type called "constructor" isn't Object's.
+  const render = renderers !== undefined && Object.hasOwn(renderers, type) ? renderers[type] : undefined;
   // A shared component past what an entry's read expands is left as stored, without fields: it renders nothing.
   return render && node.attrs.fields ? render(node) : "";
 }
@@ -70,14 +72,16 @@ function block(node: BlockNode): string {
     case "paragraph":
       return `<p>${inlines(node.content)}</p>`;
     case "heading": {
+      const level = headingLevel(node);
+      if (level === null) return "";
       const id = node.attrs.id ? ` id="${escapeAttr(node.attrs.id)}"` : "";
-      return `<h${node.attrs.level}${id}>${inlines(node.content)}</h${node.attrs.level}>`;
+      return `<h${level}${id}>${inlines(node.content)}</h${level}>`;
     }
     case "bulletList":
       return `<ul>${node.content.map((item) => `<li>${blocks(item.content)}</li>`).join("")}</ul>`;
     case "orderedList": {
-      const start = node.attrs?.start;
-      const startAttr = start != null && start !== 1 ? ` start="${start}"` : "";
+      const start = wholeNumber(node.attrs?.start);
+      const startAttr = start !== null && start !== 1 ? ` start="${start}"` : "";
       return `<ol${startAttr}>${node.content.map((item) => `<li>${blocks(item.content)}</li>`).join("")}</ol>`;
     }
     case "blockquote":
@@ -108,9 +112,22 @@ function cell(node: TableHeaderNode | TableCellNode): string {
 
 function cellAttrs(attrs: TableCellAttrs | undefined): string {
   let out = "";
-  if (attrs?.colspan != null && attrs.colspan !== 1) out += ` colspan="${attrs.colspan}"`;
-  if (attrs?.rowspan != null && attrs.rowspan !== 1) out += ` rowspan="${attrs.rowspan}"`;
+  const colspan = wholeNumber(attrs?.colspan);
+  const rowspan = wholeNumber(attrs?.rowspan);
+  if (colspan !== null && colspan !== 1) out += ` colspan="${colspan}"`;
+  if (rowspan !== null && rowspan !== 1) out += ` rowspan="${rowspan}"`;
   return out;
+}
+
+/** A numeric attribute as markup may have it: a whole number (32 bits, as the host's), else null. */
+export function wholeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 0x7fffffff ? value : null;
+}
+
+/** A heading's level, 1 to 6, or null for one there is no element for (which renders nothing). */
+export function headingLevel(node: { readonly attrs: { readonly level: unknown } }): number | null {
+  const level = wholeNumber(node.attrs.level);
+  return level !== null && level >= 1 && level <= 6 ? level : null;
 }
 
 function inlines(nodes: InlineNode[] | undefined): string {
@@ -174,7 +191,9 @@ export function linkHref(mark: Extract<Mark, { type: "link" }>, links?: LinkOrig
 
 /**
  * True for `https`, `http`, `mailto` and `tel` URLs and for relative paths: the rule the server's validator applies
- * (RichTextValidator.IsSafeHref), so `fromMarkdown` makes the same links the server's Markdown conversion does.
+ * (RichTextValidator.IsSafeHref), so `fromMarkdown` makes the same links the server's Markdown conversion does. What a
+ * browser would read as something else than it looks like is neither: it takes `\\` for `/` (so `/\\host` is another
+ * host) and drops tabs and line breaks. tests/fixtures/links/cases.json holds both.
  */
 export function isSafeHref(href: string): boolean {
   let start = 0;
@@ -182,11 +201,15 @@ export function isSafeHref(href: string): boolean {
   while (start < end && isMarkdownSpace(href[start]!)) start++;
   while (end > start && isMarkdownSpace(href[end - 1]!)) end--;
   const trimmed = href.slice(start, end);
-  if (trimmed.length === 0) return false;
-  if (trimmed.startsWith("/") || trimmed.startsWith("#") || trimmed.startsWith("?")) {
-    // Protocol-relative (//host/…): https, when a host follows.
-    return !trimmed.startsWith("//") || (trimmed.length > 2 && trimmed[2] !== "/" && trimmed[2] !== "\\");
+  // Browsers skip control characters before an address.
+  if (trimmed.length === 0 || trimmed.charCodeAt(0) < 0x20) return false;
+  if (trimmed.startsWith("/") || trimmed.startsWith("\\")) {
+    const [first, second, third] = trimmed.replace(/[\t\n\r]/g, "");
+    if (second !== "/" && second !== "\\") return true;
+    // Protocol-relative (//host/…): https, when a host follows and no \ hides it.
+    return first === "/" && second === "/" && third !== undefined && third !== "/" && third !== "\\";
   }
+  if (trimmed.startsWith("#") || trimmed.startsWith("?")) return true;
   const colon = trimmed.indexOf(":");
   if (colon < 0) return true;
   return SAFE_SCHEMES.includes(trimmed.slice(0, colon + 1).toLowerCase());

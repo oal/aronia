@@ -9,6 +9,7 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { describeProblem, type ProblemView } from "../../api.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { APPROVE_INTENT_KEY } from "../../model/intents.js";
 import { reviewActions } from "../../model/review.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 
@@ -83,8 +84,6 @@ export interface ApproveIntent {
   at: number;
 }
 
-const INTENT_KEY = "aronia:approve-intent";
-
 /** How long an intent stays good: the step-up page's own window is minutes. */
 export const INTENT_LIFETIME_MS = 15 * 60_000;
 
@@ -98,7 +97,7 @@ function newNonce(): string {
 export function saveIntent(changeset: string, contentHash: string, comment: string, now: number = Date.now()): ApproveIntent {
   const intent: ApproveIntent = { changeset, contentHash, nonce: newNonce(), comment, at: now };
   try {
-    sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
+    sessionStorage.setItem(APPROVE_INTENT_KEY, JSON.stringify(intent));
   } catch {
     // Storage may be unavailable (a private window): coming back, the person approves again by hand.
   }
@@ -112,8 +111,8 @@ export function saveIntent(changeset: string, contentHash: string, comment: stri
 export function takeIntent(changeset: string, nonce: string, now: number = Date.now()): ApproveIntent | null {
   let stored: unknown = null;
   try {
-    const text = sessionStorage.getItem(INTENT_KEY);
-    sessionStorage.removeItem(INTENT_KEY);
+    const text = sessionStorage.getItem(APPROVE_INTENT_KEY);
+    sessionStorage.removeItem(APPROVE_INTENT_KEY);
     stored = text ? JSON.parse(text) : null;
   } catch {
     return null;

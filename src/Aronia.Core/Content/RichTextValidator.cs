@@ -543,6 +543,7 @@ public static class RichTextValidator
             {
                 throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has the attribute '{key}' on a '{type}' node, which the rich-text schema doesn't allow");
             }
+            Unmark(obj, key);
             if (!rule.IsValid(value))
             {
                 throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has '{key}' on a '{type}' node that isn't {rule.Expected}");
@@ -624,6 +625,11 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/title"), "must have a string link title (omit it when there is none)");
         }
+        if (Unmark(obj, "title") && (string?)obj["title"] == "")
+        {
+            obj.Remove("title");
+        }
+        Unmark(obj, "href");
         if (kind == "internal")
         {
             // Servers fill in url beside ref when they read; it is never stored.
@@ -656,6 +662,18 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/href"), "must have an href with a safe scheme (https, http, mailto, tel) or a relative path");
         }
+    }
+
+    /// <summary>Drops the stega marks (07) a string attribute brought along from the preview pane, as text's are; true when it had any. The node is the copy's.</summary>
+    private static bool Unmark(JsonObject attrs, string name)
+    {
+        if (attrs[name] is not JsonValue value || value.GetValueKind() != JsonValueKind.String || value.GetValue<string>() is not { } raw ||
+            !raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        attrs[name] = Stega.Unmark(raw);
+        return true;
     }
 
     private static void NormalizeLinkText(string fieldKey, Pointer path, JsonObject attrs, string name, char prefix)

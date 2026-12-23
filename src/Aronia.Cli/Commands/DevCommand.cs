@@ -661,8 +661,17 @@ internal static class DevCommand
             var root = dataRoot is null ? Path.Combine(host, "data") : Path.GetFullPath(dataRoot, host);
             file = Path.Combine(root, "aronia.db");
         }
-        var project = ResolvePath(config.Directory);
-        var resolved = ResolvePath(file);
+        // Links resolved, so one inside the project to a file outside isn't mistaken for a file inside.
+        string project, resolved;
+        try
+        {
+            project = RealPath.Of(config.Directory);
+            resolved = RealPath.Of(file);
+        }
+        catch (IOException e)
+        {
+            throw new CliProblemException(new CliProblem("usage", "badConfig", $"The host's SQLite database is {file}, which can't be found: {e.Message}"));
+        }
         var relative = Path.GetRelativePath(project, resolved);
         if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative))
         {
@@ -670,33 +679,6 @@ internal static class DevCommand
                 $"The host's SQLite database is {file}, outside the project (resolved: {resolved}). Delete that file (with its -wal and -shm) yourself, or keep the database under the project."));
         }
         return file;
-    }
-
-    /// <summary>The full path with every existing symlink along it resolved, so a link inside the project to a file outside isn't mistaken for one inside.</summary>
-    private static string ResolvePath(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var root = Path.GetPathRoot(full) ?? Path.DirectorySeparatorChar.ToString();
-        var current = root;
-        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(current, part);
-            FileSystemInfo? info = Directory.Exists(candidate) ? new DirectoryInfo(candidate) : File.Exists(candidate) ? new FileInfo(candidate) : null;
-            if (info?.LinkTarget is not null)
-            {
-                try
-                {
-                    current = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
-                    continue;
-                }
-                catch (IOException)
-                {
-                    // A dangling link: keep its path and let the containment check decide.
-                }
-            }
-            current = candidate;
-        }
-        return current;
     }
 
     private static string? NestedValue(JsonObject? json, string section, string key)
@@ -936,7 +918,7 @@ internal static class DevCommand
         if (exists == 0 && !current)
         {
             // A container from an earlier run on another --pg-port or network: recreate it (the data volume stays).
-            context.Error.WriteLine($"Postgres: {name} was set up differently; recreating it on 127.0.0.1:{port}{(hostNetwork ? " (host network)" : "")} (the volume {name}-pgdata keeps the data).");
+            context.Say($"Postgres: {name} was set up differently; recreating it on 127.0.0.1:{port}{(hostNetwork ? " (host network)" : "")} (the volume {name}-pgdata keeps the data).");
             var (removed, removeText) = await RunToEndAsync(runtime, ["rm", "-f", name], cancellationToken).ConfigureAwait(false);
             if (removed != 0)
             {
