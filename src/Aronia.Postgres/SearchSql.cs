@@ -78,8 +78,9 @@ internal static class SearchSql
         var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
         var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
-        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, candidates);
-        var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, Param);
+        var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, where, candidates);
+        var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, where, Param);
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, priority, rank).
         var from = query.Mode switch
         {
@@ -264,7 +265,7 @@ internal static class SearchSql
     /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
     /// its search document (the GIN index); a stack's drafted ones by the vector computed from them.
     /// </summary>
-    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string candidates)
+    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
     {
         var vector = query.Source is PublishedSource
             ? "s.tsv"
@@ -283,7 +284,7 @@ internal static class SearchSql
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
                 FROM {QuerySql.Relation(query.Source)} d
                 {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility} AND {Over(ts.Where, vector, words)}
+                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)} AND {Over(ts.Where, vector, words)}
                 ORDER BY d.entry_id DESC
                 LIMIT {candidates}) c)
             """;
@@ -295,7 +296,7 @@ internal static class SearchSql
     /// chunk's cosine distance, and only documents the source still has as published (a stack's drafted documents and
     /// takedowns replace them; visibility is the document's own), at most the query's candidates.
     /// </summary>
-    private static string Nearest(SearchQuery query, string site, string locale, string types, string visibility, Func<NpgsqlParameter, string> param)
+    private static string Nearest(SearchQuery query, string site, string locale, string types, string visibility, string? where, Func<NpgsqlParameter, string> param)
     {
         var target = query.Vector ?? throw new InvalidOperationException("A vector search needs the query's embedding.");
         var ns = Ident(target.ExtensionSchema);
@@ -305,19 +306,60 @@ internal static class SearchSql
         // The reader's visibility in the nearest-chunk scan itself (each chunk carries its document's as indexed), so a
         // reader who sees few documents isn't left with the candidates others see; the document's own is checked again below.
         var chunkVisibility = visibility.Replace("d.visibility", "k.visibility", StringComparison.Ordinal);
+        // A filter is part of choosing the candidates too: a chunk whose document is outside it takes no place in the
+        // nearest scan or in the documents that reach the HNSW result.
+        var chunkWhere = where is null ? "" : $"""
+            AND EXISTS (SELECT 1 FROM {QuerySql.Relation(query.Source)} d
+                        WHERE d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
+                          AND d.priority = 0 AND {where})
+            """;
         var documents = param(Sql.Int(target.Candidates));
         var chunks = param(Sql.Int(target.Candidates * 4));
+        // Without a filter the nearest-chunk scan is the HNSW index's own. With a filter, HNSW stops after
+        // hnsw.max_scan_tuples tuples, so a selective filter can come back short; when the approximate scan returns
+        // fewer rows than its limit, the exact branch ranks every matching chunk and its rows alone are used. Its OFFSET 0
+        // keeps the filter before the sort: the planner can't use the index, nor sort every chunk and look up each one's
+        // document in turn. A full approximate result keeps the first branch, and the exact one is never executed.
+        var scan = $"""
+            SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
+            FROM vector_chunks k
+            WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}{chunkWhere}
+            """;
+        var nearest = where is null
+            ? $"""
+                (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                 FROM ({scan}
+                       ORDER BY k.embedding {distance} {embedding}
+                       LIMIT {chunks}) c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """
+            : $"""
+                (WITH approx AS MATERIALIZED (
+                     {scan}
+                     ORDER BY k.embedding {distance} {embedding}
+                     LIMIT {chunks}
+                 ),
+                 exact AS (
+                     SELECT m.* FROM (
+                         {scan}
+                           AND (SELECT count(*) FROM approx) < {chunks}
+                         OFFSET 0) m
+                     ORDER BY m.distance
+                     LIMIT {chunks}
+                 )
+                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                 FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
+                       UNION ALL
+                       SELECT * FROM exact) c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """;
         return $"""
             (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance
-             FROM (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                   FROM (SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
-                         FROM vector_chunks k
-                         WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}
-                         ORDER BY k.embedding {distance} {embedding}
-                         LIMIT {chunks}) c
-                   GROUP BY c.site_id, c.entry_id, c.locale
-                   ORDER BY min(c.distance), c.entry_id
-                   LIMIT {documents}) n
+             FROM {nearest} n
              JOIN LATERAL (SELECT * FROM {QuerySql.Relation(query.Source)} d
                            WHERE d.entry_id = n.entry_id AND d.locale = n.locale AND d.site_id IS NOT DISTINCT FROM n.site_id) d ON d.priority = 0
              WHERE true{types}{visibility})

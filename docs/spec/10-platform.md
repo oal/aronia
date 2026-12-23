@@ -553,7 +553,8 @@ public sealed class NotifySlack : IEventHandler
   - chunking for long rich text;
   - an HNSW index, with the dimension taken from configuration and checked at startup;
   - **hybrid** ranking by reciprocal rank fusion of full-text and vector results.
-- Query API search (`GET /search`) respects site, locale, visibility and preview overlays. Authoring search also
+- Query API search (`GET /search`) respects site, locale, visibility, a listing's `where` (applied before candidates
+  are chosen, in full text and vector search) and preview overlays. Authoring search also
   includes drafts and is filtered by permissions.
 - As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
   published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
@@ -614,7 +615,10 @@ public sealed class NotifySlack : IEventHandler
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
   - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
-    the query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
+    `where` filters the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a
+    filtered search chooses its candidates from those it admits. If the approximate HNSW scan returns fewer chunks
+    than its limit (the iterative scan stops at `hnsw.max_scan_tuples`), the statement ranks every filtered chunk
+    exactly in a second branch instead; the exact branch is skipped when the approximate scan is full. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
     one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
     120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
     text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see

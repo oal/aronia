@@ -76,6 +76,8 @@ public enum EssayKind
     CSharp,
 }
 
+public sealed class InternalPermission : IPermission;
+
 [Page("essay"), Localized]
 public sealed partial record Essay : IPage<Essay>, IHeaded
 {
@@ -151,6 +153,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     /// <summary>For signed-in readers only, and one a list filters and counts on.</summary>
     [Invariant, Filterable, Visibility(Visibility.SignedIn)]
     public bool? Pinned { get; init; }
+
+    /// <summary>Needs a write permission (only editing is narrowed); readers may still filter on it.</summary>
+    [Invariant, Filterable, RequiresPermission<InternalPermission>]
+    public string? Internal { get; init; }
 }
 
 /// <summary>A page type with a field the other doesn't have.</summary>

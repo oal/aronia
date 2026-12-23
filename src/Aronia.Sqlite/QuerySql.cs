@@ -20,7 +20,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     /// </summary>
     private const int SmallSubtree = 1000;
 
-    private readonly List<SqliteParameter> _parameters = [];
+    private List<SqliteParameter> _parameters = [];
 
     /// <summary>Whether what is compiled reads every match (a count), not the first few in order.</summary>
     private bool _whole;
@@ -29,6 +29,22 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     {
         _parameters.Add(parameter);
         return "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// A filter as storage's other statements compile it (<see cref="Compile"/>, the same field expressions and the
+    /// stack's ancestor walk), with its parameters added to <paramref name="parameters"/> after theirs: search applies a
+    /// listing's <c>where</c> to its documents with it.
+    /// </summary>
+    internal static string CompileWhere(SqliteDb db, Predicate where, ReadSource source, string siteId, List<SqliteParameter> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(where);
+        ArgumentNullException.ThrowIfNull(parameters);
+        var sql = new QuerySql(db, new DocumentQuery(source, siteId, [], null, where, [], null, 1))
+        {
+            _parameters = parameters,
+        };
+        return $"({sql.Compile(where)})";
     }
 
     private string Json(JsonNode? value) => $"({Param(Sql.Text(value?.ToJsonString() ?? "null"))} ->> '$')";
