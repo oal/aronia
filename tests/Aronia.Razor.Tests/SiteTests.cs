@@ -314,7 +314,7 @@ public sealed class SiteTests
         foreach (var (path, expected) in new[]
         {
             ("/en?nothing&cache=no-store", "no-store"), ("/en?nothing&cache=private,%20max-age=60", "private, max-age=60"), ("/en?after=made-up&cache=no-store", "no-store"),
-            ("/en/search?q=nothing", "no-store"), ("/en/search?after=made-up", "no-store"), ("/en?nothing", Shared),
+            ("/en/search?q=nothing", "no-store"), ("/en/search?after=made-up", "no-store"), ("/en?nothing", Shared), ("/en?after=made-up", Shared),
         })
         {
             var gone = await host.GetAsync(path);

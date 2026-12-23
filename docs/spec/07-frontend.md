@@ -869,7 +869,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
   and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
-  and host names that aren't the site's. What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
+  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
@@ -1117,7 +1118,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
   says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
   site's configured origin are rendered each time; so are redirects, 404s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
   varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
-  follows a publish later than its purge), and requests of a user ASP.NET Core has signed in are too.
+  follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
   sets `Cache-Control: private` or `no-store`. A CDN needs the same.
 - **Publishing** drops the pages that read what changed, on every host, usually within milliseconds: each host follows the event log. It is at most about two seconds where
