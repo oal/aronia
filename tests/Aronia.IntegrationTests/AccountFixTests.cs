@@ -283,4 +283,64 @@ public sealed partial class RemoteMcpTests
         using var response = await http.SendAsync(request, Ct);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
+
+    [Fact]
+    public async Task A_value_that_is_not_text_in_a_sign_in_pages_JSON_is_refused()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using var browser = new SignInBrowser();
+        var invitation = LinkIn(LastTo(setup, "ola@example.com"), "invitation");
+        await browser.FollowAsync(invitation, cancellationToken: Ct);
+        var flow = Regex.Match(browser.Html!, "name=\"flow\" value=\"([^\"]+)\"").Groups[1].Value;
+        var csrf = Regex.Match(browser.Html!, "name=\"csrf\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var http = new HttpClient(new SocketsHttpHandler { CookieContainer = browser.Cookies, UseCookies = true });
+
+        async Task RefusedAsync(string path, Dictionary<string, string> good)
+        {
+            foreach (var name in good.Keys)
+            {
+                foreach (var wrong in new[] { "1", "true", "[]", "{}", "[\"a\"]" })
+                {
+                    var body = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(good))!.AsObject();
+                    body[name] = JsonNode.Parse(wrong);
+                    var (status, text) = await PostJsonAsync(http, new Uri(host.Address!, path), body.ToJsonString());
+                    Assert.True((int)status is 400 or 403, $"{path} {body.ToJsonString()}: {(int)status} {text}");
+                }
+            }
+        }
+        await RefusedAsync("/auth/passkeys/options", new() { ["flow"] = flow, ["csrf"] = csrf });
+        await RefusedAsync("/auth/passkeys", new() { ["flow"] = flow, ["csrf"] = csrf, ["credential"] = "{}", ["revokeOthers"] = "on" });
+
+        // The invitation still works afterwards, and the session it starts posts as strictly.
+        await browser.RegisterPasskeyAsync(invitation, cancellationToken: Ct);
+        await RefusedAsync("/auth/signout", new() { ["csrf"] = (string)(await browser.SessionTokenAsync(host.Address!, Ct))["csrf"]! });
+        await browser.FollowAsync(new Uri(host.Address!, "/auth/step-up?return=%2Fauth%2Fdone"), cancellationToken: Ct);
+        var stepUp = Regex.Match(browser.Html!, "name=\"csrf\" value=\"([^\"]+)\"").Groups[1].Value;
+        await RefusedAsync("/auth/step-up/passkey/options", new() { ["csrf"] = stepUp });
+        await RefusedAsync("/auth/step-up/passkey", new() { ["csrf"] = stepUp, ["credential"] = "{}", ["return"] = "/auth/done" });
+
+        using var other = new SignInBrowser();
+        var (url, _, _) = AuthorizeUrl(setup);
+        await other.FollowAsync(new Uri(host.Address!, url.ToString()), cancellationToken: Ct);
+        using var signingIn = new HttpClient(new SocketsHttpHandler { CookieContainer = other.Cookies, UseCookies = true });
+        var request = Regex.Match(other.Html!, "name=\"request\" value=\"([^\"]+)\"").Groups[1].Value;
+        var signInCsrf = Regex.Match(other.Html!, "name=\"csrf\" value=\"([^\"]+)\"").Groups[1].Value;
+        foreach (var path in new[] { "/oauth/signin/passkey/options", "/oauth/signin/passkey" })
+        {
+            foreach (var body in new[] { "{\"request\":1}", $$"""{"request":"{{request}}","csrf":1}""", $$"""{"request":"{{request}}","csrf":"{{signInCsrf}}","credential":{} }""" })
+            {
+                var (status, text) = await PostJsonAsync(signingIn, new Uri(host.Address!, path), body);
+                Assert.True(status == HttpStatusCode.BadRequest, $"{path} {body}: {(int)status} {text}");
+            }
+        }
+
+        // And the local sign-in's.
+        foreach (var body in new[] { """{"client":1}""", """{"agent":"yes"}""", """{"client":[]}""" })
+        {
+            var (status, text) = await PostJsonAsync(http, new Uri(host.Address!, "/api/authoring/v1/auth/local"), body);
+            Assert.True(status == HttpStatusCode.BadRequest && text.Contains("badInput", StringComparison.Ordinal), $"{body}: {(int)status} {text}");
+        }
+    }
 }

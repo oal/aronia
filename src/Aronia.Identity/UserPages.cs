@@ -147,8 +147,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task PasskeyCreationOptionsAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await FlowAsync(context, (string?)body?["flow"], (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await FlowAsync(context, body?["flow"], body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
         {
             return;
         }
@@ -159,8 +159,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task PasskeyRegisterAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await FlowAsync(context, (string?)body?["flow"], (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await FlowAsync(context, body?["flow"], body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
         {
             return;
         }
@@ -170,9 +170,9 @@ internal sealed partial class IdentityEndpoints
         try
         {
             var clock = context.RequestServices.GetRequiredService<TimeProvider>();
-            var passkey = await Passkeys.AttestAsync(context, flow.User, (string?)body!["credential"] ?? "", ceremony, clock.GetUtcNow()).ConfigureAwait(false);
+            var passkey = await Passkeys.AttestAsync(context, flow.User, body!["credential"] ?? "", ceremony, clock.GetUtcNow()).ConfigureAwait(false);
             var signedIn = await accounts.CompleteFlowAsync(flow.Row.Id, context.Request.Cookies[FlowCookie + flow.Row.Id.ToString("N")], new NewCredential(passkey, null),
-                (string?)body["revokeOthers"] == "on", context.RequestAborted).ConfigureAwait(false);
+                body["revokeOthers"] == "on", context.RequestAborted).ConfigureAwait(false);
             Finish(context, flow, signedIn);
             await WriteJsonAsync(context, new JsonObject { ["redirect"] = $"{context.Request.PathBase}/auth/done" }, "no-store").ConfigureAwait(false);
         }
