@@ -101,4 +101,23 @@ public sealed class ReadRightsTests
         (await writer.GetJson("entries/docs:%2Fen")).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
         (await writer.GetJson("entries/docs:%2Fnowhere")).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
     }
+
+    [Fact]
+    public async Task A_search_snippet_has_no_personal_data_for_an_actor_that_withholds_it()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "author", "email")["searchable"] = "B");
+        await using var host = await EditedModel.StartAsync();
+        await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari", ["email"] = "kari@nordmann.example" },
+        });
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        var person = Actor.LocalDeveloper("test");
+        async Task<string> FoundAsync(Actor actor) => Assert.Single(
+            (await host.Executor.ExecuteAsync(new Operations.Entries.SearchEntries { Q = "kari@nordmann.example" }, new ExecutionOptions(actor), Ct)).Items).ToString();
+
+        Assert.Contains("nordmann", await FoundAsync(person), StringComparison.Ordinal);
+        // Found by it all the same: only what is said of the match leaves it out.
+        Assert.DoesNotContain("nordmann", await FoundAsync(person with { WithholdsPersonalData = true }), StringComparison.Ordinal);
+    }
 }
