@@ -1020,7 +1020,9 @@ internal static class Publisher
             await ctx.Content.SetEntryVisibilityAsync(entry.Id, entry.Visibility, ct).ConfigureAwait(false);
         }
         var effectiveParent = type.IsTreePage && after.Placement?.ParentId is { } placedUnder ? writes.Effective.GetValueOrDefault(placedUnder) : null;
-        var effective = Visibilities.Effective(type, entry.Visibility, effectiveParent).Encoded;
+        // An entry that isn't live any more keeps the one it was last live with, its former parents' included: who could read it is asked
+        // after it went (the change feed, webhooks).
+        var effective = live.Count == 0 && before.WasEverLive ? before.Entry.EffectiveVisibility : Visibilities.Effective(type, entry.Visibility, effectiveParent).Encoded;
         var effectiveChanged = effective != before.Entry.EffectiveVisibility;
         if (effectiveChanged)
         {
@@ -1109,7 +1111,7 @@ internal static class Publisher
             visibilityTags = [.. Publishing.WithBudgetTag(ctx.Schema, visibilityTags, entry.SiteId is null ? null : [entry.SiteId],
                 allSites: entry.SiteId is null || visibilityReferrers.Any(id => Shared(writes.Inputs.ReferrerSites, id)))];
             Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective,
-                before.AllParts.Any(p => p.Part?.FirstPublishedAt is not null) ? before.Entry.EffectiveVisibility : null, visibilityTags);
+                before.WasEverLive ? before.Entry.EffectiveVisibility : null, visibilityTags);
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }

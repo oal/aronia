@@ -45,7 +45,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
             // Not live: it takes the visibility when it publishes. The draft documents show it now.
             await ctx.Content.SetEntryVisibilityAsync(loaded.Entry.Id, rule.Encoded, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.EntryVisibilityChanged, loaded.Entry.Id, null,
-                new EntryVisibilityChangedPayload(loaded.Entry.Type, loaded.Entry.SiteId, rule.ToNames(), VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements),
+                new EntryVisibilityChangedPayload(loaded.Entry.Type, loaded.Entry.SiteId, rule.ToNames(), VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements,
+                    loaded.WasEverLive ? VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements : null),
                 AroniaJson.Context.EntryVisibilityChangedPayload);
             await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
             ctx.RecordSharedStateChange(loaded.Entry.Id);

@@ -190,7 +190,7 @@ internal static class SchemaAnalysis
         {
             // A group content still names can't go: its content would read as if nobody may read it, or be made public by
             // hand. The entries are listed, to set another visibility on first.
-            var (entries, count) = await ctx.Content.GetEntriesNamingGroupAsync(step.Group!, Sample, ct).ConfigureAwait(false);
+            var (entries, count) = await ctx.Content.GetEntriesNamingGroupAsync(step.Group!, Sample, takenDown: false, ct).ConfigureAwait(false);
             var result = step with { Affected = entries, AffectedCount = count };
             return count == 0 ? result : Refused(result, $"entries still name it in their visibility; give them another visibility first (entries.setVisibility), or rename the group with RenamedFrom");
         }
@@ -912,7 +912,7 @@ internal static class SchemaApplication
                     ids.UnionWith(await ctx.Content.GetSiteEntryIdsAsync(action.Site!, ct).ConfigureAwait(false));
                     break;
                 case SchemaActionKind.RenameGroup:
-                    ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, ct).ConfigureAwait(false)).Entries);
+                    ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, takenDown: true, ct).ConfigureAwait(false)).Entries);
                     break;
                 case SchemaActionKind.RecomputeVisibility:
                 {
@@ -1115,7 +1115,8 @@ internal static class SchemaApplication
     /// <summary>
     /// A type's minimum visibility changed: its entries' effective visibility is recomputed (own, the new minimum, the
     /// parent's), written to their documents, and the placed pages under those that changed follow, as publishing does.
-    /// Returns every entry whose effective visibility changed.
+    /// An entry that was taken down keeps the one it was last live with, as publishing leaves it. Returns every entry whose
+    /// drafts may show another effective visibility now.
     /// </summary>
     private static async ValueTask<IReadOnlyCollection<Guid>> RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
     {
@@ -1124,11 +1125,17 @@ internal static class SchemaApplication
         var parents = await ctx.Content.GetEffectiveVisibilitiesAsync([.. rows.Select(r => r.Row.ParentId).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
         var known = new Dictionary<Guid, string>();
         var changed = new List<(VisibilityTreeRow Row, string? Site, string Effective)>();
+        var takenDown = new List<Guid>();
         foreach (var (row, site) in rows)
         {
             var parent = type is { IsTreePage: true } && row.ParentId is { } p ? parents.GetValueOrDefault(p) : null;
             var effective = Visibilities.Effective(type, row.Visibility, parent).Encoded;
             known[row.EntryId] = effective;
+            if (row.EverPublished && !row.Live)
+            {
+                takenDown.Add(row.EntryId);
+                continue;
+            }
             if (effective != row.EffectiveVisibility)
             {
                 changed.Add((row, site, effective));
@@ -1150,7 +1157,7 @@ internal static class SchemaApplication
         {
             followed.AddRange((await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false)).Changed);
         }
-        return [.. changed.Select(c => c.Row.EntryId), .. followed];
+        return [.. changed.Select(c => c.Row.EntryId), .. takenDown, .. followed];
     }
 
     /// <summary>Works through a type's entries a batch at a time (the seam where a resumable run, M3, commits between batches).</summary>

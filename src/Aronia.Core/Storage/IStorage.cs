@@ -1136,9 +1136,10 @@ public interface IContentStore
 
     /// <summary>
     /// Active entries whose visibility names a visibility group: their own (as the shared draft has it), their effective
-    /// one, or a changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
+    /// one while they are live (with <paramref name="takenDown"/>, also the one an entry that went was last live with), or a
+    /// changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
     /// </summary>
-    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken cancellationToken);
+    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, bool takenDown, CancellationToken cancellationToken);
 
     /// <summary>The distinct stored visibility values that name a group (entries, versions, documents, recorded changes).</summary>
     ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken cancellationToken);

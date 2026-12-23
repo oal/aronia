@@ -304,7 +304,7 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
 /// <summary>
 /// An entry as the change feed reports it: its type, site, its documents' visibility by locale, and the part locales
 /// that were ever published (empty when none; null when its parts can't be read, so the feed keeps the removes).
-/// <see cref="LastVisibility"/> is the entry's effective visibility as it was last published, live or not.
+/// <see cref="LastVisibility"/> is the entry's effective visibility while it is live, and the one it was last live with after it went.
 /// </summary>
 public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, IReadOnlyDictionary<string, string> Visibility, IReadOnlySet<string>? PublishedLocales, string LastVisibility);
 

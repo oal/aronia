@@ -76,6 +76,26 @@ public sealed class DraftVisibilityTests
     }
 
     [Fact]
+    public async Task A_changed_minimum_reaches_the_drafts_below_a_page_that_was_taken_down()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", "main"));
+        var down = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("down", "Down", "main", home));
+        (await host.Authoring.PostJson($"entries/{down}/unpublish")).Expect(HttpStatusCode.OK);
+        var draft = await Entries.CreateAsync(host, Entries.LandingPage("draft", "Draft", "main", down));
+
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "landingPage")["visibility"] = new JsonArray("members"));
+        await using var newer = await host.RestartAsync();
+
+        foreach (var entry in new[] { down, draft })
+        {
+            Assert.Equal("members", await Database.ScalarTextAsync(newer, "SELECT min(visibility) FROM aronia.draft_documents WHERE entry_id = $1::uuid", entry));
+        }
+        Assert.Equal("public", await Database.ScalarTextAsync(newer, "SELECT effective_visibility FROM aronia.entries WHERE id = $1::uuid", down));
+    }
+
+    [Fact]
     public async Task A_plan_that_changes_the_minimum_of_shared_entries_reaches_their_drafts()
     {
         EditedModel.Use(_ => { });

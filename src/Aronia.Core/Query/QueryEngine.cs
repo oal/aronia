@@ -777,7 +777,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     changed[id] = changed.TryGetValue(id, out var at) && at > logged.Event.At ? at : logged.Event.At;
                     walked = id;
-                    if (id == logged.Event.EntryId && logged.Event.Type == EventTypes.EntryVisibilityChanged.Name && PreviousVisibility(logged.Event) is { } previous && scope.Reader.Sees(previous))
+                    if (id == logged.Event.EntryId && logged.Event.Type == EventTypes.EntryVisibilityChanged.Name && CouldReadBefore(logged.Event, scope.Reader))
                     {
                         seenBefore.Add(id);
                     }
@@ -838,10 +838,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next, ["more"] = stopped || events.Count >= size }, [], false) { Cacheable = false };
     }
 
-    /// <summary>The effective visibility an entry was published with before an <c>entry.visibilityChanged</c>, stored form; null when it never was, or the event doesn't say.</summary>
-    private static string? PreviousVisibility(EventRecord logged) => logged.Payload["previous"] is JsonArray requirements
-        ? VisibilityRule.Parse(string.Join('&', requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(n => (string?)n))))).Encoded
-        : null;
+    /// <summary>
+    /// Whether an <c>entry.visibilityChanged</c> says the reader could read the entry before it: by the effective visibility it was last
+    /// live with. An explicit null is an entry that never was live; without the property (an older host wrote the event) it can't be
+    /// told, and the remove is kept.
+    /// </summary>
+    private static bool CouldReadBefore(EventRecord logged, Reader reader) =>
+        !logged.Payload.TryGetPropertyValue("previous", out var previous) ||
+        (previous is JsonArray requirements &&
+         reader.Sees(VisibilityRule.Parse(string.Join('&', requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(n => (string?)n))))).Encoded));
 
     /// <summary>
     /// Whether a locale's variant (or, for a type without variants, its invariant part) was ever published: a remove is

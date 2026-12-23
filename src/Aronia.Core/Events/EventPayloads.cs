@@ -66,8 +66,8 @@ public sealed record EntryMovedPayload(string Type, string? Site, Guid? Parent, 
 /// <c>entry.visibilityChanged</c> (M20): the entry's own visibility (<c>["public"]</c>, <c>["signedIn"]</c> or group names)
 /// and its effective visibility (requirements that must all hold, each a list of names any of which admits a reader; empty
 /// for public), as published now. A page's descendants whose effective visibility it changed get one each.
-/// <see cref="Previous"/> is the effective visibility it was published with before, null when it never was: the change feed
-/// tells a reader an entry went only when they could read it.
+/// <see cref="Previous"/> is the effective visibility it was last live with before, null when it never was live: the change feed
+/// tells a reader an entry went only when they could read it. An event without the property is an older host's, and doesn't say.
 /// </summary>
 public sealed record EntryVisibilityChangedPayload(string Type, string? Site, IReadOnlyList<string> Visibility, IReadOnlyList<IReadOnlyList<string>> Effective,
     IReadOnlyList<IReadOnlyList<string>>? Previous = null);

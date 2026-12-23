@@ -1014,11 +1014,14 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
   to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
   listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`; it carries the
-  `previous` effective visibility when the entry was published before), and the feed reports the readers' `upsert`, or a `remove` to
+  `previous` effective visibility, the one the entry was last live with, `null` when it never was live), and the feed reports the readers' `upsert`, or a `remove` to
   those who could read it before; an entry a reader never could read isn't in their feed ([06](06-api.md#query-api)).
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
-  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A draft
-  document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one, so the drafts of
+  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). An entry that
+  is taken down (unpublished or deleted, now, in a changeset or on schedule) keeps the effective visibility it was last
+  live with, its parents' then included, until it is live again: nothing done to it, its parents or its type's minimum meanwhile
+  changes who could read it, which the feed and webhooks go by. A group it alone still names that way can be removed from the model. A draft
+  document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one (for a parent that was taken down, the one it was last live with, with its own and its type's minimum now), so the drafts of
   those pages, and of pages drafted under them, are projected again too; also when a page takes its parent's visibility by being
   published for the first time, or again after it was taken down. A preview
   stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
@@ -1048,10 +1051,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `Published<T>` matched single-name visibilities only.
 - **Checks.** The route programs of the property suite set visibility (now and in changesets) and check after every
   step that every live document carries its entry's effective visibility, that it is its own with its parent's, and
-  that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
+  that an entry that went keeps the one it was last live with, and that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
   the documents' column. `NoteModel` doesn't model visibility (the note entries aren't tree pages, and the route programs
   hold the cascade). `VisibilitySweepTests` reads a members-only article on every surface anonymously, as a visitor
-  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest.
+  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest, and `LastVisibilityTests` what is told of an entry that went.
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
@@ -1088,7 +1091,7 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Typed writes back.** A model's generated `ToFields` leaves a field with a visibility out when it is empty, so
   writing back what an anonymous read gave (the field `null`) never clears it; clearing it is an explicit `unset`.
 - **Webhooks.** Every entry event's `data.visibility` is the entry's effective visibility when the event is
-  dispatched (a list of requirements, `[]` for public; `null` when the entry's row is gone). `visibility: "public"`
+  dispatched, the one it was last live with after it went (a list of requirements, `[]` for public; `null` when the entry's row is gone). `visibility: "public"`
   (webhooks.create/update, and configured webhooks) needs `include: document` and is the only value; `""` on update
   takes it off. With it, an entry the public can't read goes out with ids only (`documentWithheld`, whatever the
   `where`), fields with a visibility are left out of the rest, and a `where` on such a field is refused when saved

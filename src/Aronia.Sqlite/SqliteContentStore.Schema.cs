@@ -132,12 +132,12 @@ internal sealed partial class SqliteContentStore
     /// <summary>Whether a stored visibility value (<c>a|b&amp;c</c>) names the group <c>$1</c>.</summary>
     private static string NamesGroup(string column) => $"instr('|' || replace({column}, '&', '|') || '|', '|' || $1 || '|') > 0";
 
-    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken ct)
+    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, bool takenDown, CancellationToken ct)
     {
         var ids = await ListAsync(
             $"""
             SELECT e.id FROM entries e
-            WHERE e.lifecycle = 'active' AND ({NamesGroup("e.visibility")} OR {NamesGroup("e.effective_visibility")}
+            WHERE e.lifecycle = 'active' AND ({NamesGroup("e.visibility")} OR ({NamesGroup("e.effective_visibility")}{(takenDown ? "" : " AND EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = e.id)")})
                OR EXISTS (SELECT 1 FROM changes c WHERE c.entry_id = e.id AND c.kind = 'visibility' AND {NamesGroup("(c.payload ->> 'visibility')")}))
             ORDER BY e.id
             """,
@@ -195,9 +195,10 @@ internal sealed partial class SqliteContentStore
     public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
         await ListAsync(
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id, " +
-            "EXISTS (SELECT 1 FROM parts x WHERE x.entry_id = e.id AND x.first_published_at IS NOT NULL) " +
+            "EXISTS (SELECT 1 FROM parts x WHERE x.entry_id = e.id AND x.first_published_at IS NOT NULL), " +
+            "EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = e.id) " +
             "FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
-            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(6)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
+            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(6), r.GetBoolean(7)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {
