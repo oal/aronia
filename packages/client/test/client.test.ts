@@ -110,12 +110,13 @@ describe("search", () => {
     const { impl, calls } = fakeFetch([() => json(list)]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
 
-    const result = await cms.search("hello", { type: "article", snippet: true, prefix: true });
+    const result = await cms.search("hello", { type: "article", snippet: true, prefix: true, where: { publishedOn: { gte: "2027-01-01" } } });
 
     const url = new URL(calls[0]!.url);
     expect(url.pathname).toBe("/api/query/v1/search");
     expect(url.searchParams.get("snippet")).toBe("true");
     expect(url.searchParams.get("prefix")).toBe("true");
+    expect(url.searchParams.get("where[publishedOn][gte]")).toBe("2027-01-01");
     expectTypeOf(result.items[0]!.meta).toEqualTypeOf<{ snippet: SearchSnippet | null } | undefined>();
     expect(snippetParts(result.items[0]!.meta!.snippet!)).toEqual([
       { text: "Hello", match: true },

@@ -116,8 +116,8 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [HttpEndpoint("POST", "sync/pull")]
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
-[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, UnavailableReason.SyncSourceUnavailable, ValidationReason.FieldInvalid,
-    RefusedReason.MissingPermission)]
+[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, UnavailableReason.SyncSourceUnavailable,
+    ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {
@@ -286,42 +286,100 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
     }
 }
 
-internal sealed class SyncPullHandler(ISyncSourceClient client, SyncOptions options) : IOperationHandler<SyncPull, SyncResult>
+/// <summary>
+/// What a <c>sync.pull</c> step asks the source for: a page of its change feed after a cursor, or (<see cref="Conflicts"/>)
+/// the entries earlier pulls left as conflicts. Decided from the state kept for the source, by the preparation that asks and
+/// again by the handler under the source's lock.
+/// </summary>
+internal sealed record SyncPullRequest(string? Since, int Limit, bool Scrub, IReadOnlyList<Guid>? Conflicts)
 {
-    public async ValueTask<SyncResult> Handle(SyncPull op, OperationContext ctx, CancellationToken ct)
+    /// <summary>The request the state here calls for, or null when the step publishes or waits instead of reading the feed.</summary>
+    public static async ValueTask<SyncPullRequest?> ForAsync(SyncPull op, SyncOptions options, SyncSourceRow? row, IStorageSession session, CancellationToken ct)
     {
-        // Another environment's published content, into the sync changeset: a person's open form doesn't stop it.
-        ctx.LeasesExempt = true;
+        var size = Math.Clamp(options.PageSize, 1, 500);
+        if (op.Reset == true)
+        {
+            return new SyncPullRequest(null, size, op.Scrub == true, null);
+        }
+        if (row?.PendingChangeset is { } pending
+            && (row.CaughtUp || await session.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open }))
+        {
+            return null;
+        }
+        var conflicts = op.Theirs == true && row is not null ? await session.Platform.GetSyncConflictsAsync(op.Source, size, ct).ConfigureAwait(false) : [];
+        return new SyncPullRequest(row?.Cursor, size, op.Scrub == true, conflicts.Count > 0 ? conflicts : null);
+    }
+
+    public bool Equals(SyncPullRequest? other) =>
+        other is not null && Since == other.Since && Limit == other.Limit && Scrub == other.Scrub && (Conflicts ?? []).SequenceEqual(other.Conflicts ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(Since, Limit, Scrub, Conflicts?.Count);
+}
+
+/// <summary>What <see cref="SyncPullPreparer"/> read from the source, and what it asked for.</summary>
+internal sealed record PulledPage(SyncPullRequest Request, SyncChanges Changes);
+
+/// <summary>
+/// Reads a pull's page from the source before the transaction opens (<see cref="IOperationPreparer"/>): the source may take
+/// <c>Aronia:Sync:Timeout</c> to answer, and no connection, lock or SQLite writer is held meanwhile.
+/// </summary>
+internal sealed class SyncPullPreparer(ISyncSourceClient client, SyncOptions options) : IOperationPreparer
+{
+    public string Operation => "sync.pull";
+
+    public async ValueTask<object?> PrepareAsync(object input, PreparationContext context, CancellationToken cancellationToken)
+    {
+        var op = (SyncPull)input;
         if (!options.Sources.TryGetValue(op.Source, out var source) || source.Url is not { Length: > 0 })
         {
             throw Fail.NotFound(NotFoundReason.SyncSource, $"There is no sync source '{op.Source}' on this host.",
                 $"Configure Aronia:Sync:Sources:{op.Source}:Url and Token. Sources here: {string.Join(", ", options.Sources.Keys.DefaultIfEmpty("(none)"))}.");
         }
+        SyncPullRequest? request;
+        await using (var read = await context.Storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var row = await read.Platform.GetSyncSourceAsync(op.Source, cancellationToken).ConfigureAwait(false);
+            request = await SyncPullRequest.ForAsync(op, options, row, read, cancellationToken).ConfigureAwait(false);
+        }
+        return request is null ? null
+            : new PulledPage(request, await client.GetChangesAsync(op.Source, request.Since, request.Limit, request.Scrub, cancellationToken, request.Conflicts).ConfigureAwait(false));
+    }
+}
+
+internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<SyncPull, SyncResult>
+{
+    public async ValueTask<SyncResult> Handle(SyncPull op, OperationContext ctx, CancellationToken ct)
+    {
+        // Another environment's published content, into the sync changeset: a person's open form doesn't stop it.
+        ctx.LeasesExempt = true;
         await ctx.Platform.LockSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
         var row = await ctx.Platform.GetSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
+        if (await SyncPullRequest.ForAsync(op, options, row, ctx.Session, ct).ConfigureAwait(false) is not { } request)
+        {
+            // The feed was read to its end into the changeset (or it left the open state): this step publishes or waits.
+            return await SyncApplier.FinishAsync(ctx, row!, publish: true, ct).ConfigureAwait(false);
+        }
+        // Read by the preparation, never here: no source is asked while this transaction is open.
+        if (ctx.Prepared is not PulledPage pulled || pulled.Request != request)
+        {
+            // Another pull (or a reset) went on meanwhile: this one reads again from where things are now.
+            throw new StalePreparationException(Fail.Conflict(ConflictReason.ConcurrentChange, $"Other pulls from '{op.Source}' (or resets) kept going on while this one read the source.",
+                "Pull again: it goes on from the cursor kept now."));
+        }
         IReadOnlyList<(Guid Entry, string Hash)> settled = [];
         if (op.Reset == true)
         {
             // Reading from the start: a changeset a person published or abandoned since is settled first.
             (row, settled) = await SyncApplier.SettleAsync(ctx, row, ct).ConfigureAwait(false);
         }
-        if (row?.PendingChangeset is { } pending && !op.Reset.GetValueOrDefault()
-            && (row.CaughtUp || await ctx.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open }))
-        {
-            // The feed was read to its end into the changeset (or it left the open state): this step publishes or waits.
-            return await SyncApplier.FinishAsync(ctx, row, publish: true, ct).ConfigureAwait(false);
-        }
-        var applyOptions = new SyncApplyOptions(op.Theirs == true, op.Scrub == true, op.Reset == true);
-        var size = Math.Clamp(options.PageSize, 1, 500);
-        if (op.Theirs == true && row is not null && op.Reset != true && await ctx.Platform.GetSyncConflictsAsync(op.Source, size, ct).ConfigureAwait(false) is { Count: > 0 } conflicted)
+        var page = pulled.Changes;
+        if (request.Conflicts is not null)
         {
             // Taking the source's side: the conflicts earlier pulls left are read again first (the cursor stays), then the feed goes on.
-            var again = await client.GetChangesAsync(op.Source, row.Cursor, size, op.Scrub == true, ct, conflicted).ConfigureAwait(false);
-            return await SyncApplier.ApplyPageAsync(ctx, op.Source, SyncDirections.Pull, op.Source, row, again with { Next = row.Cursor ?? SyncCursor.Format(EventCursor.Start), More = true },
-                applyOptions, ct).ConfigureAwait(false);
+            page = page with { Next = row!.Cursor ?? SyncCursor.Format(EventCursor.Start), More = true };
         }
-        var page = await client.GetChangesAsync(op.Source, op.Reset == true ? null : row?.Cursor, size, op.Scrub == true, ct).ConfigureAwait(false);
-        return await SyncApplier.ApplyPageAsync(ctx, op.Source, SyncDirections.Pull, op.Source, row, page, applyOptions, ct, settled).ConfigureAwait(false);
+        return await SyncApplier.ApplyPageAsync(ctx, op.Source, SyncDirections.Pull, op.Source, row, page,
+            new SyncApplyOptions(op.Theirs == true, op.Scrub == true, op.Reset == true), ct, settled).ConfigureAwait(false);
     }
 }
 

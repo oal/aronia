@@ -1089,6 +1089,14 @@ public sealed class TypedReadTests : IDisposable
         Assert.Null(Assert.Single(note).Entry.Value.Note);
         var member = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
         Assert.Equal("Bring a map.", Assert.Single(await member.Search<Essay>("ridge").Select(e => new { e.Note }).ToListAsync(Ct)).Entry.Value.Note);
+
+        // A field with an edit permission ([RequiresPermission]) filters like a listing's, and search matches REST.
+        (await host.Authoring.PatchJson($"entries/{Id("ridge")}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["internal"] = "Marked" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{Id("ridge")}/publish")).Expect(HttpStatusCode.OK);
+        var internalSearch = await site.Search<Essay>("rich").Where(e => e.Internal, "Marked").ToListAsync(Ct);
+        var internalRest = await RestAsync("q=rich&select=heading&where[internal][eq]=Marked");
+        Assert.Equal([Id("ridge").ToString()], internalSearch.Select(i => i.Entry.Id.ToString()).ToList());
+        Assert.Equal([Id("ridge").ToString()], internalRest.Json["items"]!.AsArray().Select(i => (string)i!["id"]!).ToList());
     }
 
     [Fact]
