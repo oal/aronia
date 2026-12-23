@@ -47,7 +47,9 @@ below). The principles below hold in both.
     its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
     Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
     (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes
-    the request came with, and what else narrows the actor (its client, session, changeset, withheld personal data) stays.
+    the request came with, and what else narrows the actor (its client, session, changeset, withheld personal data) stays. A host that
+    replaces the sign-in (`IAuthoringAuthenticator`) and gives a token's actor less than the token does so with its scopes, which
+    are kept, never with its permissions alone, which are read anew.
     A write reads them from the database as its transaction begins, so what another host changed counts at once. A read
     goes by the first look for as long as a new request with the same token would there: up to 10 seconds from when it was read, never past the
     token's expiry, and not after this process changed a token or a user's access

@@ -733,6 +733,23 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         cache[key] = value;
     }
 
+    /// <summary>
+    /// Keeps what was read unless a token or a user's access changed since <paramref name="changes"/> was read. Looked at
+    /// again once it is stored: a change in between may have dropped the user's cached tokens just before this one was there.
+    /// </summary>
+    private void KeepUnlessChanged<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, TKey key, TValue value, long changes) where TKey : notnull
+    {
+        if (changes != Volatile.Read(ref _changes))
+        {
+            return;
+        }
+        Keep(cache, key, value);
+        if (changes != Volatile.Read(ref _changes))
+        {
+            cache.TryRemove(key, out _);
+        }
+    }
+
     /// <summary>Whether a bearer value looks like one of Aronia's tokens.</summary>
     public static bool IsAroniaToken(string token) => token.Length > 4 && token[..4] is "aru_" or "ars_" or "arr_" or "arp_" or "aro_";
 
@@ -766,6 +783,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     {
         var now = clock.GetUtcNow();
         TokenRow? row;
+        var changes = Volatile.Read(ref _changes);
         if (_byId.TryGetValue(id, out var cached) && cached.Until > now)
         {
             row = cached.Row;
@@ -776,7 +794,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             {
                 row = await session.Operations.GetTokenAsync(id, cancellationToken).ConfigureAwait(false);
             }
-            Keep(_byId, id, (row, now + CacheLifetime));
+            KeepUnlessChanged(_byId, id, (row, now + CacheLifetime), changes);
         }
         return row is not null && row.Kind == TokenKinds.Preview && Valid(row, now) && (LocalDeveloperAllowed || !LocalDeveloperCredentials.Made(row));
     }
@@ -840,9 +858,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-        if (row is not null && changes == Volatile.Read(ref _changes))
+        if (row is not null)
         {
-            Keep(_cache, key, new Validated(row, now + CacheLifetime));
+            KeepUnlessChanged(_cache, key, new Validated(row, now + CacheLifetime), changes);
         }
         return row;
     }
@@ -879,9 +897,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)
                 : null;
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            if (row is not null && look.Changes == Volatile.Read(ref _changes))
+            if (row is not null)
             {
-                Keep(_cache, key, new Validated(row, look.Until, true, userAccess));
+                KeepUnlessChanged(_cache, key, new Validated(row, look.Until, true, userAccess), look.Changes);
             }
         }
         if (row is null || !TokenKinds.IsAuthoring(row.Kind))
@@ -998,6 +1016,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     /// </summary>
     public void ForgetUser(string userId)
     {
+        // Counted before and after: a sign-in that read the old rights drops what it keeps meanwhile (KeepUnlessChanged), and one
+        // that finds an entry about to go doesn't take it for the newest (CurrentAsync).
+        Interlocked.Increment(ref _changes);
         foreach (var (key, entry) in _cache)
         {
             if (entry.Row.UserId == userId)
@@ -1018,6 +1039,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     /// <summary>Drops a revoked token from the cache at once (on this replica; others within <see cref="CacheLifetime"/>).</summary>
     public void Forget(byte[] tokenHash)
     {
+        Interlocked.Increment(ref _changes);
         _cache.TryRemove(Convert.ToHexString(tokenHash), out _);
         // A preview token's asset URLs are checked by id (PreviewTokenLiveAsync): they stop working at once too.
         foreach (var (id, entry) in _byId)
