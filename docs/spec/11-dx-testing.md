@@ -233,8 +233,8 @@ Then the loop is:
   identity, the per-entry bases and conflicts, the hashes recorded for review), so the next `sync pull` (or a push into
   this environment) is a first one and brings everything the source publishes again; the sources' configuration
   (`Aronia:Sync:Sources`) stays. The real call takes every sync source's lock (configured or stored, in name order)
-  before its table locks, so a pull in flight (which holds its source's lock while it reads the source) commits first
-  and is cleared, or waits and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
+  before its table locks, so a pull that is writing commits first and is cleared, and one that is still reading its source
+  (holding nothing) finds its cursor gone and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
   a dry run, and a call that stops for its confirm token, lock nothing. **Webhook deliveries not yet sent** are dropped,
   for every event type (dead, `content reset by …`, as `environment.adopt` drops a restored copy's): the audit events'
   (`user.*`, `token.*` and the rest) too, not only content's; the webhooks stay. **Content migrations' records** go with the
@@ -723,7 +723,10 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     addresses are fetched from, through `SafeHttp`); `Aronia:Sync:PageSize`, `Timeout` (a request to a source, reading
     its answer included) and `MaxResponseBytes` (the largest page a target reads, 64 MiB; a larger one fails the step).
     `aronia sync pull --from <name>` names one; give it the name the environment has in `aronia.json`.
-  - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction: while the source's feed has
+  - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction. The source is read before the
+    transaction opens (`IOperationPreparer`), so no connection, lock or SQLite writer waits for it; the transaction takes the
+    source's lock, and when another pull or a reset moved things on meanwhile, the step reads again from there (a few times at
+    most, then `conflict`/`concurrentChange`). While the source's feed has
     more, read the next page from the cursor the target keeps (`sync_sources`: the source environment, the cursor, the
     pending sync changeset, whether the feed was read to its end) and write it into the source's sync changeset (kind
     `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
@@ -772,7 +775,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     (`conflict`/`syncSourceChanged`; `--reset` reads its feed from the start).
   - **Blob fall-through.** A pulled asset's blob is recorded with `metadata.fallthrough` (the source, the asset, the
     file name), not copied. The first time its bytes are needed (the asset or a transform is served, a background
-    render), `AssetServer` fetches them from that source's Query API, checks their SHA-256 (and size) against the
+    render), `AssetServer` fetches them from that source's Query API, checks their SHA-256, size and media type (sniffed as an upload's is; `video/mp4` also fits a HEIF image, as earlier versions stored some) against the
     blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same missing blob share
     one fetch; the fetch has a total timeout (`Aronia:Sync:Timeout`, the bytes included), and one that fails, is cut off
     or times out keeps nothing, is logged, and the asset answers 404 (never a 500). Nothing is fetched on a restored

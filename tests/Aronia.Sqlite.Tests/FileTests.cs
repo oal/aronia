@@ -66,6 +66,25 @@ public sealed class FileTests : IDisposable
         Assert.Equal(Private | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.GetDirectoryName(database)!));
     }
 
+    [Fact]
+    public async Task A_database_that_was_there_becomes_this_users_alone()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Files take their folder's rights there.");
+        using (var made = Open())
+        {
+            await made.MigrateAsync(Ct);
+        }
+        // As a copy put back with cp has it.
+        File.SetUnixFileMode(Database, Private | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        using var storage = Open();
+        await storage.MigrateAsync(Ct);
+        await storage.Connections.WriteAsync(db => { db.Run("CREATE TABLE test_rows (n INTEGER)"); return 0; }, Ct);
+        foreach (var file in new[] { "", "-wal", "-shm" })
+        {
+            Assert.Equal(Private, File.GetUnixFileMode(Database + file));
+        }
+    }
+
     /// <summary>SQLite begins its log again only when nobody reads from it. With readers taking over from each other, that is never.</summary>
     [Fact]
     public async Task The_log_is_cut_back_under_constant_reads()
