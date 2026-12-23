@@ -1,12 +1,15 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Aronia.EntityFrameworkCore;
 using Aronia.Events;
 using Aronia.Hosting;
 using Aronia.Jobs;
 using Aronia.Operations.Changesets;
 using Aronia.Plans;
+using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Search;
 using Aronia.Testing;
@@ -308,6 +311,9 @@ public sealed class RunningHostTests
             reply.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "schemaAhead");
             Assert.NotNull(reply.Header("Retry-After"));
         }
+        // The EF Core bridge's reads are refused where the query is made.
+        await using var db = new EntityFramework.ReadOnlyDb(new DbContextOptionsBuilder<EntityFramework.ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        Assert.Equal("schemaAhead", Assert.Throws<ProblemException>(() => db.Published<TestModel.LandingPage>("main", "en")).Problem.Reason);
         Assert.All(await WorkAsync(host), n => Assert.Equal(0, n));
         Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK), (await HealthAsync(host, "ready"), await HealthAsync(host, "live")));
         (await host.Authoring.GetJson("schema")).Expect(HttpStatusCode.OK);
@@ -315,6 +321,7 @@ public sealed class RunningHostTests
         await AppliedAsync(host, 3, AddStrapline);
         await FollowAsync(host);
         Assert.Equal("Short", (string?)(await FieldsAsync(host))["summary"]);
+        Assert.Equal(Guid.Parse(page), (await db.Published<TestModel.LandingPage>("main", "en").SingleAsync(Ct)).Id.Id);
         (await SetAsync(host, page, "heading", "Here")).Expect(HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.OK, await HealthAsync(host, "ready"));
     }

@@ -545,7 +545,7 @@ one process and nobody else to apply a model, so nothing looks.
   model: a scheduled changeset stays scheduled, a run goes on from its last checkpoint once its lease is out, and an event handler's attempt is rolled back
   without being counted. A job that was already running ends as it does; an operation it calls after that is refused, and the job's own retries apply.
 - **A manifest this version can't read** (it isn't valid here, or has a kind a newer Aronia added) makes content `unavailable`/`schemaAhead`
-  on the Query API, the site's pages, images and files, and the Authoring API's content reads. The host logs why once, tries again every time it looks, and
+  on the Query API, the site's pages, images and files, the Authoring API's content reads and the [EF Core bridge](10-platform.md#ef-core-beside-aronia)'s queries. The host logs why once, tries again every time it looks, and
   goes on by itself when it can read what is applied.
 - **A field's rules are both models'.** A reader gets a field when both admit them ([09](09-security.md#visibility-m20)). Changing it takes the
   permission of each (`[RequiresPermission]`), at any depth. It is personal data when either says so (`[PersonalData]`): withheld from the
@@ -557,6 +557,8 @@ one process and nobody else to apply a model, so nothing looks.
   the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.
   A caller of the Query API is told `usage`/`fieldHidden`, as on any host.
 - These 503 answers carry `Retry-After: 10`, and nothing caches them.
+- **After a release that changes who may read something, purge the CDN once every host runs the new model.** Applying the plan purges what it changed,
+  but until its next look (ten seconds at most) another host goes by its previous rules, and a CDN may keep what it answers then.
 
 For up to ten seconds after a plan is applied, a running host may not have seen it yet. The search indexers and the webhook dispatcher look
 each time they take events, and go by the applied model, not the host's own.
