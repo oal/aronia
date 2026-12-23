@@ -258,6 +258,60 @@ public sealed class QueryApiTests
     }
 
     [Fact]
+    public async Task Every_query_read_refuses_unknown_parameters_and_resolve_url_hints_at_encoding()
+    {
+        await using var host = await StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+
+        var resolved = (await host.Query.GetJson("sites/docs/resolve?path=/en&bogus=1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("'bogus' isn't a parameter of this endpoint.", (string?)resolved["detail"]);
+        Assert.Equal("Its parameters: path, locale, select.", (string?)resolved["hint"]);
+        Assert.Equal("/bogus", (string?)resolved["errors"]![0]!["pointer"]);
+
+        var url = (await host.Query.GetJson("resolve?url=https%3A%2F%2Fwww.example.com%2F&bogus=1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("encode", (string?)url["hint"], StringComparison.OrdinalIgnoreCase);
+        // A URL that isn't encoded spills its own query parameters into the request; the hint says to encode it.
+        var spilled = (await host.Query.GetJson("resolve?url=https://www.example.com/page?x=1&lang=en")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("'lang' isn't a parameter of this endpoint.", (string?)spilled["detail"]);
+        Assert.Contains("encode", (string?)spilled["hint"], StringComparison.OrdinalIgnoreCase);
+
+        string[] paths =
+        [
+            "sites?bogus=1",
+            "sites/docs?bogus=1",
+            "entries?site=docs&bogus=1",
+            "entries/counts?site=docs&bogus=1",
+            $"entries/{root}?site=docs&bogus=1",
+            "sites/docs/tree?bogus=1",
+            "sites/main/singletons/settings?bogus=1",
+            "sites/docs/routes?bogus=1",
+            "feed?site=docs&bogus=1",
+            "search?site=docs&bogus=1",
+            "batch?bogus=1",
+            "media/policy?bogus=1",
+            "preview?bogus=1",
+            "preview/stream?bogus=1",
+            "graphql/schema?bogus=1",
+            "schema?bogus=1",
+            "health?bogus=1",
+            "openapi.json?bogus=1",
+        ];
+        foreach (var path in paths)
+        {
+            var problem = (await host.Query.GetJson(path)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal("/bogus", (string?)problem["errors"]![0]!["pointer"]);
+        }
+
+        var graphql = await host.Query.GetJson("graphql?bogus=1");
+        Assert.Equal(HttpStatusCode.BadRequest, graphql.Status);
+        Assert.Contains("isn't a parameter of graphql", (string?)graphql.Json["errors"]![0]!["message"], StringComparison.Ordinal);
+
+        // A read with its own parameters still works.
+        (await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson("health")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Select_projects_fields_expands_references_by_level_and_keeps_stubs_otherwise()
     {
         await using var host = await StartAsync();
