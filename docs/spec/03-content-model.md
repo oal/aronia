@@ -313,7 +313,7 @@ another publish rebasing its drafts (a field the publish set to the draft's valu
 rewriting them; nobody becomes an author by it. Direct writes to the shared state publishing applies for an entry in
 an approved changeset (its lifecycle, published base versions, own or effective visibility, placement/drafted place, or
 a parent's route and visibility) drop the approval the same way, including descendants reached by a cascade. A
-checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
+checkpoint (`drafts.checkpoint`) writes no content, meets no edit lease and drops nothing. An approval counts
 for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
 approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
 what approving it asks for every entry in it, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
@@ -550,6 +550,8 @@ comes due.
   (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
   confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
   `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
+  Its title and description are held to the same (`changesets.update`): they say what was scheduled, published or
+  abandoned.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state

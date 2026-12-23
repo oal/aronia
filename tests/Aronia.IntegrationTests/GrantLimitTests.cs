@@ -214,6 +214,22 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task A_version_of_a_draft_is_saved_only_where_the_grant_covers_the_parts_it_keeps()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        foreach (var page in new[] { site.Post, site.About })
+        {
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Draft" } })).Expect(HttpStatusCode.OK);
+        }
+        (await blogger.PostJson($"entries/{site.Post}/checkpoints")).Expect(HttpStatusCode.Created);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/checkpoints?dryRun=true"), site.About);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/checkpoints"), site.About);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE kind = 'checkpoint' AND entry_id = $1", Guid.Parse(site.About)));
+    }
+
+    [Fact]
     public async Task A_changeset_holding_a_page_outside_the_subtree_is_neither_published_nor_approved_by_the_limited_author()
     {
         await using var host = await StartAsync();

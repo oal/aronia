@@ -596,7 +596,9 @@ As built (M21-A):
   (every direct publish, unpublish, delete and move, after the outcomes are prepared), `ChangesetPublishing` (publish,
   schedule, and the scheduled publish as the stored actor), approvals (`changesets.approve`, and an approval counts
   only while its approver's grants cover every entry the publish changes), recorded deletes and restores, restores,
-  discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
+  discards, forks into a changeset, versions saved of a draft (`drafts.checkpoint`), edit leases, removing an entry from
+  a changeset and abandoning one (every entry in it). Asking for a changeset's review isn't: it publishes and changes
+  nothing, and keeps a version of each of its drafts whoever asks. Plans,
   runs, sync, migrations, MCP and the CLI call the same handlers, and each step asks what its own operation asks (a
   plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
   `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. A step is also authorized as a
