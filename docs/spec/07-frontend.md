@@ -287,10 +287,13 @@ generated `Schema`, with no `any`:
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
 - A result's locales come from the schema: an entry's `locale`, a resolved route's `locale`, `sys.alternates`' keys and
   the breadcrumbs' `sys.locale` are the union of the schema's sites' locales (`LocaleOf<Sites>`), and a client bound to
-  one site with `forSite(site)` (or the site named as `createClient`'s second type argument) takes that site's locales. Without
-  the schema type they are `string`; the generic parameters of `Entry`, `ResolvedEntry` and `ResolvedRoute` default to
-  `string` so hand-written ones keep working. A locale the host serves but the generated types don't know yet still
-  arrives at run time. The adapters carry the same type through `resolvePage`, `loadPage` and `pageOf`.
+  one site with `forSite(site)` (or the site named as `createClient`'s second type argument) takes that site's locales.
+  A call that names another `site` takes that site's locales, and `resolveUrl` takes every locale of the schema since the
+  URL picks the site; locale options on calls that may name a site accept any of the schema's locales. Without the schema
+  type they are `string`; the generic parameters of `Entry`, `ResolvedEntry` and `ResolvedRoute` default to `string` so
+  hand-written ones keep working, and a schema with no sites types its locales as `string`. A locale the host serves but
+  the generated types don't know yet still arrives at run time. The adapters carry the same type through `resolvePage`,
+  `loadPage` and `pageOf`.
 - `counts` is how many entries have each value of a field ([06](06-api.md#counts)): `cms.counts("article", "tags", { where,
   limit })` is `{ items: [{ value, count }], more }`. The field is a `[Filterable]` reference, reference list, list, enum or
   boolean that every listed type has (anything else is a compile error), and `value` is typed by it: a reference's stub, with

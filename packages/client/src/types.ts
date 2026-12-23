@@ -41,7 +41,7 @@ export interface AssetBlob {
 }
 
 /** An entry's `sys.alternates`: the paths of its other locales, keyed by locale. With a schema's locales it takes only those; without one, any string. */
-export type Alternates<TLocale extends string = string> = string extends TLocale ? Record<string, string> : Partial<Record<TLocale, string>>;
+export type Alternates<TLocale extends string = string> = string extends TLocale ? Record<string, string> : { [K in TLocale]?: string };
 
 /** System fields of a published document. */
 export interface PublishedSys<TLocale extends string = string> {
@@ -82,7 +82,7 @@ export interface Entry<TType extends string, TFields extends object, TLocale ext
 }
 
 /** The system fields of any entry, whatever its locale type. */
-type AnyPublishedSys = Omit<PublishedSys<string>, "alternates"> & { alternates: Partial<Record<string, string>> };
+type AnyPublishedSys = Omit<PublishedSys<string>, "alternates"> & { alternates: { [K in string]?: string } };
 
 /** An entry type in general, for constraints. Its system fields take any entry's locale-typed `alternates`. */
 export type AnyEntry = Omit<Entry<string, object, string>, "locale" | "sys"> & { locale: string; sys: AnyPublishedSys };
@@ -217,8 +217,8 @@ export type SiteOf<S extends SchemaShape> = keyof S["sites"] & string;
 /** The locales of one of a schema's sites. */
 export type SiteLocaleOf<S extends SchemaShape, K extends SiteOf<S>> = S["sites"][K]["locales"] & string;
 
-/** The schema's locales: the union of its sites' locales. */
-export type LocaleOf<S extends SchemaShape> = SiteLocaleOf<S, SiteOf<S>>;
+/** The schema's locales: the union of its sites' locales (any string for a schema without sites). */
+export type LocaleOf<S extends SchemaShape> = [SiteOf<S>] extends [never] ? string : SiteLocaleOf<S, SiteOf<S>>;
 
 /** An entry type with its locale typed as `TLocale`. */
 export type WithLocale<E, TLocale extends string> =

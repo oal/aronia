@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { APIContext } from "astro";
-import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { createClient, createTagCache, signWebhook, type AroniaClient, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { toHtml, type RichText } from "@aronia-cms/richtext";
 import { stegaEncode } from "@aronia-cms/preview";
 import { defineTemplates, editableFor, pageHead, pageOf, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
@@ -311,6 +311,18 @@ describe("aroniaMiddleware and resolvePage", () => {
     expectTypeOf<ResolvedPage<TwoPages>["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
     expectTypeOf<ResolvedPage<TwoPages>["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
     expectTypeOf<ResolvedPage<TwoPages>["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | "nb" | null | undefined>();
+  });
+
+  it("accepts a client bound to a site whose locales differ from another site's", () => {
+    type LocalizedPage = Entry<"landingPage", { heading: string }, "en" | "nb" | "fr">;
+    interface TwoSites {
+      types: { landingPage: LocalizedPage };
+      pageTypes: "landingPage";
+      sites: { main: { locales: "en" | "nb" }; docs: { locales: "en" | "fr" } };
+    }
+    const accepts = (docs: AroniaClient<TwoSites, "en" | "fr">) =>
+      aroniaMiddleware(docs, { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "", cache: null });
+    expectTypeOf(accepts).toBeFunction();
   });
 
   it("returns a redirect's response and an empty 404, still tagging the miss", async () => {

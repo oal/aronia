@@ -372,7 +372,7 @@ export type ResolveResultOf<S extends SchemaShape, X, TLocale extends string = L
 
 /** Options every query takes. */
 interface SiteOption<S extends SchemaShape> {
-  site?: SiteOf<S>;
+  site?: SiteOf<S> | undefined;
 }
 
 export interface ResolveQueryOptions<S extends SchemaShape, X, TLocale extends string = LocaleOf<S>> extends SiteOption<S> {
@@ -506,50 +506,63 @@ export function unwrap<T>(value: T | BatchProblem): T {
   return value;
 }
 
+/** The locale a call uses: the named site's when it names one, else the client's. */
+export type LocaleForSite<S extends SchemaShape, TLocale extends string, TSite extends SiteOf<S> | undefined> =
+  [TSite] extends [undefined] ? TLocale : TSite extends SiteOf<S> ? SiteLocaleOf<S, TSite> : TLocale;
+
+/** Options that may name a site, typed so the site is inferred from what the caller passes. */
+type WithSite<O, TSite> = Omit<O, "site"> & { site?: TSite };
+
 /** Builds query descriptors, typed by the schema and the client's locale type. */
 export interface QueryBuilder<S extends SchemaShape, TLocale extends string = LocaleOf<S>> {
-  /** The catch-all route: what is published at `path`. */
-  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(path: string, options?: ResolveQueryOptions<S, X, TLocale>): Query<ResolveResultOf<S, X, TLocale>, "resolve">;
-  /** What is published at a full URL, its site picked by the URL's host. */
-  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X>): Query<ResolveResultOf<S, X, TLocale>, "resolveUrl">;
+  /** The catch-all route: what is published at `path`. Naming another site takes that site's locales. */
+  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
+    path: string,
+    options?: WithSite<ResolveQueryOptions<S, X, LocaleOf<S>>, TSite>,
+  ): Query<ResolveResultOf<S, X, LocaleForSite<S, TLocale, TSite>>, "resolve">;
+  /** What is published at a full URL, its site picked by the URL's host: any of the schema's locales. */
+  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
+    url: string,
+    options?: ResolveUrlOptions<X>,
+  ): Query<ResolveResultOf<S, X, LocaleOf<S>>, "resolveUrl">;
   /**
    * A listing of one type's entries, or of several types' in one sort and one cursor (`["article", "news"]`; `where`
    * and `sort` then take the fields every one of them can filter and sort on, and `"...article": { … }` selects per type).
    */
-  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K | readonly K[],
-    options?: EntriesOptions<S, NoInfer<K>, X, TLocale>,
-  ): Query<EntryList<Selected<S, K, X, TLocale>>, "entries">;
+    options?: WithSite<EntriesOptions<S, NoInfer<K>, X, LocaleOf<S>>, TSite>,
+  ): Query<EntryList<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>, "entries">;
   /** How many entries have each value of one `[Filterable]` field, the largest counts first (a tag cloud, a menu with numbers). */
-  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>>(
+  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K | readonly K[],
     by: F,
-    options?: CountsOptions<S, NoInfer<K>, TLocale>,
+    options?: WithSite<CountsOptions<S, NoInfer<K>, LocaleOf<S>>, TSite>,
   ): Query<ValueCounts<CountedValue<S, K, F>>, "counts">;
   /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
-  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     id: string,
-    options?: EntryOptions<S, K, X, TLocale>,
-  ): Query<Selected<S, K, X, TLocale>, "entry">;
+    options?: WithSite<EntryOptions<S, K, X, LocaleOf<S>>, TSite>,
+  ): Query<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>, "entry">;
   /**
    * One page of a tree walk: a page and its descendants in depth-first pre-order with `depth` and `hasChildren` (see
    * `TreePage`). Follow `next` (or use `pages`), or let `cms.tree` page through and nest them.
    */
-  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
-    options?: TreeOptions<S, X, TLocale>,
-  ): Query<TreePage<Selected<S, PageKeyOf<S>, X, TLocale>>, "tree">;
+  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
+    options?: WithSite<TreeOptions<S, X, LocaleOf<S>>, TSite>,
+  ): Query<TreePage<Selected<S, PageKeyOf<S>, X, LocaleForSite<S, TLocale, TSite>>>, "tree">;
   /** The site's singleton of a type (settings, a footer; a menu with `key`). */
-  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K,
-    options?: SingletonOptions<S, X, TLocale>,
-  ): Query<Selected<S, K, X, TLocale>, "singleton">;
+    options?: WithSite<SingletonOptions<S, X, LocaleOf<S>>, TSite>,
+  ): Query<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>, "singleton">;
   /** Every canonical route with its alternates and last change, for sitemaps and static builds, by locale and then entry id. */
-  routes(options?: RoutesOptions<S, TLocale>): Query<RouteList, "routes">;
+  routes<const TSite extends SiteOf<S> | undefined = undefined>(options?: WithSite<RoutesOptions<S, LocaleOf<S>>, TSite>): Query<RouteList, "routes">;
   /** Full-text search in a locale, best match first. `q` takes web-search syntax. */
-  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     q: string,
-    options?: SearchOptions<S, K, X, TLocale>,
-  ): Query<SearchList<Selected<S, K, X, TLocale>>, "search">;
+    options?: WithSite<SearchOptions<S, K, X, LocaleOf<S>>, TSite>,
+  ): Query<SearchList<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>, "search">;
   /** The change feed since a cursor (not batchable; never cached). */
   feed(options?: FeedOptions<S>): Query<Feed, "feed">;
   /** A served site: its locales, URL strategy, origin and whether it may be indexed (not batchable). Default: the client's site. */
@@ -576,40 +589,43 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
   run<T>(query: Query<T>, options?: RequestOptions): Promise<T>;
   /**
    * What is published at `path`: `{ kind: "entry" }` with the typed entry, or `{ kind: "redirect" }`. Nothing at
-   * that path throws an AroniaError with code `not_found`.
+   * that path throws an AroniaError with code `not_found`. Naming another site takes that site's locales.
    */
-  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
+  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     path: string,
-    options?: ResolveQueryOptions<S, X, TLocale> & RequestOptions,
-  ): Promise<ResolveResultOf<S, X, TLocale>>;
+    options?: WithSite<ResolveQueryOptions<S, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<ResolveResultOf<S, X, LocaleForSite<S, TLocale, TSite>>>;
   /**
    * What is published at a full URL (`https://www.example.com/en/hello`), its site picked by the host from the host
-   * names it has configured: the same result as `resolve`. An unknown host throws an AroniaError with code `not_found`
-   * and reason `host`.
+   * names it has configured: the same result as `resolve`, typed with all of the schema's locales. An unknown host
+   * throws an AroniaError with code `not_found` and reason `host`.
    */
-  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X> & RequestOptions): Promise<ResolveResultOf<S, X, TLocale>>;
+  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
+    url: string,
+    options?: ResolveUrlOptions<X> & RequestOptions,
+  ): Promise<ResolveResultOf<S, X, LocaleOf<S>>>;
   /**
    * A page of one type's entries, or several types' (`["article", "news"]`): `{ items, next }`. Send `next` back as
    * `cursor` for the next page, or use `pages`.
    */
-  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K | readonly K[],
-    options?: EntriesOptions<S, NoInfer<K>, X, TLocale> & RequestOptions,
-  ): Promise<EntryList<Selected<S, K, X, TLocale>>>;
+    options?: WithSite<EntriesOptions<S, NoInfer<K>, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<EntryList<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>>;
   /**
    * How many entries have each value of one `[Filterable]` reference, list, enum or boolean field, the largest counts
    * first: `cms.counts("article", "tags")`. A reference's value is a stub with the target's title and URL, so a tag cloud
    * needs no other read; targets that aren't live in the locale, or that the reader can't see, are left out.
    */
-  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>>(
+  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K | readonly K[],
     by: F,
-    options?: CountsOptions<S, NoInfer<K>, TLocale> & RequestOptions,
+    options?: WithSite<CountsOptions<S, NoInfer<K>, LocaleOf<S>>, TSite> & RequestOptions,
   ): Promise<ValueCounts<CountedValue<S, K, F>>>;
-  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     id: string,
-    options?: EntryOptions<S, K, X, TLocale> & RequestOptions,
-  ): Promise<Selected<S, K, X, TLocale>>;
+    options?: WithSite<EntryOptions<S, K, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>;
   /**
    * The navigation tree from a root page (default: the site's root), down to `depth` levels (default: every level),
    * paged through and nested: `{ root, truncated }`, each node with `depth`, `hasChildren` and `children` in sort order.
@@ -617,18 +633,20 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * `treeVersion` changes), it starts over once; if it changes again, it finishes the walk, keeping the first copy of a
    * page seen twice and leaving out pages whose parent it hasn't seen.
    */
-  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
-    options?: TreeWalkOptions<S, X, TLocale> & RequestOptions,
-  ): Promise<Tree<Selected<S, PageKeyOf<S>, X, TLocale>>>;
-  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
+    options?: WithSite<TreeWalkOptions<S, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<Tree<Selected<S, PageKeyOf<S>, X, LocaleForSite<S, TLocale, TSite>>>>;
+  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     type: K,
-    options?: SingletonOptions<S, X, TLocale> & RequestOptions,
-  ): Promise<Selected<S, K, X, TLocale>>;
-  routes(options?: RoutesOptions<S, TLocale> & RequestOptions): Promise<RouteList>;
-  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    options?: WithSite<SingletonOptions<S, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>;
+  routes<const TSite extends SiteOf<S> | undefined = undefined>(
+    options?: WithSite<RoutesOptions<S, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<RouteList>;
+  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     q: string,
-    options?: SearchOptions<S, K, X, TLocale> & RequestOptions,
-  ): Promise<SearchList<Selected<S, K, X, TLocale>>>;
+    options?: WithSite<SearchOptions<S, K, X, LocaleOf<S>>, TSite> & RequestOptions,
+  ): Promise<SearchList<Selected<S, K, X, LocaleForSite<S, TLocale, TSite>>>>;
   feed(options?: FeedOptions<S> & RequestOptions): Promise<Feed>;
   /**
    * A served site as the host is configured in this environment (`GET /sites/{site}`; default: the client's site): its
@@ -703,8 +721,8 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
  */
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
-): AroniaClient<S, SiteLocaleOf<S, TSite>> {
-  return makeClient<S, SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: options.visitor !== undefined ? visitorHeader(options.visitor) : null }, new Map());
+): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: options.visitor !== undefined ? visitorHeader(options.visitor) : null }, new Map());
 }
 
 /**
@@ -996,10 +1014,10 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     return fetched.body as T;
   }
 
-  async function tree<X>(options?: TreeWalkOptions<S, X, TLocale> & RequestOptions): Promise<Tree<unknown>> {
+  async function tree<X>(options?: TreeWalkOptions<S, X, string> & RequestOptions): Promise<Tree<unknown>> {
     const max = options?.maxNodes ?? DEFAULT_TREE_NODES;
     if (!Number.isInteger(max) || max < 1) throw new TypeError(`maxNodes must be a whole number of at least 1; it is ${String(max)}.`);
-    const base = q.tree(options as TreeOptions<S, Select<S, PageKeyOf<S>> | undefined, TLocale>);
+    const base = q.tree(options as never);
     type Page = { id: string; sys: { parent: string | null } };
     for (let attempt = 0; ; attempt++) {
       const items: TreePage<Page>["items"] = [];

@@ -85,10 +85,12 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       byPath: (locale) =>
         aronia.client.resolve(path, {
           ...(options.select === undefined ? {} : { select: options.select }),
-          ...(locale === undefined ? {} : { locale }),
-        } as Parameters<AroniaClient<S>["resolve"]>[1]),
+          ...(locale === undefined ? {} : { locale: locale as LocaleOf<S> }),
+        }),
       byUrl: (url) =>
-        aronia.client.resolveUrl(url, (options.select === undefined ? {} : { select: options.select }) as Parameters<AroniaClient<S>["resolveUrl"]>[1]),
+        aronia.client.resolveUrl(url, {
+          ...(options.select === undefined ? {} : { select: options.select }),
+        }),
     });
     // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page for a
     // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of

@@ -2,7 +2,6 @@ import type { EntryList, Selected } from "@aronia-cms/client";
 import { withRequest } from "@aronia-cms/tanstack-start/server";
 import { createServerFn } from "@tanstack/react-start";
 import type { Schema } from "../aronia.gen";
-import { isLocale, type Locale } from "../i18n";
 import { cms } from "./cms";
 
 /** What the journal and the front page show of an article: the typed `select` below narrows the listing to these fields. */
@@ -19,8 +18,8 @@ export type LatestArticle = Selected<Schema, "article", typeof latestSelect>;
  * request calls), and in preview it lists the preview stack.
  */
 export const latestArticles = createServerFn({ method: "GET" })
-  .validator((locale: unknown): Locale => {
-    if (typeof locale !== "string" || !isLocale(locale)) {
+  .validator((locale: unknown): string => {
+    if (typeof locale !== "string" || !/^[a-z]{2}(-[A-Z]{2})?$/.test(locale)) {
       throw new TypeError("latestArticles needs a locale such as en or nb.");
     }
     return locale;
@@ -28,7 +27,7 @@ export const latestArticles = createServerFn({ method: "GET" })
   .handler(({ data: locale }): Promise<EntryList<LatestArticle>> =>
     withRequest(cms, (client) =>
       client.entries("article", {
-        locale,
+        locale: locale as Schema["sites"]["main"]["locales"],
         sort: ["-publishedOn"],
         limit: 10,
         select: latestSelect,

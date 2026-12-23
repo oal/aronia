@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createClient, RestrictedError, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { createClient, RestrictedError, signWebhook, type AroniaClient, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { defineTemplates, pageHead, seoHead, type Template } from "../src/index.js";
 
 const headers = new Map<string, string>();
@@ -105,6 +105,21 @@ describe("loadPage", () => {
     expect(preview).toBeNull();
     expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     expect(headers.get("Cache-Control")).toContain("s-maxage");
+  });
+
+  it("accepts a client bound to a site whose locales differ from another site's", () => {
+    type LocalizedPage = Entry<"landingPage", { heading: string }, "en" | "nb" | "fr">;
+    interface TwoSites {
+      types: { landingPage: LocalizedPage };
+      pageTypes: "landingPage";
+      sites: { main: { locales: "en" | "nb" }; docs: { locales: "en" | "fr" } };
+    }
+    const accepts = (docs: AroniaClient<TwoSites, "en" | "fr">) => {
+      void loadPage(docs, "/", options);
+      void withRequest(docs, async (bound) => bound, options);
+      return docs;
+    };
+    expectTypeOf(accepts).toBeFunction();
   });
 
   it("reads the preview stack with the cookie's token, never cached", async () => {
