@@ -355,7 +355,7 @@ public sealed partial class McpToolset
 
     private async Task<OperationOutcome> RunAsync(Actor actor, OperationDescriptor operation, JsonObject input, bool dryRun, string? confirmToken, CancellationToken ct)
     {
-        var value = await _executor.BindInputAsync(operation, input, ct).ConfigureAwait(false);
+        var value = await _executor.BindInputAsync(operation, input, actor, ct).ConfigureAwait(false);
         return await _executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
     }
 

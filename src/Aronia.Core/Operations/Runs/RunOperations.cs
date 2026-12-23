@@ -22,8 +22,8 @@ public sealed record RunView(
     DateTimeOffset UpdatedAt,
     DateTimeOffset? FinishedAt)
 {
-    internal static RunView From(RunRow r) => new(r.Id, r.Operation, r.State,
-        new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0), r.Result, r.Problem, r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
+    internal static RunView From(Actor actor, RunRow r) => new(r.Id, r.Operation, r.State,
+        new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0), r.Result, Entries.TreeCycles.Shown(actor, r.Problem), r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
 }
 
 public sealed record RunList(IReadOnlyList<RunView> Items, string? Next);
@@ -88,7 +88,7 @@ internal static class Runs
 internal sealed class GetRunHandler : IOperationHandler<GetRun, RunView>
 {
     public async ValueTask<RunView> Handle(GetRun op, OperationContext ctx, CancellationToken ct) =>
-        RunView.From(await Runs.OwnAsync(ctx, op.Run, false, ct).ConfigureAwait(false));
+        RunView.From(ctx.Actor, await Runs.OwnAsync(ctx, op.Run, false, ct).ConfigureAwait(false));
 }
 
 internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
@@ -100,7 +100,7 @@ internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
             throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
         }
         var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
-        return new RunList([.. rows.Select(RunView.From)], null);
+        return new RunList([.. rows.Select(r => RunView.From(ctx.Actor, r))], null);
     }
 }
 
@@ -113,7 +113,7 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
         {
             if (row.State == RunStates.Cancelled)
             {
-                return RunView.From(row);
+                return RunView.From(ctx.Actor, row);
             }
             throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be cancelled.", "Read its result with runs.get.");
         }
@@ -121,6 +121,6 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
             ? row with { State = RunStates.Cancelled, CancelRequested = true, UpdatedAt = ctx.Now, FinishedAt = ctx.Now }
             : row with { CancelRequested = true, UpdatedAt = ctx.Now };
         await ctx.Session.Operations.UpdateRunAsync(row, ct).ConfigureAwait(false);
-        return RunView.From(row);
+        return RunView.From(ctx.Actor, row);
     }
 }
