@@ -144,6 +144,50 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task A_recovery_link_stops_working_once_its_person_has_signed_in_as_usual()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using var laptop = new SignInBrowser();
+        await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        var recovery = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        var accounts = host.Services.GetRequiredService<UserAccounts>();
+        var (flow, binding) = await accounts.BeginFlowAsync(recovery.Query["?token=".Length..], Ct);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await PasskeySignInAsync(setup, laptop);
+
+        using var late = new SignInBrowser();
+        var refused = await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(recovery, cancellationToken: Ct));
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("You have signed in since", refused.Body, StringComparison.Ordinal);
+        // Nor does the page opened before go on.
+        Assert.Equal("signedIn", (await Assert.ThrowsAsync<UserAccountException>(() => accounts.CompleteFlowAsync(flow.Row.Id, binding, new NewCredential(null, "hash"), false, Ct))).Reason);
+
+        // One asked for afterwards works.
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        using var phone = new SignInBrowser();
+        await phone.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
+        Assert.Equal(2, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+    }
+
+    [Fact]
+    public async Task A_provider_that_answers_with_an_error_puts_none_of_its_words_on_the_page()
+    {
+        await using var setup = await StartAsync();
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("nb");
+        using var response = await http.GetAsync(new Uri(setup.Host.Address!, "/oauth/callback?error=access_denied&error_description=Call+this+number&state=x"), Ct);
+        var page = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Innloggingen hos identitetsleverandøren ble ikke fullført.", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
+        Assert.DoesNotContain("Call this number", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("access_denied", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_invitation_being_completed_waits_for_a_sign_in_under_way_and_then_refuses()
     {
         await using var setup = await StartAsync();

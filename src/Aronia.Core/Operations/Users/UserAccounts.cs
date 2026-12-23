@@ -512,7 +512,8 @@ public sealed partial class UserAccounts(
                     }
                     case AdminRecoveryEmailKind:
                     {
-                        if (user is null || user.DisabledAt is not null || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
+                        // Signed in since it was asked for: the link would have ended then.
+                        if (user is null || user.DisabledAt is not null || user.LastSignInAt > request.RequestedAt || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
                             break;
                         }
@@ -653,14 +654,18 @@ public sealed partial class UserAccounts(
 
     /// <summary>
     /// A link stops working when what it was sent for has changed: an invitation once its person has signed in, whichever
-    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link when
-    /// the user was linked to an identity provider since (unless that is allowed).
+    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link once its person has signed in since it
+    /// was made (they found their way in), or when the user was linked to an identity provider since (unless that is allowed).
     /// </summary>
     private async ValueTask EnsureStillMeantAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
     {
         if (link.Kind == InvitationKind && user.LastSignInAt is not null)
         {
             throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.InvitationDone"));
+        }
+        if (link.Kind == RecoveryKind && user.LastSignInAt > link.CreatedAt)
+        {
+            throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.RecoveryDone"));
         }
         if (link.Kind == RecoveryKind && !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
         {
@@ -758,7 +763,7 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        // Checked again under the user's lock: a sign-in since the flow was read ends an invitation, a provider linked since a recovery.
+        // Checked again under the user's lock: a sign-in since the flow was read ends either, a provider linked since a recovery.
         await EnsureStillMeantAsync(store, flow.Link, user, ct).ConfigureAwait(false);
         if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
         {
@@ -865,7 +870,7 @@ public sealed partial class UserAccounts(
     /// <summary>
     /// A password sign-in (where passwords are allowed): throttled per IP, locked out after
     /// <see cref="UserOptions.LockoutAttempts"/> failures for <see cref="UserOptions.LockoutDuration"/>; an unknown
-    /// address costs the same hashing work as a known one.
+    /// address and a locked-out one cost the same hashing work as any other, and get a wrong password's answer.
     /// </summary>
     public async Task<SignedIn> PasswordSignInAsync(string email, string password, string? ip, CancellationToken ct)
     {
@@ -900,12 +905,14 @@ public sealed partial class UserAccounts(
             await session.CommitAsync(ct).ConfigureAwait(false);
             throw new UserAccountException("badPassword", new HostMessage("Account.BadPassword"));
         }
+        var check = passwords!.Verify(user.Id, secret.PasswordHash, password);
         if (secret.LockedUntil is { } locked && locked > now)
         {
+            // Checked all the same and answered as a wrong one, right or not: the answer, which mentions the lockout to
+            // everyone, tells neither that the address is a user nor that the password was right.
             await session.CommitAsync(ct).ConfigureAwait(false);
-            throw new UserAccountException("locked", new HostMessage("Account.Locked"));
+            throw new UserAccountException("badPassword", new HostMessage("Account.BadPassword"));
         }
-        var check = passwords!.Verify(user.Id, secret.PasswordHash, password);
         if (check == PasswordCheck.Failed)
         {
             var failures = secret.FailedAttempts + 1;

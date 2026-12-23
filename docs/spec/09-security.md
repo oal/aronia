@@ -92,8 +92,11 @@ below). The principles below hold in both.
     checked, so an answer can't be replayed). Attestation statements aren't verified (`none` is accepted): a passkey
     proves possession, not a device model.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
-    HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
-    and an unknown address costs the same hashing work. TOTP stays after v1.
+    HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes.
+    An unknown address, an address without a password, a wrong password and a locked account (with the right password too)
+    get the same answer for the same hashing work, so the page doesn't say which addresses are users. That answer tells everyone
+    that a password stops working for a while after several failed attempts, and names the recovery link. TOTP stays after v1.
+  - **A provider sign-in that fails** shows a message of the host's own, in the person's language. What the provider said goes to the host's log only.
   - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery
     requests, device codes, registrations) wait for each other to be counted, on both storages, so a limit is the number it
     says however the attempts arrive. The cap on unused registered clients is held the same way
@@ -106,6 +109,8 @@ below). The principles below hold in both.
     verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
     sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
     as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
+    **A recovery link ends the same way**, an administrator's too: once its person has signed in after it was made, they
+    have a way in, and the page says to ask for a new one if it is still needed. An administrator's queued email isn't sent then either.
   - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
     emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
     `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
