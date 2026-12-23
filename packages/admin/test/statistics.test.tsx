@@ -110,7 +110,7 @@ describe("To do", () => {
   it("lists the findings in groups, with the site's numbers beside them", async () => {
     open("/statistics");
     expect(await screen.findAllByTestId("finding")).toHaveLength(6);
-    expect(screen.getByTestId("stats-count").textContent).toBe("6 things worth a look, from the last 28 days.");
+    expect(screen.getByTestId("stats-count").textContent).toBe("6 items to review from the last 28 days.");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(expect.arrayContaining(["People can't find it", "AI may be out of date", "Popular, but not updated in a year", "Read by people", "Fetched by AI"]));
     expect(await tabs()).toEqual(["To do", "Pages", "Searches", "Missing pages", "Sources"]);
     // It is always about 28 days.
@@ -144,7 +144,7 @@ describe("To do", () => {
 
   it("says so when nothing needs anybody", async () => {
     open("/statistics", { empty: true });
-    await screen.findByText("Nothing needs you right now.");
+    await screen.findByText("Nothing to review right now.");
   });
 
   it("offers nothing to somebody who only reads", async () => {
@@ -240,7 +240,7 @@ describe("Pages", () => {
     const sheet = await screen.findByRole("dialog", { name: "Contact" });
     await within(sheet).findByText("OAI-SearchBot");
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Close the page's numbers" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close page statistics" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -305,7 +305,7 @@ describe("Searches, Missing pages and Sources", () => {
     await screen.findByText("Bots are counted by what they identify as.");
     expect(screen.getByText("At least: their apps often don't say")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Show 2 more" }));
-    expect(screen.getByText("Other sites, not kept apart")).toBeTruthy();
+    expect(screen.getByText("Other sites (grouped)")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -399,7 +399,7 @@ describe("a grant that doesn't reach the whole site", () => {
 
   it("offers more when a part of the list held nothing to see", async () => {
     open("/statistics/pages", { limited: true, reach: true });
-    await screen.findByText(/There are more/);
+    await screen.findByText(/Load more to keep looking/);
     expect(screen.getByRole("button", { name: "All pages" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await screen.findByRole("link", { name: "Opening hours" });
@@ -484,7 +484,7 @@ describe("the states", () => {
 
   it("speaks Norwegian", async () => {
     renderAt("/statistics", fakeHost(statisticsHost()), { browserLanguages: ["nb"] });
-    expect((await screen.findByTestId("stats-count")).textContent).toBe("6 ting er verdt en titt, fra de siste 28 dagene.");
+    expect((await screen.findByTestId("stats-count")).textContent).toBe("6 punkter å se over fra de siste 28 dagene.");
   });
 });
 
