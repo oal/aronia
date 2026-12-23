@@ -238,7 +238,7 @@ try {
   if (edit.status !== 200) fail(`the edit answered ${edit.status} ${JSON.stringify(edit.json)}`);
   await page.reload();
   await expectText('[data-testid="state"]', "In review");
-  await expectText(".badge-stale", "Approval dropped");
+  await expectText(".badge-stale", "Approval invalidated by newer edits");
   await expectText(".history", "Approval dropped (the content changed)");
   await expectText('[data-field="heading"] .side-after', "Welcome from Claude, edited");
   await page.screenshot({ path: join(shots, "dropped.png"), fullPage: true });
