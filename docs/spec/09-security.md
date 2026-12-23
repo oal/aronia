@@ -634,8 +634,11 @@ As built (M21-A):
   page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
   check; the second is still checked.
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
-  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
-  limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. `sync.changes` is every
+  site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it
+  (`refused`/`missingPermission`): a source's token reads without one. A webhook's documents go by its reader's site limit
+  ([10](10-platform.md#documents-in-deliveries-m18-b)). A site
+  limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
   sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
@@ -708,7 +711,8 @@ Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed befor
   `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
   now asks what its own operation asks where the entry is, and is authorized for its scope and permissions as a call of
   its own operation is (`OperationContext.StepAsync`).
-- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
+- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too,
+  from an actor without limited grants as well, and so does scheduling one.
 - **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
 - **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
   (`content.publish` and `changesets.approve`, and `content.delete` where the publish deletes).
@@ -762,7 +766,7 @@ its operator makes ([11](11-dx-testing.md#environment-sync)).
 
 As built (M10-B): "restored" means the database's stored environment identity (name and kind) isn't the host's;
 "enabled" is `aronia env adopt` (`environment.adopt`), which re-stamps it. Restored mode turns off webhooks and outbound
-integrations (email, the embedding provider, sync's blob fall-through) with the scheduler; `test` follows development
+integrations (email, the embedding provider, sync's pulls and blob fall-through) with the scheduler; `test` follows development
 and staging. A production host keeps them on and reports the database as restored until it is adopted
 ([11](11-dx-testing.md#environment-sync)). As built (M10-B2): adopting outside production disables the restored API
 webhooks, drops unsent deliveries, fails queued job runs and clears recovery requests only with the confirm token from

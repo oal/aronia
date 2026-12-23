@@ -86,7 +86,7 @@ public sealed record SyncBlob(string Sha256, long Size, string MediaType, int? W
 [HttpEndpoint("GET", "sync/changes")]
 [OperationExample("The change feed from the start", "{}")]
 [OperationExample("The next page, scrubbed", """{ "since": "812.4410", "limit": 100, "scrub": true }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.BadCursor)]
+[OperationReasons(UsageReason.BadInput, UsageReason.BadCursor, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GetSyncChanges : IOperation<SyncChanges>
 {
@@ -116,7 +116,7 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
 [OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, UnavailableReason.SyncSourceUnavailable,
-    ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
+    UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {
@@ -137,8 +137,8 @@ public sealed record SyncPull : IOperation<SyncResult>
     Summary = "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages.")]
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]
-[OperationReasons(ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ValidationReason.FieldInvalid, RefusedReason.MissingPermission,
-    RefusedReason.EnvironmentPolicy)]
+[OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ValidationReason.FieldInvalid,
+    RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
@@ -213,6 +213,13 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
 
     public async ValueTask<SyncChanges> Handle(GetSyncChanges op, OperationContext ctx, CancellationToken ct)
     {
+        if (ctx.Actor.ReadableSites is { } sites)
+        {
+            // The feed is every site's: a target that got some of it would take the rest for gone.
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"The change feed holds the content of every site, and '{Operations.Access.Permissions.ContentRead}' is granted here only for {string.Join(", ", sites)}.",
+                "Read it with a token whose actor has content.read without a site limit.");
+        }
         // Personal data leaves unscrubbed only where this environment allows it and the reader may read it (09).
         var scrub = op.Scrub == true || (options.RequireScrub ?? (host?.Environment ?? "production") != "development")
             || !ctx.Actor.HasPermission(Operations.Access.Permissions.SyncReadPersonalData) || ctx.Actor.WithholdsPersonalData;
@@ -322,7 +329,7 @@ internal sealed record PulledPage(SyncPullRequest Request, SyncChanges Changes);
 /// Reads a pull's page from the source before the transaction opens (<see cref="IOperationPreparer"/>): the source may take
 /// <c>Aronia:Sync:Timeout</c> to answer, and no connection, lock or SQLite writer is held meanwhile.
 /// </summary>
-internal sealed class SyncPullPreparer(ISyncSourceClient client, SyncOptions options) : IOperationPreparer
+internal sealed class SyncPullPreparer(ISyncSourceClient client, SyncOptions options, Hosting.EnvironmentState? environment = null) : IOperationPreparer
 {
     public string Operation => "sync.pull";
 
@@ -333,6 +340,11 @@ internal sealed class SyncPullPreparer(ISyncSourceClient client, SyncOptions opt
         {
             throw Fail.NotFound(NotFoundReason.SyncSource, $"There is no sync source '{op.Source}' on this host.",
                 $"Configure Aronia:Sync:Sources:{op.Source}:Url and Token. Sources here: {string.Join(", ", options.Sources.Keys.DefaultIfEmpty("(none)"))}.");
+        }
+        if (environment is not null)
+        {
+            // A restored copy signs in to no source with what its configuration or the copy names, as it fetches no files (sync.fetchFiles).
+            await environment.EnsureOutboundAsync("pulling from a sync source", cancellationToken).ConfigureAwait(false);
         }
         SyncPullRequest? request;
         await using (var read = await context.Storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
@@ -512,6 +524,10 @@ internal static class SyncCursor
 /// <summary>An entry's published state in sync's form, read on either side, and how it is compared and scrubbed.</summary>
 internal static class SyncItems
 {
+    /// <summary>
+    /// An entry's published state now. What the actor doesn't find is said to be gone, which another site's entry isn't: the change
+    /// feed is refused for a reader with a site limit before it comes here, and what a sync settled is read whichever sites its actor reads.
+    /// </summary>
     public static async ValueTask<SyncItem> ReadAsync(OperationContext ctx, Guid id, bool scrub, CancellationToken ct)
     {
         LoadedEntry loaded;
@@ -734,6 +750,28 @@ internal sealed record SyncSettlement(SyncSourceRow? Row, IReadOnlyList<(Guid En
 /// </summary>
 internal static class SyncApplier
 {
+    /// <summary>The files a page names are recorded as it says, before anything asks for one: what can't be a file's is refused whole.</summary>
+    private static void CheckBlobs(SyncChanges page, string source, string direction)
+    {
+        for (var i = 0; i < page.Items.Count; i++)
+        {
+            var blobs = page.Items[i].Blobs ?? [];
+            for (var j = 0; j < blobs.Count; j++)
+            {
+                if (blobs[j] is { Sha256: { Length: 64 } sha, Size: >= 0, MediaType.Length: > 0 } && !sha.AsSpan().ContainsAnyExcept("0123456789abcdef"))
+                {
+                    continue;
+                }
+                var detail = $"The page names a file of the entry {page.Items[i].Entry} without a SHA-256 (64 lower-case hex digits), a size and a media type.";
+                throw direction == SyncDirections.Push
+                    ? Fail.Usage(UsageReason.BadInput, detail, "Send the page as the other environment's sync.changes answered it.",
+                        [new ProblemError($"/changes/items/{i}/blobs/{j}", "badInput", "not a file")])
+                    : Fail.Unavailable(UnavailableReason.SyncSourceUnavailable, $"The sync source '{source}' answered something else than a change feed: {detail}",
+                        "Check that its URL is an Aronia host's and that it runs the same version.");
+            }
+        }
+    }
+
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, string Hash)>? settled = null)
     {
@@ -756,6 +794,7 @@ internal static class SyncApplier
                 $"The page continues from '{page.Since}', and this environment has applied the source's changes up to '{row?.Cursor}'.",
                 "Read sync.sources for the cursor and send the page from there (aronia sync push does).");
         }
+        CheckBlobs(page, sourceLabel, direction);
         var pending = row?.PendingChangeset is { } p && options.Reset is false
             && await ctx.Content.GetChangesetAsync(p, ct).ConfigureAwait(false) is { State: ChangesetStates.Open } ? p : (Guid?)null;
         var items = options.Scrub
@@ -1220,6 +1259,7 @@ internal static class SyncApplier
         }
         // The entries' published state now is what the next sync compares with.
         var recorded = new List<(Guid Entry, string Hash)>();
+        using var everySite = ctx.ReadEverySite();
         foreach (var entry in entries)
         {
             recorded.Add((entry, SyncItems.Hash(await SyncItems.ReadAsync(ctx, entry, scrub: false, ct).ConfigureAwait(false) with { Blobs = null })));
