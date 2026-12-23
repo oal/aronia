@@ -164,15 +164,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         await ExecuteAsync("UPDATE transform_cache SET storage_key = $4 WHERE blob_sha256 = $1 AND params_hash = $2 AND storage_key = $3",
             ct, Sql.Text(sha256), Sql.Text(paramsHash), Sql.Text(missing), Sql.Text(storageKey)).ConfigureAwait(false) == 1;
 
-    // Every request for a cached image comes here: it looks before it waits for the right to write.
-    public async ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct)
-    {
-        if (await GetTransformAsync(sha256, paramsHash, ct).ConfigureAwait(false) is { } cached && cached.LastUsedAt < olderThan)
-        {
-            await ExecuteIfFreeAsync("UPDATE transform_cache SET last_used_at = $3 WHERE blob_sha256 = $1 AND params_hash = $2 AND last_used_at < $4",
-                ct, Sql.Text(sha256), Sql.Text(paramsHash), Sql.Time(at), Sql.Time(olderThan)).ConfigureAwait(false);
-        }
-    }
+    public async ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct) =>
+        await ExecuteIfFreeAsync("UPDATE transform_cache SET last_used_at = $3 WHERE blob_sha256 = $1 AND params_hash = $2 AND last_used_at < $4",
+            ct, Sql.Text(sha256), Sql.Text(paramsHash), Sql.Time(at), Sql.Time(olderThan)).ConfigureAwait(false);
 
     public async ValueTask<int> DeleteTransformsUnusedSinceAsync(DateTimeOffset before, int limit, DateTimeOffset at, CancellationToken ct)
     {
