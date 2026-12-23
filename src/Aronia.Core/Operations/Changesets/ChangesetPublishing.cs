@@ -26,26 +26,15 @@ internal static class ChangesetPublishing
         IReadOnlyList<Guid>? entries = null)
     {
         // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
-        List<Guid> ids;
-        ILookup<Guid, ChangeRow>? byEntry = null;
-        if (entries is null)
-        {
-            var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
-            var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
-            ids = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Order().ToList();
-            byEntry = changes.ToLookup(c => c.EntryId);
-        }
-        else
-        {
-            ids = [.. entries];
-        }
+        var ids = entries ?? (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
         if (lockEntries)
         {
             await ctx.Content.LockEntriesAsync(ids, ct).ConfigureAwait(false);
         }
         // Every entry in a fixed number of statements, as loading each would read it (deleted ones included).
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-        byEntry ??= inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
+        // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
+        var byEntry = inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
         {

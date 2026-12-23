@@ -496,11 +496,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    /// <summary>A changeset's drafts are read with only the fields they change, for its content hash; the entry inputs have them whole.</summary>
+    private static readonly string ChangedDraftColumns = DraftColumns.Replace("data", OnlyKeys("data", "changed_fields"), StringComparison.Ordinal);
+
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken ct) =>
-        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
-        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
+        await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
     private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
