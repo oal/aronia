@@ -154,8 +154,8 @@ metadata are at the issuer's name, so the CMS answers there as well when it is a
   `RequireHost` with every name it should answer on: it answers on no other, and an internationalized name is written as it reads,
   not as `xn--…`. What a module maps through `IAroniaEndpoints` is the CMS's, so it can't be a page of the site.
 
-The host goes by the `Host` header, so a proxy in front must pass it on. A name that can't be read (`xn--a`, `!c!c-`) is a 400 with an
-empty body at every address. An internationalized name may be configured in either form (`blåbær.example.com` or `xn--…`). In development, the local developer signs in at
+The host goes by the `Host` header, so a proxy in front must pass it on. A name .NET can't read (`xn--a`, `!c!c-`, or an `xn--` name
+with a label like `pr--12` beside it) is a 400 with an empty body at every address. An internationalized name may be configured in either form (`blåbær.example.com` or `xn--…`). In development, the local developer signs in at
 `localhost` only: to try two host names, use `http://localhost:5180` for the CMS and `http://127.0.0.1:5180` for the site.
 
 ### Site-only hosts (M19)
