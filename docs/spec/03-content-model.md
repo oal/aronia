@@ -1122,8 +1122,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
   rules here go by the decoded path, and for loops a path in `to` is read the same way (its query and fragment left out),
   resolved against `from` as a browser does it: from `/x`, `x`, `?page=2` and `/a/../x` all lead back to `/x`. The
-  other redirects are followed as they are served: an exact one before one from a prefix, the longest prefix first, with the rest of the path kept,
-  and one from a prefix only where no page is. A redirect from a prefix never leads below that prefix, whatever is there, and is followed for a path below it that no
+  other manual redirects are followed in the order they are served: an exact one before one from a prefix, the longest prefix first, with the rest of the path kept,
+  and one from a prefix only where no page is (redirects from history and pages shown by a locale's fallback aren't looked at). A redirect from a prefix never leads below that prefix, whatever is there, and is followed for a path below it that no
   other redirect is from. So one that sends only some of its paths back isn't found when the prefix's is published last: with `/q/a` to `/p/a`
   published, `/p/*` to `/q` is taken and `/p/a` loops, while in the other order `/q/a` is refused. Visitors are sent to it as it
   was written, without control characters (a line break at its end) and the spaces around it. Only the publish of the redirect is refused, an edit of a live one included: a

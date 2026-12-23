@@ -36,6 +36,11 @@ public sealed class StatisticsCollectTests
         Assert.Equal((HttpStatusCode.NoContent, ""), (status, body));
         await FlushAsync(host);
         Assert.Equal(2, (int)Assert.Single((await ReadAsync(host, "missing"))["items"]!.AsArray())!["requests"]!);
+
+        // Where a view came from, and the host it was on.
+        var home = await PageAsync(host, "home");
+        await CountAsync(host, [View(home, "\u200E\u200E\u200E\u2066"), View(home).On("main", "\u200E\u200E\u200E\u2066"), View(home)]);
+        Assert.Equal((3, 0), await ViewsAsync(host, "main"));
     }
 
     [Fact]

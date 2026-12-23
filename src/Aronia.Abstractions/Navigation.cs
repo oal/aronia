@@ -19,7 +19,7 @@ public sealed record Redirect : IEntry
     [Title, MaxLength(2048)]
     public required string From { get; init; }
 
-    /// <summary>Where it goes: a page (its current URL), or an external or relative URL.</summary>
+    /// <summary>Where it goes: a page (its current URL), or an external or relative URL (from a prefix, one that starts with <c>/</c> or is a full URL).</summary>
     public required Link To { get; init; }
 
     /// <summary>301 (the default), 302, 307 or 308.</summary>

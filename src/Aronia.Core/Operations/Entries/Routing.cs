@@ -979,7 +979,7 @@ internal static class Routing
         else
         {
             target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
-            if (prefix && target is not null && !target.StartsWith('/') && !target.StartsWith('\\') && !Uri.CheckSchemeName(target[..Math.Max(0, target.IndexOf(':'))]))
+            if (publishing && prefix && target is not null && !target.StartsWith('/') && !target.StartsWith('\\') && !Uri.CheckSchemeName(target[..Math.Max(0, target.IndexOf(':'))]))
             {
                 // It would lead somewhere else from each depth below the prefix, and back below it from most.
                 throw Invalid("/fields/to", $"'to' is '{target}'; a redirect from everything below a path leads to a path that starts with '/' or to a full URL.");
@@ -1001,10 +1001,9 @@ internal static class Routing
 
         // A loop: the redirect leads to the redirected path (or below a redirected prefix), directly or through other manual redirects, which
         // are followed as they are served. One from a prefix is followed from a path below it that nothing else is from.
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var prefixes = 0;
+        // Checked when the redirect is published: one that is live already keeps its route. Browsers give up after about 20.
         var at = Led(row, row.Location ?? Written(target), RequestedPath.OfServer(prefix ? RouteRow.Join(path, "*") : path, null));
-        while (at?.Normalized is { } next && seen.Add(next))
+        for (var hops = 0; publishing && hops < 20 && at?.Normalized is { } next; hops++)
         {
             if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
             {
@@ -1017,12 +1016,12 @@ internal static class Routing
             var hop = await state.ManualRedirectAsync(site.Id, hopLocale, next, prefix: false, entry.Id, ct).ConfigureAwait(false);
             if (hop is null)
             {
-                // The longest prefix, where no page is. Two that make each path longer never come back to one, and browsers give up after about 20.
+                // The longest prefix, where no page is.
                 foreach (var above in RoutePaths.Prefixes(next).Reverse())
                 {
                     hop ??= await state.ManualRedirectAsync(site.Id, hopLocale, above, prefix: true, entry.Id, ct).ConfigureAwait(false);
                 }
-                if (hop is null || ++prefixes > 20 || await state.RouteHolderAsync(site.Id, hopLocale, next, Guid.Empty, ct).ConfigureAwait(false) is not null)
+                if (hop is null || await state.RouteHolderAsync(site.Id, hopLocale, next, Guid.Empty, ct).ConfigureAwait(false) is not null)
                 {
                     break;
                 }

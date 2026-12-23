@@ -410,7 +410,7 @@ public sealed class SiteOrigins : IUrlSites
             port = p;
             text = text[..colon];
         }
-        if (!Uri.TryCreate("http://" + text, UriKind.Absolute, out var uri) || uri.HostNameType == UriHostNameType.Unknown || !uri.IsDefaultPort)
+        if (!RequestUrl.TryParse("http://" + text, out var uri) || uri.HostNameType == UriHostNameType.Unknown || !uri.IsDefaultPort)
         {
             return null;
         }

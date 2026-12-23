@@ -589,6 +589,13 @@ public sealed class RedirectTests
             "UPDATE aronia.versions SET data = jsonb_set(data, '{from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
         await Database.ExecuteAsync(host,
             "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+        // So do one stored with a relative address from a prefix, and one that leads back to itself.
+        foreach (var (from, to) in new[] { ("/n/*", "../y"), ("/m/*", "/m") })
+        {
+            var stored = await Entries.CreateAndPublishAsync(host, Redirect(from, Href("https://example.com/")));
+            await Database.ExecuteAsync(host, $"UPDATE aronia.versions SET data = jsonb_set(data, '{{to,href}}', '\"{to}\"') WHERE entry_id = $1::uuid", stored);
+            await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{{fields,to,href}}', '\"{to}\"') WHERE entry_id = $1::uuid", stored);
+        }
 
         await SchemaPlanTests.PretendAppliedAsync(host, m =>
         {
