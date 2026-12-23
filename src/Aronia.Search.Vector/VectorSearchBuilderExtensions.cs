@@ -42,9 +42,16 @@ public static class VectorSearchBuilderExtensions
         services.TryAddSingleton<VectorIndexer>();
         services.TryAddSingleton<IQueryEmbedder, QueryEmbedder>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, VectorStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, EmbeddingConnections>());
         // A provider outage makes the indexer lag: readiness says degraded, the host stays in rotation.
         services.AddSingleton(new Aronia.Events.AdvisoryConsumer(VectorIndexer.Consumer));
         services.AddHostedService<VectorIndexService>();
         return builder;
     }
+}
+
+/// <summary>The embedding provider, which gets the content's text and a key; a host that serves the site alone asks it for its searches.</summary>
+internal sealed class EmbeddingConnections(VectorSearchOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => UnencryptedConnection.OfUrl($"{VectorSearchOptions.Section}:Endpoint", options.Endpoint, siteOnly: true);
 }

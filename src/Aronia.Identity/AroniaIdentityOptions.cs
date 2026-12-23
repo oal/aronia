@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
+using Aronia.Email;
 
 namespace Aronia.Identity;
 
@@ -200,7 +201,7 @@ internal sealed class IdentityCmsOrigin(Microsoft.Extensions.Configuration.IConf
 }
 
 /// <summary>Checks <c>Aronia:Identity</c> at startup (a misconfiguration stops the host, docs/spec/02-architecture.md).</summary>
-internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings host) : IValidateOptions<AroniaIdentityOptions>
+internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings host, EmailOptions email) : IValidateOptions<AroniaIdentityOptions>
 {
     public ValidateOptionsResult Validate(string? name, AroniaIdentityOptions options)
     {
@@ -208,6 +209,11 @@ internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings 
         if (options.AllowLoopbackClients == true && host.Value.EnvironmentKind != EnvironmentKind.Development)
         {
             failures.Add("Aronia:Identity:AllowLoopbackClients is true, but the environment isn't development. Remove it: a client id on a loopback address is for local development only.");
+        }
+        if (string.Equals(email.Sender, "development", StringComparison.OrdinalIgnoreCase) && host.Value.EnvironmentKind != EnvironmentKind.Development && !host.Value.SiteOnly)
+        {
+            failures.Add("Aronia:Email:Sender is development, but the environment isn't: that sender writes invitation and recovery links to the log. Set Aronia:Email:Smtp, " +
+                "or Sender to none, where an administrator hands out the links (delivery: link).");
         }
         if (string.IsNullOrWhiteSpace(options.Issuer))
         {

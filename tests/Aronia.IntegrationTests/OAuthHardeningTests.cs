@@ -168,6 +168,32 @@ public sealed partial class RemoteMcpTests
         Assert.Contains(message, refused.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("https://app.example.com/callback", true)]
+    [InlineData("https://app.example.com@other.example.net/callback", false)]
+    [InlineData("https://app.example.com/callback#", false)]
+    [InlineData("https://app.example.com/call\\nback", false)]
+    [InlineData("http://app.example.com/callback", false)]
+    public async Task A_client_metadata_documents_redirect_uris_are_checked_as_a_registrations_are(string redirect, bool allowed)
+    {
+        await using var setup = await StartAsync();
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var id = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/client.json";
+        var clients = ActivatorUtilities.CreateInstance<Aronia.Identity.ClientMetadataResolver>(setup.Host.Services);
+        var resolving = clients.ResolveAsync(id, allowLoopback: true, Ct);
+        using var connection = await listener.AcceptTcpClientAsync(Ct);
+        var body = $$"""{"client_id":"{{id}}","client_name":"App","redirect_uris":["{{redirect}}"]}""";
+        await connection.GetStream().WriteAsync(System.Text.Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n{body}"), Ct);
+        if (allowed)
+        {
+            Assert.Equal(redirect, Assert.Single((await resolving).RedirectUris));
+            return;
+        }
+        var refused = await Assert.ThrowsAsync<Aronia.Identity.OAuthClientException>(() => resolving);
+        Assert.StartsWith("Every redirect URI must be", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_client_metadata_document_must_be_json_and_its_cache_is_pruned()
     {

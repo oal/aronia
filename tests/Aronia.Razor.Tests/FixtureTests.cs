@@ -98,6 +98,11 @@ public sealed class FixtureTests
         Each("exit", c =>
         {
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery((string?)c["query"]);
+            if (!PreviewRules.MayExit((string?)c["fetchSite"]))
+            {
+                Assert.Null(c["location"]);
+                return;
+            }
             var (location, set) = PreviewRules.Exit(query.TryGetValue("path", out var path) ? path[0] : null, query.TryGetValue("slot", out var slot) ? slot[0] : null, (bool)c["secure"]!);
             Assert.Equal((string?)c["location"], location);
             Assert.Equal(Strings(c["setCookies"]), set);

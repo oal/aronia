@@ -1833,6 +1833,8 @@ and M9-B's plan), and since M9-B1 served:
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
   So is what an answer expands (`Aronia:Query:MaxExpandedSize`, [Selection](#paging-selection-filtering)): the operation is refused, without `data`.
   A `match` takes at most 256 characters, as `q` does (`usage`/`badInput`).
+- **Development's extras can be turned off.** Ad-hoc documents without a token and introspection are for development only: there
+  `Aronia:GraphQL:AdHoc=false` and `Aronia:GraphQL:Introspection=false` turn them off, and elsewhere no setting turns them on.
 - **Introspection** (`__schema`, `__type`) is answered in development only, from the generated schema's syntax tree, in
   a document of its own; elsewhere `refused`/`introspectionOff`, with a hint to read the committed `aronia.graphql` or
   `GET /graphql/schema`.
