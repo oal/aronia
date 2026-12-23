@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:a62e7605a15d42b8023f112744abb898
+aronia-skill-hash: sha256:f0e498bff3727107f454bc37790bfeaf
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:1799d292d83251019480a2ed0c42fd5e
+aronia-skill-hash: sha256:99d4465292b10dfbb2dca6dca8e49bc7
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:70960fb1329dad86faae1dde3b3dd3e1
+aronia-skill-hash: sha256:11f991b81927bf96598f2e2365beff3b
 <!--#else -->
-aronia-skill-hash: sha256:2b84f756e8cfdf9f3d188cdf234b0705
+aronia-skill-hash: sha256:59f755c4b7bed6bc0ecf71df1ef2e8e0
 <!--#endif -->
 ---
 # Aronia
@@ -30,7 +30,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 ## How to work
 
 - Orient first: `aronia whoami` (actor, scopes, environment kind), `aronia types` and `aronia type <name>`.
-- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it).
+- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it). `aronia redirects check <address>` says where an address leads, and `aronia redirects ls` lists the redirects there are.
 - Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. As an agent your writes go to your per-client changeset; the result's `target` says which. Read what you changed there with `--changeset <id>`: without it, `aronia get` shows the shared draft. A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.
 - Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).
 - Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.
@@ -211,6 +211,8 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia op`: Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.
 - `aronia ops`: List the host's operations (GET /operations) with their effect and summary, or describe one.
 - `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it.
+- `aronia redirects check`: Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.
+- `aronia redirects ls`: List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).
 - `aronia refs`: Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).
 - `aronia reset`: Delete all content in a development or test environment (system.reset) and apply the seed plan again.
 - `aronia restore`: Restore a deleted entry (entries.restore).

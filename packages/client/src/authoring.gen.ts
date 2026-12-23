@@ -5237,6 +5237,261 @@ export interface PreviewCreateTokenResult {
   url?: string | null;
 }
 
+export interface RedirectsCheckInput {
+  site?: string | null;
+  address: string;
+  locale?: string | null;
+  changeset?: string | null;
+}
+
+export interface RedirectsCheckResult {
+  site: string;
+  outcome: "page" | "elsewhere" | "loop" | "gone" | "nothing";
+  steps: ({
+    address: string;
+    locale: string | null;
+    redirect?: {
+      origin: "manual" | "moved" | "fallback" | "alias";
+      from: string;
+      status: number;
+      location: string | null;
+      entry?: {
+        id: string;
+        type: string;
+        locale: string | null;
+        title: string | null;
+        status: "unpublished" | "published" | "changed";
+        site: string | null;
+        url: string | null;
+        locales: string[];
+        parent: string | null;
+        updatedAt: string;
+        statuses?: ({
+          locale: string | null;
+          status: "unpublished" | "published" | "changed";
+        })[];
+        lastEdit?: {
+          at: string;
+          by: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            name: string | null;
+          };
+        } | null;
+        scheduledAt?: string | null;
+        deleted?: boolean | null;
+        leases?: ({
+          locale: string | null;
+          layer: string | null;
+          actor: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            origin?: string | null;
+          };
+          name: string | null;
+          since: string;
+          expiresAt: string;
+        })[];
+        asset?: {
+          sha256: string;
+          name: string | null;
+          mediaType: string | null;
+          size: number | null;
+          width: number | null;
+          height: number | null;
+          focalPoint?: {
+            x?: number;
+            y?: number;
+          } | null;
+        } | null;
+        unplacedChildren?: number | null;
+        layer?: "shared" | null;
+        visibility?: string[] | null;
+        visibilityChanged?: boolean | null;
+      } | null;
+      movedAt?: string | null;
+      expiresAt?: string | null;
+    } | null;
+    page?: {
+      id: string;
+      type: string | null;
+      title: string | null;
+      url: string;
+      locale: string;
+      visibility: (string[])[];
+    } | null;
+    waiting?: {
+      origin: "manual" | "moved";
+      from: string | null;
+      locale: string | null;
+      status: number;
+      to: {
+        entry: string | null;
+        type: string | null;
+        title: string | null;
+        url: string | null;
+        live: boolean | null;
+      } | null;
+      entry?: {
+        id: string;
+        type: string;
+        locale: string | null;
+        title: string | null;
+        status: "unpublished" | "published" | "changed";
+        site: string | null;
+        url: string | null;
+        locales: string[];
+        parent: string | null;
+        updatedAt: string;
+        statuses?: ({
+          locale: string | null;
+          status: "unpublished" | "published" | "changed";
+        })[];
+        lastEdit?: {
+          at: string;
+          by: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            name: string | null;
+          };
+        } | null;
+        scheduledAt?: string | null;
+        deleted?: boolean | null;
+        leases?: ({
+          locale: string | null;
+          layer: string | null;
+          actor: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            origin?: string | null;
+          };
+          name: string | null;
+          since: string;
+          expiresAt: string;
+        })[];
+        asset?: {
+          sha256: string;
+          name: string | null;
+          mediaType: string | null;
+          size: number | null;
+          width: number | null;
+          height: number | null;
+          focalPoint?: {
+            x?: number;
+            y?: number;
+          } | null;
+        } | null;
+        unplacedChildren?: number | null;
+        layer?: "shared" | null;
+        visibility?: string[] | null;
+        visibilityChanged?: boolean | null;
+      } | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
+      movedAt?: string | null;
+      expiresAt?: string | null;
+    } | null;
+  })[];
+}
+
+export interface RedirectsListInput {
+  site?: string | null;
+  q?: string | null;
+  origin?: "manual" | "moved" | null;
+  status?: "draft" | "published" | "changed" | "scheduled" | "deleted" | null;
+  editedBy?: string | null;
+  changeset?: string | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface RedirectsListResult {
+  site: string;
+  changeset: string | null;
+  items: ({
+    origin: "manual" | "moved";
+    from: string | null;
+    locale: string | null;
+    status: number;
+    to: {
+      entry: string | null;
+      type: string | null;
+      title: string | null;
+      url: string | null;
+      live: boolean | null;
+    } | null;
+    entry?: {
+      id: string;
+      type: string;
+      locale: string | null;
+      title: string | null;
+      status: "unpublished" | "published" | "changed";
+      site: string | null;
+      url: string | null;
+      locales: string[];
+      parent: string | null;
+      updatedAt: string;
+      statuses?: ({
+        locale: string | null;
+        status: "unpublished" | "published" | "changed";
+      })[];
+      lastEdit?: {
+        at: string;
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+      } | null;
+      scheduledAt?: string | null;
+      deleted?: boolean | null;
+      leases?: ({
+        locale: string | null;
+        layer: string | null;
+        actor: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          origin?: string | null;
+        };
+        name: string | null;
+        since: string;
+        expiresAt: string;
+      })[];
+      asset?: {
+        sha256: string;
+        name: string | null;
+        mediaType: string | null;
+        size: number | null;
+        width: number | null;
+        height: number | null;
+        focalPoint?: {
+          x?: number;
+          y?: number;
+        } | null;
+      } | null;
+      unplacedChildren?: number | null;
+      layer?: "shared" | null;
+      visibility?: string[] | null;
+      visibilityChanged?: boolean | null;
+    } | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
+    movedAt?: string | null;
+    expiresAt?: string | null;
+  })[];
+  next: string | null;
+}
+
 export type RolesListInput = { [key: string]: never };
 
 export interface RolesListResult {
@@ -7059,6 +7314,10 @@ export interface AuthoringOperations {
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
   /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
+  /** Where one address leads on the published site, by the same rules as resolve: each redirect a visitor is sent on by (a redirect entry, or what a moved page left), and how it ends: a page, another site, a loop, something gone or nothing. With each step, a redirect from there that is drafted and not published, as the shared drafts (or a changeset) have it. */
+  "redirects.check": { input: RedirectsCheckInput; result: RedirectsCheckResult };
+  /** A site's redirects as the shared drafts (or a changeset) have them, a page at a time: the redirect entries people made, by address, then what moved pages left at their old addresses (route history), each until it expires. Each says from which address it leads, to which page (its title and URL) or URL, and with which status; q looks in all of that. */
+  "redirects.list": { input: RedirectsListInput; result: RedirectsListResult };
   /** List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them. */
   "roles.list": { input: RolesListInput; result: RolesListResult };
   /** Ask a run to stop: it stops after the chunk it is applying, keeping what it wrote (a plan's changeset stays unpublished). Applying the plan again resumes it. */
@@ -7238,6 +7497,8 @@ export const AUTHORING_ROUTES = {
   "passkeys.register": { method: "POST", path: "passkeys", params: [], status: 201, dryRun: true, file: false },
   "plans.apply": { method: "POST", path: "plans/apply", params: [], status: 200, dryRun: true, file: false },
   "preview.createToken": { method: "POST", path: "preview-tokens", params: [], status: 201, dryRun: true, file: false },
+  "redirects.check": { method: "GET", path: "redirects/check", params: [], status: 200, dryRun: false, file: false },
+  "redirects.list": { method: "GET", path: "redirects", params: [], status: 200, dryRun: false, file: false },
   "roles.list": { method: "GET", path: "roles", params: [], status: 200, dryRun: false, file: false },
   "runs.cancel": { method: "POST", path: "runs/{run}/cancel", params: ["run"], status: 200, dryRun: true, file: false },
   "runs.get": { method: "GET", path: "runs/{run}", params: ["run"], status: 200, dryRun: false, file: false },

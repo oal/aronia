@@ -1163,6 +1163,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live unless it is 410.
   A 410 route answers `resolve` with `{ kind: "gone", locale }` and a front end with HTTP 410 and its not-found page; it
   is not a 404 from route history, and it isn't listed by the routes listing or a sitemap.
+- `redirects.list` gives a site's manual redirects and those from history together, and `redirects.check` follows one address to
+  where it ends ([06](06-api.md#redirects)); the admin's Redirects view is on both ([13](13-admin.md#redirects)).
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
   and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its

@@ -1042,15 +1042,13 @@ internal static class Routing
 
         static string? Written(string? page) => page is null ? null : RequestedPath.OfServer(page, null).Written;
 
-        // The path a visitor at one is sent to, as a request for it is matched, or null on another host. What a person wrote is resolved
-        // against where the visitor was as a browser does it (a backslash is a slash to it, and .NET throws on some addresses with two; the host
-        // stands for the site's own), with what a prefix redirect keeps of the path at its end, as resolve adds it.
+        // The path a visitor at one is sent to, as a request for it is matched, or null on another host: what a person wrote, with what a
+        // prefix redirect keeps of the path at its end, as resolve adds it.
         static RequestedPath? Led(RouteRow redirect, string? to, RequestedPath from)
         {
             var rest = redirect.Kind == RouteRow.PrefixRedirect ? from.Below(redirect.Path) : "";
             var address = rest.Length > 0 ? to?.TrimEnd('/') + "/" + rest : to;
-            return to is not null && Uri.TryCreate(new Uri("https://site.invalid" + from.Written), address!.Replace('\\', '/'), out var url) && url.Host == "site.invalid"
-                ? RequestedPath.OfUrl(url) : null;
+            return to is not null && from.Follow(address!) is { Host: RequestedPath.OwnHost } url ? RequestedPath.OfUrl(url) : null;
         }
     }
 
@@ -1131,13 +1129,13 @@ internal static class Routing
 
     /// <summary>A manual redirect's from-path, whether it is a prefix, and the locale whose URLs it is among.</summary>
     /// <param name="Problem">Why the locale can't be worked out (fromLocale unknown, missing on a host-per-locale site, or at odds with the path's prefix).</param>
-    private sealed record RedirectSource(string From, bool Prefix, string? Path, string? Locale, ProblemException? Problem);
+    internal sealed record RedirectSource(string From, bool Prefix, string? Path, string? Locale, ProblemException? Problem);
 
     /// <summary>
     /// Reads a manual redirect's from-path and locale from its published values. <see cref="RedirectSource.Path"/> is
     /// null when `from` isn't a path. It is the path a request for `from` is matched on, so decoded; the field keeps what was written.
     /// </summary>
-    private static RedirectSource ReadRedirectSource(SiteDefinition site, JsonObject values)
+    internal static RedirectSource ReadRedirectSource(SiteDefinition site, JsonObject values)
     {
         var from = ((string?)values["from"] ?? "").Trim();
         var prefix = from.EndsWith("/*", StringComparison.Ordinal);

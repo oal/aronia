@@ -15,6 +15,7 @@ internal static class ContentCommands
         yield return Search(context, output);
         yield return Tree(context, output);
         yield return Refs(context, output);
+        yield return Redirects(context, output);
         yield return Types(context, output);
         yield return TypeCommand(context, output);
         yield return CreateEntry(context, output);
@@ -255,6 +256,107 @@ internal static class ContentCommands
             return Exec.Print(output(), new JsonObject { ["site"] = siteId, ["items"] = nodes }, text: text.Length == 0 ? "(no pages)" : text.ToString().TrimEnd());
         });
         return command;
+    }
+
+    private static Command Redirects(CliContext context, Func<CliOutput> output)
+    {
+        var site = new Option<string?>("--site") { Description = "The site (default: the only site).", HelpName = "site" };
+        var q = new Option<string?>("--q", "-q") { Description = "Text to look for in the address, and in the title and URL of what it leads to.", HelpName = "text" };
+        var origin = new Option<string?>("--origin") { Description = "Only those people made (manual), or only those moved pages left (moved).", HelpName = "origin" };
+        var status = new Option<string?>("--status") { Description = "Only redirect entries with this status: draft, published, changed, scheduled or deleted.", HelpName = "status" };
+        var editedBy = new Option<string?>("--edited-by") { Description = "Only redirect entries this actor last wrote: me, or an actor's id.", HelpName = "actor" };
+        var changeset = Common.Changeset();
+        var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 50).", HelpName = "n" };
+        var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
+        var list = new Command("ls", "List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).")
+        {
+            site, q, origin, status, editedBy, changeset, limit, cursor,
+        };
+        Verb.Connected(list, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject();
+            Put(input, "site", parse.GetValue(site));
+            Put(input, "q", parse.GetValue(q));
+            Put(input, "origin", parse.GetValue(origin));
+            Put(input, "status", parse.GetValue(status));
+            Put(input, "editedBy", parse.GetValue(editedBy));
+            Put(input, "changeset", parse.GetValue(changeset));
+            if (parse.GetValue(limit) is { } n)
+            {
+                input["limit"] = n;
+            }
+            Put(input, "cursor", parse.GetValue(cursor));
+            var data = (await Exec.RunAsync(connection, "redirects.list", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            var text = new StringBuilder();
+            foreach (var item in data?["items"]?.AsArray() ?? [])
+            {
+                text.Append($"{RedirectLine(item!)}\n");
+            }
+            if (data?["next"] is JsonValue next)
+            {
+                text.Append($"(more: --cursor {next})\n");
+            }
+            return Exec.Print(output(), data, text: text.Length == 0 ? "(no redirects)" : text.ToString().TrimEnd());
+        });
+
+        var address = new Argument<string>("address") { Description = "A path (/old-page) or a full URL on the site." };
+        var checkSite = new Option<string?>("--site") { Description = "The site (default: the only site, or the one a full URL's host names).", HelpName = "site" };
+        var locale = new Option<string?>("--locale", "-l") { Description = "The locale a path is in, on a site with a host per locale.", HelpName = "locale" };
+        var checkChangeset = Common.Changeset();
+        var check = new Command("check", "Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.")
+        {
+            address, checkSite, locale, checkChangeset,
+        };
+        Verb.Connected(check, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["address"] = parse.GetValue(address) };
+            Put(input, "site", parse.GetValue(checkSite));
+            Put(input, "locale", parse.GetValue(locale));
+            Put(input, "changeset", parse.GetValue(checkChangeset));
+            var data = (await Exec.RunAsync(connection, "redirects.check", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            var text = new StringBuilder();
+            foreach (var step in data?["steps"]?.AsArray() ?? [])
+            {
+                text.Append(step!["address"]);
+                if (step["redirect"] is { } redirect)
+                {
+                    var from = (string?)redirect["from"] == (string?)step["address"] ? "" : $", from {redirect["from"]}";
+                    text.Append($"  {redirect["status"]} ({redirect["origin"]}{from}{(redirect["entry"] is { } entry ? $", {entry["id"]}" : "")})");
+                }
+                else if (step["page"] is { } page)
+                {
+                    text.Append($"  {page["title"]}  {page["id"]}{(page["visibility"] is JsonArray { Count: > 0 } ? "  (restricted)" : "")}");
+                }
+                text.Append('\n');
+                if (step["waiting"] is { } waiting)
+                {
+                    text.Append($"  not published yet: {RedirectLine(waiting)}\n");
+                }
+            }
+            var manualGone = data?["steps"]?.AsArray().LastOrDefault()?["redirect"] is { } last && (int?)last["status"] == 410 && last["location"] is null;
+            text.Append((string?)data?["outcome"] switch
+            {
+                "page" => "Ends at a page.",
+                "elsewhere" => "Ends at another site, whose answer isn't checked.",
+                "loop" => "Never ends: the redirects lead round in a loop.",
+                "gone" when manualGone => "Gone for good: it answers 410 Gone, and nothing is served there.",
+                "gone" => "What was there isn't published any more.",
+                _ => "Nothing answers there.",
+            });
+            return Exec.Print(output(), data, text: text.ToString());
+        });
+
+        return new Command("redirects", "A site's redirects: list them, and check where an address leads. Create one with aronia create redirect.") { list, check };
+    }
+
+    /// <summary>A redirect on one line: from → to, the status, and the entry with its status or that a moved page left it.</summary>
+    private static string RedirectLine(JsonNode item)
+    {
+        var to = item["to"];
+        var title = (string?)to?["title"] is { } named ? $" ({named})" : "";
+        var state = item["entry"] is { } entry ? $"{entry["status"]}  {entry["id"]}" : $"moved, until {((string?)item["expiresAt"])?[..10] ?? "it is taken"}";
+        var target = to is null ? "gone (410), no target" : (string?)to["url"] ?? "nothing published";
+        return $"{item["from"]} → {target}{title}  {item["status"]}  {state}";
     }
 
     private static Command Refs(CliContext context, Func<CliOutput> output)

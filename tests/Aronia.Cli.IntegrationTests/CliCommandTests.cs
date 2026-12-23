@@ -54,6 +54,44 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Redirects_are_listed_and_an_address_is_followed_to_its_end()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        var list = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "blog")).Ok().Data!["items"]!.AsArray();
+        Assert.Contains(list, i => (string?)i!["from"] == "/blog/*" && (int)i["status"]! == 308 && (string?)i["origin"] == "manual");
+        Assert.DoesNotContain(list, i => (string?)i!["from"] == "/about-us");
+        var first = (await cli.RunAsync("redirects", "ls", "--site", "main", "--limit", "1")).Ok();
+        Assert.NotNull(first.Envelope["meta"]!["next"]);
+        Assert.Equal("badInput", (string?)(await cli.RunAsync("redirects", "ls")).Problem["reason"]);
+
+        var check = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main")).Ok().Data!;
+        Assert.Equal(("page", 2), ((string?)check["outcome"], check["steps"]!.AsArray().Count));
+        Assert.Equal("nothing", (string?)(await cli.RunAsync("redirects", "check", "/nowhere", "--site", "main")).Ok().Data!["outcome"]);
+
+        // For a person: from → to, and the way there line by line.
+        var text = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main", "--text")).Out;
+        Assert.Contains("/about-us  301 (manual, ", text, StringComparison.Ordinal);
+        Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
+        Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
+
+        // A 410 (gone) has no target: listed without one, and followed to a gone answer.
+        var goneId = (string)(await cli.RunAsync("create", "redirect", "from=/gone-forever", "status=410", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", goneId, "--confirm", await ConfirmTokenAsync(cli, "publish", goneId))).Ok();
+        var goneList = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "/gone-forever", "--text")).Ok();
+        Assert.Contains($"/gone-forever → gone (410), no target  410  published  {goneId}", goneList.Out, StringComparison.Ordinal);
+        var goneCheck = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main")).Ok();
+        Assert.Equal("gone", (string?)goneCheck.Data!["outcome"]);
+        Assert.Null(goneCheck.Data!["steps"]![0]!["redirect"]!["location"]);
+        var goneText = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main", "--text")).Out;
+        Assert.Contains($"/gone-forever  410 (manual, {goneId})", goneText, StringComparison.Ordinal);
+        Assert.EndsWith("Gone for good: it answers 410 Gone, and nothing is served there.", goneText.TrimEnd(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Verbs_read_and_write_through_operations_and_an_agents_publish_needs_a_confirmation()
     {
         await using var host = await SampleHost.StartAsync();

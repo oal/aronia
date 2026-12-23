@@ -65,6 +65,38 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
     public bool SignedIn => SeesEverything || Visibility.Contains(SignedInVisibility);
 }
 
+/// <summary>What answers at an address of a site: a page, a redirect, something gone, or nothing.</summary>
+/// <param name="Locale">The locale the path was looked up in.</param>
+/// <param name="Path">The path as it is matched, or null for one no route can have.</param>
+public sealed record AddressAnswer(string Locale, string? Path)
+{
+    /// <summary>The route that matched; null when nothing answers.</summary>
+    public RouteRow? Route { get; init; }
+
+    /// <summary>The canonical route of the page served (another locale's, at a fallback route).</summary>
+    public RouteRow? Page { get; init; }
+
+    /// <summary>The page's visibility, in its stored form (<see cref="QueryEngine.AnswersAsync"/> reads it).</summary>
+    public string? Visibility { get; init; }
+
+    /// <summary>Where a redirect sends the visitor: a path of the site, a URL, or what a person wrote. Null at a page, and where what the route led to is gone.</summary>
+    public string? Location { get; init; }
+
+    /// <summary>The redirect's status (301, 302, …).</summary>
+    public int Status { get; init; }
+
+    /// <summary>The locale <see cref="Location"/> is a URL of, when it is a path of the site's.</summary>
+    public string? LocationLocale { get; init; }
+
+    /// <summary>A route matched, and what it led to isn't live any more.</summary>
+    public bool Gone => Route is not null && Page is null && Location is null;
+
+    internal IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>The tags of an answer that finds nothing there.</summary>
+    internal IReadOnlyList<string> Miss { get; init; } = [];
+}
+
 /// <summary>
 /// One request's reading context: where documents come from (published, or a preview token's stack), the site, and
 /// who reads. <see cref="Cache"/> is shared by the sub-queries of a batch.
@@ -919,10 +951,55 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, RequestedPath written, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(written);
-        var requested = written.Path;
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
-        if (requested.Length == 0)
+        var answer = await AnswerAsync(scope, written, requestedLocale, now, ct).ConfigureAwait(false);
+        var (locale, path, tags, miss) = (answer.Locale, answer.Path, answer.Tags, answer.Miss);
+        if (answer.Route is not { } route || path is null)
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
+                path is null ? $"Nothing is published at '{written.Path}'." : $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+        }
+        if (answer.Page is { } page)
+        {
+            return await ResolvedEntryAsync(scope, page, locale, path, page == route ? null : page.Path, select, [.. tags], [.. miss], ct).ConfigureAwait(false);
+        }
+        if (answer.Location is { } location)
+        {
+            return Redirect(location, answer.Status, [.. tags], answer.LocationLocale);
+        }
+        if (route.IsGone)
+        {
+            return Gone(route.Locale, [.. tags]);
+        }
+        return route.Kind == RouteRow.Fallback
+            ? QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss)
+            : QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem, [.. miss, .. tags]);
+    }
+
+    /// <summary>
+    /// What answers at an address of the site, by the rules of <see cref="ResolveAsync(ReadScope, RequestedPath, string?, Selection, DateTimeOffset, CancellationToken)"/>
+    /// (which goes by the same answer), without the page's document: the route that matched, and the page it serves or
+    /// where it sends the visitor. A page whose document is gone meanwhile is nothing, as resolve says it.
+    /// </summary>
+    public async ValueTask<AddressAnswer> AnswersAsync(ReadScope scope, RequestedPath written, string? requestedLocale, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(written);
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var answer = await AnswerAsync(scope, written, requestedLocale, now, ct).ConfigureAwait(false);
+        if (answer.Page is not { } page)
+        {
+            return answer;
+        }
+        var row = (await Store.GetReferencedAsync(scope.Source, scope.Site.Id, [page.Locale], [page.EntryId], [], null, ct).ConfigureAwait(false)).FirstOrDefault();
+        return row is { DocumentJson: not null, Locale: not null } ? answer with { Visibility = row.Visibility } : answer with { Route = null, Page = null };
+    }
+
+    /// <summary>The one place that says what a requested path leads to: a page, a redirect, something gone or nothing.</summary>
+    private async ValueTask<AddressAnswer> AnswerAsync(ReadScope scope, RequestedPath written, string? requestedLocale, DateTimeOffset now, CancellationToken ct)
+    {
+        var site = scope.Site;
+        if (written.Path.Length == 0)
         {
             throw Fail.Usage(UsageReason.BadPath, "Resolve needs a path.", "Send ?path=/your/page.");
         }
@@ -932,15 +1009,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 $"Send ?locale= ({string.Join(", ", site.Locales)}) with the path, or resolve the full URL with GET /resolve?url=.",
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
-        var selection = select;
         var (match, locale, path, miss) = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var tags = new List<string>();
+        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss };
         if (match is null || path is null)
         {
-            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
-                path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+            return answer;
         }
         var route = match.Route;
-        var tags = new List<string>();
+        answer = answer with { Route = route };
         switch (route.Kind)
         {
             case RouteRow.Canonical:
@@ -950,23 +1027,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     // The URL hangs off an anchor: a publish that moves the anchor purges this response without touching the entry.
                     tags.Add($"a:{anchor}");
                 }
-                return await ResolvedEntryAsync(scope, route, locale, path, null, selection, tags, miss, ct).ConfigureAwait(false);
+                return answer with { Page = route };
             }
             case RouteRow.Fallback:
             {
                 // The page isn't live in this locale; its route serves (or redirects to) the first live locale of the chain.
-                var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                var target = FallbackTarget(site, locale, routes);
+                var target = FallbackTarget(site, locale, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
                 if (target is null)
                 {
-                    return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss);
+                    return answer;
                 }
                 tags.Add($"e:{route.EntryId}");
-                if (route.Status is { } status)
-                {
-                    return Redirect(target.Path, status, tags, target.Locale);
-                }
-                return await ResolvedEntryAsync(scope, target, locale, path, target.Path, selection, tags, miss, ct).ConfigureAwait(false);
+                return route.Status is { } status ? answer with { Location = target.Path, Status = status, LocationLocale = target.Locale } : answer with { Page = target };
             }
             default:
             {
@@ -981,7 +1053,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     {
                         tags.Add($"r:{site.Id}:{route.Locale}");
                     }
-                    return Gone(route.Locale, tags);
+                    return answer with { Status = route.Status ?? 410 };
                 }
                 string? location;
                 // The locale whose URL the location is (a path: on that locale's host with a host per locale); a relative
@@ -997,8 +1069,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     var target = RouteRow.CleanLocation(route.Location);
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
-                        var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                        var targetRoute = RedirectTarget(site, route, routes);
+                        var targetRoute = RedirectTarget(site, route, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
                         target = targetRoute?.Path;
                         targetLocale = targetRoute?.Locale;
                         tags.Add($"e:{route.EntryId}");
@@ -1009,8 +1080,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     if (target is null)
                     {
-                        return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem,
-                            [.. miss, .. tags]);
+                        return answer;
                     }
                     location = rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
                 }
@@ -1023,7 +1093,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     tags.Add($"e:{source}");
                 }
-                return Redirect(location, route.Status ?? 301, tags, targetLocale);
+                return answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale };
             }
         }
     }
@@ -1040,7 +1110,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// The page a redirect without a location leads to. Route history redirects within the locale; a page that isn't live there any
     /// more is gone. A manual redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
     /// </summary>
-    private static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
+    internal static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
         ? routes.FirstOrDefault(r => r.Locale == redirect.Locale)
         : site.FallbackChain(redirect.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
 

@@ -2302,6 +2302,7 @@ What a front end does for the optional [statistics module](10-platform.md#statis
   gone answer, 410, which uses the same page: it isn't a missing address to fix). A search box uses
   `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
   opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
+  The Razor components ask for their script with a low priority, after the page's stylesheets and fonts.
 - **On the server**, for bots. `aroniaHandler`, `aroniaMiddleware` and the Razor site's endpoints see each page's response **outside the page cache**. A page
   carries its entry and locale in an internal header, `Aronia-Entry`, that the cache keeps and the adapter removes on the way out, so a cached page
   counts too. Only a request that looks automated is looked at further.
