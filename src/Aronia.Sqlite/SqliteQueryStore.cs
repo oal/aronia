@@ -350,7 +350,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             var states = new Dictionary<Guid, FeedState>();
             foreach (var id in ids.Distinct())
             {
-                foreach (var (type, site) in db.List("SELECT type, site_id FROM entries WHERE id = $1", r => (r.GetString(0), r.GetText(1)), Sql.Uuid(id)))
+                foreach (var (type, site, last) in db.List("SELECT type, site_id, effective_visibility FROM entries WHERE id = $1", r => (r.GetString(0), r.GetText(1), r.GetString(2)), Sql.Uuid(id)))
                 {
                     var visibilities = db.List(
                         $"""
@@ -360,7 +360,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                     var parts = db.List("SELECT locale, first_published_at FROM parts WHERE entry_id = $1", r => (Locale: r.GetString(0), Published: !r.IsDBNull(1)), Sql.Uuid(id));
                     states[id] = new FeedState(id, type, site,
                         visibilities.GroupBy(v => v.Locale, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Visibility, StringComparer.Ordinal),
-                        parts.Count > 0 ? parts.Where(p => p.Published).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal) : null);
+                        parts.Count > 0 ? parts.Where(p => p.Published).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal) : null, last);
                 }
             }
             return states;
