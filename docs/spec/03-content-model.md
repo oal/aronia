@@ -398,6 +398,10 @@ comes due. So scheduled changesets count as part of the **future published state
   or to include the change in it.
 - Scheduled changesets are validated against each other in `publishAt` order. Scheduling one that conflicts with an
   earlier one fails validation.
+- Scheduling asks the rights that publishing asks, there and then: `content.publish` for every entry where the publish leaves it,
+  `content.delete` for one it deletes, and `content.visibility` for one it makes more public than the state it comes due over
+  ([09](09-security.md#grant-limits-m21)). Taking it off the schedule and rejecting it ask only that
+  the actor's grants reach every entry: they stop a publish, so nobody needs `content.delete` everywhere to hold back a delete.
 - A due changeset is validated again when it runs, under the publish lock. It runs as the actor who scheduled it,
   and that actor's publish rights are checked again at that time. As built (M8-B2), the stored actor itself is checked
   again too (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was

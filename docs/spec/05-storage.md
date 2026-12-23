@@ -389,7 +389,7 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 
 As built (M6-A), the table is applied by declared, non-destructive jobs ([10 Platform](10-platform.md#jobs)):
 `retention.expired` removes expired idempotency keys and confirm tokens every five minutes (both are useless once
-expired; since M9-B1 it first voids approvals given with revoked tokens, and keeps a revoked OAuth token's row while
+expired; since M9-B1 it first voids approvals given with revoked tokens, and keeps an OAuth token's row, revoked or not, while
 stored work names it); `retention.prune` (daily) removes `draft`-class events after `Aronia:Retention:DraftEvents` (90 days),
 finished webhook deliveries after `Aronia:Retention:WebhookDeliveries` (30 days), finished job runs after
 `Aronia:Retention:JobRuns` (30 days), and redirects from route history once they expire. Draft checkpoints are removed

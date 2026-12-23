@@ -1306,7 +1306,8 @@ internal static class SchemaApplication
         }
         var history = ctx.Schema.History;
         var asked = applied is null || judged.Entries.Contains(id);
-        foreach (var stored in await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false))
+        // An entry made since the plan was judged isn't locked, and can't be once the plan has written (ADR 0022): an edit of it being saved is waited for at its drafts' rows.
+        foreach (var stored in await ctx.Content.GetDraftsAsync(id, ct, forUpdate: !judged.Entries.Contains(id)).ConfigureAwait(false))
         {
             var part = type.Part(stored.Locale == PartRow.Invariant);
             var draft = applied is null ? stored : history.Rekey(type, stored, history.RevisionOf(applied.Hash));

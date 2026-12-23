@@ -338,7 +338,11 @@ public interface IContentStore
     ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>All of an entry's drafts: the shared ones and every changeset's.</summary>
-    ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken cancellationToken);
+    /// <param name="forUpdate">
+    /// To write them back without the entry's lock (an entry made while a schema plan writes): one being written is waited for and read as
+    /// it was left, and nobody writes them until the transaction ends.
+    /// </param>
+    ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken cancellationToken, bool forUpdate = false);
 
     /// <summary>
     /// The live edit leases on these entries (docs/spec/13-admin.md#edit-leases), in every layer: unexpired at

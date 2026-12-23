@@ -94,7 +94,7 @@ public sealed class RunPruneJob(RetentionOptions options) : IJob
 /// <summary>
 /// <c>retention.expired</c>: removes expired idempotency keys and confirm tokens (kept 24 hours and minutes; useless once
 /// expired), every five minutes. Not destructive: nothing it removes can be used any more. Before removing OAuth access
-/// tokens it voids the approvals given with revoked ones, and a revoked token's row stays while stored work names it.
+/// tokens it voids the approvals given with revoked ones, and a token's row stays while stored work names it.
 /// </summary>
 public sealed class ExpiredKeysJob : IJob
 {

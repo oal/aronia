@@ -1601,9 +1601,19 @@ const webhookBase = {
 export const webhooks = {
   search: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000001", name: "search-index", kind: "events", source: "api", url: "https://search.example.com/hooks/aronia", events: ["entry.published", "entry.unpublished"], types: ["article"], include: "document", where: { category: "news" }, select: "title,summary", reader: { kind: "user", id: "ola@example.com", client: null } },
   frontend: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000002", name: "front-end", kind: "revalidate", source: "config", url: "https://www.example.com/api/revalidate", events: ["*"], headers: ["X-Api-Key"] },
-  slack: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000003", name: "chat-notices", kind: "events", source: "api", url: "https://chat.example.com/hooks/T0001", events: ["changeset.*"], failures: 4, failingSince: ago(90) },
+  slack: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000003", name: "chat-notices", kind: "events", source: "api", url: "https://chat.example.com/hooks/T0001", events: ["changeset.*"], headers: ["X-Channel-Key"], failures: 4, failingSince: ago(90) },
   old: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000004", name: "old-archive", kind: "events", source: "api", url: "https://archive.example.org/in", events: ["*"], enabled: false, failures: 20, disabledReason: "Disabled after 20 failed deliveries in a row (the last: HTTP 410)." },
 } satisfies { [name: string]: Json };
+
+/** A webhook as `webhooks.update` leaves it, or its refusal to take the headers along to another server. */
+export function updatedWebhook(hook: { [key: string]: Json }, body: { [key: string]: Json }): Answer {
+  const names = Array.isArray(hook["headers"]) ? hook["headers"] : [];
+  const given = body["headers"];
+  const origin = (url: Json | undefined) => (typeof url === "string" && URL.canParse(url) ? new URL(url).origin : null);
+  if (names.length > 0 && !given && typeof body["url"] === "string" && origin(body["url"]) !== origin(hook["url"]))
+    return problemOf(400, "bad_input", "badInput", `The webhook's headers (${names.join(", ")}) were given for ${origin(hook["url"]) ?? ""}, and the new URL is on another server.`, "Send headers again with the values the new receiver takes, or headers: {} for none.", { errors: [{ pointer: "/headers", code: "badInput", message: "needed with the new URL" }] });
+  return ok({ ...hook, ...body, headers: given && typeof given === "object" ? Object.keys(given) : names });
+}
 
 export function deliveryList(webhook: string): Json {
   const d = (n: number, type: string, state: string, attempts: number, status: number | null, error: string | null, response: string | null, minutes: number): Json => ({
@@ -1788,7 +1798,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
         if (!dry) tests.unshift(delivery);
         return ok(delivery);
       }
-      if (call.method === "PATCH") return ok({ ...hook, ...body, enabled: body["enabled"] === true ? true : hook.enabled });
+      if (call.method === "PATCH") return updatedWebhook(hook, { ...body, enabled: body["enabled"] === true ? true : hook.enabled });
       if (path.endsWith("/delete")) return ok({ webhook: hook.id, deliveries: 3 });
       return ok(hook);
     }

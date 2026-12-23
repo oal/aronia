@@ -485,6 +485,8 @@ interface Form {
   types: string;
   locales: string;
   headers: string;
+  /** Send none of the headers it has, instead of keeping them. */
+  noHeaders: boolean;
   include: boolean;
   where: string;
   select: string;
@@ -501,6 +503,7 @@ function formOf(webhook: Webhook | null): Form {
     types: webhook?.types.join(", ") ?? "",
     locales: webhook?.locales.join(", ") ?? "",
     headers: "",
+    noHeaders: false,
     include: webhook?.include === "document",
     where: webhook?.where ? JSON.stringify(webhook.where, null, 2) : "",
     select: webhook?.select ?? "",
@@ -559,7 +562,7 @@ function inputOf(form: Form, webhook: Webhook | null, showsDocuments: boolean): 
     sites: listOf(form.sites),
     types: listOf(form.types),
     locales: listOf(form.locales),
-    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(Object.keys(headers).length > 0 || form.noHeaders ? { headers } : {}),
     ...(include
       ? { include: "document", where: where ?? {}, select: form.select.trim(), visibility: form.publicOnly ? "public" : "" }
       : webhook?.include
@@ -632,6 +635,15 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
     setForm((f) => ({ ...f, [key]: value }));
   };
   const fieldErrors = errorsByField(checked ?? error);
+  // The core refuses headers nobody wrote here only when the ones it has can't go along to the new address.
+  const keptHeaders = webhook !== null && webhook.headers.length > 0 && form.headers.trim() === "" ? i18n.list(webhook.headers) : null;
+  const headersError = syntax.headers ? t("webhooks.syntax.header") : fieldErrors["headers"] && keptHeaders !== null ? t("webhooks.field.headersAgain", { names: keptHeaders }) : fieldErrors["headers"];
+  // What is refused in the folded part is shown, not left for the person to find.
+  const more = useRef<HTMLDetailsElement>(null);
+  const refusedInMore = headersError !== undefined || ["sites", "types", "locales"].some((field) => fieldErrors[field] !== undefined);
+  useEffect(() => {
+    if (refusedInMore && more.current) more.current.open = true;
+  }, [refusedInMore]);
   const general = (checked ?? error) !== null && Object.keys(fieldErrors).length === 0 ? (checked ?? error) : null;
   const save = () => {
     setBusy(true);
@@ -732,7 +744,7 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
         ) : (
           <p className="field-description">{t("webhooks.kind.revalidateText")}</p>
         )}
-        <details className="system-more">
+        <details className="system-more" ref={more}>
           <summary>{t("webhooks.filters")}</summary>
           <TextInputField label={t("webhooks.field.sites")} value={form.sites} onChange={(v) => set("sites", v)} description={t("webhooks.field.listHint")} {...(fieldErrors["sites"] ? { errorMessage: fieldErrors["sites"] } : {})} />
           <TextInputField label={t("webhooks.field.types")} value={form.types} onChange={(v) => set("types", v)} description={t("webhooks.field.listHint")} {...(fieldErrors["types"] ? { errorMessage: fieldErrors["types"] } : {})} />
@@ -740,10 +752,18 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
           <TextAreaField
             label={t("webhooks.field.headers")}
             value={form.headers}
-            onChange={(v) => set("headers", v)}
-            description={webhook && webhook.headers.length > 0 ? t("webhooks.field.headersKept", { names: i18n.list(webhook.headers) }) : t("webhooks.field.headersHint")}
-            {...(syntax.headers ? { errorMessage: t("webhooks.syntax.header") } : fieldErrors["headers"] ? { errorMessage: fieldErrors["headers"] } : {})}
+            onChange={(v) => {
+              set("headers", v);
+              if (v.trim() !== "") set("noHeaders", false);
+            }}
+            description={keptHeaders !== null && !form.noHeaders && !headersError ? t("webhooks.field.headersKept", { names: keptHeaders }) : t("webhooks.field.headersHint")}
+            {...(headersError ? { errorMessage: headersError } : {})}
           />
+          {keptHeaders !== null ? (
+            <CheckboxField isSelected={form.noHeaders} onChange={(on) => set("noHeaders", on)}>
+              {t("webhooks.field.noHeaders")}
+            </CheckboxField>
+          ) : null}
         </details>
         {showsDocuments ? (
           <div className="documents-choice" data-testid="webhook-documents">

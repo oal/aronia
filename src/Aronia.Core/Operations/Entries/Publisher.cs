@@ -531,9 +531,10 @@ internal static class Publisher
     /// published now: its own visibility, a move into a more public section, a changeset's recorded value that has become
     /// wider since it was recorded) needs <c>content.visibility</c> (docs/spec/09-security.md#visibility-m20); the pages
     /// under it widen only with it; with grant limits, it needs it where each widening entry will be. The widening entries are observed, so a confirm token from the dry run binds to them.
-    /// Asked of a publish (not of a simulation, which validates other changesets as the actor's).
+    /// Asked of a publish, and of scheduling one (not of a simulation, which validates other changesets as the actor's).
     /// </summary>
-    public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <param name="before">The state it is published over, when that isn't what is published now (scheduled changesets due before it).</param>
+    public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct, FutureState? before = null)
     {
         var widening = new List<(Guid Entry, VisibilityRule Before, VisibilityRule After)>();
         var widened = new List<EntryOutcome>();
@@ -543,11 +544,12 @@ internal static class Publisher
             {
                 continue; // nobody reads it now, or nobody will
             }
-            var before = VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility);
+            var was = before is null ? VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility)
+                : await before.EffectiveVisibilityAsync(outcome.Before.Entry.Id, ct).ConfigureAwait(false);
             var after = await state.EffectiveVisibilityAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
-            if (after.Widens(before))
+            if (after.Widens(was))
             {
-                widening.Add((outcome.After.Entry.Id, before, after));
+                widening.Add((outcome.After.Entry.Id, was, after));
                 widened.Add(outcome);
             }
         }

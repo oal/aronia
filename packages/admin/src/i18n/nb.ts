@@ -1571,6 +1571,8 @@ export const nb: Catalog = {
   "webhooks.field.headers": "Hoder",
   "webhooks.field.headersHint": "Ett per linje, som Navn: verdi. Verdiene vises aldri igjen.",
   "webhooks.field.headersKept": "Den sender {names}. Verdiene beholdes om du ikke skriver nye hoder her.",
+  "webhooks.field.headersAgain": "Den nye adressen er på en annen server, så verdiene til {names} blir ikke med. Skriv hodene på nytt, eller velg å ikke sende noen.",
+  "webhooks.field.noHeaders": "Ikke send hoder",
   "webhooks.field.include": "Dokumenter",
   "webhooks.field.includeChoice": "Send hver oppførings dokument med hendelsen",
   "webhooks.field.includeHint": "Dokumentet leses som deg, med dine rettigheter, når hendelsen sendes. Bare hendelser om én oppføring kan ha med et.",
