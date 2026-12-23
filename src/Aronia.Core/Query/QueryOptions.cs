@@ -100,7 +100,7 @@ public sealed class QueryOptions
     /// <c>s:{site}</c> and its budget tag <c>x:{site}</c>, because CDN header limits (about 16 KB) would otherwise
     /// truncate them. Every publish that can change a site's published content emits <c>x:{site}</c>.
     /// Each tag comes once, in ordinal order: what reads collect comes in the order of the rows and of the reads that ended
-    /// first, and the tags are in the body that an ETag is made from. Every answer's tags go through here.
+    /// first, and the tags are in the body that an ETag is made from. The tags of every answer go through here (a file's one tag aside).
     /// </summary>
     public IReadOnlyList<string> Budget(IEnumerable<string> tags, string siteId) => Budget(tags, [siteId]);
 
