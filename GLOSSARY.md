@@ -299,7 +299,9 @@ A path a manual `Redirect` entry declares gone for good with status 410 and no t
 _Avoid_: Deleted, missing, not found
 
 **Slug**:
-The localized URL segment a page contributes to its route.
+The localized URL segment a page contributes to its route: lowercase letters and digits, with `-` and `_` inside,
+starting and ending with a letter or digit. `.` and upper case aren't allowed in a slug; an old URL with them is kept
+with a redirect.
 _Avoid_: URL segment, name in URL, SimpleAddress
 
 ## Published content

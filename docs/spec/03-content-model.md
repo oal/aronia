@@ -975,6 +975,11 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 | `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives. The build warns when the settings type, the reference or every type it can point to is `[Retired]` (`ARN0040`) |
 | `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
 
+A **slug** is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit
+(`hello-world`, `reports_2023_q4`, `a--b`). Repeated hyphens and underscores are allowed; `.` and upper case are refused.
+A literal segment follows the same rule (and may hold `/` between segments). A slug made from text (by an editor's
+title, a text field in a route, or `Routing.Slugify`) still has single hyphens.
+
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
 pattern up to that segment (`products/{category.slug}`). A pattern has at most one anchor, so it can't combine
 `.MountedAt` with a reference segment, or use two reference segments (analyzer `ARN0009`). Routes are stored relative to
@@ -1078,7 +1083,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Route patterns** are read from the `Route` builder chain by the generator and written to the manifest as tokens
   ([04 Schema](04-schema.md#manifest-format-version-1)). A pattern ends with `.Slug()`; a tree page's is exactly
   `.Parent().Slug()`; `.MountedAt` comes first; only literals come before a reference segment; a field segment's field
-  is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs.
+  is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs
+  (`Routing.Slugify`, with single hyphens); a slug field's value is kept as it is, underscores and repeated hyphens
+  included.
   A pattern without an anchor (`.Literal("people").Slug()`) gives full paths.
   An enum member's segment is its key, so renaming the member (`[RenamedFrom]`) moves the URLs of the pages that have it
   when the schema plan is applied, with redirects from the old paths ([04](04-schema.md#schema-migrations)).
@@ -1138,7 +1145,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL; one from a prefix leads to a full URL or a path from the root, as a relative one would mean
   another address at each depth: `fieldInvalid` on `/fields/to`; required unless `status` is 410, and refused with 410) and
-  `status` (301 by default, 302, 307 or 308, or 410 for gone with no target). They belong to a
+  `status` (301 by default, 302, 307 or 308, or 410 for gone with no target). A `from` accepts any path, including
+  dots and upper case (`/v1.2/Old-Page`): an old site's URLs that a slug refuses are kept with a manual redirect. They belong to a
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
   query or fragment (`fieldInvalid` on `/fields/from`), a missing `to` when the status isn't 410 (`requiredMissing` on
   `/fields/to`), or a `to` set for 410 (`fieldInvalid` on `/fields/to`) is warned about on a draft write (as publishing

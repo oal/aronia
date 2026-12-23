@@ -1461,9 +1461,9 @@ internal static class ModelParser
                     pattern = null;
                 }
             }
-            if (kind == "slug" && !SlugValue.IsMatch(sample))
+            if (kind == "slug" && !SlugRule.IsValid(sample))
             {
-                return $"the placeholder '{placeholder}' isn't a slug (lowercase letters and digits separated by single hyphens)";
+                return $"the placeholder '{placeholder}' isn't a slug ({SlugRule.Description})";
             }
         }
         return null;
@@ -1471,8 +1471,6 @@ internal static class ModelParser
 
     /// <summary>Values {hash} may take that a placeholder is checked with: all digits, all letters, and mixed both ways.</summary>
     private static readonly string[] HashSamples = ["00000000", "99999999", "aaaaaaaa", "ffffffff", "0123abcd", "abcd0123"];
-
-    private static readonly Regex SlugValue = new(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant);
 
     /// <summary>The rich-text node and mark names in the order of <c>RichTextFeatures</c>' bits: nine nodes, then the marks.</summary>
     private static readonly string[] RichTextFeatureNames =
@@ -1736,7 +1734,6 @@ internal static class ModelParser
             .Select(a => a.ConstructorArguments[0].Value as string)
             .FirstOrDefault() ?? CamelCase(member.Name);
 
-    private static readonly Regex LiteralPattern = new(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant);
     private static readonly Regex DateFormatPattern = new(@"^(?:yyyy|MM|dd)(?:[/-](?:yyyy|MM|dd))*\z", RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -1794,9 +1791,9 @@ internal static class ModelParser
                 case "Literal" when args.Count == 1 && model.GetConstantValue(args[0].Expression).Value is string literal:
                     foreach (var segment in literal.Split('/'))
                     {
-                        if (!LiteralPattern.IsMatch(segment))
+                        if (!SlugRule.IsValid(segment))
                         {
-                            Report($"the literal '{literal}' must be lowercase letters and digits separated by hyphens (and '/')");
+                            Report($"the literal '{literal}' must be {SlugRule.Description} (and '/')");
                         }
                         tokens.Add("literal:" + segment);
                     }

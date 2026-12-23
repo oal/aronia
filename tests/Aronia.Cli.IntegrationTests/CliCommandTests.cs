@@ -27,6 +27,19 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task A_slug_with_an_underscore_and_repeated_hyphens_is_created_and_published()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", home, "--confirm", await ConfirmTokenAsync(cli, "publish", home))).Ok();
+        var id = (string)(await cli.RunAsync("create", "landingPage", "slug=reports_2023--q4", "heading=Reports", "--parent", "/", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", id, "--confirm", await ConfirmTokenAsync(cli, "publish", id))).Ok();
+        Assert.Equal(id, (string?)(await cli.RunAsync("get", "/reports_2023--q4")).Ok().Data!["id"]);
+    }
+
+    [Fact]
     public async Task Login_stores_a_token_readable_by_the_user_only_and_logout_revokes_it()
     {
         await using var host = await SampleHost.StartAsync();

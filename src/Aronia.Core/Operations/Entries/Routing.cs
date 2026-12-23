@@ -468,13 +468,37 @@ internal static class Routing
             return null;
         }
         var value = await state.PublishedValueAsync(target, site, locale, reference.TargetField!, ct).ConfigureAwait(false);
-        if (Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null) is not { } segment)
+        var targetType = state.Entries.TryGetValue(target, out var after) ? after.Type
+            : state.TargetType(target) is { } targetKey ? ctx.Schema.FindType(targetKey) : null;
+        if (ReferenceSegment(ReferenceField(ctx, type, reference, targetType), value) is not { } segment)
         {
             return null;
         }
         var parts = type.Route.BeforeAnchor.Select(t => t.Text!).Append(segment);
         return site.PathPrefix(locale) + "/" + string.Join('/', parts);
     }
+
+    /// <summary>The referenced entry's field a reference segment takes its path segment from (a slug or text field).</summary>
+    internal static FieldSchema? ReferenceField(OperationContext ctx, ContentTypeSchema type, RouteToken reference, ContentTypeSchema? targetType = null)
+    {
+        if (targetType?.FindField(reference.TargetField!) is { } known)
+        {
+            return known;
+        }
+        foreach (var key in type.FindField(reference.Field!)?.Targets ?? [])
+        {
+            if (ctx.Schema.FindType(key)?.FindField(reference.TargetField!) is { } field)
+            {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A referenced entry's segment in a prefix: its slug as it is, a text field made into one.</summary>
+    internal static string? ReferenceSegment(FieldSchema? field, JsonNode? value) => field is null
+        ? Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null)
+        : Segment(field, value, null);
 
     /// <summary>A field value as path segments: a date in its format, a number, an enum member, a slug, or text made into a slug.</summary>
     public static string? Segment(FieldSchema? field, JsonNode? value, string? format)

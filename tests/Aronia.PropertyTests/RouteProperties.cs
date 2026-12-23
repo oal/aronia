@@ -143,8 +143,8 @@ public sealed record LimitedMove(int Page, int Parent, bool InChangeset) : Route
 
 public static class RoutePrograms
 {
-    /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen.</summary>
-    public static readonly string[] Slugs = ["a", "b", "c", "news"];
+    /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen; underscores, repeated hyphens and a pair only an SQL wildcard could confuse are in it.</summary>
+    public static readonly string[] Slugs = ["a", "b", "c", "news", "a_b", "axb", "a--b"];
 
     /// <summary>Own visibilities a program sets: the test model's groups, alone and together, signedIn and public.</summary>
     public static readonly string[][] Visibilities = [["public"], ["signedIn"], ["members"], ["staff"], ["members", "staff"]];

@@ -613,6 +613,7 @@ export const en = {
   "editor.instant.zone": "In your time zone ({zone}).",
   "editor.slug.auto": "Made from the title until you change it.",
   "editor.slug.fromTitle": "Make from the title",
+  "editor.slug.invalid": "Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit. Changes save once valid.",
   "editor.enum.none": "None",
   "editor.list.add": "Add",
   "editor.list.newValue": "New value for {label}",

@@ -62,22 +62,22 @@ public sealed record ManualPrefix(int Slug, bool Gone) : UrlCommand;
 /// </summary>
 public sealed class UrlHistoryProperties
 {
-    private static readonly string[] Prefixes = ["x", "y", "z", "w", "v"];
-    private static readonly string[] Slugs = ["a", "b", "c", "d"];
+    private static readonly string[] Prefixes = ["x", "y", "z", "w", "v", "x_b", "xyb", "x--b"];
+    private static readonly string[] Slugs = ["a", "b", "c", "d", "a_b", "axb", "a--b"];
 
     private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(60, n / 2) : 60;
 
     private static readonly Gen<UrlCommand> Command = Gen.Frequency(
-        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 4], (c, s) => (UrlCommand)new RenameCategory(c, s))),
-        (3, Gen.Int[0, 4].Select(s => (UrlCommand)new RenameMountPage(s))),
-        (3, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 4], (p, s) => (UrlCommand)new Join(p, s))),
-        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 3], (i, s) => (UrlCommand)new RenameItem(i, s))),
+        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 7], (c, s) => (UrlCommand)new RenameCategory(c, s))),
+        (3, Gen.Int[0, 7].Select(s => (UrlCommand)new RenameMountPage(s))),
+        (3, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 7], (p, s) => (UrlCommand)new Join(p, s))),
+        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 6], (i, s) => (UrlCommand)new RenameItem(i, s))),
         (2, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 5], (i, c) => (UrlCommand)new Recategorize(i, c))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new TakeDown(i))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new PutBack(i))),
-        (2, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Int[0, 3], (l, c, s) => (UrlCommand)new AddItem(l, c, s))),
-        (1, Gen.Int[0, 4].Select(s => (UrlCommand)new AddCategory(s))),
-        (3, Gen.Select(Gen.Int[0, 4], Gen.Bool, (s, g) => (UrlCommand)new ManualPrefix(s, g))));
+        (2, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Int[0, 6], (l, c, s) => (UrlCommand)new AddItem(l, c, s))),
+        (1, Gen.Int[0, 7].Select(s => (UrlCommand)new AddCategory(s))),
+        (3, Gen.Select(Gen.Int[0, 7], Gen.Bool, (s, g) => (UrlCommand)new ManualPrefix(s, g))));
 
     private static readonly Gen<UrlCommand[][]> Program =
         Gen.Frequency((3, Command.Array[1, 1]), (2, Command.Array[2, 4])).Array[2, 14];
@@ -87,7 +87,7 @@ public sealed class UrlHistoryProperties
     /// category is renamed: the manual prefix must keep answering where the page's earlier URL was.
     /// </summary>
     private static readonly Gen<UrlCommand[][]> ManualProgram = Gen.Select(
-        Gen.Int[0, 2], Gen.Int[3, 4], Gen.Bool, Gen.Int[0, 2], Gen.Int[0, 3],
+        Gen.Int[0, 2], Gen.Int[3, 7], Gen.Bool, Gen.Int[0, 2], Gen.Int[0, 6],
         (category, targetSlug, gone, itemChoice, newSlug) =>
         {
             var (item, oldSlug) = category switch

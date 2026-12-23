@@ -477,7 +477,7 @@ that uses none of them has the same manifest as before.
 
 | Kind | JSON | Notes |
 |---|---|---|
-| `text`, `slug` | string | A slug is lowercase letters and digits separated by single hyphens (`hello-world`), checked at publish |
+| `text`, `slug` | string | A slug is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit (`hello-world`, `reports_2023_q4`, `a--b`); `.` and upper case are refused, checked at publish |
 | `number` | number | `int32` and `int64` are whole numbers |
 | `boolean` | `true` / `false` | |
 | `date` | `"YYYY-MM-DD"` | |
@@ -933,7 +933,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0006` | A component interface or `[AllowComponents<…>]` set has no component types, or names a type that isn't a component assignable to the field's type |
 | `ARN0007` | A `[Filterable]` field's kind can't be indexed |
 | `ARN0008` | A key isn't a valid identifier for every generated target (TS, GraphQL, JSON Pointer, CLI) |
-| `ARN0009` | A route pattern uses an optional field, a non-routable mount, more than one anchor (`.MountedAt` plus a reference segment, or two reference segments), or produces paths that can collide. As built: a step that isn't a builder step; a pattern that doesn't end with one `.Slug()`; a tree pattern other than `.Parent().Slug()`; `.MountedAt` after another step, on a type that isn't a `[Singleton]` (without a key), or on a field that isn't a `Ref<T>` to tree pages; anything but literals before a reference segment; a segment field that is optional or of another kind, a date without a `yyyy`/`MM`/`dd` format; a reference segment's target without the field as required text or slug; a literal that isn't lowercase letters, digits and hyphens |
+| `ARN0009` | A route pattern uses an optional field, a non-routable mount, more than one anchor (`.MountedAt` plus a reference segment, or two reference segments), or produces paths that can collide. As built: a step that isn't a builder step; a pattern that doesn't end with one `.Slug()`; a tree pattern other than `.Parent().Slug()`; `.MountedAt` after another step, on a type that isn't a `[Singleton]` (without a key), or on a field that isn't a `Ref<T>` to tree pages; anything but literals before a reference segment; a segment field that is optional or of another kind, a date without a `yyyy`/`MM`/`dd` format; a reference segment's target without the field as required text or slug; a literal that isn't lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit (and `/`) |
 | `ARN0010` | `[LeafPage]` is combined with `[ChildTypes<…>]`, or a collection (a page that isn't a tree page) declares tree rules |
 | `ARN0011` | A type declared with `[Page]` doesn't implement `IPage<Self>`, one declared with `[Entry]` doesn't implement `IEntry` (or is a page or an asset), one declared with `[Component]` doesn't implement `IComponent` (or is an entry), or one declared with `[Asset]` doesn't implement exactly one asset interface |
 | `ARN0012` | An optional field has no default the manifest can record (mark it `required`, make it nullable, or give it a constant initializer) |

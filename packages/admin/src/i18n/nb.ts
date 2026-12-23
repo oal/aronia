@@ -601,6 +601,7 @@ export const nb: Catalog = {
   "editor.instant.zone": "I din tidssone ({zone}).",
   "editor.slug.auto": "Lages av tittelen til du endrer den.",
   "editor.slug.fromTitle": "Lag av tittelen",
+  "editor.slug.invalid": "Bruk små bokstaver, tall, bindestreker (-) og understreker (_), og start og slutt med en bokstav eller et tall. Endringer lagres når verdien er gyldig.",
   "editor.enum.none": "Ingen",
   "editor.list.add": "Legg til",
   "editor.list.newValue": "Ny verdi for {label}",

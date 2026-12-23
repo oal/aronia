@@ -111,10 +111,11 @@ describe("the redirects view", () => {
 
 describe("looking an address up", () => {
   it("knows an address from words", () => {
-    expect(["/a", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
+    expect(["/a", "/Old_Dir/v1.2", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
     expect(["a", "garden talk", "https://", "example.com/a", ""].some(readsAsAddress)).toBe(false);
     expect(pathOfAddress(" https://example.com/a%20b?c=1#d ")).toBe("/a%20b?c=1#d");
     expect(pathOfAddress("/a")).toBe("/a");
+    expect(pathOfAddress("/Old_Dir/v1.2/Page")).toBe("/Old_Dir/v1.2/Page");
   });
 
   it("shows each step, how it ends, and that a chain could be shorter", async () => {

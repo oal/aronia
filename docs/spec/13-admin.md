@@ -427,7 +427,7 @@ form changes the invariant part.
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
 | `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC |
-| `slug` | Generated from the title until edited by hand, editable |
+| `slug` | Generated from the title until edited by hand, editable; a valid slug is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit, and an invalid one stays unsaved with the reason in the admin's language |
 | `richText` | The rich-text editor ([Rich text](#rich-text)) |
 | `link` | Internal (the entry picker) or external (a URL, checked for a safe scheme) |
 | `ref`, `refs` | The entry picker, limited to the field's targets; `refs` reorder |
@@ -554,7 +554,9 @@ M12-B (as built below). Decisions the sections here leave open:
   field.
 - **Values.** An emptied text field is `null` when the field is nullable and `""` otherwise; a non-nullable field set to
   nothing is `unset`. A value the editor can't send yet (a half-typed number, date or JSON, an unsafe link) stays
-  local, marked on the field, and is sent once it is valid. `components` and `objects` lists are written as `ops`
+  local, marked on the field, and is sent once it is valid; so is a slug with a character it can't hold (`.` or upper
+  case, or `-` or `_` at either end), and the message is in the admin's language (English or Norwegian).
+  `components` and `objects` lists are written as `ops`
   (insert, move, remove by item key, the keys made by the admin) with the item's own fields as paths inside it
   (`sections[k:KEY].headline`). A single `component` field is set whole only when it is chosen or removed; its fields
   are paths inside it as an item's are (`factBox.title`, `factBox.facts` for ops, `factBox.source.name`), which the
@@ -562,8 +564,10 @@ M12-B (as built below). Decisions the sections here leave open:
   follow the title while the entry has never been published and the slug is empty or still the title's. The rule is
   the core's (`Routing.Slugify`); the admin mirrors it in `model/slug.ts` so the slug follows every keystroke without
   a round trip, and `tests/fixtures/slugs/cases.json` is run by both suites (`slug.test.ts`, `SlugFixtureTests`), so
-  the two can't drift: a change to one is a change to both and to the fixtures. (A read operation for one string per
-  keystroke would have been a second surface for nothing the fixtures don't already guard.)
+  the two can't drift: a change to one is a change to both and to the fixtures. The valid-slug rule is shared the same
+  way in `tests/fixtures/slugs/valid.json` (`isValidSlug` in `model/slug.ts` and the core's `FieldValues`/`Slug`); the
+  slug editor and the create dialog check it as the author types and keep an invalid slug unsaved. (A read operation
+  for one string per keystroke would have been a second surface for nothing the fixtures don't already guard.)
 - **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time. Each
   change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
