@@ -76,31 +76,25 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private SiteDefinition Site => scope.Site;
 
-    private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, Selection selection, string requestedLocale, string? readLocale = null)
+    private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, Selection selection, string requestedLocale)
     {
         public DocumentHit Hit { get; } = hit;
         public ContentTypeSchema? Type { get; } = type;
         public JsonObject Document { get; } = document;
         public Selection Selection { get; } = selection;
+
+        /// <summary>The locale the request reads in: references under the node resolve in its reading chain, while its own fields are the document's.</summary>
         public string RequestedLocale { get; } = requestedLocale;
 
         /// <summary>Whether field fallback put another locale's values in <see cref="Fields"/>: then its own document says nothing of them.</summary>
         public bool Lent { get; set; }
 
-        /// <summary>
-        /// The locale the request reads in, for the URLs of what the node references: on a site whose paths name no
-        /// locale, a URL is only good on the reading locale's host, even in a fallback locale's document or below it.
-        /// </summary>
-        public string ReadLocale { get; } = readLocale ?? requestedLocale;
         public JsonObject Fields { get; set; } = [];
         public string Locale => Hit.Locale;
     }
 
-    /// <summary>A selected reference waiting for its entry: where it sits, and the selection for it.</summary>
-    private sealed record Pending(JsonNode Parent, object Slot, Guid Id, Selection Selection, string Locale)
-    {
-        public string? ReadLocale { get; init; }
-    }
+    /// <summary>A selected reference waiting for its entry: where it sits, its selection, and the locale it resolves in.</summary>
+    private sealed record Pending(JsonNode Parent, object Slot, Guid Id, Selection Selection, string Locale);
 
     public async ValueTask<IReadOnlyList<JsonObject>> ShapeAsync(IReadOnlyList<ShapeRequest> requests)
     {
@@ -306,12 +300,12 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // as stored. What expanding brings in (a shared component's fields) isn't in the set, and is walked.
         var plain = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
 
-        // Stubs, links and shared components: one lookup per round for the whole level, per locale chain.
+        // Stubs, links and shared components: one lookup per round for the whole level, per reading locale's chain.
         var loaded = new Dictionary<(string Locale, Guid Id), ReferencedRow>();
-        // With a host per locale a path means nothing without its locale: URLs are the reading locale's (its canonical
-        // route, else its fallback route, what that locale's host serves) where it has one, also from a fallback
-        // locale's document.
-        foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => (n.Locale, UrlLocale: Site.PathsNameLocale ? null : n.ReadLocale)))
+        // References resolve in the locale being read, also from a document served by its fallback chain: the target in
+        // that locale when it is live there, else the next of its reading chain. With a host per locale a URL is the reading locale's
+        // (its canonical route, else its fallback route, what that locale's host serves) where it has one.
+        foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => n.RequestedLocale))
         {
             // What the selections expand is loaded whole at once; by field key, which may take in a field of the same name elsewhere.
             var expanded = new HashSet<string>(StringComparer.Ordinal);
@@ -372,10 +366,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     computedInputs.Add((node, saved, values));
                 }
             }
-            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded, plain).ConfigureAwait(false);
+            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key, loaded, expanded, plain).ConfigureAwait(false);
             if (computedInputs.Count > 0)
             {
-                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key.Locale, group.Key.UrlLocale, loaded, null, plain, markRestricted: false).ConfigureAwait(false);
+                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key, loaded, null, plain, markRestricted: false).ConfigureAwait(false);
                 foreach (var (node, saved, values) in computedInputs)
                 {
                     foreach (var (key, _) in saved)
@@ -399,12 +393,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var pending = new List<Pending>();
         foreach (var node in nodes.Where(n => n.Type is not null))
         {
-            var first = pending.Count;
-            Walk(node.Type!, node.Fields, node.Selection, node.Locale, pending, depth);
-            for (var i = first; i < pending.Count; i++)
-            {
-                pending[i] = pending[i] with { ReadLocale = node.ReadLocale };
-            }
+            Walk(node.Type!, node.Fields, node.Selection, node.RequestedLocale, pending, depth);
             if (scope.Stega)
             {
                 // After selection, before aliases copy values: expanded references are marked as entries of their own.
@@ -432,7 +421,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     var childSelection = item.Selection.ForEntryType(row.Type);
                     var document = ParseDocument(json, type, childSelection, out var size);
                     _budget.Take(size);
-                    children.Add(new Node(hit, type, document, childSelection, item.Locale, item.ReadLocale));
+                    children.Add(new Node(hit, type, document, childSelection, item.Locale));
                     slots.Add(item);
                 }
             }
@@ -465,22 +454,23 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     /// <summary>
     /// Expands the references in several values read in one locale (stubs, links, shared components), keeping the documents
-    /// loaded for them in <paramref name="loaded"/>. With <paramref name="urlLocale"/> (a site with a host per locale),
-    /// URLs are that locale's where it has one. The targets of the fields in <paramref name="expanded"/> (and shared
-    /// components) are loaded whole, the others as stubs show them.
+    /// loaded for them in <paramref name="loaded"/>. Targets resolve in that reading locale's reading chain, and on a site
+    /// with a host per locale their URLs are that locale's where it has one. The targets of the fields in
+    /// <paramref name="expanded"/> (and shared components) are loaded whole, the others as stubs show them.
     /// </summary>
-    private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
+    private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string readLocale,
         Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool markRestricted = true)
     {
-        var chain = Site.FallbackChain(locale);
+        var chain = Schema.ReadingChain(Site, readLocale);
+        var urls = UrlsIn(readLocale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
         {
-            var rows = await LoadReferencedAsync(chain, UrlsIn(urlLocale), ids, whole, token).ConfigureAwait(false);
+            var rows = await LoadReferencedAsync(chain, urls, ids, whole, token).ConfigureAwait(false);
             var known = new Dictionary<Guid, ReferencedEntry>();
             foreach (var row in rows)
             {
                 // The document is the same whichever locale's URL the row carries.
-                loaded[(locale, row.Id)] = row;
+                loaded[(readLocale, row.Id)] = row;
                 if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
                 {
                     if (target["fields"] is JsonObject targetFields)
@@ -502,7 +492,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                         // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
                         _tags.Add($"a:{anchor}");
                     }
-                    if (urlLocale is { } readLocale && row.Locale != readLocale)
+                    if (urls is not null && row.Locale != readLocale)
                     {
                         // A document from another locale than the one read in: its URL is (or may become) the reading
                         // locale's route, which moves with that locale's routes (a fallback route appearing, the
@@ -562,7 +552,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             [field.Key] = refs ? new JsonArray(new JsonObject { ["id"] = id.ToString() }) : new JsonObject { ["id"] = id.ToString() },
         })).ToList();
-        await ExpandAsync([.. values.Select(v => ((IFieldSet)type, v.Fields))], locale, Site.PathsNameLocale ? null : locale, []).ConfigureAwait(false);
+        await ExpandAsync([.. values.Select(v => ((IFieldSet)type, v.Fields))], locale, []).ConfigureAwait(false);
         var stubs = new Dictionary<Guid, JsonObject>();
         foreach (var (id, fields) in values)
         {
@@ -643,10 +633,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     /// <summary>
-    /// The reading locale's URLs (a site with a host per locale): its fallback chain and what this reader sees, so a URL
-    /// that serves a document the reader can't see falls back to the target's own.
+    /// The reading locale's URLs (a site with a host per locale): its reading chain and what this reader sees, so a URL
+    /// that serves a document the reader can't see falls back to the target's own. Null where paths name the locale.
     /// </summary>
-    private ReadLocaleUrls? UrlsIn(string? locale) => locale is null ? null : new ReadLocaleUrls(locale, Site.FallbackChain(locale), scope.Reader.Filter);
+    private ReadLocaleUrls? UrlsIn(string? locale) =>
+        locale is null || Site.PathsNameLocale ? null : new ReadLocaleUrls(locale, Schema.ReadingChain(Site, locale), scope.Reader.Filter);
 
     /// <summary>
     /// Applies a selection below the top level: drops unselected fields of plain objects and components, adds preset
@@ -858,7 +849,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (!Site.PathsNameLocale)
         {
-            foreach (var group in urls.Pages.Where(n => n.Locale != n.ReadLocale).GroupBy(n => n.ReadLocale))
+            foreach (var group in urls.Pages.Where(n => n.Locale != n.RequestedLocale).GroupBy(n => n.RequestedLocale))
             {
                 var ids = group.Select(n => n.Hit.EntryId).Distinct().ToList();
                 Alongside(async store =>
@@ -896,11 +887,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 var own = _routes[node.Hit.EntryId];
                 var ownRoute = own.FirstOrDefault(r => r.Locale == node.Locale);
                 var alternates = new JsonObject();
-                if (hosts && inLocale.TryGetValue((node.ReadLocale, node.Hit.EntryId), out var read))
+                if (hosts && inLocale.TryGetValue((node.RequestedLocale, node.Hit.EntryId), out var read))
                 {
                     // The reading locale's host serves it here; its own URL (in its own locale) is an alternate.
                     sys["url"] = read.Path;
-                    sys["locale"] = node.ReadLocale;
+                    sys["locale"] = node.RequestedLocale;
                     if (read.AnchorRouteId is { } readAnchor)
                     {
                         _tags.Add($"a:{readAnchor}");

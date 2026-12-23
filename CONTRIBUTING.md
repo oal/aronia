@@ -43,8 +43,14 @@ for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
 done
 ```
 
-CI runs the same, plus the end-to-end scripts in `scripts/`; run the ones that cover your change before you open the
-pull request, and say in it what you ran.
+CI runs the same, plus the end-to-end scripts in `scripts/`. Locally, use the shared gate rather than a gate script
+of your own: run targeted tests while working, then `scripts/gate.sh` once on your committed branch (a branch gate
+runs the base steps plus the path rows for your changed files; what it leaves out is named in `--plan`, the summary
+and the last line; it shares its queue and kept passes with all worktrees of this clone). Reviewers read that result
+with `scripts/gate.sh --plan` (which shows each step's last result) and run only their own probing tests; before
+merging, approved branches may be merged locally and gated once. The nightly run on `main` is
+`scripts/gate.sh --nightly`; a release still needs a full `scripts/gate.sh --all` pass and benchy. Say in the pull
+request what you ran.
 
 ## Running the sample from source
 

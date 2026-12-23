@@ -12,6 +12,15 @@ public sealed partial class ReadingModel : IContentModel;
 [Site("main", "en", "nb")]
 public sealed partial class ReadingSite : ISite;
 
+/// <summary>A site whose fallback chains don't include one another: nn -> nb -> en.</summary>
+[Site("chains", "en", "nb", "nn", FallbackRouting = FallbackRouting.Canonical), Fallback("nn", "nb"), Fallback("nb", "en")]
+public sealed partial class ChainSite : ISite;
+
+/// <summary>The same chains, with each locale on its own host.</summary>
+[Site("chainhosts", "en", "nb", "nn", UrlStrategy = UrlStrategy.HostPerLocale, FallbackRouting = FallbackRouting.Canonical),
+ Fallback("nn", "nb"), Fallback("nb", "en")]
+public sealed partial class ChainHostSite : ISite;
+
 [Entry("company")]
 public sealed partial record Company : IEntry
 {
@@ -184,6 +193,16 @@ public interface IPart : IComponent;
 public interface IHeaded : IEntry
 {
     string Heading { get; }
+}
+
+/// <summary>A shared component with a required reference of its own.</summary>
+[Component("chainCard", Standalone = true)]
+public sealed partial record ChainCard : IPart
+{
+    [Title, Localized]
+    public string? Heading { get; init; }
+
+    public required Ref<Person> Person { get; init; }
 }
 
 /// <summary>A component with a reference; it can be shared.</summary>

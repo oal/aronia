@@ -173,7 +173,7 @@ internal sealed partial class IdentityEndpoints
     }
 
     /// <summary>A passkey post from the sign-in page (JSON): same origin, a request this browser holds, its CSRF value.</summary>
-    private static async Task<(SigningIn SigningIn, JsonObject Body)?> PasskeyPostAsync(HttpContext context)
+    private static async Task<(SigningIn SigningIn, PostedTexts Body)?> PasskeyPostAsync(HttpContext context)
     {
         if (!IsSameOrigin(context, IssuerOf(context)))
         {
@@ -185,8 +185,8 @@ internal sealed partial class IdentityEndpoints
             await JsonErrorAsync(context, 404, PageText.Of(context)["Passkey.NotUsed"]).ConfigureAwait(false);
             return null;
         }
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (body is null || !Guid.TryParse((string?)body["request"], out var id))
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (body is null || !Guid.TryParse(body["request"], out var id))
         {
             await JsonErrorAsync(context, 400, PageText.Of(context)["SignIn.SendJson"]).ConfigureAwait(false);
             return null;
@@ -195,7 +195,7 @@ internal sealed partial class IdentityEndpoints
         {
             var signingIn = await context.RequestServices.GetRequiredService<AuthorizationServer>()
                 .GetSigningInAsync(id, context.Request.Cookies[BindingCookie + id.ToString("N")], IssuerOf(context), context.RequestAborted).ConfigureAwait(false);
-            if (!CsrfMatches((string?)body["csrf"], signingIn.Csrf))
+            if (!CsrfMatches(body["csrf"], signingIn.Csrf))
             {
                 await JsonErrorAsync(context, 403, PageText.Of(context)["SignIn.PageStale"]).ConfigureAwait(false);
                 return null;
@@ -231,7 +231,7 @@ internal sealed partial class IdentityEndpoints
         var ceremony = await server.TakeCeremonyAsync(signingIn.Id, context.RequestAborted).ConfigureAwait(false);
         try
         {
-            var assertion = await Passkeys.AssertAsync(context, (string?)body["credential"] ?? "", ceremony).ConfigureAwait(false);
+            var assertion = await Passkeys.AssertAsync(context, body["credential"] ?? "", ceremony).ConfigureAwait(false);
             var signedIn = await context.RequestServices.GetRequiredService<UserAccounts>()
                 .PasskeySignedInAsync(assertion.UserId, assertion.CredentialId, assertion.SignCount, assertion.BackedUp, context.RequestAborted).ConfigureAwait(false);
             await SignedInAsync(context, signingIn.Id, signedIn, json: true).ConfigureAwait(false);
@@ -251,8 +251,23 @@ internal sealed partial class IdentityEndpoints
 
     internal static string? RemoteIp(HttpContext context) => context.Connection.RemoteIpAddress?.ToString();
 
+    /// <summary>What a page of the host's posted as JSON: names and texts, as a form's.</summary>
+    internal sealed class PostedTexts(JsonObject body)
+    {
+        /// <summary>The text under a name, or null when it wasn't sent.</summary>
+        public string? this[string name] => (string?)body[name];
+    }
+
+    /// <summary>
+    /// A page's post: a small JSON object (at most 64 KB) whose values are all texts, which is all the pages send. Null when it
+    /// isn't one: a number or a list where a text belongs is as unreadable as broken JSON.
+    /// </summary>
+    internal static async Task<PostedTexts?> ReadTextsAsync(HttpContext context) =>
+        await ReadJsonAsync(context).ConfigureAwait(false) is { } body && body.All(p => p.Value is null || p.Value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+            ? new PostedTexts(body) : null;
+
     /// <summary>A small JSON body (at most 64 KB), or null when it isn't JSON.</summary>
-    internal static async Task<JsonObject?> ReadJsonAsync(HttpContext context)
+    private static async Task<JsonObject?> ReadJsonAsync(HttpContext context)
     {
         if (context.Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) != true || context.Request.ContentLength > 65536)
         {

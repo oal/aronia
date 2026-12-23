@@ -418,6 +418,15 @@ publish: true
   because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
   `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
   line per problem with the entry's id and type, and the count when it stops at 100.
+- **Entries the plan doesn't name (issue 506).** *As built:* a plan applied into an existing open changeset (its
+  `changeset.id`) warns `unnamedEntries` for every entry created in that changeset (its `create` changes) that no step
+  of the plan names or touches. A `$key` renamed between applies gets a new id, and the old entry's draft stays in the
+  changeset; a removed step leaves the entry it created behind; an edit of an entry that existed before the changeset
+  doesn't warn. `count` is the total, `entries` the first 10 ids in id order, and the message lists up to 10 by type
+  and id only (`article (id)`), then how many more, and names `aronia cs show <changeset>` (`changesets.get`, which
+  shows the changeset with its titles under the reader's rights) and `changesets.removeEntry` (`aronia op
+  changesets.removeEntry changeset=… entry=…`). Nothing is removed or refused; a dry run shows the same warning; a
+  plan into a new changeset doesn't warn; a plan applied as a run reports it once at its end, not per chunk.
 - `$key` refers forward or backward within the plan: the entries the plan's create steps make are created, without
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a

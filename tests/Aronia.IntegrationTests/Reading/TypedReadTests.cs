@@ -695,6 +695,26 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_fallback_documents_references_resolve_in_the_locale_read()
+    {
+        await using var host = await StartAsync();
+        // The home gallery (the target) is live in both locales, the ridge essay (the source) in en only.
+        (await host.Authoring.PostJson($"entries/{Id("home")}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await Cs.PatchAsync(host, Id("home").ToString(), null, new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{Id("home")}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        var site = await OpenAsync(host, request: new ReadRequest { Locale = "nb" }, includes: Includes);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&locale=nb&select={Escape(EssaySelect)}")).Expect(HttpStatusCode.OK);
+        var ridge = (await site.EntryAsync<Essay>(Id("ridge"), ["Author.Company", "Related.Curator", "Credits.Publisher"], Ct))!;
+        AssertSame(Without(rest.Json, "meta"), ridge.Document);
+        Assert.Equal(("en", "nb"), (ridge.Locale, ridge.RequestedLocale));
+        var essay = ridge.Entry;
+        Assert.Equal(("Hjem", "/nb", "nb"), (essay.Related!.Title, essay.Related.Url, essay.Related.UrlLocale));
+        Assert.Equal("Hjem", Assert.IsType<Gallery>(essay.Related.Entry).Heading);
+        Assert.Equal(("/nb?a=1#top", "Hjem", "nb"), (essay.More!.Url, essay.More.Title, essay.More.UrlLocale));
+    }
+
+    [Fact]
     public async Task What_isnt_there_is_nothing_and_its_tags_are_kept()
     {
         await using var host = await StartAsync();
