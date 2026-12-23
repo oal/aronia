@@ -611,6 +611,45 @@ internal sealed partial class PostgresContentStore
         return [.. rows.OrderBy(x => x.Depth).ThenBy(x => x.Row.EntryId).Select(x => x.Row)];
     }
 
+    public async ValueTask<int> GetTreeDepthAsync(Guid entryId, Guid? changesetId, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE up(id) AS (
+                SELECT $1::uuid
+                UNION
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                        THEN (SELECT (c.payload ->> 'parent')::uuid FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                        THEN (SELECT (c.payload ->> 'parent')::uuid FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                    WHEN EXISTS (SELECT 1 FROM placements p WHERE p.entry_id = up.id) THEN (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id)
+                    ELSE (SELECT d.parent_id FROM draft_places d WHERE d.entry_id = up.id)
+                END
+                FROM up WHERE up.id IS NOT NULL)
+            SELECT count(id) - 1 FROM up
+            """,
+            r => (int)r.GetInt64(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> IsTreeDeeperAsync(string siteId, Guid entryId, Guid? changesetId, int levels, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE changed AS MATERIALIZED (
+                SELECT DISTINCT ON (c.entry_id) c.entry_id, (c.payload ->> 'parent')::uuid AS parent_id FROM changes c
+                WHERE c.changeset_id = $2 AND c.kind IN ('move', 'create') ORDER BY c.entry_id, c.kind DESC),
+            down(id, depth) AS (
+                SELECT $1::uuid, 0
+                UNION
+                SELECT child.id, down.depth + 1 FROM down CROSS JOIN LATERAL (
+                    SELECT p.entry_id AS id FROM placements p WHERE p.site_id = $3 AND p.parent_id = down.id AND NOT EXISTS (SELECT 1 FROM changed c WHERE c.entry_id = p.entry_id)
+                    UNION ALL
+                    SELECT d.entry_id FROM draft_places d WHERE d.parent_id = down.id AND NOT EXISTS (SELECT 1 FROM changed c WHERE c.entry_id = d.entry_id)
+                    UNION ALL
+                    SELECT c.entry_id FROM changed c WHERE c.parent_id = down.id) child
+                WHERE down.depth <= $4)
+            SELECT EXISTS (SELECT 1 FROM down WHERE depth > $4)
+            """,
+            r => r.GetBoolean(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Text(siteId), Sql.Int(levels)).ConfigureAwait(false))[0];
+
     public ValueTask<DraftPlaceRow?> GetDraftPlaceAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync("SELECT entry_id, parent_id, sort_key FROM draft_places WHERE entry_id = $1", r => new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)), ct,
             Sql.Uuid(entryId));

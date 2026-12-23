@@ -180,7 +180,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     public async ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken ct)
     {
         await ExecuteAsync(
-            "INSERT INTO runs (id, operation, actor, state, input, checkpoint, progress, result, problem, cancel_requested, attempts, lease_until, created_at, updated_at, finished_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO runs (id, operation, actor, state, input, checkpoint, progress, result, problem, cancel_requested, attempts, lease_until, created_at, updated_at, finished_at, ended_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)",
             ct, RunParameters(run)).ConfigureAwait(false);
         if (plan is not null)
         {
@@ -190,6 +190,9 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
 
     public ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken ct) =>
         SingleAsync("SELECT plan::text FROM run_plans WHERE run_id = $1", r => r.GetString(0), ct, Sql.Uuid(id));
+
+    public async ValueTask LockRunsOfAsync(string actorId, CancellationToken ct) =>
+        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":runs:" + actorId))).ConfigureAwait(false);
 
     public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
         (await ListAsync("SELECT count(*)::int FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];
@@ -208,7 +211,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         await ExecuteAsync(
             """
             UPDATE runs SET operation = $2, actor = $3, state = $4, input = $5, checkpoint = $6, progress = $7, result = $8, problem = $9,
-                cancel_requested = $10, attempts = $11, lease_until = $12, created_at = $13, updated_at = $14, finished_at = $15
+                cancel_requested = $10, attempts = $11, lease_until = $12, created_at = $13, updated_at = $14, finished_at = $15, ended_at = coalesce($15, ended_at)
             WHERE id = $1
             """,
             ct, RunParameters(run)).ConfigureAwait(false);
@@ -219,12 +222,13 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         var now = clock.GetUtcNow();
         return SingleAsync(
             $"""
-            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $1
+            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $1,
+                checkpoint = CASE WHEN checkpoint ? 'claims' THEN checkpoint ELSE checkpoint || jsonb_build_object('claims', attempts) END
             WHERE id = (
                 SELECT r.id FROM runs r WHERE r.state IN ('queued', 'running') AND (r.lease_until IS NULL OR r.lease_until <= $1)
                 ORDER BY
                     (SELECT count(*) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id' AND o.state = 'running' AND o.lease_until > $1),
-                    (SELECT max(o.finished_at) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id') NULLS FIRST,
+                    (SELECT max(o.ended_at) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id') NULLS FIRST,
                     r.created_at, r.id
                 LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
             RETURNING {RunColumns}
@@ -235,7 +239,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     public async ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken ct) =>
         await ExecuteAsync(
             """
-            UPDATE runs SET state = $2, checkpoint = $3, progress = $4, result = $5, problem = $6, lease_until = $7, updated_at = $8, finished_at = $9
+            UPDATE runs SET state = $2, checkpoint = $3, progress = $4, result = $5, problem = $6, lease_until = $7, updated_at = $8, finished_at = $9, ended_at = coalesce($9, ended_at)
             WHERE id = $1 AND state = 'running' AND attempts = $10
             """,
             ct, Sql.Uuid(run.Id), Sql.Text(run.State), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
@@ -295,6 +299,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             UPDATE runs SET cancel_requested = true, updated_at = $2,
                 state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
                 finished_at = CASE WHEN state = 'queued' THEN $2 ELSE finished_at END,
+                ended_at = CASE WHEN state = 'queued' THEN $2 ELSE ended_at END,
                 lease_until = CASE WHEN state = 'queued' THEN NULL ELSE lease_until END
             WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')
             """, ct, Sql.Text(actorId), Sql.Time(now)).ConfigureAwait(false);

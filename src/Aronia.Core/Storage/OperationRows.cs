@@ -137,6 +137,12 @@ public interface IOperationStore
     /// <summary>The JSON of the plan a run applies: as large as an import, so only its worker reads it, once.</summary>
     ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Starting runs as an actor, one transaction at a time until it ends: what <see cref="CountUnfinishedRunsAsync"/> says then holds
+    /// until the run is stored. Taken before the transaction's first write (ADR 0022).
+    /// </summary>
+    ValueTask LockRunsOfAsync(string actorId, CancellationToken cancellationToken);
+
     /// <summary>How many of an actor's runs wait or run.</summary>
     ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken cancellationToken);
 

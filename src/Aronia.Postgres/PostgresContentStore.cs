@@ -843,6 +843,31 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "ORDER BY from_locale COLLATE \"C\", draft, field_path, to_entry_id",
             MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
+    public async ValueTask<bool> IsTermUnderAsync(Guid termId, Guid ancestorId, CancellationToken ct) =>
+        // Most writes are of a term that has none under it, which is answered without going up.
+        (await ListAsync(
+            """
+            WITH RECURSIVE up(id) AS (
+                SELECT $1::uuid
+                UNION
+                SELECT r.to_entry_id FROM up CROSS JOIN reference_index r WHERE r.from_entry_id = up.id AND r.field_path = 'parent' AND (r.published OR r.draft))
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM reference_index c WHERE c.to_entry_id = $2 AND c.field_path = 'parent' AND (c.published OR c.draft))
+                THEN EXISTS (SELECT 1 FROM up WHERE id = $2) ELSE false END
+            """,
+            r => r.GetBoolean(0), ct, Sql.Uuid(termId), Sql.Uuid(ancestorId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<IReadOnlyList<(Guid Term, Guid Parent)>> GetPublishedTermParentsAsync(Guid termId, CancellationToken ct) =>
+        await ListAsync(
+            """
+            WITH RECURSIVE up(term, parent) AS (
+                SELECT from_entry_id, to_entry_id FROM reference_index WHERE from_entry_id = $1 AND published AND field_path = 'parent' AND from_locale = ''
+                UNION
+                SELECT r.from_entry_id, r.to_entry_id FROM up CROSS JOIN reference_index r
+                WHERE r.from_entry_id = up.parent AND r.published AND r.field_path = 'parent' AND r.from_locale = '')
+            SELECT term, parent FROM up
+            """,
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.Uuid(termId)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             "SELECT DISTINCT from_entry_id, to_entry_id FROM reference_index WHERE from_entry_id = ANY($1) AND published AND kind = 'component' ORDER BY from_entry_id, to_entry_id",

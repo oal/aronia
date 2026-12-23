@@ -514,6 +514,15 @@ public interface IContentStore
     /// <summary>The ids of a tree page's published descendants (its subtree, without it), in id order.</summary>
     ValueTask<IReadOnlyList<Guid>> GetSubtreeAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// How many levels below the root a tree page is, as a changeset leaves the tree (its moves, then its creates, over the published
+    /// places and the drafted ones), or as the shared draft has it. 0 for a root; a loop of parents counts each page once.
+    /// </summary>
+    ValueTask<int> GetTreeDepthAsync(Guid entryId, Guid? changesetId, CancellationToken cancellationToken);
+
+    /// <summary>Whether a tree page has pages more than <paramref name="levels"/> levels below it, in the tree <see cref="GetTreeDepthAsync"/> reads.</summary>
+    ValueTask<bool> IsTreeDeeperAsync(string siteId, Guid entryId, Guid? changesetId, int levels, CancellationToken cancellationToken);
+
     /// <summary>A tree page's drafted place in the shared draft (draft_places), or null when it has none (it is placed).</summary>
     ValueTask<DraftPlaceRow?> GetDraftPlaceAsync(Guid entryId, CancellationToken cancellationToken);
 
@@ -782,6 +791,12 @@ public interface IContentStore
 
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
+
+    /// <summary>Whether a term has another among its ancestors, in any layer (each term's <c>parent</c>, drafted or published), however many levels there are.</summary>
+    ValueTask<bool> IsTermUnderAsync(Guid termId, Guid ancestorId, CancellationToken cancellationToken);
+
+    /// <summary>The published parent of a term, of that term, and so on to the top, whatever the number of levels: each term that has one, with it.</summary>
+    ValueTask<IReadOnlyList<(Guid Term, Guid Parent)>> GetPublishedTermParentsAsync(Guid termId, CancellationToken cancellationToken);
 
     /// <summary>The shared components the published versions of any of these entries hold, in any locale, each once for the entry that holds it. One statement.</summary>
     ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);

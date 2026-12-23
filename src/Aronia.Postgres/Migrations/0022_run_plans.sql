@@ -10,4 +10,7 @@ INSERT INTO run_plans (run_id, plan) SELECT id, input -> 'plan' FROM runs WHERE 
 UPDATE runs SET input = input - 'plan' WHERE input ? 'plan';
 
 -- An actor's runs: how many wait or run, and when one last ended (whose turn it is).
-CREATE INDEX runs_actor ON runs ((actor ->> 'id'), finished_at);
+-- ended_at is kept when a run is resumed, where finished_at is cleared.
+ALTER TABLE runs ADD COLUMN ended_at timestamptz;
+UPDATE runs SET ended_at = finished_at WHERE finished_at IS NOT NULL;
+CREATE INDEX runs_actor ON runs ((actor ->> 'id'), ended_at);

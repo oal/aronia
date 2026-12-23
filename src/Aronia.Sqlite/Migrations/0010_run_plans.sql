@@ -8,4 +8,6 @@ CREATE TABLE run_plans (
 INSERT INTO run_plans (run_id, plan) SELECT id, input -> '$.plan' FROM runs WHERE input -> '$.plan' IS NOT NULL;
 UPDATE runs SET input = json_remove(input, '$.plan') WHERE input -> '$.plan' IS NOT NULL;
 
-CREATE INDEX runs_actor ON runs (actor ->> 'id', finished_at);
+ALTER TABLE runs ADD COLUMN ended_at TEXT;
+UPDATE runs SET ended_at = finished_at WHERE finished_at IS NOT NULL;
+CREATE INDEX runs_actor ON runs (actor ->> 'id', ended_at);

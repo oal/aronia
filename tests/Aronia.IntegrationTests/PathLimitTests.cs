@@ -99,16 +99,23 @@ public sealed class PathLimitTests
         (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
         Assert.Equal(pages[^1], await Routes.EntryAtAsync(host, string.Concat(Enumerable.Range(1, RoutePaths.MaxDepth).Select(i => $"/p{i}"))));
 
-        var over = await DraftAsync(host, "over", pages[^1]);
-        (await host.Authoring.PostJson($"entries/{over}/publish", null)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        var over = await host.Authoring.PostJson("entries", Entries.LandingPage("over", "Heading", site: "main", parent: pages[^1]));
+        var refused = over.Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        Assert.Equal("/parent", (string?)refused["errors"]![0]!["pointer"]);
 
-        // Nor does a move bring a page there with the page above it.
+        // Nor does a move bring a page there with the page above it, now or in a changeset, where a page only it has counts too.
         var section = await Routes.PageAsync(host, "section", pages[0]);
-        var child = await Routes.PageAsync(host, "child", section);
         var moving = await Cs.CreateAsync(host);
-        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = pages[^2], ["changeset"] = moving })).Expect(HttpStatusCode.OK);
-        var problem = (await host.Authoring.PostConfirmed($"changesets/{moving}/publish", new JsonObject())).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
-        Assert.Contains(child, (string?)problem["detail"], StringComparison.Ordinal);
+        await DraftAsync(host, "child", section, moving);
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = pages[^2], ["changeset"] = moving })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = pages[^3], ["changeset"] = moving })).Expect(HttpStatusCode.OK);
+        await Routes.PageAsync(host, "child", section);
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = pages[^2] })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        // A page that isn't published yet is moved as any other.
+        var draft = await DraftAsync(host, "draft", pages[0]);
+        await DraftAsync(host, "below", draft);
+        (await Routes.MoveAsync(host, draft, new JsonObject { ["parent"] = pages[^2] })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        (await Routes.MoveAsync(host, draft, new JsonObject { ["parent"] = pages[^3] })).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -118,7 +125,8 @@ public sealed class PathLimitTests
         Assert.True(RoutePaths.IsTooLong("/" + new string('a', 2048)));
         Assert.False(RoutePaths.IsTooLong("/" + new string('å', 1023)));
         Assert.True(RoutePaths.IsTooLong("/" + new string('å', 1024)));
-        Assert.Null(RoutePaths.Normalize("/" + new string('山', 700)));
-        Assert.NotNull(RoutePaths.Normalize("/" + new string('山', 682)));
+        // Reading one is bounded in characters, so a page that had a longer path before there was a limit keeps answering.
+        Assert.NotNull(RoutePaths.Normalize("/" + new string('山', 700)));
+        Assert.Null(RoutePaths.Normalize("/" + new string('山', 2048)));
     }
 }

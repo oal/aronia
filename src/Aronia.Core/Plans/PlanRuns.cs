@@ -93,6 +93,9 @@ internal static class PlanRuns
                 "Apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
         }
 
+        // One start at a time for an actor, so the runs counted below are all there are.
+        await ctx.Session.Operations.LockRunsOfAsync(ctx.Actor.Id, ct).ConfigureAwait(false);
+
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
         foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
@@ -110,7 +113,7 @@ internal static class PlanRuns
                 }
                 var resumed = locked with
                 {
-                    // Its claims count afresh (GiveUpAsync).
+                    // Its claims count afresh (GiveUpAsync). When it ended stays recorded, for its actor's turn (ClaimRunAsync).
                     Checkpoint = WithClaims((JsonObject)locked.Checkpoint.DeepClone(), locked.Attempts),
                     State = RunStates.Queued, CancelRequested = false, Problem = null, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = null,
                 };
@@ -152,8 +155,8 @@ internal static class PlanRuns
     }
 
     /// <summary>
-    /// Refuses another run when the actor has as many unfinished ones as one may have. Counted, not locked: calls at the same
-    /// moment may go a little over, which costs no more than the runs themselves.
+    /// Refuses another run when the actor has as many unfinished ones as one may have. The caller holds the lock of the actor's runs
+    /// (<see cref="IOperationStore.LockRunsOfAsync"/>), so starts at the same moment are counted one after another.
     /// </summary>
     private static async ValueTask EnsureMayStartAsync(OperationContext ctx, PlanOptions options, CancellationToken ct)
     {

@@ -1478,7 +1478,7 @@ internal static class SchemaApplication
         {
             await Routing.KeepEarlierPathsAsync(ctx, behind, ct).ConfigureAwait(false);
             // Nothing live moves, but a scheduled changeset's pages do.
-            var state = new FutureState(ctx);
+            var state = new FutureState(ctx) { Reroutes = true };
             await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);
         }
     }

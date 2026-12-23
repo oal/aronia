@@ -848,6 +848,45 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             "SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0' ORDER BY p.entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    public async ValueTask<int> GetTreeDepthAsync(Guid entryId, Guid? changesetId, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE up(id) AS (
+                SELECT $1
+                UNION
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                        THEN (SELECT c.payload ->> 'parent' FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                        THEN (SELECT c.payload ->> 'parent' FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                    WHEN EXISTS (SELECT 1 FROM placements p WHERE p.entry_id = up.id) THEN (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id)
+                    ELSE (SELECT d.parent_id FROM draft_places d WHERE d.entry_id = up.id)
+                END
+                FROM up WHERE up.id IS NOT NULL)
+            SELECT count(id) - 1 FROM up
+            """,
+            r => (int)r.GetInt64(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> IsTreeDeeperAsync(string siteId, Guid entryId, Guid? changesetId, int levels, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE changed(entry_id, parent_id) AS MATERIALIZED (
+                SELECT c.entry_id, c.payload ->> 'parent' FROM changes c WHERE c.changeset_id = $2 AND (c.kind = 'move'
+                    OR (c.kind = 'create' AND NOT EXISTS (SELECT 1 FROM changes m WHERE m.changeset_id = $2 AND m.entry_id = c.entry_id AND m.kind = 'move')))),
+            down(id, depth) AS (
+                SELECT $1, 0
+                UNION
+                SELECT p.entry_id, down.depth + 1 FROM down CROSS JOIN placements p
+                WHERE down.depth <= $4 AND p.site_id = $3 AND p.parent_id = down.id AND p.entry_id NOT IN (SELECT entry_id FROM changed)
+                UNION
+                SELECT d.entry_id, down.depth + 1 FROM down CROSS JOIN draft_places d
+                WHERE down.depth <= $4 AND d.parent_id = down.id AND d.entry_id NOT IN (SELECT entry_id FROM changed)
+                UNION
+                SELECT c.entry_id, down.depth + 1 FROM down CROSS JOIN changed c WHERE down.depth <= $4 AND c.parent_id = down.id)
+            SELECT EXISTS (SELECT 1 FROM down WHERE depth > $4)
+            """,
+            r => r.GetBoolean(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Text(siteId), Sql.Int(levels)).ConfigureAwait(false))[0];
+
     public ValueTask<DraftPlaceRow?> GetDraftPlaceAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync("SELECT entry_id, parent_id, sort_key FROM draft_places WHERE entry_id = $1", r => new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)), ct,
             Sql.Uuid(entryId));

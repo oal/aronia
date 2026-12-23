@@ -20,12 +20,53 @@ internal static class DraftProjection
     /// <summary>
     /// The path of a layer's own mount where the layer has none and the published state has one (its settings point at no
     /// page there), of the routes it derives for the pages below the published one, and of a tree page the layer drafts without
-    /// a slug, or whose path is too long (<see cref="RoutePaths.IsTooLong"/>), with every page below it: they have no address in the layer.
+    /// a slug, or whose path is too long (<see cref="RoutePaths.IsTooLong(string, string)"/>), with every page below it: they have no address in the layer.
     /// </summary>
     internal const string NoPath = "";
 
-    /// <summary>Projects an entry's draft documents and routes in the layer it was loaded in.</summary>
-    public static async ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct)
+    /// <summary>
+    /// Projects an entry's draft documents and routes in the layer it was loaded in, then the pages that have to be projected
+    /// again after it (<see cref="ReprojectAsync"/>), and those after them.
+    /// </summary>
+    public static ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct) =>
+        WithReprojectedAsync(ctx, () => ProjectOneAsync(ctx, loaded, entryChanges, ct), ct);
+
+    /// <summary>
+    /// Does some work and then projects again what it asked for with <see cref="ReprojectAsync"/>, in the order asked: a page
+    /// before those below it, however deep they are. Work inside other such work leaves that to the outer one.
+    /// </summary>
+    private static async ValueTask WithReprojectedAsync(OperationContext ctx, Func<ValueTask> work, CancellationToken ct)
+    {
+        if (ctx.Reprojecting is not null)
+        {
+            await work().ConfigureAwait(false);
+            return;
+        }
+        var waiting = ctx.Reprojecting = new Queue<(Guid Layer, IReadOnlyCollection<Guid> Entries)>();
+        try
+        {
+            await work().ConfigureAwait(false);
+            while (waiting.TryDequeue(out var next))
+            {
+                ct.ThrowIfCancellationRequested();
+                var layer = next.Layer == ChangesetRules.SharedLayer ? (Guid?)null : next.Layer;
+                var inputs = await ctx.Content.GetEntryInputsAsync(next.Entries, ct).ConfigureAwait(false);
+                foreach (var id in next.Entries)
+                {
+                    if (inputs.TryGetValue(id, out var input))
+                    {
+                        await ProjectOneAsync(ctx, EntryLoader.Load(ctx, input, layer), input.Changes, ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ctx.Reprojecting = null;
+        }
+    }
+
+    private static async ValueTask ProjectOneAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct)
     {
         var entry = loaded.Entry;
         var type = loaded.Type;
@@ -301,7 +342,7 @@ internal static class DraftProjection
 
     /// <summary>The route of a published page below a reference prefix the layer changes.</summary>
     private static DraftRouteRow BelowReference(OperationContext ctx, Guid layerId, RouteRow route, string prefix) =>
-        new(layerId, route.SiteId, route.Locale, Bounded(RouteRow.Join(prefix, RouteRow.RelativeTo(route.AnchorPath!, route.Path))), route.EntryId, RouteRow.Canonical, ctx.Now)
+        new(layerId, route.SiteId, route.Locale, Bounded(RouteRow.Join(prefix, RouteRow.RelativeTo(route.AnchorPath!, route.Path)), route.Path), route.EntryId, RouteRow.Canonical, ctx.Now)
         {
             DerivedFrom = route.AnchorEntryId, AnchorKey = route.AnchorKey, AnchorEntryId = route.AnchorEntryId,
         };
@@ -322,23 +363,16 @@ internal static class DraftProjection
         return [.. removed.Concat(written).Select(r => (r.LayerId, r.EntryId))];
     }
 
-    /// <summary>Projects drafted entries again in a layer, in the order given, with what they are built from read for all of them at once.</summary>
-    private static async ValueTask ReprojectAsync(OperationContext ctx, Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
-    {
-        if (entryIds.Count == 0)
+    /// <summary>
+    /// Projects drafted entries again in a layer, in the order given, with what they are built from read for all of them at
+    /// once: after the projection that asks for it, when there is one (<see cref="WithReprojectedAsync"/>).
+    /// </summary>
+    private static ValueTask ReprojectAsync(OperationContext ctx, Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? ValueTask.CompletedTask : WithReprojectedAsync(ctx, () =>
         {
-            return;
-        }
-        var layer = layerId == ChangesetRules.SharedLayer ? (Guid?)null : layerId;
-        var inputs = await ctx.Content.GetEntryInputsAsync(entryIds, ct).ConfigureAwait(false);
-        foreach (var id in entryIds)
-        {
-            if (inputs.TryGetValue(id, out var input))
-            {
-                await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, input, layer), input.Changes, ct).ConfigureAwait(false);
-            }
-        }
-    }
+            ctx.Reprojecting!.Enqueue((layerId, entryIds));
+            return ValueTask.CompletedTask;
+        }, ct);
 
     /// <summary>
     /// Reprojects entries, in the order given, in every layer that has a draft of them or a structural change to them, and
@@ -481,10 +515,13 @@ internal static class DraftProjection
     }
 
     /// <summary>Where a page below one a layer moves goes with it: nowhere when that one has no address there.</summary>
-    private static string Follow(string path, string from, string to) => to == NoPath ? NoPath : Bounded(FutureState.Rewrite(path, from, to));
+    private static string Follow(string path, string from, string to) => to == NoPath ? NoPath : Bounded(FutureState.Rewrite(path, from, to), path);
 
-    /// <summary>A path a page can be at, or none (<see cref="NoPath"/>): a draft whose path is too long is kept, and publishing refuses it (<see cref="Routing"/>).</summary>
-    private static string Bounded(string path) => RoutePaths.IsTooLong(path) ? NoPath : path;
+    /// <summary>
+    /// A path a page can be at, or none (<see cref="NoPath"/>): a draft whose path is too long, and longer than its published one
+    /// (<paramref name="was"/>), is kept, and publishing refuses it (<see cref="Routing"/>).
+    /// </summary>
+    private static string Bounded(string path, string? was) => RoutePaths.IsTooLong(path, was) ? NoPath : path;
 
     /// <summary>Whether a path is one segment below a parent's; below <see cref="NoPath"/> only that is.</summary>
     private static bool IsChildPath(string path, string parent) => parent == NoPath ? path == NoPath : path.LastIndexOf('/') is var at and >= 0 && at < path.Length - 1 && (at == 0 ? "/" : path[..at]) == parent;
@@ -603,10 +640,19 @@ internal static class DraftProjection
     private static async ValueTask<DraftRouteRow?> DraftRouteAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, string locale, JsonObject fields,
         ParentPath? parentPath, MountPath? mountPath, CancellationToken ct)
     {
+        var route = await UnboundedRouteAsync(ctx, layerId, loaded, site, locale, fields, parentPath, mountPath, ct).ConfigureAwait(false);
+        return route is null || !RoutePaths.IsTooLong(route.Path) ? route
+            : route with { Path = Bounded(route.Path, (await ctx.Content.GetCanonicalRouteAsync(site.Id, locale, loaded.Entry.Id, ct).ConfigureAwait(false))?.Path) };
+    }
+
+    /// <summary><see cref="DraftRouteAsync"/>, however long its path.</summary>
+    private static async ValueTask<DraftRouteRow?> UnboundedRouteAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, string locale, JsonObject fields,
+        ParentPath? parentPath, MountPath? mountPath, CancellationToken ct)
+    {
         var entry = loaded.Entry;
         var route = loaded.Type.Route!;
         var slug = (string?)fields["slug"] ?? "";
-        DraftRouteRow Make(string path) => new(layerId, site.Id, locale, Bounded(path), entry.Id, RouteRow.Canonical, ctx.Now);
+        DraftRouteRow Make(string path) => new(layerId, site.Id, locale, path, entry.Id, RouteRow.Canonical, ctx.Now);
         if (route.IsTree)
         {
             if (loaded.CurrentParent is not { } parentId)
@@ -799,11 +845,7 @@ internal static class DraftProjection
         {
             return;
         }
-        foreach (var id in await ctx.Content.GetDraftedEntriesAsync(layerId, changedTypes.Distinct().ToList(), ct).ConfigureAwait(false))
-        {
-            var drafted = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: layer).ConfigureAwait(false);
-            await ProjectLayerAsync(ctx, drafted, await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        }
+        await ReprojectAsync(ctx, layerId, await ctx.Content.GetDraftedEntriesAsync(layerId, changedTypes.Distinct().ToList(), ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -830,7 +872,7 @@ internal static class DraftProjection
     }
 
     private static DraftRouteRow BelowMount(OperationContext ctx, Guid layerId, RouteRow route, string mountPath, Guid settingsId) =>
-        new(layerId, route.SiteId, route.Locale, mountPath == NoPath ? NoPath : Bounded(RouteRow.Join(mountPath, RouteRow.RelativeTo(route.AnchorPath!, route.Path))), route.EntryId,
+        new(layerId, route.SiteId, route.Locale, mountPath == NoPath ? NoPath : Bounded(RouteRow.Join(mountPath, RouteRow.RelativeTo(route.AnchorPath!, route.Path)), route.Path), route.EntryId,
             RouteRow.Canonical, ctx.Now)
         {
             DerivedFrom = settingsId, AnchorKey = route.AnchorKey,

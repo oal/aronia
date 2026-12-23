@@ -474,8 +474,6 @@ internal static class Publisher
         var stored = await ctx.Content.GetEffectiveVisibilitiesAsync(
             [.. trees.Select(o => ParentOf(o.After)).OfType<Guid>().Where(id => !after.ContainsKey(id)).Distinct()], ct).ConfigureAwait(false);
         var computed = new Dictionary<Guid, string>();
-        // Validation refused loops of parents first (CheckMoveAsync); a page met again on the way up stops the walk all the same.
-        var computing = new HashSet<Guid>();
         return [.. trees.Where(o => Compute(o.After) != o.Before.Entry.EffectiveVisibility).Select(o => o.After.Entry.Id)];
 
         // A page that will be live is placed under its parent, whether or not it is now (the first time, or again after it was taken down).
@@ -483,16 +481,23 @@ internal static class Publisher
 
         string Compute(LoadedEntry page)
         {
-            if (!computed.TryGetValue(page.Entry.Id, out var effective))
+            // Up to the first page known already, then down. Validation refused loops of parents first (CheckMoveAsync); a
+            // page met again on the way up stops the walk all the same.
+            var climbed = new List<LoadedEntry>();
+            var met = new HashSet<Guid>();
+            string? effective = null;
+            for (var at = page; at is not null && !computed.TryGetValue(at.Entry.Id, out effective) && met.Add(at.Entry.Id);)
             {
-                var climbing = computing.Add(page.Entry.Id);
-                var parent = ParentOf(page) is not { } id ? null
-                    : after.TryGetValue(id, out var above) ? climbing ? Compute(above) : null
-                    : stored.GetValueOrDefault(id);
-                computing.Remove(page.Entry.Id);
-                computed[page.Entry.Id] = effective = Visibilities.Effective(page.Type, page.Entry.Visibility, parent).Encoded;
+                climbed.Add(at);
+                var parent = ParentOf(at);
+                at = parent is { } id ? after.GetValueOrDefault(id) : null;
+                effective = at is null && parent is { } above ? stored.GetValueOrDefault(above) : null;
             }
-            return effective;
+            for (var i = climbed.Count - 1; i >= 0; i--)
+            {
+                computed[climbed[i].Entry.Id] = effective = Visibilities.Effective(climbed[i].Type, climbed[i].Entry.Visibility, effective).Encoded;
+            }
+            return effective!;
         }
     }
 
@@ -518,7 +523,7 @@ internal static class Publisher
         var outcomes = Prepare(ctx, plans, null);
         // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        var baseline = new FutureState(ctx);
+        var baseline = new FutureState(ctx) { Reroutes = rerouted is not null };
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
@@ -610,23 +615,30 @@ internal static class Publisher
     private static bool Appends(LoadedEntry entry) =>
         entry.Placement is not { SortKey.Length: > 0 } && entry.Created is not { SortKey.Length: > 0 };
 
-    private static IEnumerable<EntryOutcome> ParentsFirst(IReadOnlyList<EntryOutcome> outcomes)
+    /// <summary>The outcomes by how far below the others they are, in the order given within a level; a loop of parents starts at its first page.</summary>
+    private static List<EntryOutcome> ParentsFirst(IReadOnlyList<EntryOutcome> outcomes)
     {
-        var pending = outcomes.ToList();
-        while (pending.Count > 0)
+        var ids = outcomes.Select(o => o.After.Entry.Id).ToHashSet();
+        var children = outcomes.ToLookup(o => o.After.CurrentParent is { } parent && ids.Contains(parent) ? parent : (Guid?)null);
+        var levels = new Dictionary<Guid, int>();
+        var next = 0;
+        void Below(IEnumerable<EntryOutcome> top)
         {
-            var ids = pending.Select(o => o.After.Entry.Id).ToHashSet();
-            var ready = pending.Where(o => o.After.CurrentParent is not { } parent || !ids.Contains(parent)).ToList();
-            if (ready.Count == 0)
+            for (var level = top.Where(o => levels.TryAdd(o.After.Entry.Id, next)).ToList(); level.Count > 0;
+                level = [.. level.SelectMany(o => children[o.After.Entry.Id]).Where(o => levels.TryAdd(o.After.Entry.Id, next))])
             {
-                ready = [pending[0]];
-            }
-            foreach (var outcome in ready)
-            {
-                pending.Remove(outcome);
-                yield return outcome;
+                next++;
             }
         }
+        Below(children[null]);
+        foreach (var outcome in outcomes)
+        {
+            if (!levels.ContainsKey(outcome.After.Entry.Id))
+            {
+                Below([outcome]);
+            }
+        }
+        return [.. outcomes.OrderBy(o => levels[o.After.Entry.Id])];
     }
 
     /// <summary>

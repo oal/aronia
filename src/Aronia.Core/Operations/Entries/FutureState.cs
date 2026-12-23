@@ -214,10 +214,106 @@ internal sealed class FutureState
             new Dictionary<(string SiteId, string Locale, string Path, bool Prefix), RouteRow>(_redirectsFrom), _stored)
         {
             _before = this,
+            Reroutes = Reroutes,
         };
     }
 
     public OperationContext Context => _ctx;
+
+    /// <summary>
+    /// A schema plan's new routes are in this state. How long a path may be and how deep a page (<see cref="RoutePaths"/>) isn't asked of it,
+    /// nor of the scheduled changesets laid over it: a model's change must never keep a host from starting for pages that got there.
+    /// </summary>
+    public bool Reroutes { get; init; }
+
+    /// <summary>
+    /// Where a page was in a site and locale before this change, as an address of the same kind as <paramref name="route"/>: in the state
+    /// it is laid over, or as stored; one that is taken down, where route history has it last. Null when it had none.
+    /// </summary>
+    public async ValueTask<string?> WasPathAsync(RouteRow route, CancellationToken ct)
+    {
+        var fallback = route.Kind == RouteRow.Fallback;
+        var was = _before is { } before
+            ? fallback ? await before.FallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
+                : await before.CanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
+            : fallback ? await StoredFallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
+                : await StoredCanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false);
+        return was?.Path ?? (await _ctx.Content.GetRouteHistoryAsync(route.EntryId, ct).ConfigureAwait(false))
+            .Where(r => r.SiteId == route.SiteId && r.Locale == route.Locale).MaxBy(r => r.CreatedAt)?.Path;
+    }
+
+    /// <summary>How deep a page sits in its tree in this state (0 for a root).</summary>
+    /// <param name="depths">Those worked out already in this state, which it adds to: each page above is looked at once.</param>
+    public async ValueTask<int> DepthAsync(Guid entryId, Dictionary<Guid, int> depths, CancellationToken ct)
+    {
+        // Up to the first page whose depth is known, then down; a loop of parents ends where it meets itself.
+        var climbed = new List<Guid>();
+        var met = new HashSet<Guid>();
+        var depth = -1;
+        for (Guid? next = entryId; next is { } at; (_, next) = await ParentAsync(at, ct).ConfigureAwait(false))
+        {
+            if (depths.TryGetValue(at, out var known))
+            {
+                depth = known;
+                break;
+            }
+            if (!met.Add(at))
+            {
+                break;
+            }
+            climbed.Add(at);
+            if (!_entries.ContainsKey(at) && await StoredPlacementAsync(at, ct).ConfigureAwait(false) is { } placement)
+            {
+                var above = placement.Ancestors;
+                if (!above.Any(_entries.ContainsKey))
+                {
+                    // Nothing above it is changed: it is as deep as it is stored.
+                    depth = above.Count - 1;
+                    break;
+                }
+                await PrefetchPlacementsAsync(above, ct).ConfigureAwait(false);
+            }
+        }
+        for (var i = climbed.Count - 1; i >= 0; i--)
+        {
+            depths[climbed[i]] = ++depth;
+        }
+        return depths[entryId];
+    }
+
+    /// <summary>
+    /// How deep a page was before this change: in the state it is laid over, or as stored. A page that was published and was taken down since
+    /// was where its drafted place still is, under a published parent. Null when it had no place.
+    /// </summary>
+    public async ValueTask<int?> WasDepthAsync(LoadedEntry page, CancellationToken ct)
+    {
+        var id = page.Entry.Id;
+        if (_before is { } before && before._entries.Count > 0 && (await before.ParentAsync(id, ct).ConfigureAwait(false)).Placed)
+        {
+            return await before.DepthAsync(id, [], ct).ConfigureAwait(false);
+        }
+        if (await StoredPlacementAsync(id, ct).ConfigureAwait(false) is { } placement)
+        {
+            return placement.Ancestors.Count;
+        }
+        return page.SharedPlace is { ParentId: { } parent } && page.AllParts.Any(p => p.Part.FirstPublishedAt is not null) &&
+            await StoredPlacementAsync(parent, ct).ConfigureAwait(false) is { } above ? above.Ancestors.Count + 1 : null;
+    }
+
+    /// <summary>Reads the stored placements of entries in one query, for <see cref="StoredPlacementAsync"/>.</summary>
+    public async ValueTask PrefetchPlacementsAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var missing = ids.Where(id => !_stored.Placements.ContainsKey(id)).Distinct().ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+        var stored = (await _ctx.Content.GetPlacementsAsync(missing, ct).ConfigureAwait(false)).ToDictionary(p => p.EntryId);
+        foreach (var id in missing)
+        {
+            _stored.Placements[id] = stored.GetValueOrDefault(id);
+        }
+    }
 
     /// <summary>Every route planned so far, of every overlaid entry.</summary>
     public IEnumerable<RouteRow> AllPlannedRoutes => _routes.Values.SelectMany(r => r);
@@ -292,6 +388,7 @@ internal sealed class FutureState
         _values = null;
         _singletons = null;
         _duplicates.Clear();
+        RootedTerms.Clear();
         RemoveRedirects(after.Entry.Id);
     }
 
@@ -660,21 +757,32 @@ internal sealed class FutureState
     /// type's minimum and, for a placed tree page, its parent's in this state; another entry's as stored. (A page under an
     /// overlaid ancestor reads as stored: publishing recomputes it after validation, <see cref="Visibilities.CascadeAsync"/>.)
     /// </summary>
-    public async ValueTask<VisibilityRule> EffectiveVisibilityAsync(Guid entryId, CancellationToken ct, int depth = 0)
+    public async ValueTask<VisibilityRule> EffectiveVisibilityAsync(Guid entryId, CancellationToken ct)
     {
-        if (_entries.TryGetValue(entryId, out var after))
+        // Up to the first page the state doesn't overlay, then down; a loop of parents ends where it meets itself.
+        var climbed = new List<LoadedEntry>();
+        var met = new HashSet<Guid>();
+        string? effective = null;
+        for (Guid? next = entryId; next is { } at && met.Add(at);)
         {
-            var parent = after.Type.IsTreePage && after.Placement?.ParentId is { } parentId && depth < 256
-                ? (await EffectiveVisibilityAsync(parentId, ct, depth + 1).ConfigureAwait(false)).Encoded
-                : null;
-            return Visibilities.Effective(after.Type, after.Visibility, parent);
+            if (_entries.TryGetValue(at, out var after))
+            {
+                climbed.Add(after);
+                next = after.Type.IsTreePage ? after.Placement?.ParentId : null;
+                continue;
+            }
+            if (!_stored.Effective.TryGetValue(at, out effective))
+            {
+                effective = (await _ctx.Content.GetEffectiveVisibilitiesAsync([at], ct).ConfigureAwait(false)).GetValueOrDefault(at) ?? VisibilityRule.PublicName;
+                _stored.Effective[at] = effective;
+            }
+            break;
         }
-        if (!_stored.Effective.TryGetValue(entryId, out var stored))
+        for (var i = climbed.Count - 1; i >= 0; i--)
         {
-            stored = (await _ctx.Content.GetEffectiveVisibilitiesAsync([entryId], ct).ConfigureAwait(false)).GetValueOrDefault(entryId) ?? VisibilityRule.PublicName;
-            _stored.Effective[entryId] = stored;
+            effective = Visibilities.Effective(climbed[i].Type, climbed[i].Visibility, effective).Encoded;
         }
-        return VisibilityRule.Parse(stored);
+        return VisibilityRule.Parse(effective ?? VisibilityRule.PublicName);
     }
 
     /// <summary>An entry's tree parent in this state: an overlaid entry's after-state, or its stored placement.</summary>
@@ -930,6 +1038,12 @@ internal sealed class FutureState
         AllPlannedRoutes.Any(r => r.AnchorEntryId == anchorEntry && r.AnchorKey == key && r.SiteId == siteId && r.Locale == locale) ||
         await _ctx.Content.HasAnchoredRoutesAsync(siteId, locale, key, anchorEntry, _entries.Keys, ct).ConfigureAwait(false);
 
+    /// <summary>The published parents of terms this state doesn't overlay, as read.</summary>
+    private readonly Dictionary<Guid, Guid?> _storedTermParents = [];
+
+    /// <summary>Terms whose parents were followed to the top in this state, without a cycle: no other way up needs to go past one.</summary>
+    public HashSet<Guid> RootedTerms { get; } = [];
+
     /// <summary>A term's published parent term in this state: the overlaid after-state's, or the reference index's published row.</summary>
     public async ValueTask<Guid?> TermParentAsync(Guid termId, CancellationToken ct)
     {
@@ -938,8 +1052,17 @@ internal sealed class FutureState
             return after.Entry.Lifecycle == "active" && after.Invariant.Published?.Data["parent"] is JsonObject parent &&
                 Guid.TryParse((string?)parent["id"], out var id) ? id : null;
         }
-        var rows = await _ctx.Content.GetReferencesFromAsync(termId, publishedOnly: true, ct).ConfigureAwait(false);
-        return rows.FirstOrDefault(r => r.FieldPath == "parent" && r.FromLocale.Length == 0)?.ToEntryId;
+        if (!_storedTermParents.TryGetValue(termId, out var stored))
+        {
+            // The whole way up in one read: the next terms asked for are the ones above it.
+            _storedTermParents[termId] = null;
+            foreach (var (term, parent) in await _ctx.Content.GetPublishedTermParentsAsync(termId, ct).ConfigureAwait(false))
+            {
+                _storedTermParents[term] = parent;
+            }
+            stored = _storedTermParents[termId];
+        }
+        return stored;
     }
 
     /// <summary>The tree children of a page that will have a route in a locale.</summary>

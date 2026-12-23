@@ -781,6 +781,7 @@ internal static class SyncApplier
         string? TargetType(Guid id) => incomingTypes.GetValueOrDefault(id) ?? (heads.TryGetValue(id, out var target) ? EntryLoader.CurrentType(ctx.Schema, target.Type) : null);
         foreach (var item in items)
         {
+            ct.ThrowIfCancellationRequested();
             var type = ctx.Schema.FindType(item.Type);
             if (item.Live && type is null)
             {
@@ -846,21 +847,18 @@ internal static class SyncApplier
         }
 
         // References: each to an entry this environment has, or one this page writes (once what was set aside is out).
-        for (var changed = true; changed;)
+        bool Here(Guid id) => heads.TryGetValue(id, out var h) && (h.CreatedIn is null || h.CreatedIn == pending);
+        var live = accepted.Where(a => a.Item.Live).ToList();
+        var missing = SyncReferences.Missing([.. live.Select(a => (a.Item.Entry, (IReadOnlyCollection<Guid>)[.. SyncItems.References(ctx.Schema, a.Item)]))], Here, ct);
+        foreach (var (index, reference) in missing)
         {
-            changed = false;
-            var writing = accepted.Where(a => a.Item.Live).Select(a => a.Item.Entry).ToHashSet();
-            foreach (var a in accepted.ToList())
-            {
-                if (a.Item.Live && SyncItems.References(ctx.Schema, a.Item).FirstOrDefault(r => r != a.Item.Entry && !writing.Contains(r)
-                    && !(heads.TryGetValue(r, out var h) && (h.CreatedIn is null || h.CreatedIn == pending))) is var missing && missing != Guid.Empty)
-                {
-                    conflicts.Add(new SyncConflict(a.Item.Entry, a.Item.Type, "missingReference",
-                        $"It refers to the entry {missing}, which this environment doesn't have and the page doesn't bring."));
-                    accepted.Remove(a);
-                    changed = true;
-                }
-            }
+            conflicts.Add(new SyncConflict(live[index].Item.Entry, live[index].Item.Type, "missingReference",
+                $"It refers to the entry {reference}, which this environment doesn't have and the page doesn't bring."));
+        }
+        if (missing.Count > 0)
+        {
+            var left = missing.Select(m => live[m.Index].Item.Entry).ToHashSet();
+            accepted.RemoveAll(a => a.Item.Live && left.Contains(a.Item.Entry));
         }
 
         // Files: a push needs this environment to have them; a pull records them to fetch from the source on first use.
@@ -888,7 +886,7 @@ internal static class SyncApplier
         // changeset holds of parts that are coming down are removed from it.
         var restores = accepted.Where(a => a.Item.Live && a.Here is { Deleted: true }).Select(a => a.Item.Entry).ToList();
         var forks = accepted.Where(a => a.ToPublish.Count > 0).Select(a => (a.Item.Entry, a.ToPublish)).ToList();
-        var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)]), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
+        var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)], ct), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
         if (steps.Any(s => s.Visibility is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentVisibility))
         {
             // Changing an entry's visibility needs content.visibility, as entries.setVisibility does, whichever way it goes:
@@ -1251,6 +1249,7 @@ internal static class SyncApplier
         IReadOnlyDictionary<Guid, Guid?>? moves = null;
         while (true)
         {
+            ct.ThrowIfCancellationRequested();
             var subset = plans.Where(p => !setAside.Contains(p.Before.Entry.Id)).ToList();
             if (subset.Count == 0)
             {
@@ -1338,28 +1337,8 @@ internal static class SyncApplier
     }
 
     /// <summary>Items in an order their writes can go in: an entry after its parent and the entries it refers to that the page brings (cycles as they come).</summary>
-    private static List<SyncItem> Order(ContentSchema schema, List<SyncItem> items)
-    {
-        var inPage = items.Select(i => i.Entry).ToHashSet();
-        var done = new HashSet<Guid>();
-        var ordered = new List<SyncItem>(items.Count);
-        var remaining = new List<SyncItem>(items);
-        while (remaining.Count > 0)
-        {
-            var ready = remaining.Where(i => !i.Live || SyncItems.References(schema, i).All(r => r == i.Entry || !inPage.Contains(r) || done.Contains(r))).ToList();
-            if (ready.Count == 0)
-            {
-                ready = [remaining[0]];
-            }
-            foreach (var item in ready)
-            {
-                ordered.Add(item);
-                done.Add(item.Entry);
-                remaining.Remove(item);
-            }
-        }
-        return ordered;
-    }
+    private static List<SyncItem> Order(ContentSchema schema, List<SyncItem> items, CancellationToken ct) =>
+        [.. SyncReferences.Order([.. items.Select(i => (i.Entry, (IReadOnlyCollection<Guid>)(i.Live ? [.. SyncItems.References(schema, i)] : [])))], ct).Select(index => items[index])];
 
     /// <summary>
     /// The plan steps of the items: upsert the default locale's values with the invariant part's, set each other published

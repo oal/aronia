@@ -62,6 +62,10 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             // The lock taken below, before the siblings' keys are read, is then the same one.
             await MoveEntryHandler.LockPlacementAsync(ctx, siteId!, target.Changeset?.Id, parentRef.Id, ct).ConfigureAwait(false);
             parentId = await CheckParentAsync(ctx, type, parentRef, siteId!, target.Layer, ct).ConfigureAwait(false);
+            if (type.IsTreePage && await ctx.Content.GetTreeDepthAsync(parentRef.Id, target.Changeset?.Id, ct).ConfigureAwait(false) >= RoutePaths.MaxDepth)
+            {
+                throw Routing.TooDeep(null, null, "/parent");
+            }
         }
         else if (type.IsTreePage && !type.AllowsRoot)
         {

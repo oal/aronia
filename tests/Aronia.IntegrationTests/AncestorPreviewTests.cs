@@ -206,8 +206,8 @@ public sealed class AncestorPreviewTests
     {
         await using var host = await Hosts.StartAsync();
         var chain = new List<string> { await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p0", site: "main")) };
-        // As deep as a page may be published; the draft is one deeper.
-        for (var i = 1; i <= RoutePaths.MaxDepth; i++)
+        // With the draft, as deep as a page may be.
+        for (var i = 1; i < RoutePaths.MaxDepth; i++)
         {
             chain.Add(await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"p{i}", site: "main", parent: chain[^1])));
         }
@@ -220,6 +220,6 @@ public sealed class AncestorPreviewTests
         Assert.Equal(Set(chain[^1]), await BelowAsync(host, chain[^2]));
         Assert.Equal(Set(chain[^1], fresh), await BelowAsync(host, chain[^2], token));
         var all = (await host.Query.GetJson($"entries?site=main&where[ancestor]={chain[0]}&limit=1&count=exact", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(RoutePaths.MaxDepth + 1, (long)all["total"]!);
+        Assert.Equal(RoutePaths.MaxDepth, (long)all["total"]!);
     }
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Plans;
 using Aronia.Storage;
@@ -41,11 +42,12 @@ public sealed class PlanLimitTests
     private static Task<int> WorkAsync(AroniaTestHost host) => host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
 
     [Fact]
-    public async Task A_plan_may_list_children_before_their_parents_through_100_later_steps()
+    public async Task A_plan_may_list_children_before_their_parents_as_deep_as_a_tree_goes()
     {
         await using var host = await Hosts.StartAsync();
-        var applied = (await host.Authoring.PostJson("plans/apply", ChildrenFirst(101))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(101, applied["steps"]!.AsArray().Count(s => (string?)s!["outcome"] == "created"));
+        const int deepest = RoutePaths.MaxDepth + 1;
+        var applied = (await host.Authoring.PostJson("plans/apply", ChildrenFirst(deepest))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(deepest, applied["steps"]!.AsArray().Count(s => (string?)s!["outcome"] == "created"));
     }
 
     [Theory]
@@ -61,12 +63,16 @@ public sealed class PlanLimitTests
         Assert.Empty((await host.Authoring.GetJson("runs")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
     }
 
-    [Fact]
-    public async Task Parents_before_their_children_may_nest_deeper_than_the_chain_of_later_ones()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_plan_puts_no_page_deeper_than_a_tree_goes(bool parentsFirst)
     {
         await using var host = await Hosts.StartAsync();
-        var steps = new JsonArray([.. Enumerable.Range(0, 150).Select(i => (JsonNode)Page(i, i > 0 ? i - 1 : null))]);
-        (await host.Authoring.PostJson("plans/apply", Plan(steps))).Expect(HttpStatusCode.OK);
+        const int pages = RoutePaths.MaxDepth + 2;
+        var plan = parentsFirst ? Plan([.. Enumerable.Range(0, pages).Select(i => (JsonNode)Page(i, i > 0 ? i - 1 : null))]) : ChildrenFirst(pages);
+        (await host.Authoring.PostJson("plans/apply", plan)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        Assert.Empty((await host.Authoring.GetJson("changesets")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
     }
 
     [Fact]
@@ -182,6 +188,54 @@ public sealed class PlanLimitTests
             Assert.True(await session.Operations.UpdateOwnedRunAsync(run with { State = RunStates.Succeeded, LeaseUntil = null, FinishedAt = host.Clock.GetUtcNow() }, run.Attempts, Ct));
             await session.CommitAsync(Ct);
         }
+    }
+
+    [Fact]
+    public async Task Starts_at_the_same_moment_are_counted_one_after_another()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3" });
+        var replies = await Task.WhenAll(Enumerable.Range(0, 30).Select(i => host.Authoring.PostJson("plans/apply", Authors($"s{i}-"))));
+        Assert.Equal(5, replies.Count(r => r.Status == HttpStatusCode.Accepted));
+        Assert.All(replies.Where(r => r.Status != HttpStatusCode.Accepted), r => r.Problem(HttpStatusCode.Conflict, "conflict", "tooManyRuns"));
+        Assert.Equal(5, (await host.Authoring.GetJson("changesets?limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task A_run_that_goes_on_keeps_its_actors_turn()
+    {
+        await using var host = await Hosts.StartAsync();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var start = host.Clock.GetUtcNow().AddMinutes(-10);
+        RunRow Run(string actor, int minute, string state) => new(Guid.CreateVersion7(start.AddMinutes(minute)), "example.none", Actor.LocalDeveloper(actor) with { Id = actor }, state, [], [], [],
+            null, null, false, 0, null, start.AddMinutes(minute), start.AddMinutes(minute), state == RunStates.Queued ? null : start.AddMinutes(minute));
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            // Ola's ended first, then Kari's, who has it go on; both have one waiting.
+            var failed = Run("kari", 2, RunStates.Failed);
+            foreach (var run in new[] { Run("ola", 1, RunStates.Succeeded), failed, Run("ola", 4, RunStates.Queued) })
+            {
+                await session.Operations.InsertRunAsync(run, null, Ct);
+            }
+            await session.Operations.UpdateRunAsync(failed with { State = RunStates.Queued, FinishedAt = null }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal("ola", (await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, Ct))!.Actor.Id);
+            Assert.Equal("kari", (await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, Ct))!.Actor.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Claims_from_before_they_were_counted_dont_count()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3" });
+        var id = (string)(await host.Authoring.PostJson("plans/apply", Authors("old"))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!;
+        // A long run of an older version: many claims (one per chunk or restart), and a checkpoint that says nothing of them.
+        await Database.ExecuteAsync(host, "UPDATE aronia.runs SET attempts = 9");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE checkpoint ->> 'claims' IS NOT NULL"));
+        Assert.Equal(1, await WorkAsync(host));
+        Assert.Equal("succeeded", (string?)(await host.Authoring.GetJson($"runs/{id}")).Expect(HttpStatusCode.OK).Json["state"]);
     }
 
     [Fact]
