@@ -176,7 +176,7 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
   return env;
 }
 
-/** Branch gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything. */
+/** Branch gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything but the stress scripts. */
 export function selectSteps({ changedFiles = [], all = false, nightly = false, only = null } = {}) {
   const byName = new Map(STEPS.map((s) => [s.name, s])), reasons = new Map();
   const add = (name, reason) => {

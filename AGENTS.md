@@ -290,7 +290,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     (`scripts/gate.sh --plan` in any worktree with the same content) and run only their own probing tests. Approved branches may be merged
     locally and gated once.
   - A branch's gate runs the build, every .NET suite on both storages, `pnpm test`, the generated-file checks and `e2e-m1`, and the E2E scripts
-    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all. The last line names what it left out
+    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all, and docs prose alone has a small set of its own. The last line names what it left out
     (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script, `src/` or `packages/` folder gets a row.
   - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`, `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
   - **Never write a gate script or a lock of your own**: the gate's queue is what keeps the worktrees of this clone from overloading the machine.

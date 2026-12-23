@@ -378,7 +378,7 @@ caches and test container settings; the ones that can change results are part of
 switches) is dropped. E2E runs get probed free ports below 32768 through their own `ARONIA_E2E_*` variables, reserved
 by lock; the template's fixed container names take a named lock. Implementers use targeted tests while working and
 then `scripts/gate.sh` once on the committed branch; reviewers read that result (`scripts/gate.sh --plan` shows it
-for the same commit) and run only probing tests; approved branches may be gated together before merge; nightly on
+for the same content) and run only probing tests; approved branches may be gated together before merge; nightly on
 `main` is `scripts/gate.sh --nightly`, while a release needs `--all` and benchy. A flaky test gets an issue; no agent
 makes its own gate script or lock.
 
