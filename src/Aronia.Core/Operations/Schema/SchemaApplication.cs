@@ -756,8 +756,12 @@ internal static class SchemaApplication
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
     /// <param name="applied">The model as applied before the plan: what a site's reroute moves is read from it.</param>
     /// <param name="tokens">The token cache, which forgets the tokens a removed site's revoke revoked once the apply commits.</param>
+    /// <param name="judged">
+    /// The entries that were locked when the plan was judged (<see cref="LockAsync(OperationContext, SchemaPlan, CancellationToken)"/>). Nobody is kept from making
+    /// others until the plan commits, so a step that finds it would remove something from one of those has the plan judged again (<see cref="JudgeAgain"/>).
+    /// </param>
     public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null,
-        Tokens.TokenAuthenticator? tokens = null)
+        Tokens.TokenAuthenticator? tokens = null, IReadOnlySet<Guid>? judged = null)
     {
         var actions = InOrder(plan);
         var tags = new List<string>();
@@ -771,7 +775,11 @@ internal static class SchemaApplication
             // Schema actions rewrite shared publishing state of the entries they lock (types, visibilities, drafts,
             // routes, anchors): approved changesets holding them or their tree descendants can go stale.
             ctx.RecordSharedStateChange(locks);
+            judged ??= locks;
         }
+        judged ??= new HashSet<Guid>();
+        // What the plan says it removes, which is allowed by now: a field's values go from an entry made meanwhile too.
+        var removes = plan.Steps.Where(s => s.Destructive).SelectMany(s => s.Actions).ToHashSet();
         if (actions.Any(a => a.Kind is SchemaActionKind.RenameGroup or SchemaActionKind.RemoveSite))
         {
             // These actions write api_tokens (group renames and a removed site's token revoke): the token lock serializes
@@ -785,10 +793,10 @@ internal static class SchemaApplication
             {
                 if (action.Kind == SchemaActionKind.RemoveSite)
                 {
-                    await RemoveSiteAsync(ctx, action.Site!, applied, tokens, tags, ct).ConfigureAwait(false);
+                    await RemoveSiteAsync(ctx, action.Site!, applied, tokens, tags, judged, ct).ConfigureAwait(false);
                     continue;
                 }
-                await RunAsync(ctx, action, tags, narrowed, applied, ct).ConfigureAwait(false);
+                await RunAsync(ctx, action, tags, narrowed, applied, judged, removes.Contains(action), ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
             await RerouteAsync(ctx, reroutes, applied, tags, ct).ConfigureAwait(false);
@@ -846,8 +854,26 @@ internal static class SchemaApplication
     /// Takes the publish lock and locks every entry the plan's actions touch, as <see cref="ApplyAsync"/> does. A caller that
     /// decides by what is stored whether the plan may apply takes them first, so no draft is written between the two.
     /// </summary>
-    public static async ValueTask LockAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct) =>
-        await LockAsync(ctx, InOrder(plan), ct).ConfigureAwait(false);
+    /// <returns>The entries locked: those the plan can be judged by.</returns>
+    public static async ValueTask<IReadOnlySet<Guid>> LockAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct) =>
+        await LockAsync(ctx, InOrder(plan), ct).ConfigureAwait(false) ?? [];
+
+    /// <summary>
+    /// Rolls the plan back and has it judged again from the start, if a step would remove something from an entry that wasn't there when it was judged:
+    /// then that counts too, so a step that began as removing nothing needs <c>allowDestructive</c>.
+    /// </summary>
+    private static void JudgeAgain(IEnumerable<Guid> removedFrom, IReadOnlySet<Guid> judged)
+    {
+        foreach (var id in removedFrom)
+        {
+            if (!judged.Contains(id))
+            {
+                throw new ProblemException(Fail.Conflict(ConflictReason.ConcurrentChange,
+                    $"The schema plan would remove what the entry '{id}' stores, which was made while the plan was being applied.",
+                    "Nothing was changed. Apply the plan again: it is judged by what is stored then.").Problem) { RunAgain = true };
+            }
+        }
+    }
 
     /// <summary>The entries locked, or null when the actions touch no content.</summary>
     private static async ValueTask<SortedSet<Guid>?> LockAsync(OperationContext ctx, List<SchemaAction> actions, CancellationToken ct)
@@ -962,7 +988,8 @@ internal static class SchemaApplication
         }
     }
 
-    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, ContentSchema? applied, CancellationToken ct)
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, ContentSchema? applied,
+        IReadOnlySet<Guid> judged, bool removes, CancellationToken ct)
     {
         switch (action.Kind)
         {
@@ -985,10 +1012,17 @@ internal static class SchemaApplication
                 await RebuildAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.PruneField:
-                await ctx.Content.PruneFieldAsync(action.Type!, action.Field!, ct).ConfigureAwait(false);
+            {
+                var pruned = await ctx.Content.PruneFieldAsync(action.Type!, action.Field!, ct).ConfigureAwait(false);
+                if (!removes)
+                {
+                    JudgeAgain(pruned, judged);
+                }
                 break;
+            }
             case SchemaActionKind.PruneType:
-                await ctx.Content.PruneTypeAsync(action.Type!, ct).ConfigureAwait(false);
+                // Whatever was allowed: only deleted entries' content goes, and one made meanwhile isn't deleted.
+                JudgeAgain(await ctx.Content.PruneTypeAsync(action.Type!, ct).ConfigureAwait(false), judged);
                 break;
             case SchemaActionKind.SetSingletonKeys:
             {
@@ -1007,7 +1041,7 @@ internal static class SchemaApplication
                 await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => VariantCreation.CreateAsync(ctx, id, tags, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RewriteDrafts:
-                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, applied, ct), ct).ConfigureAwait(false);
+                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, applied, judged, ct), ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RenameGroup:
                 await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
@@ -1040,7 +1074,7 @@ internal static class SchemaApplication
     /// changesets under way that lose drafts or changes have their approval dropped, as for any change to their content.
     /// </summary>
     private static async ValueTask RemoveSiteAsync(OperationContext ctx, string site, ContentSchema? applied, Tokens.TokenAuthenticator? tokens, List<string> tags,
-        CancellationToken ct)
+        IReadOnlySet<Guid> judged, CancellationToken ct)
     {
         // The analysis found nothing outside the site referring to its entries, under the publish lock; but a draft write takes
         // neither that nor the entry it refers to, so it is asked again where no new reference can be made until this commits.
@@ -1052,6 +1086,7 @@ internal static class SchemaApplication
                 "Point those entries elsewhere, then apply the plan again.",
                 [.. referencing.Select(id => new ProblemError("/plan", "notSupported", $"{why}: {id}"))]);
         }
+        JudgeAgain(await ctx.Content.GetSiteEntryIdsAsync(site, ct).ConfigureAwait(false), judged);
         var revoked = await ctx.Session.Operations.RevokeSiteTokensAsync(site, ctx.Now, ct).ConfigureAwait(false);
         if (revoked.Count > 0)
         {
@@ -1199,7 +1234,7 @@ internal static class SchemaApplication
     /// values go. A draft that is already in shape isn't written. A plan that gives a key to another field rewrites the drafts,
     /// so what is under a key is what it meant before this one.
     /// </summary>
-    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, CancellationToken ct)
+    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, ContentSchema? applied, IReadOnlySet<Guid> judged, CancellationToken ct)
     {
         if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry || ctx.Schema.FindType(entry.Type) is not { } type)
         {
@@ -1215,6 +1250,8 @@ internal static class SchemaApplication
             var data = part.Carry(part.Upgrade(draft.Data), draft.Data);
             if (!JsonNode.DeepEquals(data, stored.Data) || !draft.ChangedFields.SequenceEqual(stored.ChangedFields))
             {
+                // One that isn't locked could also be written by someone else right now.
+                JudgeAgain([id], judged);
                 await ctx.Content.SaveDraftAsync(draft with { Data = data }, ct).ConfigureAwait(false);
                 if (draft.ChangesetId is { } changesetId)
                 {

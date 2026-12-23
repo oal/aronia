@@ -774,7 +774,11 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
 - **Judged by what is stored when it writes.** Whether a step removes anything, or is refused for what is stored, is asked
   while the plan holds the publish lock and the locks of every entry it touches. A draft that a replica with older code
   writes before that counts, so a removal that began as "no stored values" is destructive by then, and waits to be
-  allowed.
+  allowed. Such a replica isn't kept from making new entries meanwhile. So a step that removes something (a field's
+  values, at any depth, a type's drafts, a site's entries) also looks, in the removal itself, at what it removes it
+  from: an entry the plan wasn't judged with rolls the whole plan back, and it is judged again from the start, up to
+  four times, then `conflict`/`concurrentChange` with nothing changed. A field whose removal was allowed goes from new
+  entries too.
 - **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. (This is about the content model; for a new version of Aronia itself, see
   [02](02-architecture.md#rolling-back-aronia).) A replica
   whose code manifest is an **ancestor** of the applied manifest (an older replica restarting mid-deploy) starts

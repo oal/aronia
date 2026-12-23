@@ -393,6 +393,62 @@ public sealed class SiteLifecycleTests
     }
 
     /// <summary>
+    /// An entry made in the site after the removal was judged isn't removed unmentioned: the plan is judged again, and says what it removes with that one in it.
+    /// </summary>
+    [Fact]
+    public async Task An_entry_made_in_the_site_after_the_analysis_is_part_of_what_the_removal_says_it_removes()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected,
+            "Two writers at once: on SQLite the removal is the only writer from its analysis on, so no entry can come between.");
+        var host = await StartAsync();
+        AroniaTestHost? older = null;
+        try
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            await Entries.CreateAsync(host, Entries.Article("home", "Home", author));
+            host = await DeployAsync(host, withoutDocs: true);
+            WithoutDocs(false);
+            older = await host.StartReplicaAsync();
+            WithoutDocs(true);
+
+            // The site's row, held as an entry made in it holds it: the removal is judged, and waits where it deletes.
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var command = new NpgsqlCommand("SELECT id FROM aronia.sites WHERE id = 'docs' FOR KEY SHARE", connection, transaction))
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+            }
+            var apply = host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true });
+            for (var i = 0; i < 200 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0; i++)
+            {
+                await Task.Delay(25, Ct);
+            }
+            Assert.False(apply.IsCompleted, "the removal didn't wait for the site's row");
+            var made = Guid.CreateVersion7();
+            await using (var command = new NpgsqlCommand("""
+                INSERT INTO aronia.entries SELECT (jsonb_populate_record(e, jsonb_build_object('id', $1::uuid))).* FROM aronia.entries e WHERE site_id = 'docs';
+                """, connection, transaction) { Parameters = { new() { Value = made } } })
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+            }
+            await transaction.CommitAsync(Ct);
+
+            var step = RemoveStep((await apply).Expect(HttpStatusCode.OK).Json["plan"]!);
+            Assert.Equal(2, (int)step["removal"]!["entries"]!);
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE site_id = 'docs'"));
+        }
+        finally
+        {
+            if (older is not null)
+            {
+                await older.DisposeAsync();
+            }
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>
     /// The analysis finds nothing outside the site referring to its entries, under the publish lock; a draft write takes
     /// neither that nor the entry it refers to. One that commits after the analysis (here: on a host still on the older model,
     /// while the removal waits for an entry's row) stops the removal with the analysis' own refusal, and nothing is lost.
