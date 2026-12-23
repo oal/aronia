@@ -599,13 +599,6 @@ describe("SEO and i18n helpers", () => {
       expect(localeFromHost("https://example.no/", site)).toBeNull();
       expect(localeFromHost("http://localhost:3000/", { origins: { en: "http://localhost:3000", nb: "http://localhost:3001" } })).toBe("en");
       expect(localeFromHost("http://localhost:3001/", { origins: { en: "http://localhost:3000", nb: "http://localhost:3001" } })).toBe("nb");
-      // Probe hosts compare the port exactly; an origin without one uses its scheme's default port.
-      expect(localeFromHost("http://localhost/", { origins: { en: "http://localhost" } })).toBe("en");
-      expect(localeFromHost("http://localhost:80/", { origins: { en: "http://localhost" } })).toBe("en");
-      expect(localeFromHost("http://localhost:5001/", { origins: { en: "http://localhost" } })).toBeNull();
-      expect(localeFromHost("http://docs.localhost/", { origins: { en: "https://docs.localhost" } })).toBe("en");
-      expect(localeFromHost("http://docs.localhost:80/", { origins: { en: "https://docs.localhost" } })).toBeNull();
-      expect(localeFromHost("http://docs.localhost:444/", { origins: { en: "https://docs.localhost" } })).toBeNull();
       expect(localeFromPath("/nb/x", site, { url: "https://www.example.no/nb/x" })).toEqual({ locale: "nb", path: "/nb/x" });
       expect(localeFromPath("/x", site)).toEqual({ locale: "en", path: "/x" });
     });

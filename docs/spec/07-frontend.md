@@ -447,11 +447,14 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   `443` for `https`; the origin's scheme decides it behind a TLS proxy, not Astro's). Otherwise it keeps Astro's URL,
   which `allowedDomains` has then validated. The origins come from the client's site answer (kept a minute); after that
   the middleware uses its last known origins at once and refreshes them in the background, so only the first lookup
-  waits. If that read fails, it keeps Astro's URL for this request and the response is `no-store` and bypasses the page
-  cache. That URL is used for the preview routes (GET and HEAD wrap the request with it; other methods keep their request
-  so the page still reads its body, and pass the URL beside it), `siteOfRequest`, the page cache key and `resolvePage`
-  (`Astro.locals.aronia.url`); an unknown host is a 404 with `no-store` on an indexable site, and a probe host that is no
-  configured origin still gets the first site. The starter's `astro.config.mjs` sets
+  waits. The first lookup waits at most a second, then takes the failed path below while the read continues in the
+  background; after a failure or timeout, later lookups take that path at once for a few seconds, and an in-flight
+  read still supplies the origins when it succeeds. That failed path keeps Astro's URL for the request with
+  `no-store`, bypassing the page cache. That URL is used for the preview routes (GET and HEAD wrap the request with it;
+  other methods keep their request so the page still reads its body, and pass the URL beside it), `siteOfRequest`, the
+  page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with `no-store` on an
+  indexable site, and a probe host that is no configured origin still gets the first site. The starter's
+  `astro.config.mjs` sets
   `security.allowedDomains` from `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default), which still
   decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
   proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
@@ -505,8 +508,7 @@ One TanStack Start or Astro app can serve several sites of a host, as [Razor](#r
 `@aronia-cms/preview`'s `siteOfRequest(cms, request, { site, preview })`: the adapter's `site` option (`RequestOptions.site`,
 `AroniaMiddlewareOptions.site`), else the client's own (`createClient`'s `site`, or the schema's only site), else the
 host's only served site (`cms.sites()`, kept a minute), else the preview token's site in preview (the `site` the preview
-check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host (a probe
-host compares the port exactly, an origin without one using its scheme's default port), else the
+check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host, else the
 site the CMS says the host is an alias of (`resolve?url=` for the host's root: a redirect to that site's origin, kept a
 minute per host). A host that is no site's is the first site's on a probe host (an IP address, `localhost`) or where that
 site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store`), so a proxy that rewrites `Host` shows up.

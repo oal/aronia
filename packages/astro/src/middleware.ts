@@ -217,25 +217,54 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   const missed = new WeakSet<Request>();
   // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
   // that, the last known origins answer at once while a refresh runs in the background, so only the first lookup waits.
+  // A first lookup waits at most a second, then answers the failed path while the read continues; for a few seconds
+  // after a failure or timeout requests answer the failed path at once, but an in-flight read still fills the origins.
   const ORIGINS_MS = 60_000;
+  const ORIGINS_TIMEOUT_MS = 1_000;
+  const ORIGINS_RETRY_MS = 5_000;
   let knownOrigins: readonly string[] | null = null;
   let knownOriginsUntil = 0;
+  let originsFailedUntil = 0;
   let originsLoading: Promise<readonly string[]> | null = null;
   const readOrigins = async (): Promise<readonly string[]> => {
     const sites = cms.siteId !== null ? [await cms.site()] : (await cms.sites()).items;
     return originsOf(sites);
   };
   const loadOrigins = (): Promise<readonly string[]> => {
-    originsLoading ??= readOrigins()
-      .then((origins) => {
-        knownOrigins = origins;
-        knownOriginsUntil = Date.now() + ORIGINS_MS;
-        return origins;
-      })
-      .finally(() => {
-        originsLoading = null;
-      });
+    if (originsLoading === null) {
+      const loading = readOrigins()
+        .then((origins) => {
+          knownOrigins = origins;
+          knownOriginsUntil = Date.now() + ORIGINS_MS;
+          originsFailedUntil = 0;
+          return origins;
+        })
+        .catch((error: unknown) => {
+          originsFailedUntil = Date.now() + ORIGINS_RETRY_MS;
+          throw error;
+        })
+        .finally(() => {
+          originsLoading = null;
+        });
+      // A timed-out request leaves this read running in the background; its rejection is still handled.
+      void loading.catch(() => {});
+      originsLoading = loading;
+    }
     return originsLoading;
+  };
+  const loadOriginsWithin = async (): Promise<readonly string[] | null> => {
+    const loading = loadOrigins();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        loading,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), ORIGINS_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
   const matchesOrigins = (origins: readonly string[], host: string): boolean => origins.some((origin) => matchesProbeOrigin(origin, host));
   /**
@@ -259,15 +288,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     if (named.host === url.host) return { url, failed: false };
     if (!isProbeHost(named.hostname)) return { url: named, failed: false };
     if (knownOrigins !== null) {
-      if (Date.now() >= knownOriginsUntil && originsLoading === null) void loadOrigins().catch(() => {});
+      if (Date.now() >= knownOriginsUntil && originsLoading === null && Date.now() >= originsFailedUntil) void loadOrigins().catch(() => {});
       return { url: matchesOrigins(knownOrigins, host) ? named : url, failed: false };
     }
+    if (Date.now() < originsFailedUntil) return { url, failed: true };
+    let origins: readonly string[] | null;
     try {
-      const origins = await loadOrigins();
-      return { url: matchesOrigins(origins, host) ? named : url, failed: false };
+      origins = await loadOriginsWithin();
     } catch {
+      origins = null;
+    }
+    if (origins === null) {
+      originsFailedUntil = Math.max(originsFailedUntil, Date.now() + ORIGINS_RETRY_MS);
       return { url, failed: true };
     }
+    return { url: matchesOrigins(origins, host) ? named : url, failed: false };
   };
 
   return async (context, next) => {

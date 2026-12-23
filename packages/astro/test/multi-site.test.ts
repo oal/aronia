@@ -221,15 +221,15 @@ describe("an Astro app serving two sites", () => {
   });
 
   it("matches a probe origin's port exactly, using the origin's scheme for a default port", async () => {
-    const httpCms = fakeCms({ main: "https://www.example.com", docs: "http://localhost" });
+    const httpCms = fakeCms({ main: "https://www.example.com", docs: "http://docs.localhost" });
     const httpClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: httpCms });
     const httpMiddleware = aroniaMiddleware(httpClient, { baseUrl: "https://cms.example.com", fetch: httpCms, revalidateSecret: "", cache: null });
     const getHttp = async (host: string) => {
       const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
       return (await httpMiddleware(context, () => page(context))) as Response;
     };
-    for (const host of ["localhost", "localhost:80"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Docs (docs)</h1>");
-    for (const host of ["localhost:443", "localhost:5001"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Main (main)</h1>");
+    for (const host of ["docs.localhost", "docs.localhost:80"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Docs (docs)</h1>");
+    for (const host of ["docs.localhost:443", "docs.localhost:5001"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Main (main)</h1>");
 
     const httpsCms = fakeCms({ main: "https://www.example.com", docs: "https://docs.localhost" });
     const httpsClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: httpsCms });
@@ -281,7 +281,16 @@ describe("an Astro app serving two sites", () => {
     expect(await first.text()).toBe("<h1>Main (main)</h1>");
     expect(first.headers.get("Cache-Control")).toBe("no-store");
     expect(cache.size).toBe(0);
-    expect(await (await get()).text()).toBe("<h1>Docs (docs)</h1>");
+    const immediate = await get();
+    expect(await immediate.text()).toBe("<h1>Main (main)</h1>");
+    expect(immediate.headers.get("Cache-Control")).toBe("no-store");
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now + 6_000);
+    try {
+      expect(await (await get()).text()).toBe("<h1>Docs (docs)</h1>");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("answers a page-cache hit on a probe Host from the last known origins while refreshing them", async () => {
@@ -330,6 +339,50 @@ describe("an Astro app serving two sites", () => {
       expect(slowReads).toBe(1);
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it("times out the first origin read, answers the failed path at once, and takes the read when it succeeds", async () => {
+    const probeCms = fakeCms({ main: "https://www.example.com", docs: "http://docs.localhost:3000" });
+    let resolveRead: ((response: Response) => void) | undefined;
+    let reads = 0;
+    const hanging: typeof fetch = (input, init) => {
+      const url = new URL(new Request(input, init).url);
+      if (url.pathname === "/api/query/v1/sites/docs") {
+        reads++;
+        return new Promise<Response>((resolve) => { resolveRead = resolve; });
+      }
+      return probeCms(input, init);
+    };
+    const hangingClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "docs", schema, fetch: hanging, retries: 0 });
+    const middleware = aroniaMiddleware(hangingClient, { baseUrl: "https://cms.example.com", fetch: hanging, revalidateSecret: "", cache: createTagCache() });
+    const get = async () => {
+      const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "docs.localhost:3000" } }));
+      const response = (await middleware(context, async () => new Response("ok"))) as Response;
+      return { response, url: context.locals.aronia?.url };
+    };
+    vi.useFakeTimers();
+    try {
+      const first = get();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const firstAnswer = await first;
+      expect(firstAnswer.response.status).toBe(200);
+      expect(await firstAnswer.response.text()).toBe("ok");
+      expect(firstAnswer.response.headers.get("Cache-Control")).toBe("no-store");
+      expect(reads).toBe(1);
+      const started = Date.now();
+      const second = await get();
+      expect(Date.now() - started).toBe(0);
+      expect(second.response.headers.get("Cache-Control")).toBe("no-store");
+      expect(reads).toBe(1);
+      // The original read still runs; when it answers, the next request takes those origins.
+      resolveRead!(await probeCms(new Request("https://cms.example.com/api/query/v1/sites/docs")));
+      await vi.advanceTimersByTimeAsync(0);
+      const third = await get();
+      expect(third.response.headers.get("Cache-Control")).toBeNull();
+      expect(third.url?.host).toBe("docs.localhost:3000");
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
