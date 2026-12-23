@@ -262,3 +262,19 @@ order before, after, after, before (`81351f0c` → `641371e8`; the later one als
 
 The statements are steady. The times aren't: the machine was busy, and actions that didn't change (autosave, the admin's search) moved as much, so
 these runs alone don't show that a page got faster beside the database.
+
+**A changeset's drafts are read once, and only what they change.** Its content hash reads the changed fields, so storage cuts the drafts to them; planning a
+changeset asks for its entry ids instead of its drafts; validating an entry walks its content for required references once instead of twice; and stored JSON
+is parsed from Postgres' bytes instead of from a string. Allocated per request on the small site, with 60 articles in the changeset (`5e8fcea2` → `a07513f9`;
+the sample's Razor host outside a container, one run a side):
+
+| | Postgres | SQLite |
+|---|---|---|
+| `changesets.get` | 32.0 → 18.3 MB | 31.1 → 22.2 MB |
+| `changesets.diff` | 76.5 → 59.4 MB | 75.3 → 66.3 MB |
+| `changesets.validate` | 147 → 88 MB | 146 → 96 MB |
+| Publish it, dry run | 287 → 214 MB | 413 → 354 MB |
+| Publish it | 404 → 323 MB | 647 → 589 MB |
+| `entries.find`, 50 articles | 10.1 → 8.1 MB | 10.0 MB |
+
+Validating sends one statement less; the others send the same (counted on Postgres). Content hashes are the same as before.
