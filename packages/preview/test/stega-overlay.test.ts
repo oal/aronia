@@ -138,7 +138,18 @@ describe("regions found from stega marks", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }));
     expect(hover.hasAttribute("data-on")).toBe(true);
     h2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }));
-    expect(writeText).toHaveBeenCalledWith("aronia get a1 --locale en --path name");
+    // The page's own ids (a1) are no entry's: nothing to paste into a terminal.
+    expect(writeText).not.toHaveBeenCalled();
+    const id = "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b";
+    const click = async (address: string) => {
+      h2.textContent = m("Kari", address);
+      await Promise.resolve();
+      h2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }));
+    };
+    await click(`${id}:pt-BR:sections[k:7Hq2].items[k:q_1].headline`);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(`aronia get ${id} --locale pt-BR --path sections[k:7Hq2].items[k:q_1].headline`);
+    for (const address of [`${id}:en:name other`, `${id}:en:name\n`, `${id}:en other:name`, `${id} other:en:name`, `${id}:en:$name`, `${id}:en:--path`]) await click(address);
+    expect(writeText).toHaveBeenCalledTimes(1);
   });
 
   it("highlights a field's regions found from marks on aronia:highlight", () => {

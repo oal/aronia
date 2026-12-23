@@ -125,10 +125,11 @@ internal static class Visibilities
         return rows.ToLookup(r => r.ToEntryId, r => (r.FromEntryId, sites.GetValueOrDefault(r.FromEntryId)));
     }
 
-    /// <summary>The event a visibility change publishes (its own, or its effective one).</summary>
-    public static void Emit(OperationContext ctx, Guid entry, string type, string? site, Guid? changesetId, string own, string effective, IReadOnlyList<string> tags) =>
+    /// <summary>The event a visibility change publishes (its own, or its effective one); <paramref name="previous"/> is the effective one it was published with before, if it ever was.</summary>
+    public static void Emit(OperationContext ctx, Guid entry, string type, string? site, Guid? changesetId, string own, string effective, string? previous, IReadOnlyList<string> tags) =>
         ctx.Emit(EventTypes.EntryVisibilityChanged, entry, changesetId,
-            new EntryVisibilityChangedPayload(type, site, VisibilityRule.Parse(own).ToNames(), VisibilityRule.Parse(effective).Requirements),
+            new EntryVisibilityChangedPayload(type, site, VisibilityRule.Parse(own).ToNames(), VisibilityRule.Parse(effective).Requirements,
+                previous is null ? null : VisibilityRule.Parse(previous).Requirements),
             AroniaJson.Context.EntryVisibilityChangedPayload, tags);
 
     /// <summary>
@@ -172,7 +173,7 @@ internal static class Visibilities
             var rowReferrers = referrers[row.EntryId].ToList();
             var tags = Tags(ctx.Schema, row.EntryId, row.Type, site, routed: true, locales, rowReferrers.Select(r => r.Entry));
             tags = [.. Publishing.WithBudgetTag(ctx.Schema, tags, site is null ? null : [site], allSites: site is null || rowReferrers.Any(r => r.Site is null))];
-            Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], tags);
+            Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], row.EffectiveVisibility, tags);
             all.AddRange(tags);
         }
         return ([.. changed.Select(c => c.Entry)], [.. all.Distinct(StringComparer.Ordinal)]);

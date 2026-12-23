@@ -121,6 +121,11 @@ Aronia enforces every rule in the domain core.
   the same rule on the catalogs they read: the CLI refuses the call (`internal`/`unsafeCatalogPath`) and sends no
   request to a URL off the host it signed in to, and M7's remote MCP binds tools by the same rule. A cached catalog is
   keyed by the host and the catalog hash, and used only when its content matches the SHA-256 recorded with it.
+- **An answer never sends a person elsewhere.** An address the CLI and `aronia mcp` make from a host's answer, to open, to
+  print or for the MCP host to open, comes from one rule (`HostAddresses`): an approval page is on the host signed in to, whatever
+  its `approvalPath` says (`cs approve` and `schema approve` answer `internal`/`addressElsewhere` otherwise; `cs review`, `sync` and
+  the MCP tools leave `approvalUrl` out), and a link to another place (a site's preview, an invitation) is an http or https
+  address, or left out. The CLI opens nothing but http and https in a browser.
 - **The server declares what an environment is** (`development`, `test`, `staging`, `production`). The CLI shows it
   on every terminal response and in every JSON `meta`. Its production policy is enforced on the server and nowhere
   else. Roles kept in the user's config file could be
@@ -166,7 +171,7 @@ Aronia enforces every rule in the domain core.
 
 | Area | Commands |
 |---|---|
-| Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
+| Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `redirects ls\|check <address>`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
 | Write | `create <type> [--parent] [--locale] field=value…`, `set <ref> field=value… [field=@file] [--markdown]`, `component add\|set\|move\|remove <ref> <field> [--key] [--after\|--before]`, `move <ref> --parent [--before\|--after]`, `locale add <ref> <locale> [--from <locale>]`, `delete <ref>`, `restore <ref>`, `publish <ref>`, `unpublish <ref>`, `checkpoint <ref> [--note]`, `restore-version <ref> <version> [--field]` |
 | Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
 | Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
@@ -183,9 +188,9 @@ Aronia enforces every rule in the domain core.
   the host has its bytes: `uploads.get`), `jobs ls|show|run` and `webhooks ls|test|deliveries`; the v0 gap phase added
   `history <ref> [<version>]` (`entries.versions`, or `entries.getVersion` for one), `checkpoint <ref> [--note]`
   (`drafts.checkpoint`) and `restore-version <ref> <version> [--field]` (`entries.restoreVersion`), the last two
-  in the current write target. Every command and option is listed in
+  in the current write target. `redirects ls|check` (`redirects.list`, `redirects.check`) came with #525. Every command and option is listed in
   [docs/reference/cli.md](../reference/cli.md), generated from the command tree and kept current by a test. Not yet:
-  `resolve` (it reads the Query API, which ADR 0014 keeps for front ends),
+  `resolve` (it reads the Query API, which ADR 0014 keeps for front ends; `redirects check` says where an address leads),
   `diff <ref>`, `component add|set|move|remove` (use `set` with a path, or
   `op entries.update` with `ops`) and `connections` (M8-B1). M6 added `dev`;
   M8-A added `users ls|show|invite|set-roles|disable|enable|delete` (the `users.*` operations; `delete` is confirmed
@@ -761,13 +766,13 @@ metadata.
 | Group | Tools |
 |---|---|
 | Orientation | `whoami` (actor, scopes, environment, what the policy allows), `describe_schema` (types, fields, constraints, `[Display]`'s labels and descriptions; `[AiInstructions]` is not built yet, [04](04-schema.md#editor-and-query-metadata)) |
-| Read | `find_entries`, `get_entry` (select, locale, version, changeset), `resolve_url`, `list_tree`, `where_used`, `get_history`, `diff_versions`, `search`, `view_media` (a scaled-down copy of an image the model can look at, for alt texts and image checks) |
+| Read | `find_entries`, `get_entry` (select, locale, version, changeset), `resolve_url`, `list_tree`, `list_redirects`, `check_address` (where an address leads, step by step), `where_used`, `get_history`, `diff_versions`, `search`, `view_media` (a scaled-down copy of an image the model can look at, for alt texts and image checks) |
 | Write (drafts) | `create_entry`, `update_entry` (set, unset, component ops, Markdown for rich text), `add_locale`, `move_entry`, `delete_entry`, `upload_asset` (from a URL, or an upload URL for large files) |
 | Changesets | `list_changesets`, `get_changeset` (with diff, a page of entries at a time: `diffCursor`), `create_changeset`, `validate_changeset`, `request_review`, `publish_changeset`, `preview_link` |
 
 - **As built (M7):** `/mcp` (Streamable HTTP, `ModelContextProtocol.AspNetCore`, stateful sessions bound to the
   user and client that started them) lists every operation the catalog marks with `[McpTool]` (the curated tools
-  `find_entries`, `get_entry` (`full`, `select`), `where_used`, `create_entry`, `update_entry`, `add_locale`,
+  `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry`, `add_locale`,
   `move_entry`, `delete_entry`, `list_changesets`, `get_changeset` (`diff`, `diffCursor`), `create_changeset`, `validate_changeset`,
   `publish_changeset`, since the v0 gap phase `get_history`, `get_version` and `restore_version`, and modules' own) with the name, title, description and annotations the catalog declares, plus
   the composite tools `whoami`, `describe_schema` and `preview_link` (a preview token, and the link `preview.createToken`
@@ -776,7 +781,10 @@ metadata.
   `GET /operations`, so there is one definition; its developer tools (`schema_status`, `schema_plan`, `codegen`) and
   `upload_asset` (a file from the project folder) stay in the CLI. Calls run through the executor as the token's actor.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form
-  elicitation when the host declares it, or returns `{ needsConfirmation, confirmToken, dryRun }`; the user can also
+  elicitation when the host declares it (`elicitation.form`, or a bare `elicitation`; one that declares only `elicitation.url`
+  shows no forms), or returns `{ needsConfirmation, confirmToken, dryRun }`. Once the user answered, the call runs with the
+  rights they hold then, read again as stored work's are ([09](09-security.md#identity)): who lost the
+  right, was disabled or was disconnected while the question was open publishes nothing. The user can also
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
   reason, message, hint and fix. Arguments that aren't well-formed JSON by the API's rules ([06](06-api.md#authoring-api): half a
   surrogate pair, a property given twice, bytes that aren't UTF-8) are `usage`/`badInput`, with the place as a JSON Pointer, before
@@ -846,7 +854,7 @@ to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-
 and closing stdin ends the server even with a question open), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
-`find_entries`, `get_entry` (`full`, `select`), `where_used`, `create_entry`, `update_entry` (`$markdown` passes
+`find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` passes
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
 `schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
@@ -970,7 +978,7 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   field path and the changeset the page showed, null for the shared drafts): the host reads the field's label and value
   itself, as the person's assistant ([below](#context-from-the-admin)).
 - **What the host checks** in `messages`: its shape (alternating turns, every tool call answered, only the roles and
-  block kinds the protocol has), the body against `Aronia:Authoring:MaxRequestBytes`, and its size against
+  block kinds the protocol has), the body against `Aronia:Assistant:MaxRequestBytes`, and its size against
   `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to start a new conversation). The history comes from the browser and is not trusted beyond being the model's context: what
   the assistant may do is the actor's, never something the history says.
 - **Events:** `text` (a piece of the model's answer), `tool` (the tool, its input, then its outcome or the problem's
@@ -1085,14 +1093,14 @@ next step with `failed` and the reason `turnRunning`.
 
 Operations from the catalog marked for it, read as both MCP servers read theirs (one definition): `[McpTool]` gains
 `Assistant = true`, a new property, set on reading (`find_entries`, `get_entry`, which takes an id, a path or a URL,
-`list_tree` on `sites.tree`, `where_used`, `get_history`, `get_version`, `diff_versions`, `search`), writing drafts
+`list_tree` on `sites.tree`, `list_redirects`, `check_address`, `where_used`, `get_history`, `get_version`, `diff_versions`, `search`), writing drafts
 (`create_entry`, `update_entry`, `add_locale`, `move_entry`, `delete_entry`, `restore_version`) and the workflow
 around them (`get_changeset`, `validate_changeset`, `request_review`). `list_tree` is the one that isn't an MCP tool
 yet; M22-B marks `sites.tree`, for both MCP servers too. Modules' tools can set `Assistant` too. The composite tools
 aren't needed: the schema is in the system text and the person in the turn's context.
 
 *As built (M22-B, the core):* `McpToolAttribute.Assistant` is carried in the catalog (`McpToolMetadata.Assistant`) and in
-`GET /operations`' `mcpTool.assistant`, so a protocol-only client can read the set; it is set on exactly the 17 tools above.
+`GET /operations`' `mcpTool.assistant`, so a protocol-only client can read the set; it is set on exactly the 19 tools above.
 `list_tree` ("List the page tree") is `sites.tree`'s tool in both MCP servers.
 
 Not in the first cut: visibility (`entries.setVisibility`), images (`view_media` and uploads, which need operations of

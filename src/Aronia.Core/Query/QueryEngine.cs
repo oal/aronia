@@ -65,6 +65,38 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
     public bool SignedIn => SeesEverything || Visibility.Contains(SignedInVisibility);
 }
 
+/// <summary>What answers at an address of a site: a page, a redirect, something gone, or nothing.</summary>
+/// <param name="Locale">The locale the path was looked up in.</param>
+/// <param name="Path">The path as it is matched, or null for one no route can have.</param>
+public sealed record AddressAnswer(string Locale, string? Path)
+{
+    /// <summary>The route that matched; null when nothing answers.</summary>
+    public RouteRow? Route { get; init; }
+
+    /// <summary>The canonical route of the page served (another locale's, at a fallback route).</summary>
+    public RouteRow? Page { get; init; }
+
+    /// <summary>The page's visibility, in its stored form (<see cref="QueryEngine.AnswersAsync"/> reads it).</summary>
+    public string? Visibility { get; init; }
+
+    /// <summary>Where a redirect sends the visitor: a path of the site, a URL, or what a person wrote. Null at a page, and where what the route led to is gone.</summary>
+    public string? Location { get; init; }
+
+    /// <summary>The redirect's status (301, 302, …).</summary>
+    public int Status { get; init; }
+
+    /// <summary>The locale <see cref="Location"/> is a URL of, when it is a path of the site's.</summary>
+    public string? LocationLocale { get; init; }
+
+    /// <summary>A route matched, and what it led to isn't live any more.</summary>
+    public bool Gone => Route is not null && Page is null && Location is null;
+
+    internal IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>The tags of an answer that finds nothing there.</summary>
+    internal IReadOnlyList<string> Miss { get; init; } = [];
+}
+
 /// <summary>
 /// One request's reading context: where documents come from (published, or a preview token's stack), the site, and
 /// who reads. <see cref="Cache"/> is shared by the sub-queries of a batch.
@@ -347,8 +379,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     public QueryOptions Options => options;
 
     /// <summary>
-    /// The key cursors are signed with: <c>Aronia:Query:CursorKey</c> when configured, else a random key made once and kept
-    /// in the system schema (<c>system_keys</c>), so every replica signs alike and cursors can't be forged.
+    /// The key cursors are sealed with: <c>Aronia:Query:CursorKey</c> when configured, else a random key made once and kept
+    /// in the system schema (<c>system_keys</c>), so every replica seals alike and cursors can't be read or forged.
     /// </summary>
     private async ValueTask<byte[]> CursorKeyAsync(CancellationToken ct) =>
         _cursorKey ??= options.CursorKey is { Length: > 0 } configured
@@ -374,6 +406,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         : limit is >= 1 && limit <= options.MaxLimit ? limit.Value
         : throw Fail.Usage(UsageReason.BadInput, $"limit must be 1 to {options.MaxLimit}.", null, [new ProblemError("/limit", "badInput", "out of range")]);
 
+    /// <summary>
+    /// Refuses a read that would cost more than <see cref="QueryOptions.CostBudget"/>. The site's own code
+    /// (<see cref="Reading.SiteReader"/>) isn't a request, and what its templates include is its own to say.
+    /// </summary>
+    private void CheckCost(ReadScope scope, Selection selection, IReadOnlyList<ContentTypeSchema> types, int items, int weight = 0)
+    {
+        if (!scope.Typed && QueryCost.Over(options, [("", QueryCost.Of(scope.Schema, selection, types, items, weight))]) is { } over)
+        {
+            throw over;
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Listings and single entries
     // ---------------------------------------------------------------------------------------------------------------
@@ -392,6 +436,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var restricted = UsesRestrictedField(where, sort, types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
+        CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fingerprint = QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort));
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
@@ -513,6 +558,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         // By id, any entry can come back, a standalone component's too.
         var selection = CheckSelection(select, scope.Schema, [type], [.. scope.Schema.Types.Where(t => t.CanBeEntry)]);
+        CheckCost(scope, selection, [type], 1);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
@@ -546,6 +592,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadInput, $"'{typeKey}' is a keyed singleton; name it with key.", null, [new ProblemError("/key", "badInput", "missing")]);
         }
         var selection = CheckSelection(select, scope.Schema, [type]);
+        CheckCost(scope, selection, [type], 1);
         var fields = StoredFields(selection, [type], scope.Schema, scope.Reader);
         var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
         // A miss when the singleton is first published is purged by the publish's listing tag for the type.
@@ -575,7 +622,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// parent in <c>sys.parent</c>. Pages not live in the locale, or hidden from the reader, drop out with their
     /// descendants. A page holds at most <c>limit</c> items, fewer when the work budget (<see cref="QueryOptions.TreeBudget"/>
     /// pages hidden from the reader stepped over) runs out first; only <c>next: null</c> ends the walk. <c>next</c> is a
-    /// signed position (<see cref="TreeCursor"/>), not a snapshot: <c>meta.treeVersion</c> changes when the locale's tree
+    /// sealed position (<see cref="TreeCursor"/>), not a snapshot: <c>meta.treeVersion</c> changes when the locale's tree
     /// may have changed, so a client paging through can tell.
     /// </summary>
     public async ValueTask<QueryResult> TreeAsync(ReadScope scope, TreeRequest request, CancellationToken ct)
@@ -591,6 +638,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var limit = Limit(request.Limit);
         var treeTypes = scope.Schema.Types.Where(t => t.IsTreePage).ToList();
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), scope.Schema, treeTypes);
+        CheckCost(scope, selection, treeTypes, limit, QueryCost.Tree);
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
@@ -692,7 +740,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <c>GET /feed</c>: the change feed. It reads the event log after the cursor (never skipping a transaction that
     /// commits late) and reports, for each entry of the site (or shared and allowed in it) whose published state changed,
     /// its state now in the site: an <c>upsert</c> per locale where it is live (and the reader may see it), a
-    /// <c>remove</c> per site locale where it isn't and was ever published. <c>since=latest</c> starts at the end of the
+    /// <c>remove</c> per site locale where it isn't, was ever published and the reader could read it. <c>since=latest</c> starts at the end of the
     /// log now (empty items, <c>more</c> false). An event names its entry, the descendants whose URLs moved with it,
     /// a changeset's entries, every page below an anchor it moved, and the entries that refer to it when its title or URL
     /// changed (including going live), so a reader refreshes their answers too. A response names at most <c>limit</c>
@@ -738,6 +786,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         var events = await storage.EventLog.ReadAsync(cursor, size, ct).ConfigureAwait(false);
         var changed = new Dictionary<Guid, DateTimeOffset>();
+        // Entries whose earlier visibility, as these events give it, let the reader in.
+        var seenBefore = new HashSet<Guid>();
         var last = cursor;
         Guid? stoppedAfter = null;
         var stopped = false;
@@ -765,6 +815,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     changed[id] = changed.TryGetValue(id, out var at) && at > logged.Event.At ? at : logged.Event.At;
                     walked = id;
+                    if (id == logged.Event.EntryId && logged.Event.Type == EventTypes.EntryVisibilityChanged.Name && CouldReadBefore(logged.Event, scope.Reader))
+                    {
+                        seenBefore.Add(id);
+                    }
                 }
                 // The anchors' pages were read only so far: the rest come next time.
                 if (!stopped && through is { } bound)
@@ -793,9 +847,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     continue;
                 }
                 var type = scope.Schema.FindTypeOrAlias(state.Type);
+                // What the reader never saw can't go for them: naming it would only tell them it is there.
+                var seen = scope.Reader.Sees(state.LastVisibility) || seenBefore.Contains(id);
                 foreach (var siteLocale in site.Locales)
                 {
                     var live = state.Visibility.TryGetValue(siteLocale, out var visibility) && scope.Reader.Sees(visibility);
+                    if (!live && !seen)
+                    {
+                        continue;
+                    }
                     if (!live && !WasEverPublished(state, type, siteLocale))
                     {
                         continue;
@@ -815,6 +875,16 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             last.Position.ToString(System.Globalization.CultureInfo.InvariantCulture)], stoppedAfter ?? Guid.Empty), fingerprint, key);
         return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next, ["more"] = stopped || events.Count >= size }, [], false) { Cacheable = false };
     }
+
+    /// <summary>
+    /// Whether an <c>entry.visibilityChanged</c> says the reader could read the entry before it: by the effective visibility it was last
+    /// live with. An explicit null is an entry that never was live; without the property (an older host wrote the event) it can't be
+    /// told, and the remove is kept.
+    /// </summary>
+    private static bool CouldReadBefore(EventRecord logged, Reader reader) =>
+        !logged.Payload.TryGetPropertyValue("previous", out var previous) ||
+        (previous is JsonArray requirements &&
+         reader.Sees(VisibilityRule.Parse(string.Join('&', requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(n => (string?)n))))).Encoded));
 
     /// <summary>
     /// Whether a locale's variant (or, for a type without variants, its invariant part) was ever published: a remove is
@@ -918,10 +988,51 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, RequestedPath written, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(written);
-        var requested = written.Path;
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
-        if (requested.Length == 0)
+        var answer = await AnswerAsync(scope, written, requestedLocale, now, ct).ConfigureAwait(false);
+        var (locale, path, tags, miss) = (answer.Locale, answer.Path, answer.Tags, answer.Miss);
+        if (answer.Route is not { } route || path is null)
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
+                path is null ? $"Nothing is published at '{written.Path}'." : $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+        }
+        if (answer.Page is { } page)
+        {
+            return await ResolvedEntryAsync(scope, page, locale, path, page == route ? null : page.Path, select, [.. tags], [.. miss], ct).ConfigureAwait(false);
+        }
+        if (answer.Location is { } location)
+        {
+            return Redirect(location, answer.Status, [.. tags], answer.LocationLocale);
+        }
+        return route.Kind == RouteRow.Fallback
+            ? QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss)
+            : QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem, [.. miss, .. tags]);
+    }
+
+    /// <summary>
+    /// What answers at an address of the site, by the rules of <see cref="ResolveAsync(ReadScope, RequestedPath, string?, Selection, DateTimeOffset, CancellationToken)"/>
+    /// (which goes by the same answer), without the page's document: the route that matched, and the page it serves or
+    /// where it sends the visitor. A page whose document is gone meanwhile is nothing, as resolve says it.
+    /// </summary>
+    public async ValueTask<AddressAnswer> AnswersAsync(ReadScope scope, RequestedPath written, string? requestedLocale, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(written);
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var answer = await AnswerAsync(scope, written, requestedLocale, now, ct).ConfigureAwait(false);
+        if (answer.Page is not { } page)
+        {
+            return answer;
+        }
+        var row = (await Store.GetReferencedAsync(scope.Source, scope.Site.Id, [page.Locale], [page.EntryId], [], null, ct).ConfigureAwait(false)).FirstOrDefault();
+        return row is { DocumentJson: not null, Locale: not null } ? answer with { Visibility = row.Visibility } : answer with { Route = null, Page = null };
+    }
+
+    /// <summary>The one place that says what a requested path leads to: a page, a redirect, something gone or nothing.</summary>
+    private async ValueTask<AddressAnswer> AnswerAsync(ReadScope scope, RequestedPath written, string? requestedLocale, DateTimeOffset now, CancellationToken ct)
+    {
+        var site = scope.Site;
+        if (written.Path.Length == 0)
         {
             throw Fail.Usage(UsageReason.BadPath, "Resolve needs a path.", "Send ?path=/your/page.");
         }
@@ -931,15 +1042,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 $"Send ?locale= ({string.Join(", ", site.Locales)}) with the path, or resolve the full URL with GET /resolve?url=.",
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
-        var selection = select;
         var (match, locale, path, miss) = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var tags = new List<string>();
+        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss };
         if (match is null || path is null)
         {
-            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route,
-                path is null ? $"Nothing is published at '{requested}'." : $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+            return answer;
         }
         var route = match.Route;
-        var tags = new List<string>();
+        answer = answer with { Route = route };
         switch (route.Kind)
         {
             case RouteRow.Canonical:
@@ -949,23 +1060,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     // The URL hangs off an anchor: a publish that moves the anchor purges this response without touching the entry.
                     tags.Add($"a:{anchor}");
                 }
-                return await ResolvedEntryAsync(scope, route, locale, path, null, selection, tags, miss, ct).ConfigureAwait(false);
+                return answer with { Page = route };
             }
             case RouteRow.Fallback:
             {
                 // The page isn't live in this locale; its route serves (or redirects to) the first live locale of the chain.
-                var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                var target = FallbackTarget(site, locale, routes);
+                var target = FallbackTarget(site, locale, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
                 if (target is null)
                 {
-                    return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss);
+                    return answer;
                 }
                 tags.Add($"e:{route.EntryId}");
-                if (route.Status is { } status)
-                {
-                    return Redirect(target.Path, status, tags, target.Locale);
-                }
-                return await ResolvedEntryAsync(scope, target, locale, path, target.Path, selection, tags, miss, ct).ConfigureAwait(false);
+                return route.Status is { } status ? answer with { Location = target.Path, Status = status, LocationLocale = target.Locale } : answer with { Page = target };
             }
             default:
             {
@@ -983,8 +1089,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     var target = RouteRow.CleanLocation(route.Location);
                     if (target is null && route.EntryId != route.SourceEntryId)
                     {
-                        var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
-                        var targetRoute = RedirectTarget(site, route, routes);
+                        var targetRoute = RedirectTarget(site, route, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
                         target = targetRoute?.Path;
                         targetLocale = targetRoute?.Locale;
                         tags.Add($"e:{route.EntryId}");
@@ -995,8 +1100,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     if (target is null)
                     {
-                        return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem,
-                            [.. miss, .. tags]);
+                        return answer;
                     }
                     location = rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
                 }
@@ -1005,7 +1109,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     tags.Add($"r:{site.Id}:{route.Locale}");
                 }
-                return Redirect(location, route.Status ?? 301, tags, targetLocale);
+                return answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale };
             }
         }
     }
@@ -1022,7 +1126,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// The page a redirect without a location leads to. Route history redirects within the locale; a page that isn't live there any
     /// more is gone. A manual redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
     /// </summary>
-    private static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
+    internal static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
         ? routes.FirstOrDefault(r => r.Locale == redirect.Locale)
         : site.FallbackChain(redirect.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
 
@@ -1253,6 +1357,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
         }
         selection = CheckSelection(selection, scope.Schema, [type], EntryTypesOf(scope.Schema));
+        CheckCost(scope, selection, [type], 1);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         shaper.KnowRoutes(route.EntryId, routes);
@@ -1368,6 +1473,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var restricted = UsesRestrictedField(where, [], types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
+        CheckCost(scope, selection, types, limit, QueryCost.Search);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader);
         // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
@@ -1395,7 +1501,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
             QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
-        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))
+        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts), key))
         {
             // The next page of a search that fell back to full text goes on in full text (its cursor is full text's).
             fallback = true;
@@ -1480,7 +1586,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// kind of <c>resolve</c>, <c>resolveUrl</c> (its site picked by the URL's host, as <c>resolve.url</c> does), <c>entries</c>, <c>counts</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
     /// the single endpoint's parameters (<c>where</c> as JSON, <c>sort</c> as a string or a list). Each runs as its own
     /// engine call, concurrently, with one reference cache for the request, and yields exactly what the single endpoint
-    /// would (its body or its problem, with its cache tags). One failing doesn't fail the others. <paramref name="scopeFor"/>
+    /// would (its body or its problem, with its cache tags). One failing doesn't fail the others; together they stay within
+    /// one <see cref="QueryOptions.CostBudget"/>, or none runs. <paramref name="scopeFor"/>
     /// gives the scope for a sub-query's site (the transport checks the token there).
     /// </summary>
     public async ValueTask<IReadOnlyList<BatchItem>> BatchAsync(JsonObject batch, Func<string?, ValueTask<ReadScope>> scopeFor, DateTimeOffset now, CancellationToken ct)
@@ -1496,6 +1603,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't name a sub-query: names are letters, digits, - and _ (starting with a letter), and not 'meta'.", null,
                     [new ProblemError("/" + name, "badInput", "bad name")]);
             }
+        }
+        if (QueryCost.Over(options, [.. batch.Select(pair => (pair.Key, BatchCost(pair.Key, pair.Value)))]) is { } over)
+        {
+            throw over;
         }
         var cache = new QueryCache();
         var budget = new ExpansionBudget(options.MaxExpandedSize);
@@ -1530,6 +1641,41 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         // Together they are one answer: refused whole, as which of them went over it depends on which ran first.
         return budget.Exceeded ? throw budget.Refusal() : items;
     }
+
+    /// <summary>What a sub-query costs of the batch's budget; nothing when its parameters are refused, which it answers for itself when it runs.</summary>
+    private long BatchCost(string name, JsonNode? value)
+    {
+        try
+        {
+            var schema = Schema;
+            var (kind, args) = BatchArguments(name, value);
+            var types = Text(args, "type")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(schema.FindTypeOrAlias).OfType<ContentTypeSchema>().ToList() ?? [];
+            var page = QueryCost.PageSize(options, Int(args, "limit"));
+            long Cost(int items, int weight = 0) => QueryCost.Of(schema, SelectParser.Parse(Text(args, "select")), types, items, weight);
+            return kind switch
+            {
+                "entries" => Cost(page, Counted(args) ? QueryCost.Count : 0),
+                "counts" => QueryCost.Count + page,
+                "search" => Cost(page, QueryCost.Search),
+                "tree" => Cost(page, QueryCost.Tree),
+                "routes" => page,
+                _ => Cost(1),
+            };
+        }
+        catch (ProblemException)
+        {
+            return 0;
+        }
+    }
+
+    private static bool Counted(JsonObject args) => args["count"] switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        JsonValue v when v.TryGetValue<string>(out var t) && t == "exact" => true,
+        _ => throw Fail.Usage(UsageReason.BadInput, "count takes exact (or true).", null, [new ProblemError("/count", "badInput", args["count"]!.ToJsonString())]),
+    };
 
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
     {
@@ -1572,13 +1718,6 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "locale"), Text(args, "select"), now, ct).ConfigureAwait(false);
             case "entries":
                 var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(SortText)) : Text(args, "sort");
-                var count = args["count"] switch
-                {
-                    null => false,
-                    JsonValue v when v.TryGetValue<bool>(out var b) => b,
-                    JsonValue v when v.TryGetValue<string>(out var t) && t == "exact" => true,
-                    _ => throw Fail.Usage(UsageReason.BadInput, "count takes exact (or true).", null, [new ProblemError("/count", "badInput", args["count"]!.ToJsonString())]),
-                };
                 return await EntriesAsync(scope, new EntriesRequest
                 {
                     Type = Text(args, "type"),
@@ -1588,7 +1727,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     Limit = Int(args, "limit"),
                     Cursor = Text(args, "cursor"),
                     Select = Text(args, "select"),
-                    Count = count,
+                    Count = Counted(args),
                 }, ct).ConfigureAwait(false);
             case "counts":
                 return await CountsAsync(scope, new CountsRequest

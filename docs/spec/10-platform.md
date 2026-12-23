@@ -100,7 +100,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   - `draft` events (`entry.draftSaved` and similar draft-level events, which autosave produces often) are kept for
     90 days, matching draft checkpoints.
 
-  The log stays append-only. Expired `draft` events are removed by a declared, non-destructive maintenance job.
+  The log stays append-only: what happened is never changed. Two writes touch an event's text without its place or its cursor: deleting a
+  user pseudonymizes them, and a schema plan that renames a visibility group renames it in `entry.visibilityChanged`. Expired `draft` events are removed by a declared, non-destructive maintenance job.
 - **Read surfaces built on the log:**
   - entry history (`GET /entries/{id}/events`);
   - audit (`GET /events`);

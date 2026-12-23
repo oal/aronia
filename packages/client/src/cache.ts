@@ -63,8 +63,9 @@ export interface TagCacheOptions {
   /** The most bytes of bodies kept (the oldest go first). Default 64 MiB. A body larger than a quarter of it isn't kept. */
   maxBytes?: number;
   /**
-   * The most variants kept per path, across query strings and the headers a page varies on (`Vary: Host` included);
-   * further variants are rendered but not kept. Default 8. The host isn't part of the default key, so made-up `Host`
+   * The most variants kept per path, across query strings and the headers a page varies on (`Vary: Host` included).
+   * Default 8. A further one takes the place of an expired one, else of the one with a query string used longest ago:
+   * never of the address without one (when only such are kept, the further one is rendered and not kept). The host isn't part of the default key, so made-up `Host`
    * headers share the path's one page; a page that varies on it says so (`Vary: Host`), and the adapters keep pages
    * for hosts that are no origin of the site out of caches (`no-store`), so they never take a variant.
    */
@@ -99,6 +100,8 @@ interface CachedPage {
   site: string | null;
   storedAt: number;
   path: string;
+  /** Asked for with a query string that is part of its key. */
+  queried: boolean;
   /** The origin the page named (`Aronia-Origin`): it is served on that host only. */
   origin: string | null;
 }
@@ -282,6 +285,27 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     variants.add(key);
   }
 
+  /** The kept variant of a path that makes room for another: an expired one, else the one with a query used longest ago. */
+  function leastWanted(variants: Iterable<string>): string | undefined {
+    let queried: string | undefined;
+    for (const key of variants) {
+      const page = pages.get(key)!;
+      if (now() - page.storedAt >= ttl) return key;
+      if (page.queried) queried ??= key;
+    }
+    return queried;
+  }
+
+  /** Whether another variant of the path may be kept, dropping kept ones until it fits. */
+  function makeRoom(path: string): boolean {
+    for (let variants = byPath.get(path); variants !== undefined && variants.size >= maxVariants; variants = byPath.get(path)) {
+      const key = leastWanted(variants);
+      if (key === undefined) return false;
+      drop(key);
+    }
+    return maxVariants > 0;
+  }
+
   function fullKey(base: string, names: readonly string[], request: Request): string {
     if (names.length === 0) return base;
     // The host is the URL's (a request built from a URL may carry no Host header).
@@ -346,6 +370,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Refresh its place in the eviction order (the Map keeps insertion order).
         pages.delete(key);
         pages.set(key, hit);
+        const variants = byPath.get(hit.path);
+        variants?.delete(key);
+        variants?.add(key);
         const headers = new Headers(hit.headers);
         headers.set("X-Aronia-Cache", "hit");
         return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
@@ -371,10 +398,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           return withHeader(response, fullTags, shippedTags);
         }
         const storeKey = fullKey(base, vary, request);
-        const variants = byPath.get(url.pathname);
-        const known = pages.has(storeKey);
         const length = Number(response.headers.get("Content-Length") ?? "0");
-        if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
+        if (length > maxBytes / 4) {
           return withHeader(response, fullTags, shippedTags);
         }
         const body = await response.arrayBuffer();
@@ -385,7 +410,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
         const tags = [...new Set([...fullTags, ...shippedTags])];
         const pageSite = siteOf(fullTags) ?? siteOf(shippedTags);
-        if (body.byteLength <= maxBytes / 4 && !purgedSince(ticket, tags, pageSite)) {
+        if (body.byteLength <= maxBytes / 4 && !purgedSince(ticket, tags, pageSite) && (pages.has(storeKey) || makeRoom(url.pathname))) {
           const stored = new Headers(response.headers);
           if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
           else stored.delete(tagHeader);
@@ -402,6 +427,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
             site: pageSite,
             storedAt: now(),
             path: url.pathname,
+            queried: url.search.length > 1 && base !== keyOf(new URL(url.pathname, url)),
             origin: response.headers.get(ORIGIN_HEADER),
           });
         }

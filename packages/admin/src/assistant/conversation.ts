@@ -142,19 +142,20 @@ const openChannel = (): BroadcastChannel | null => (typeof BroadcastChannel === 
 /** Forgets this tab's conversations when another tab signs out; returns the end of listening. */
 export function forgetWithOtherTabs(): () => void {
   const channel = openChannel();
-  if (channel) channel.onmessage = () => forgetInThisTab();
+  if (channel) channel.onmessage = () => forgetConversationsHere();
   return () => channel?.close();
 }
 
 /** Forgets every user's conversation (on sign-out), in this tab and in the browser's other open ones. */
 export function forgetConversations(): void {
-  forgetInThisTab();
+  forgetConversationsHere();
   const channel = openChannel();
   channel?.postMessage("signed out");
   channel?.close();
 }
 
-function forgetInThisTab(): void {
+/** Forgets every user's conversation in this tab. */
+export function forgetConversationsHere(): void {
   try {
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
@@ -340,7 +341,7 @@ export function liveAfter(live: LiveTurn, event: TurnEvent): LiveTurn {
 }
 
 /** The tools that only read: any other may change something (a module's own included). */
-const READ_TOOLS = new Set(["get_entry", "find_entries", "search", "list_tree", "where_used", "get_history", "get_version", "diff_versions", "get_changeset", "validate_changeset"]);
+const READ_TOOLS = new Set(["get_entry", "find_entries", "search", "list_tree", "where_used", "get_history", "get_version", "diff_versions", "get_changeset", "validate_changeset", "list_redirects", "check_address"]);
 
 /**
  * What a turn cut short changed, or may have: its write steps that ended well, and those nobody saw the end of.

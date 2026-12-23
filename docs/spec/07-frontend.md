@@ -1232,13 +1232,15 @@ Pick the read by what the navigation is:
     each with `hasChildren`, which says whether to draw an arrow that opens it. A section of thousands of children
     pages by `next` (`cms.pages(...)`), so a long list can load as it scrolls.
   - *A whole structure* (a site's or section's whole menu, a mega-menu, a client-side tree, a static build's
-    navigation): `cms.tree({ root, depth, maxNodes })` walks every page of the walk and returns `{ root, truncated }`,
+    navigation): `cms.tree({ root, depth, maxNodes, pageSize })` walks every page of the walk and returns `{ root, truncated }`,
     `root` nested (each page with `children`, siblings in order). It stops at `maxNodes` pages (10 000 by default),
     and then `truncated` is true. The tree may change while it reads: when a page's `meta.treeVersion` differs from
     the first page's, it starts over once; if it changes again, it keeps what it read and drops pages it saw twice and
     pages whose parent it didn't see. A walk whose root stopped being live is a `not_found` error. Each page is up to
     500 pages of the tree in one request, a few milliseconds at the host, so even 100 000 pages are 201 requests
-    (about 3 s); read a tree that size at build time or behind a cache rather than per request. `nestTree(items)`
+    (about 3 s); read a tree that size at build time or behind a cache rather than per request. `pageSize` (1 to 500) asks
+    for fewer at a time, for a `select` that costs more than a request may at 500 (`usage`/`tooComplex`,
+    [06](06-api.md#query-api)). `nestTree(items)`
     nests pages read by hand, such as from `cms.pages(cms.q.tree(...))`.
 - **A huge section listed as content** (an archive of thousands of articles under one parent, sorted by date):
   `cms.entries(type, { where: { parent: id }, sort, limit })`, paged by `next` (`count: "exact"` gives the number of
@@ -1507,7 +1509,8 @@ admin's origin and the site must let the admin frame it.
   ([Component views](#component-views)). `entryScope` and `componentScope` are the rule for code that builds an address
   itself; the engine's marks, Razor's `ViewOf.ScopeOf` and these run the same fixture (`tests/fixtures/addresses`). Clicking a region in the admin's iframe posts
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
-  framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
+  framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (only when the address holds
+  an entry's id, a locale and a field's path as the CMS writes them, since the command is pasted into a terminal; regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
   styles sit in a cascade layer (`@layer aronia`), so any rule of the site's wins (but for the colour of the
   badge's link, which a site's `a { color }` would make unreadable), and take the regions' look from custom properties
@@ -1658,7 +1661,7 @@ frame without a confirmed admin origin never carry it.
   text up to each mark, marks removed, with its UTF-16 span in the marked string; text after the last mark is a piece
   with a null address); `stegaClean` removes every `U+2064` with the run of mark characters after it and a closing
   `U+2064`, so a mark that doesn't decode, or one cut short by a `slice`, goes too, while a zero-width joiner in an
-  emoji stays. A mark that doesn't decode is junk: removed by all three, never an address. The C# side is
+  emoji stays. Nothing that is left holds a `U+2064`, so no mark is either, also where one was inside another. A mark that doesn't decode is junk: removed by all three, never an address. The C# side is
   `Aronia.Content.Stega` (`Mark`, `Encode`, `Decode`, `Split`, `Clean`); both suites run the fixtures
   (`StegaFixtureTests`, `stega.test.ts`).
 - **The engine.** `ReadScope.Stega` (only ever true for a preview stack) is set from the header and
@@ -1690,7 +1693,9 @@ frame without a confirmed admin origin never carry it.
   `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
   every well-formed mark (one that decodes to an address) from text, link fields, rich-text text nodes and rich text's
   attributes (a link's `title`, `href`, `anchor` and `query`, a heading's `id`, a code block's `language`) on every write
-  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`), and one that taking
+  out another brings together, so no stored text holds an address (the fixtures' `nested` cases; each text of a rich-text
+  value is read by itself); junk is kept, as text
   someone may have meant.
 - **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
   fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
@@ -2264,7 +2269,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   known site) and `x:{site}` the collapsed ones. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
   that isn't kept), the default key is the path, without the host (made-up `Host` headers share the path's one page),
   drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
-  at most 8 variants of a path are kept (query strings and the headers it varies on). `Vary: Host` puts the URL's host
+  at most 8 variants of a path are kept (query strings and the headers it varies on): one more takes the place of an expired
+  one, else of the one with a query used longest ago, never of the address without a query. `Vary: Host` puts the URL's host
   in the key: the adapters send it on a site with a host per locale, which serves a different page at `/` on each
   host, and send pages for a host that is no origin of the site `no-store`, so made-up hosts never take a variant. On
   other sites the adapters name the page's origin (`Aronia-Origin`, `ORIGIN_HEADER`): a kept page is served on that
@@ -2295,6 +2301,7 @@ What a front end does for the optional [statistics module](10-platform.md#statis
   and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing. A search box uses
   `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
   opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
+  The Razor components ask for their script with a low priority, after the page's stylesheets and fonts.
 - **On the server**, for bots. `aroniaHandler`, `aroniaMiddleware` and the Razor site's endpoints see each page's response **outside the page cache**. A page
   carries its entry and locale in an internal header, `Aronia-Entry`, that the cache keeps and the adapter removes on the way out, so a cached page
   counts too. Only a request that looks automated is looked at further.

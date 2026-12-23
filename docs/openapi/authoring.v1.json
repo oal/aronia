@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:263c5634ecfa36de6ca2546636d9ff1cbb1c365cf18ae626e9cc5064f2d85f85"
+    "x-aronia-catalog-hash": "sha256:0d808a1d40ad8e5b99245cad507ba71106d22b2d7d1b53cb0e3fbd4652be7f97"
   },
   "servers": [
     {
@@ -7724,6 +7724,315 @@
           "conflict/changesetNotPublished",
           "refused/missingPermission",
           "usage/badInput"
+        ]
+      }
+    },
+    "/redirects": {
+      "get": {
+        "operationId": "redirects.list",
+        "summary": "A site's redirects as the shared drafts (or a changeset) have them, a page at a time: the redirect entries people made, by address, then what moved pages left at their old addresses (route history), each until it expires. Each says from which address it leads, to which page (its title and URL) or URL, and with which status; q looks in all of that.",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "manual",
+                "moved",
+                null
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "draft",
+                "published",
+                "changed",
+                "scheduled",
+                "deleted",
+                null
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "editedBy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 100
+            },
+            "explode": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectsListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/site",
+          "not_found/changeset",
+          "usage/badInput",
+          "usage/badCursor"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A site's redirects",
+            "value": {
+              "site": "main"
+            }
+          },
+          {
+            "summary": "Those that mention the news",
+            "value": {
+              "site": "main",
+              "q": "news"
+            }
+          },
+          {
+            "summary": "What moved pages left",
+            "value": {
+              "site": "main",
+              "origin": "moved",
+              "limit": 100
+            }
+          },
+          {
+            "summary": "Not published yet, as a changeset has them",
+            "value": {
+              "site": "main",
+              "status": "draft",
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
+          }
+        ]
+      }
+    },
+    "/redirects/check": {
+      "get": {
+        "operationId": "redirects.check",
+        "summary": "Where one address leads on the published site, by the same rules as resolve: each redirect a visitor is sent on by (a redirect entry, or what a moved page left), and how it ends: a page, another site, a loop, something gone or nothing. With each step, a redirect from there that is drafted and not published, as the shared drafts (or a changeset) have it.",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "address",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectsCheckResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/site",
+          "not_found/host",
+          "not_found/changeset",
+          "usage/badInput",
+          "usage/missingLocale"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A path",
+            "value": {
+              "site": "main",
+              "address": "/old-page"
+            }
+          },
+          {
+            "summary": "A full URL, which names the site (and with a host per locale, the locale)",
+            "value": {
+              "address": "https://www.example.com/old-page"
+            }
+          },
+          {
+            "summary": "With what a changeset would publish from there",
+            "value": {
+              "site": "main",
+              "address": "/old-page",
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
+          }
         ]
       }
     },
@@ -39701,6 +40010,1294 @@
           "secret"
         ]
       },
+      "RedirectsCheckInput": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectsCheckResult": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "page",
+              "elsewhere",
+              "loop",
+              "gone",
+              "nothing"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redirect": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "manual",
+                        "moved",
+                        "fallback",
+                        "alias"
+                      ]
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "location": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "entry": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "locale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "enum": [
+                            "unpublished",
+                            "published",
+                            "changed"
+                          ]
+                        },
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "locales": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "parent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "statuses": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "locale": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "enum": [
+                                  "unpublished",
+                                  "published",
+                                  "changed"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "locale",
+                              "status"
+                            ]
+                          }
+                        },
+                        "lastEdit": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "by": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "user",
+                                    "service",
+                                    "system"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "client": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "id",
+                                "client",
+                                "name"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "at",
+                            "by"
+                          ]
+                        },
+                        "scheduledAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "deleted": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "leases": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "locale": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "layer": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uuid"
+                              },
+                              "actor": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "user",
+                                      "service",
+                                      "system"
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "client": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "origin": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "id",
+                                  "client"
+                                ]
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "since": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "expiresAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "locale",
+                              "layer",
+                              "actor",
+                              "name",
+                              "since",
+                              "expiresAt"
+                            ]
+                          }
+                        },
+                        "asset": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "sha256": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "mediaType": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "size": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "width": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "height": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "focalPoint": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number"
+                                },
+                                "y": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          },
+                          "required": [
+                            "sha256",
+                            "name",
+                            "mediaType",
+                            "size",
+                            "width",
+                            "height"
+                          ]
+                        },
+                        "unplacedChildren": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "layer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "shared",
+                            null
+                          ]
+                        },
+                        "visibility": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "visibilityChanged": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "locale",
+                        "title",
+                        "status",
+                        "site",
+                        "url",
+                        "locales",
+                        "parent",
+                        "updatedAt"
+                      ]
+                    },
+                    "movedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "origin",
+                    "from",
+                    "status",
+                    "location"
+                  ]
+                },
+                "page": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "visibility": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "title",
+                    "url",
+                    "locale",
+                    "visibility"
+                  ]
+                },
+                "waiting": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "manual",
+                        "moved"
+                      ]
+                    },
+                    "from": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "to": {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "live": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "type",
+                        "title",
+                        "url",
+                        "live"
+                      ]
+                    },
+                    "entry": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "locale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "enum": [
+                            "unpublished",
+                            "published",
+                            "changed"
+                          ]
+                        },
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "locales": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/locales"
+                        },
+                        "parent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "statuses": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/statuses"
+                        },
+                        "lastEdit": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/lastEdit"
+                        },
+                        "scheduledAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "deleted": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "leases": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/leases"
+                        },
+                        "asset": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/asset"
+                        },
+                        "unplacedChildren": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "layer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "shared",
+                            null
+                          ]
+                        },
+                        "visibility": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/visibility"
+                        },
+                        "visibilityChanged": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "locale",
+                        "title",
+                        "status",
+                        "site",
+                        "url",
+                        "locales",
+                        "parent",
+                        "updatedAt"
+                      ]
+                    },
+                    "rights": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "variant": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "invariant": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "variant",
+                        "invariant"
+                      ]
+                    },
+                    "movedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "origin",
+                    "from",
+                    "locale",
+                    "status",
+                    "to"
+                  ]
+                }
+              },
+              "required": [
+                "address",
+                "locale"
+              ]
+            }
+          }
+        },
+        "required": [
+          "site",
+          "outcome",
+          "steps"
+        ]
+      },
+      "RedirectsListInput": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "q": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "manual",
+              "moved",
+              null
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "draft",
+              "published",
+              "changed",
+              "scheduled",
+              "deleted",
+              null
+            ]
+          },
+          "editedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RedirectsListResult": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": "string"
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "manual",
+                    "moved"
+                  ]
+                },
+                "from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "locale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "integer"
+                },
+                "to": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "live": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "type",
+                    "title",
+                    "url",
+                    "live"
+                  ]
+                },
+                "entry": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "unpublished",
+                        "published",
+                        "changed"
+                      ]
+                    },
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "locales": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "parent": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "statuses": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "enum": [
+                              "unpublished",
+                              "published",
+                              "changed"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "status"
+                        ]
+                      }
+                    },
+                    "lastEdit": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "by": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client",
+                            "name"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "by"
+                      ]
+                    },
+                    "scheduledAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "deleted": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "leases": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "layer": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
+                          "actor": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "enum": [
+                                  "user",
+                                  "service",
+                                  "system"
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "client": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "origin": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "id",
+                              "client"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "layer",
+                          "actor",
+                          "name",
+                          "since",
+                          "expiresAt"
+                        ]
+                      }
+                    },
+                    "asset": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "mediaType": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "size": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "width": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "height": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "focalPoint": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "sha256",
+                        "name",
+                        "mediaType",
+                        "size",
+                        "width",
+                        "height"
+                      ]
+                    },
+                    "unplacedChildren": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "layer": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "shared",
+                        null
+                      ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "visibilityChanged": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "locale",
+                    "title",
+                    "status",
+                    "site",
+                    "url",
+                    "locales",
+                    "parent",
+                    "updatedAt"
+                  ]
+                },
+                "rights": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "variant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invariant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "variant",
+                    "invariant"
+                  ]
+                },
+                "movedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "origin",
+                "from",
+                "locale",
+                "status",
+                "to"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "site",
+          "changeset",
+          "items",
+          "next"
+        ]
+      },
       "RolesListInput": {
         "type": "object",
         "additionalProperties": false
@@ -48549,8 +50146,8 @@
           {
             "code": "usage",
             "reason": "tooComplex",
-            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields, or the cost budget of what it asks for with its variables bound; a where with too many terms; a Query API request body that is too large; an answer whose references and shared components come to too much.",
-            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; an answer whose references and shared components come to too much.",
+            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
           },
           {
             "code": "usage",

@@ -5,13 +5,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
-import { RichText } from "@aronia-cms/react";
 import { fromMarkdown, MarkdownTooLargeError, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite } from "../app.js";
 import { siteLabelOf } from "../model/site.js";
-import { reviewMarks } from "../components/FieldDiff.js";
+import { ReviewText } from "../components/ReviewText.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon, type IconName } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
@@ -97,14 +96,14 @@ function markdownDoc(text: string): RichTextValue | null {
   }
 }
 
-/** The assistant's text, as Markdown rendered by the admin's rich-text renderer. */
+/** The assistant's text, as Markdown rendered by the admin's rich-text renderer, with the host each external link goes to. */
 export function AssistantText({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const { t } = useI18n();
   const doc = useMemo(() => markdownDoc(text), [text]);
   return (
     <div className="assistant-text rich-text" data-streaming={streaming ? "" : undefined} data-testid="assistant-text">
       <span className="visually-hidden">{t("assistant.says")} </span>
-      {doc ? <RichText value={doc} marks={reviewMarks} /> : <p>{text}</p>}
+      {doc ? <ReviewText value={doc} show="host" /> : <p>{text}</p>}
     </div>
   );
 }
@@ -136,6 +135,10 @@ export function toolWords(tool: string, input: JsonObject, title: string | null,
         return t("assistant.tool.get_changeset");
       case "validate_changeset":
         return t("assistant.tool.validate_changeset");
+      case "list_redirects":
+        return t("assistant.tool.list_redirects");
+      case "check_address":
+        return t("assistant.tool.check_address", { address: textOf(input["address"]) ?? "…" });
       case "request_review":
         return t("assistant.tool.request_review");
       case "create_entry":

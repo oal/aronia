@@ -54,6 +54,32 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Redirects_are_listed_and_an_address_is_followed_to_its_end()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        var list = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "blog")).Ok().Data!["items"]!.AsArray();
+        Assert.Contains(list, i => (string?)i!["from"] == "/blog/*" && (int)i["status"]! == 308 && (string?)i["origin"] == "manual");
+        Assert.DoesNotContain(list, i => (string?)i!["from"] == "/about-us");
+        var first = (await cli.RunAsync("redirects", "ls", "--site", "main", "--limit", "1")).Ok();
+        Assert.NotNull(first.Envelope["meta"]!["next"]);
+        Assert.Equal("badInput", (string?)(await cli.RunAsync("redirects", "ls")).Problem["reason"]);
+
+        var check = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main")).Ok().Data!;
+        Assert.Equal(("page", 2), ((string?)check["outcome"], check["steps"]!.AsArray().Count));
+        Assert.Equal("nothing", (string?)(await cli.RunAsync("redirects", "check", "/nowhere", "--site", "main")).Ok().Data!["outcome"]);
+
+        // For a person: from → to, and the way there line by line.
+        var text = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main", "--text")).Out;
+        Assert.Contains("/about-us  301 (manual, ", text, StringComparison.Ordinal);
+        Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
+        Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Verbs_read_and_write_through_operations_and_an_agents_publish_needs_a_confirmation()
     {
         await using var host = await SampleHost.StartAsync();
@@ -579,6 +605,97 @@ public sealed class CliCommandTests
         await cli.LoginAsync(agent: true);
         var agent = await cli.RunAsync("users", "invite", "kim@example.com", "--link");
         Assert.Equal("personRequired", (string?)agent.Problem["reason"]);
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example.org/approve")]
+    [InlineData("file:///srv/approve.html")]
+    [InlineData("tel:12345")]
+    [InlineData("\\\\elsewhere.example.org\\approve")]
+    public async Task An_approval_page_that_isnt_on_the_host_is_neither_opened_nor_printed(string page)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var opened = new List<string>();
+        cli.Browser = url => { opened.Add(url); return true; };
+        var cs = (await host.ExecuteAsync(new Aronia.Operations.Changesets.CreateChangeset { Title = "Autumn" })).Id;
+        await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject { ["name"] = "Ada" } });
+
+        // As the host answers, its pages open.
+        (await cli.RunAsync("cs", "approve", cs.ToString())).Ok();
+        (await cli.RunAsync("schema", "approve")).Ok();
+        Assert.Equal($"http://localhost/admin/changesets/{cs}", opened[0]);
+        Assert.StartsWith("http://localhost/admin/schema/plans/", opened[1], StringComparison.Ordinal);
+        opened.Clear();
+
+        cli.WrapHandler = inner => new RewriteHandler(inner, "approvalPath", page);
+        foreach (var args in new string[][] { ["cs", "approve", cs.ToString()], ["cs", "approve", cs.ToString(), "--no-browser"], ["schema", "approve"], ["schema", "approve", "--no-browser"] })
+        {
+            Assert.Equal("addressElsewhere", (string?)(await cli.RunAsync(args)).Problem["reason"]);
+        }
+        // The review was asked for all the same: only the page's address is left out.
+        var review = (await cli.RunAsync("cs", "review", cs.ToString())).Ok();
+        Assert.Equal("in_review", (string?)review.Data!["state"]);
+        Assert.Null(review.Data["approvalUrl"]);
+        Assert.Empty(opened);
+    }
+
+    [Theory]
+    [InlineData("file:///srv/invitation.html")]
+    [InlineData("tel:12345")]
+    public async Task A_link_the_host_hands_over_is_a_web_address(string link)
+    {
+        await using var host = await Aronia.Testing.AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().AddIdentity(), null,
+            new Dictionary<string, string?> { ["Aronia:Sites:main:PreviewUrl"] = "https://www.example.com" });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        // A site's preview address is the site's own, often on another host.
+        Assert.StartsWith("https://www.example.com/", (string?)(await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["url"], StringComparison.Ordinal);
+
+        var opened = new List<string>();
+        cli.Browser = url => { opened.Add(url); return true; };
+        var unconfirmed = await cli.RunAsync("users", "invite", "ola@example.com", "--open");
+        cli.WrapHandler = inner => new RewriteHandler(new RewriteHandler(inner, "link", link), "url", link);
+        var invited = (await cli.RunAsync("users", "invite", "ola@example.com", "--open", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.Empty(opened);
+        Assert.Null(invited.Data!["link"]);
+        Assert.Null((await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["url"]);
+    }
+
+    /// <summary>A host that answers with another value for one property, wherever it is.</summary>
+    private sealed class RewriteHandler(HttpMessageHandler inner, string property, string value) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/operations", StringComparison.Ordinal) || JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) is not { } body)
+            {
+                return response;
+            }
+            Rewrite(body);
+            response.Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+            return response;
+        }
+
+        private void Rewrite(JsonNode? node)
+        {
+            if (node is JsonObject obj)
+            {
+                foreach (var name in obj.Select(p => p.Key).ToList())
+                {
+                    if (name == property && obj[name] is JsonValue)
+                    {
+                        obj[name] = value;
+                    }
+                    Rewrite(obj[name]);
+                }
+            }
+            foreach (var item in node as JsonArray ?? [])
+            {
+                Rewrite(item);
+            }
+        }
     }
 
     [Fact]

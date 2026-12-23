@@ -547,6 +547,13 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A site's redirects from route history that haven't expired, exact and prefix (<see cref="RouteRow.AnchorPath"/> is where a prefix that
+    /// follows an anchor leads now), by locale, path and id, after <paramref name="after"/>. Reads an index range: what <paramref name="limit"/> asks for, and the manual
+    /// redirects between them.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetHistoryRedirectsAsync(string siteId, HistoryRedirectPosition? after, int limit, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when the path stopped being the entry's, then by id).</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
 
@@ -1162,9 +1169,10 @@ public interface IContentStore
 
     /// <summary>
     /// Active entries whose visibility names a visibility group: their own (as the shared draft has it), their effective
-    /// one, or a changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
+    /// one while they are live (with <paramref name="takenDown"/>, also the one an entry that went was last live with), or a
+    /// changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
     /// </summary>
-    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken cancellationToken);
+    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, bool takenDown, CancellationToken cancellationToken);
 
     /// <summary>The distinct stored visibility values that name a group (entries, versions, documents, recorded changes).</summary>
     ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken cancellationToken);
@@ -1172,7 +1180,6 @@ public interface IContentStore
     /// <summary>Replaces a stored visibility value wherever it is stored (a group's rename, value by value).</summary>
     ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken cancellationToken);
 
-    /// <summary>Renames a group in read tokens' groups.</summary>
     /// <summary>
     /// Removes the search documents (published, draft and vector chunks) of entries of these types (M20-B: a field's
     /// visibility changed, so what the index holds of them must not outlive the change); indexed again after
@@ -1180,7 +1187,14 @@ public interface IContentStore
     /// </summary>
     ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
+    /// <summary>Renames a group in read tokens' groups.</summary>
     ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Renames a group in the visibilities <c>entry.visibilityChanged</c> events carry, so who could read an entry before
+    /// is still answered for the group under its new key. What an event doesn't say it still doesn't.
+    /// </summary>
+    ValueTask RenameEventGroupAsync(string from, string to, CancellationToken cancellationToken);
 
     /// <summary>Entries of a type with their placement and visibility, for recomputing effective visibility.</summary>
     ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken cancellationToken);

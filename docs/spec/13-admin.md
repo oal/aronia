@@ -105,6 +105,16 @@ and Settings, which only the sheet holds. Left out for want of data the admin ha
 (the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
+### One person per page
+
+A page is one person's from its first token until it is closed. When they sign out, the browser's other tabs hear it (a
+`BroadcastChannel`, once the host has ended the session) and go to the sign-in page. A tab that slept through it finds out at its
+next token: when that is another person's, the call isn't repeated. Either way the page is taken down first, with its open forms, what
+was typed in them and everything it had read, and with what the tab keeps for the person (the changeset it works in, what it kept over
+a step-up, the assistant's conversations); nothing asks about unsaved text, since nobody here can save it. The address then loads again for
+whoever is signed in. The same person signing in again goes on where they were. *As built*: `Session` in `src/session.ts`
+(`followSignOut`, the environment's `drop` in `main.tsx`), `session.test.ts`.
+
 ### Pages that load when opened
 
 Most pages are scripts of their own, loaded when first opened (`lazyPage` in `src/lazyPage.ts`, for every such route in `router.tsx`),
@@ -1284,8 +1294,8 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, and `budge
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser's open tabs, as for the recent entries; a tab another person signs in
-  to drops what it shows and the turn on its way. A duplicated tab starts with a copy (the
+  Signing out forgets every user's in the browser's open tabs, as for the recent entries, and ends the turn on its way
+  ([One person per page](#one-person-per-page)). A duplicated tab starts with a copy (the
   browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
   the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
@@ -1468,10 +1478,37 @@ its entries by key with New for another key. Type names are the manifest's label
   newest first, is left out of it); the filters fold behind a button on a phone, where a select sorts instead of the
   headers. "Show more" continues the cursor. New creates an entry of the type and opens it; deleted rows have Restore.
   `site` is sent for routed and singleton types only.
+- **Redirects** have a view of their own in place of the list ([below](#redirects)).
 - **Singletons** open their entry (`entries.singleton`); one not made yet is created (empty) when the person may create
   entries, then opened; if someone made it meanwhile (`singletonExists`), theirs is read again and opened. A keyed
   type's entries come from `entries.find` sorted by title. "New {type}" uses the type's label as a noun (lower case
   first letter unless it is an acronym; "Opprett {type}" in Norwegian, which has no gender-free "new").
+
+### Redirects
+
+*As built (#525)*. The list of the model's redirect type (`/admin/content/types/{type}` where the type has `redirects`; `pages/content/Redirects.tsx`,
+loaded when opened) shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those
+moved pages left. The columns are the address, where it leads (the page's title and URL, or the address), the type (301, 302, 307, 308) and
+the status, which for a moved page's says so, with how long it is kept under the address. A row opens in the entry editor; it can be
+deleted and restored as in any list, and in the shared draft published from the row through the editor's own publish dialog, or sent for review where
+that needs approval. In a changeset the rows are as it has them, and it is published whole.
+
+- **One search box** filters by address and target. What reads as an address (it starts with `/`, `http://` or `https://`) is also looked up with
+  `redirects.check`, and the answer shows above the table (`AddressTrace.tsx`): how it ends, then each step with the redirect that sends a visitor on.
+  Two redirects or more on the way to a page, from one a person made, get a hint that it could lead straight there. Where
+  nothing answers, **Create redirect** opens the form with the address filled in, unless one from there waits to be published: then that
+  one is offered.
+- **New redirect** opens a form at the top of the table (`RedirectForm.tsx`): the address, where it leads (a typed address, or a page from the entry
+  picker), and the type; the locale too on a site with a host per locale. A full URL may be pasted as the address: the core says whether it is the
+  site's, and in which locale (`redirects.check`). It is an ordinary entry, drafted where the tab's edits go
+  (`createRedirect.ts`, shared with Statistics' Create redirect). The core's refusal shows in the form with what was typed kept, and its warnings when it is made.
+- **Filters** are in the address, with the search: all, added by people, from moved pages, a status, deleted, and Edited by me. Links to the plain list's
+  filters work as before. The list is by address: unlike the other lists it isn't sorted by title or last edit.
+- The view is one site's: under All sites the redirect type isn't offered, as before.
+
+What an address does, what may be made and what may be published are the core's answers; the view has no rule about redirects.
+`test/redirects.test.tsx` holds it, on `testing/redirectFixtures.ts`, which the stories and the demonstration's `redirects` scene share;
+`E2E_ONLY=redirects` runs its browser flow (screenshots in `artifacts/admin-shots/redirects/`).
 
 ## Assets
 
@@ -1782,13 +1819,26 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
   the placeholders, Looked at, and Norwegian in dark.
 
+#### Where a link goes
+
+A link's text can say anything, so whoever reviews or follows it is told where it goes. In rich text shown for review (a
+changeset's changes, on its page and in the compare route's drawer alike, an entry's history, a conflict) an external link's whole
+address follows its text in parentheses, and an internal link's entry by title with its query and anchor; the link's title too. The
+assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A link that bold or other
+marks split says it once, and one whose text is its address (or, in an answer, its host) says nothing more. Characters nobody sees
+are written percent-encoded, a host that isn't plain from its address (behind a user name, in letters of another script) is named after it,
+and the note keeps its own direction whatever the link's text holds. A link field's address is shown the same way. In a diff a link inserted or deleted whole takes its address with it; when only a word of its text
+changed, the address stands beside them, unchanged. *As built*: `model/links.ts` and `components/ReviewText.tsx`; `links.test.tsx`,
+`diff.test.ts`, `field-diff.test.tsx`.
+
 **As built (M24-C).** The ways in and the better diffs.
 
 - **Rich text inline** (`model/diff.ts`'s `diffRichText`, `components/FieldDiff.tsx`'s `RichTextDiff`): one column instead of two
   sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
   removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
-  marks, matched by text alone; kept text takes the after side's marks; a line break is its own token), shown as `<ins>` and `<del>`
+  marks, matched by their text and the link they are in, so a word whose link was added, changed or removed is deleted and inserted;
+  other marks aren't compared, and kept text takes the after side's; a line break is its own token), shown as `<ins>` and `<del>`
   in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or
   added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). It stays linear-ish: the common
   start and end are matched first, and the rest is compared cell by cell only up to `DIFF_LIMITS` (250 000 cells per comparison,
@@ -2449,6 +2499,7 @@ model attribute, built in M11.
 |---|---|
 | `[Display]` (types, fields, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
 | `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
+| `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
 | `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
 | `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |

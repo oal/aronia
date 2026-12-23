@@ -446,7 +446,7 @@ by the text, `spark` among them.
 - **The changeset card** (`.assistant-changeset`): a 3 px edge in the changeset's colour (`--cs`, as the working-in
   switch), its title in ink 600, the count in `--text-2`, Open and Preview as small buttons.
 - **The log** (`.assistant-log`, `role="log"`): the person's messages right-aligned on `--accent-soft`; the assistant's
-  text as rich text, flush left; tool rows (`.assistant-tool`) in `--text-sm` with an outcome icon, the entry as a link;
+  text as rich text, flush left, an external link's host after its text (`.link-note`); tool rows (`.assistant-tool`) in `--text-sm` with an outcome icon, the entry as a link;
   a refusal or an expired confirmation in `--attn`.
 - **The confirmation card** (`.assistant-confirm`): `--attn`'s edge, the dry run as a short list, Apply (primary) and
   Don't.
@@ -531,6 +531,13 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
   `--surface-2` box.
 
+### An address's way (Redirects)
+
+`AddressTrace` is a panel with the answer as its heading and an ordered list of steps: a 30 px dot per address, joined by a hairline, with
+the address in the monospace face and what happens there in `--text-2`. The last dot carries the outcome in shape and colour: a check on `--success-soft`,
+a warning on `--danger-soft`, neutral for another site. What can be done about it sits under a hairline at the end. A form that adds a
+row opens inside the table's card, on `--surface-2`, never in a dialog; addresses are monospace wherever they stand (`.redirect-path`).
+
 ### Charts (Statistics)
 `components/Charts.tsx`, drawn as SVG attributes and classes (never a `style`), in one tone (`.chart-people`, `.chart-ai`).
 - **The line** (`LineChart`): a 2 px line over a faint fill, three hairline gridlines with whole numbers in `--text-3`, three or four
@@ -553,6 +560,8 @@ close button. It never leaves by itself and there is one at a time; use it only 
   "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
   (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
   blocks fold into a quiet `<details>` (`.block-same`).
+- **Where a link goes** (`.link-note`, `ReviewText`): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and
+  regular whatever the text's marks; inside `<ins>` or `<del>` when the link went or came whole.
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
   (`.diff-asset`).
 - **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link
