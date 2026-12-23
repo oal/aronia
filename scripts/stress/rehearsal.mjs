@@ -714,7 +714,7 @@ await step(5, "Approvals: four-eyes with step-up in /admin; direct publishes ref
     }
     await shot(dana, "four-eyes");
     const said = ((await dana.page.textContent("main").catch(() => "")) ?? "").replace(/\s+/g, " ");
-    const approvedByDana = /Approved\. It can be published/.test(said);
+    const approvedByDana = /Approved\. This changeset is ready to publish/.test(said);
     c.expect(!approvedByDana, `Dana can't approve it: Dex sends no second-factor claim (amr), so her provider sign-in is no step-up (${offered ? "Approve offered" : "no Approve button"}; ${dana.page.url().replace(origin, "")}: "${said.slice(0, 200)}")`, `Dana approved her own changeset: ${said.slice(0, 200)}`);
   }
   // Ola approves in the browser: a step-up if her passkey sign-in is older than the window.
@@ -724,11 +724,11 @@ await step(5, "Approvals: four-eyes with step-up in /admin; direct publishes ref
   await ola.page.getByRole("button", { name: "Approve", exact: true }).click();
   const outcome = await Promise.race([
     ola.page.waitForURL(/\/auth\/step-up/, { timeout: 20_000 }).then(() => "step-up"),
-    ola.page.getByText("Approved. It can be published").waitFor({ timeout: 20_000 }).then(() => "approved"),
+    ola.page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 20_000 }).then(() => "approved"),
   ]).catch((e) => `neither: ${e.message.split("\n")[0]}`);
   if (outcome === "step-up") {
     await ola.page.getByRole("button", { name: "Confirm with your passkey" }).click();
-    await ola.page.getByText("Approved. It can be published").waitFor({ timeout: 20_000 });
+    await ola.page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 20_000 });
   }
   await shot(ola, "approved");
   c.expect(outcome === "approved" || outcome === "step-up", `Ola approved in /admin (${outcome === "step-up" ? "after a step-up with her passkey" : "her passkey sign-in is a step-up within the window"})`, `approve: ${outcome}`);

@@ -61,6 +61,7 @@ mkdir -p "$WORK"
 cd "$ROOT"
 
 step "Publishing the sample host as native AOT"
+rm -rf samples/Example.Cms/obj/Release/net10.0/linux-x64/native
 dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$WORK/host" >"$WORK/publish.log" 2>&1 || { tail -30 "$WORK/publish.log" >&2; fail "the AOT publish failed"; }
 if grep -E '(warning|error) IL[0-9]{4}' "$WORK/publish.log" >&2; then fail "the AOT publish has trim or AOT warnings"; fi
 BINARY="$WORK/host/Example.Cms"

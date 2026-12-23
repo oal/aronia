@@ -1609,7 +1609,7 @@ frame without a confirmed admin origin never carry it.
   - the same inside components and objects, by key;
   - a shared component's fields, in a component field or in rich text, with its own entry's address: `{id}:{locale}:{path}`
     with the path from that entry's root and the locale of its document as read (`sys.locale`: the reading locale, or one
-    from its fallback chain), so the admin opens the shared entry. Its fields follow the same rules as any entry's.
+    from its reading chain), so the admin opens the shared entry. Its fields follow the same rules as any entry's.
 
   Never: slugs, links, enums, numbers, dates and times, references' ids, keys, assets and their blobs, `[Unique]` text
   (it is an identifier), `[Hidden]` fields, `sys`, route paths and anything the engine computes for addressing. A model
@@ -2472,12 +2472,13 @@ The adapters' helpers for it are `resolveOfRequest`, `localeOfRequest` and `redi
 (nginx's `proxy_set_header Host $host;`, Caddy and most platforms do by default), or redirects aliases to their
 origins itself before the front end; a proxy that sends its upstream's name makes every request an unknown host.
 A reference, a link, a breadcrumb or an entry names the locale its URL is in (`sys.locale` on a stub, a breadcrumb and
-an entry, `locale` on an internal link, [06](06-api.md#entries-components-and-references-on-the-wire)): under fallback a page live in another locale only is served on the
-reading locale's host at its fallback route, so the URL is the reading locale's (an entry served that way has its own
-URL among `sys.alternates`, which `alternateLinks` and `canonicalUrl` use). `urlOf(target, { site, locale })`
-(`@aronia-cms/client`) makes such a URL absolute when it is in another locale than the page (for an entry,
-`sys.locale`, else its `locale`), and rich text does the
-same with `links: { locale, origins }` (`toHtml`'s option, the React `RichText`'s and Astro `RichText.astro`'s `links`
+an entry, `locale` on an internal link, [06](06-api.md#entries-components-and-references-on-the-wire)). References and
+breadcrumbs resolve in the reading chain ([03](03-content-model.md#invariant-part-and-variants)), so their URLs are the reading locale's wherever it has a route (a
+page live in another locale only is served on the reading locale's host at its fallback route, and an entry served
+that way has its own URL among `sys.alternates`, which `alternateLinks` and `canonicalUrl` use); a target with no
+route there has its own locale's URL. `urlOf(target, { site, locale })` (`@aronia-cms/client`) makes such a URL
+absolute when it is in another locale than the page (for an entry, `sys.locale`, else its `locale`), and rich text does
+the same with `links: { locale, origins }` (`toHtml`'s option, the React `RichText`'s and Astro `RichText.astro`'s `links`
 prop). The adapters send `Vary: Host` with every page of such a site, which puts the host in the tag cache's key,
 since `/` is a different page on each. Most CDNs (Cloudflare, Fastly, CloudFront, Varnish) key on the host already;
 some (Akamai by default) don't cache a response that varies on anything but `Accept-Encoding`, so configure them to

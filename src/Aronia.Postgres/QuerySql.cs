@@ -199,6 +199,7 @@ internal sealed class QuerySql
     public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) CompileCounts(ValueCountQuery counts)
     {
         var query = counts.Documents;
+        var chain = counts.ReferenceChain ?? query.Chain;
         var sql = new QuerySql { _query = query };
         var from = sql.From(query);
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
@@ -224,7 +225,7 @@ internal sealed class QuerySql
             SELECT to_jsonb(g.value)::text, g.n FROM ({groups}) g
             JOIN LATERAL (
                 SELECT pd.visibility FROM {Relation(query.Source)} pd
-                JOIN unnest({sql.Param(Sql.TextArray(query.Chain))}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
+                JOIN unnest({sql.Param(Sql.TextArray(chain))}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
                 WHERE pd.entry_id = g.value AND (pd.site_id = {sql.Param(Sql.Text(query.SiteId))} OR pd.site_id IS NULL)
                 ORDER BY chain.n, pd.site_id NULLS LAST LIMIT 1
             ) t ON true{Seen("t.visibility")}
