@@ -240,6 +240,38 @@ public sealed class RunAuthorizationTests
     }
 
     [Fact]
+    public async Task Finished_runs_go_after_their_retention_and_adopting_a_copy_clears_the_plans_they_were_given()
+    {
+        var (host, vic) = await StartAsync();
+        await using var _ = host;
+        using var __ = vic;
+        var old = Guid.Parse((string)(await vic.PostJson("plans/apply", PlanBody(5))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!);
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+        host.Clock.Advance(TimeSpan.FromDays(20));
+        // As old as it, and still waiting.
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.runs (id, operation, actor, state, input, created_at, updated_at) SELECT $1, operation, actor, 'queued', input, created_at, updated_at FROM aronia.runs WHERE id = $2",
+            Guid.CreateVersion7(), old);
+        var newer = Guid.CreateVersion7();
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.runs (id, operation, actor, state, input, created_at, updated_at, finished_at) SELECT $1, operation, actor, 'failed', input, $3, $3, $3 FROM aronia.runs WHERE id = $2",
+            newer, old, host.Clock.GetUtcNow());
+        Assert.True(Jobs.RunPruneJob.Definition.Destructive);
+        host.Clock.Advance(TimeSpan.FromDays(11));
+        var storage = host.Services.GetRequiredService<Storage.IStorage>();
+        (await host.Authoring.PostJson("jobs/runs.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted);
+        await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE id = $1", old));
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs"));
+
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Platform.QuietRestoredOutboundAsync("restored", [], host.Clock.GetUtcNow(), Ct);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal("{}", await Database.ScalarTextAsync(host, "SELECT input::text FROM aronia.runs WHERE id = $1", newer));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE state = 'queued' AND input ->> 'planHash' IS NOT NULL"));
+    }
+
+    [Fact]
     public async Task A_run_whose_user_keeps_the_rights_publishes()
     {
         var (host, vic) = await StartAsync();

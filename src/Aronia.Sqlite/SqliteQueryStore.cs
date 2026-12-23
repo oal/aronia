@@ -268,7 +268,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         ], ct);
 
     public ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
-        CancellationToken ct) =>
+        bool hostUrls, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<BreadcrumbRow>>(source, db =>
         {
             Guid? Parent(Guid id) => source is StackSource && PreviewStack.DocumentParent(db, siteId, id) is (true, var drafted) ? drafted
@@ -288,8 +288,16 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                     Sql.Uuid(page), Sql.Text(siteId), Sql.TextArray(locales));
                 if (rows.Count > 0)
                 {
-                    var url = RouteSql.Serving(db, source, page, siteId, locales[0], rows[0].Locale);
-                    trail.Add(new BreadcrumbRow(page, rows[0].Type, rows[0].Title, url?.Path) { Visibility = rows[0].Visibility });
+                    var docLocale = rows[0].Locale;
+                    var own = RouteSql.Of(db, source, page, siteId, docLocale).FirstOrDefault();
+                    var url = own?.Path;
+                    var urlLocale = own is null ? null : docLocale;
+                    if (hostUrls && docLocale != locales[0] && RouteSql.Serving(db, source, page, siteId, locales[0], docLocale) is { } fallback)
+                    {
+                        url = fallback.Path;
+                        urlLocale = locales[0];
+                    }
+                    trail.Add(new BreadcrumbRow(page, rows[0].Type, rows[0].Title, url) { Visibility = rows[0].Visibility, UrlLocale = urlLocale });
                 }
             }
             trail.Reverse();

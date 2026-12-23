@@ -308,7 +308,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
     internal static CookieOptions BindingCookieOptions(HttpContext context) => new()
     {
         HttpOnly = true,
-        Secure = context.Request.IsHttps,
+        Secure = IdentityCookies.Secure(context),
         // Lax: the browser comes back from the identity provider with a top-level GET.
         SameSite = SameSiteMode.Lax,
         Path = $"{context.Request.PathBase}/oauth",
@@ -669,7 +669,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
         context.Response.Cookies.Append(IdentityCookies.Name(context, DeviceCookie), csrf, new CookieOptions
         {
             HttpOnly = true,
-            Secure = context.Request.IsHttps,
+            Secure = IdentityCookies.Secure(context),
             SameSite = SameSiteMode.Strict,
             Path = $"{context.Request.PathBase}/oauth/device",
             MaxAge = TimeSpan.FromMinutes(30),
@@ -773,6 +773,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
     internal static async Task WriteJsonAsync(HttpContext context, JsonObject body, string cacheControl)
     {
         context.Response.Headers.CacheControl = cacheControl;
+        context.Response.Headers.XContentTypeOptions = "nosniff";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }

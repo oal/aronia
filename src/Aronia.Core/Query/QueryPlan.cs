@@ -259,7 +259,8 @@ public sealed record DocumentQuery(
 /// (its source, site, locale chain, types, filter and visibility; its sort and paging don't count), grouped by the field's
 /// value, or by each item of a list. An entry counts once per value, and one without a value isn't counted. Groups come
 /// largest first and then by value, one more than the limit. For references, a target the same reader wouldn't read in the
-/// same source and chain is left out before the limit: its id is never told, and it takes no other value's place.
+/// same source and the reading chain of the documents' reader is left out before the limit: its id is never told, and
+/// it takes no other value's place.
 /// </summary>
 public sealed record ValueCountQuery(DocumentQuery Documents, FieldSchema Field)
 {
@@ -267,6 +268,13 @@ public sealed record ValueCountQuery(DocumentQuery Documents, FieldSchema Field)
     public bool IsList => Field.Kind is FieldKind.Refs or FieldKind.List;
 
     public bool IsReference => Field.Kind is FieldKind.Ref or FieldKind.Refs;
+
+    /// <summary>
+    /// The locales a reference's target is resolved in: the reading locale's fallback closure, which can reach farther
+    /// than the documents' own fallback chain (a listing in nn reads documents in nb, and their references through en
+    /// too). Null uses <see cref="DocumentQuery.Chain"/>.
+    /// </summary>
+    public IReadOnlyList<string>? ReferenceChain { get; init; }
 }
 
 /// <summary>A value (a reference's target id as a JSON string) and how many entries have it.</summary>

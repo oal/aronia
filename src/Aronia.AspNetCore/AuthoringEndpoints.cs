@@ -229,7 +229,7 @@ internal static partial class AuthoringEndpoints
             // The type's own limit applies as the bytes arrive; this only lifts the server's default cap.
             limit.MaxRequestBodySize = media.MaxAnyBytes + (1024 * 1024);
         }
-        var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.Parse(context.Request.ContentType).Boundary.ToString().Trim('"');
+        var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type) ? type.Boundary.ToString().Trim('"') : "";
         if (boundary.Length == 0)
         {
             throw Fail.Usage(UsageReason.BadUpload, "The multipart body has no boundary.", "Send multipart/form-data with the file in a part named 'file'.");
@@ -380,13 +380,13 @@ internal static partial class AuthoringEndpoints
             throw Fail.Usage(UsageReason.BadInput, "POST /auth/local takes 'Content-Type: application/json'.", "Send a JSON body, such as {\"client\": \"aronia-cli\"}.");
         }
         var body = await ReadBodyAsync(context, LocalLoginBody).ConfigureAwait(false);
-        var client = (string?)body["client"] is { Length: > 0 and <= 64 } name ? name : "aronia-cli";
+        var client = AgentTools.Words(body["client"], "client") is { Length: > 0 and <= 64 } name ? name : "aronia-cli";
         var executor = context.RequestServices.GetRequiredService<OperationExecutor>();
         var created = await executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
         {
             Name = $"Local login ({client})",
             Client = client,
-            Agent = (bool?)body["agent"] ?? false,
+            Agent = AgentTools.Flag(body["agent"], "agent"),
         }, new ExecutionOptions(Actor.LocalDeveloper(client)), context.RequestAborted).ConfigureAwait(false);
         context.Response.StatusCode = StatusCodes.Status201Created;
         context.Response.Headers.CacheControl = "no-store";

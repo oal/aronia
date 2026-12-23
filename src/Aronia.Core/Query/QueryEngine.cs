@@ -465,7 +465,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), [.. types.Select(t => t.Key)], where, [], scope.Reader.Filter, limit)
             {
                 SiteScopedOnly = types.All(t => t.SiteScoped),
-            }, field), ct).ConfigureAwait(false);
+            }, field)
+            {
+                ReferenceChain = scope.Schema.ReadingChain(site, locale),
+            }, ct).ConfigureAwait(false);
         var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
 
         var tags = types.Select(t => $"l:{site.Id}:{t.Key}:{locale}").ToList();
@@ -1293,11 +1296,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         shaper.KnowRoutes(route.EntryId, routes);
 
-        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are read in the route's
-        // locale, except with a host per locale, where a path means nothing without its locale: a page served from its
-        // fallback's content has its ancestors read in the requested locale (they have routes there, or it wouldn't),
-        // each at the URL that locale's host serves. They go with the first read of what the page references.
-        IReadOnlyList<string> crumbLocales = site.PathsNameLocale ? [route.Locale] : site.FallbackChain(requestedLocale);
+        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are resolved in the
+        // reading locale's reading chain (a page served from a fallback's content has its ancestors read in the locale
+        // being read), each with its own locale's URL, or on a site with a host per locale the URL that locale's host
+        // serves. They go with the first read of what the page references.
+        IReadOnlyList<string> crumbLocales = Schema.ReadingChain(site, requestedLocale);
         IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
         if (!type.IsTreePage && mountPath is not null && !published)
         {
@@ -1307,7 +1310,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         if (below is { } trail)
         {
             shaper.Alongside(async store =>
-                breadcrumbs = await store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, trail, includeSelf: !type.IsTreePage, ct).ConfigureAwait(false));
+                breadcrumbs = await store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, trail, includeSelf: !type.IsTreePage, hostUrls: !site.PathsNameLocale, ct).ConfigureAwait(false));
         }
         var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
         await shaper.ReadWaitingAsync().ConfigureAwait(false);
@@ -1337,7 +1340,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 ["id"] = c.EntryId.ToString(),
                 ["type"] = c.Type,
-                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url, ["locale"] = c.Url is null ? null : crumbLocales[0] },
+                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url, ["locale"] = c.Url is null ? null : c.UrlLocale },
             })]),
         };
         tags.AddRange(shaper.Tags);
@@ -1846,7 +1849,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// The documents webhook deliveries carry: these entries' documents in one locale of the scope's site (or shared),
-    /// from its source (published, or one draft layer as a preview reads it). <c>Existing</c> holds the entries that have a
+    /// from its source (published, or one draft layer as a preview reads it). <paramref name="locale"/> is both the
+    /// document's locale and the reading locale its references resolve in. <c>Existing</c> holds the entries that have a
     /// document there; <c>Matching</c> the shaped documents (and their <c>sys.version</c>) of those that also match
     /// <paramref name="where"/>. One query per call (two with a <c>where</c>), however many entries. With
     /// <paramref name="shapeAs"/> (a webhook that delivers what the public may read, M20-B), documents that reader isn't

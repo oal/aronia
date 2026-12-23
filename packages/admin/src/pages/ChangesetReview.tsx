@@ -28,7 +28,7 @@ import { PagePictures, PictureBudgetProvider, PicturesNote } from "./changeset/P
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
 
-export { DIFF_PAGE_SIZE, INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent, type ApproveIntent } from "./changeset/decision.js";
+export { DIFF_PAGE_SIZE, saveIntent, takeIntent, type ApproveIntent } from "./changeset/decision.js";
 
 export function ChangesetReview({ id, resume }: { id: string; resume: string | null }) {
   const i18n = useI18n();

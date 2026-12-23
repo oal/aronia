@@ -176,13 +176,13 @@ try {
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+      page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
     ]);
     if (outcome === "step-up") {
       await page.screenshot({ path: join(shots, "step-up.png"), fullPage: true });
       await page.getByRole("button", { name: "Confirm with your passkey" }).click();
       await page.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
-      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+      await page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 });
     }
     return outcome;
   };
@@ -238,7 +238,7 @@ try {
   if (edit.status !== 200) fail(`the edit answered ${edit.status} ${JSON.stringify(edit.json)}`);
   await page.reload();
   await expectText('[data-testid="state"]', "In review");
-  await expectText(".badge-stale", "Approval dropped");
+  await expectText(".badge-stale", "Approval invalidated by newer edits");
   await expectText(".history", "Approval dropped (the content changed)");
   await expectText('[data-field="heading"] .side-after', "Welcome from Claude, edited");
   await page.screenshot({ path: join(shots, "dropped.png"), fullPage: true });
@@ -363,7 +363,7 @@ try {
   if (runs("m20d")) files.push(...(await m20dFlow({ browser, host, storageState: state, out: m20dOut, dev: devToken })));
   // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
-  if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail") })));
+  if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
   // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
   // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
   // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,

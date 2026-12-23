@@ -253,6 +253,12 @@ public interface IIdentityStore
     /// <summary>Registered clients (of a kind, or all), newest first, after <paramref name="after"/>.</summary>
     ValueTask<IReadOnlyList<ClientRow>> ListClientsAsync(string? kind, string? after, int limit, CancellationToken ct);
 
+    /// <summary>
+    /// Lets one registration at a time count the unused clients and add its own, to the end of the transaction, so
+    /// registrations made at once keep to the cap. Taken after the network's throttle.
+    /// </summary>
+    ValueTask LockRegistrationsAsync(CancellationToken ct);
+
     /// <summary>Dynamic clients registered and never used that haven't expired at <paramref name="now"/> (the registration cap).</summary>
     ValueTask<int> CountUnusedClientsAsync(DateTimeOffset now, CancellationToken ct);
 
@@ -483,6 +489,10 @@ public interface IIdentityStore
     /// </summary>
     ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct);
 
-    /// <summary>Counts an attempt under a throttle key and returns how many there were within the window (this one included).</summary>
+    /// <summary>
+    /// Counts an attempt under a throttle key and returns how many there were within the window (this one included).
+    /// Attempts under one key count one at a time, each waiting for the transaction of the one before to end, so attempts made at
+    /// once never see the same number: commit before slow work.
+    /// </summary>
     ValueTask<int> HitThrottleAsync(string key, DateTimeOffset now, TimeSpan window, CancellationToken ct);
 }

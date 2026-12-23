@@ -171,6 +171,33 @@ public sealed class GraphQLEndpointTests
     }
 
     [Fact]
+    public async Task Development_can_turn_ad_hoc_documents_and_introspection_off()
+    {
+        await using var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:GraphQL:AdHoc"] = "false",
+        });
+        var (_, off) = await GetAsync(host, Listing);
+        Assert.Equal("adHocDocumentsOff", (string?)off["errors"]![0]!["extensions"]!["reason"]);
+        await using var other = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:GraphQL:Introspection"] = "false",
+        });
+        var (_, closed) = await GetAsync(other, "{ __schema { types { name } } }");
+        Assert.Equal("introspectionOff", (string?)closed["errors"]![0]!["extensions"]!["reason"]);
+        // And nothing turns them on elsewhere.
+        await using var outside = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "test",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:GraphQL:AdHoc"] = "true",
+            ["Aronia:GraphQL:Introspection"] = "true",
+        });
+        var (_, still) = await GetAsync(outside, Listing);
+        Assert.Equal("adHocDocumentsOff", (string?)still["errors"]![0]!["extensions"]!["reason"]);
+    }
+
+    [Fact]
     public async Task Introspection_is_answered_from_the_generated_schema_in_development()
     {
         await using var host = await SampleContent.StartAsync();

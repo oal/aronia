@@ -91,7 +91,7 @@ public sealed class SessionCookieNameTests
             ["Aronia:Environment"] = "staging",
             ["Aronia:Authoring:DevelopmentToken"] = null,
             ["Aronia:Identity:Issuer"] = "https://cms.example.com/",
-            ["Aronia:Email:Sender"] = "development",
+            ["Aronia:Email:Smtp:Host"] = "mail.example.com",
         });
 
         Assert.Contains("aronia_recover", await SetCookiesAsync(new Uri(host.Address!, "/auth/recover")));

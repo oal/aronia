@@ -200,6 +200,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   operation once as many run at once as the pool has connections (#427). The two tests that run every operation do so with one connection
   (`OneOperationsConnection`), where such a wait fails with "The connection pool has been exhausted". They see the passkeys'
   only refused, and no restored database: `A_passkey_is_added_with_one_connection_for_operations` and `RestoredModeTests` have those (#441).
+- Every `refused` problem an operation ends with is recorded as `operation.refused` by the executor (`RecordRefusalAsync`, as often as `RefusalLimit` takes it):
+  never record one in a handler. A module that keeps rows by user registers an `IUserRecords` (`users.delete` calls it), and one that sends anything to an address
+  from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
@@ -283,8 +286,18 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
-  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
-  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
+  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
+  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Who runs what:
+  - Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers read that result
+    (`scripts/gate.sh --plan` in any worktree with the same content) and run only their own probing tests. Approved branches may be merged
+    locally and gated once.
+  - A branch's gate runs the build, every .NET suite on both storages, `pnpm test`, the generated-file checks and `e2e-m1`, and the E2E scripts
+    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all, and docs prose alone has a small set of its own. The last line names what it left out
+    (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script, `src/` or `packages/` folder gets a row.
+  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`, `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
+  - **Never write a gate script or a lock of your own**: the gate's queue is what keeps the worktrees of this clone from overloading the machine.
+  - A test it calls flaky (it failed, then passed three times alone) gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK

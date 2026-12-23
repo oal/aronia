@@ -45,7 +45,9 @@
     "astro": ">=7"
   },
   "devDependencies": {
+    "@astrojs/check": "0.9.12",
     "astro": "7.4.13",
-    "happy-dom": "21.0.4"
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3"
   }
 }
