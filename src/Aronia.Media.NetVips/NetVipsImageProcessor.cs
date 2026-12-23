@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using NetVips;
@@ -77,7 +76,7 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
                 : Orientation(header) is >= 3 and <= 8 ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
                 : null;
             using var turned = animated ? reopened!.Copy() : (reopened ?? header).Autorot();
-            using var upright = turned.Mutate(KeepCredits);
+            using var upright = turned.Mutate(image => KeepCredits(image, mediaType == "image/png" ? PartedMetadata.PngExif(path) : null));
             // Without its color profile an image that isn't sRGB would show other colors.
             const Enums.ForeignKeep Keep = Enums.ForeignKeep.Icc | Enums.ForeignKeep.Exif | Enums.ForeignKeep.Xmp | Enums.ForeignKeep.Iptc;
             switch (mediaType)
@@ -111,10 +110,10 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
     /// <summary>What isn't metadata about the picture but how it is shown: its colors, and an animation's frames.</summary>
     private static readonly string[] Shown = ["icc-profile-data", "page-height", "n-pages", "delay", "gif-delay", "loop", "background"];
 
-    /// <summary>Leaves an image how it is shown and its credits (<see cref="CreditMetadata"/>), written anew.</summary>
-    private static void KeepCredits(MutableImage image)
+    /// <summary>Leaves an image how it is shown and its credits (<see cref="CreditMetadata"/>), written anew. libvips doesn't read the EXIF a PNG has behind its picture (<paramref name="later"/>).</summary>
+    private static void KeepCredits(MutableImage image, byte[]? later)
     {
-        var exif = CreditMetadata.Exif(Block("exif-data"));
+        var exif = CreditMetadata.Exif(Block("exif-data") ?? later);
         var xmp = CreditMetadata.Xmp(Block("xmp-data"));
         var iptc = CreditMetadata.Iptc(Block("iptc-data"));
         foreach (var field in image.GetFields().Except(Shown))
@@ -138,38 +137,19 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         byte[]? Block(string name) => image.Contains(name) ? image.Get(name) as byte[] : null;
     }
 
-    /// <summary>
-    /// A location in the metadata libvips reads from the header: EXIF's fields, the XMP block, and a PNG's text,
-    /// where ImageMagick keeps those blocks as hexadecimal ("Raw profile type").
-    /// </summary>
+    /// <summary>A location in the metadata libvips reads from the header: EXIF's fields and block, and the XMP block.</summary>
     private static bool HasLocation(Image image)
     {
         foreach (var field in image.GetFields())
         {
             if (field.StartsWith("exif-ifd", StringComparison.Ordinal) ? image.Get(field) is string value && LocationMetadata.IsCoordinate(field, value)
-                : field is "xmp-data" ? LocationMetadata.IsIn((byte[])image.Get(field))
-                : field.StartsWith("png-comment-", StringComparison.Ordinal) && InText((string)image.Get(field)))
+                : field is "exif-data" ? LocationMetadata.IsInExif((byte[])image.Get(field))
+                : field is "xmp-data" && LocationMetadata.IsIn((byte[])image.Get(field)))
             {
                 return true;
             }
         }
         return false;
-    }
-
-    private static bool InText(string text)
-    {
-        if (LocationMetadata.IsIn(Encoding.UTF8.GetBytes(text)))
-        {
-            return true;
-        }
-        // "\nexif\n    1234\n4578…": the kind, the length, and the bytes as hexadecimal in lines.
-        var parts = text.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 3 || !int.TryParse(parts[1], out _))
-        {
-            return false;
-        }
-        var hex = string.Concat(parts[2].Where(c => !char.IsWhiteSpace(c)));
-        return hex.Length % 2 == 0 && hex.All(char.IsAsciiHexDigit) && LocationMetadata.IsIn(Convert.FromHexString(hex));
     }
 
     private static string Extension(string mediaType) => mediaType switch

@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -265,6 +267,187 @@ public sealed class LocationTests : IDisposable
         var xmp = Xmp("<rdf:Description exif:GPSLatitude=\"59,54.0N\"/>");
         var png = Tagged("png", m => m.Set(GValue.GStrType, "png-comment-0-Raw profile type xmp", $"\nxmp\n    {xmp.Length}\n{Convert.ToHexStringLower(xmp)}\n"));
         Assert.True((await StageAsync(png)).Stripped);
+    }
+
+    /// <summary>A TIFF header, an artist and, with coordinates, a GPS folder: EXIF without its <c>Exif</c> header, as a PNG has it.</summary>
+    private static byte[] Tiff(bool located = true) =>
+    [
+        .. "II*\0"u8, 8, 0, 0, 0, 2, 0,
+        0x3B, 1, 2, 0, 5, 0, 0, 0, 38, 0, 0, 0,
+        0x25, 0x88, 4, 0, 1, 0, 0, 0, 44, 0, 0, 0,
+        0, 0, 0, 0, .. "Kari\0\0"u8,
+        1, 0, 2, 0, 5, 0, 1, 0, 0, 0, 62, 0, 0, 0, 0, 0, 0, 0, 59, 0, 0, 0, located ? (byte)1 : (byte)0, 0, 0, 0,
+    ];
+
+    private static byte[] Deflated(byte[] data)
+    {
+        using var output = new MemoryStream();
+        using (var zlib = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(data);
+        }
+        return output.ToArray();
+    }
+
+    /// <summary>A block as ImageMagick writes it into a PNG's text.</summary>
+    private static byte[] Profile(string kind, byte[] block) =>
+        Encoding.ASCII.GetBytes($"\n{kind}\n{block.Length,8}\n{string.Join('\n', Convert.ToHexStringLower(block).Chunk(72).Select(line => new string(line)))}\n");
+
+    /// <summary>What programs write into a PNG, by the name of the case: a chunk's type and its content.</summary>
+    private static (string Type, byte[] Data) PngPart(string part)
+    {
+        var xmp = Xmp("<rdf:Description exif:GPSLatitude=\"59,54.0N\"/>");
+        return part switch
+        {
+            // ImageMagick 7 and 6 write every EXIF field as a text, with and without its profiles; 6 has spaces.
+            "text" => ("tEXt", [.. "exif:GPSLatitude\0"u8, .. "59/1,54/1,0/1"u8]),
+            "text-spaces" => ("tEXt", [.. "exif:GPSLongitude\0"u8, .. "10/1, 45/1, 0/1"u8]),
+            "text-xmp" => ("tEXt", [.. "xmp:GPSLatitude\0"u8, .. "59,54.0N"u8]),
+            "exif" => ("eXIf", Tiff()),
+            "ztxt-exif" => ("zTXt", [.. "Raw profile type exif\0\0"u8, .. Deflated(Profile("exif", [.. "Exif\0\0"u8, .. Tiff()]))]),
+            "ztxt-app1" => ("zTXt", [.. "Raw profile type APP1\0\0"u8, .. Deflated(Profile("app1", xmp))]),
+            "hex-exif" => ("tEXt", [.. "Raw profile type exif\0"u8, .. Profile("exif", Tiff())]),
+            "itxt" => ("iTXt", [.. "XML:com.adobe.xmp\0\u0001\0\0\0"u8, .. Deflated(xmp)]),
+            // More than is unpacked for one file: it counts as one with coordinates.
+            "ztxt-long" => ("zTXt", [.. "Comment\0\0"u8, .. Deflated(new byte[65 * 1024 * 1024])]),
+            "text-empty" => ("tEXt", [.. "exif:GPSLatitude\0"u8, .. "0/0,0/0,0/0"u8]),
+            "text-other" => ("tEXt", [.. "exif:GPSLatitudeRef\0N"u8]),
+            "exif-empty" => ("eXIf", Tiff(located: false)),
+            "ztxt-other" => ("zTXt", [.. "Raw profile type exif\0\0"u8, .. Deflated(Profile("exif", [.. "Exif\0\0"u8, .. Tiff(located: false)]))]),
+            _ => throw new ArgumentOutOfRangeException(nameof(part)),
+        };
+    }
+
+    private static List<string> ChunksOf(byte[] png)
+    {
+        var types = new List<string>();
+        for (var at = 8; at < png.Length; at += 12 + BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(at)))
+        {
+            types.Add(Encoding.ASCII.GetString(png, at + 4, 4));
+        }
+        return types;
+    }
+
+    public static TheoryData<string, bool> PngParts()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var part in new[]
+        {
+            "text", "text-spaces", "text-xmp", "exif", "ztxt-exif", "ztxt-app1", "hex-exif", "itxt", "ztxt-long", "text-empty", "text-other", "exif-empty", "ztxt-other",
+        })
+        {
+            data.Add(part, true);
+            if (part != "ztxt-long")
+            {
+                // The image library itself refuses that one in front.
+                data.Add(part, false);
+            }
+        }
+        return data;
+    }
+
+    private async Task<string> WriteAsync(byte[] bytes)
+    {
+        var path = Path.Combine(_folder, "written");
+        await File.WriteAllBytesAsync(path, bytes, Ct);
+        return path;
+    }
+
+    [Theory]
+    [MemberData(nameof(PngParts))]
+    public async Task A_png_is_read_to_its_end(string part, bool behind)
+    {
+        // Without the EXIF block libvips would write: a PNG has one.
+        using var picture = Picture();
+        var plain = picture.PngsaveBuffer(keep: Enums.ForeignKeep.None);
+        var (type, data) = PngPart(part);
+        using var chunk = new MemoryStream();
+        HostileImageTests.Chunk(chunk, type, data);
+        // Behind the picture (before the end, 12 bytes) or right behind the header.
+        var at = behind ? plain.Length - 12 : 33;
+        byte[] file = [.. plain[..at], .. chunk.ToArray(), .. plain[at..]];
+        var (stripped, bytes, _) = await StageAsync(file);
+        var located = part is not ("text-empty" or "text-other" or "exif-empty" or "ztxt-other");
+        Assert.Equal(located, stripped);
+        if (!located)
+        {
+            Assert.Equal(file, bytes);
+            return;
+        }
+        Assert.False(LocationMetadata.IsInFile(await WriteAsync(bytes), Ct));
+        var left = ChunksOf(bytes);
+        Assert.DoesNotContain(left, t => t is "tEXt" or "zTXt" or "iTXt");
+        Assert.Equal(-1, bytes.AsSpan().IndexOf("GPS"u8));
+        // The credit stays, wherever the EXIF block was, and nothing else of the block.
+        using var stored = Image.NewFromBuffer(bytes);
+        Assert.Equal(part == "exif", stored.Contains("exif-ifd0-Artist"));
+        Assert.DoesNotContain(stored.GetFields(), f => f.StartsWith("exif-ifd3", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_property_cut_by_a_segments_end_is_found(bool credential, bool turned)
+    {
+        // The name itself is cut: neither segment has it.
+        var text = credential ? "{\"exif:GPSLatitude\":\"59,54.0N\"}"u8.ToArray() : Xmp("<rdf:Description exif:GPSLatitude=\"59,54.0N\"/>");
+        var cut = text.AsSpan().IndexOf("GPSLat"u8) + 5;
+        byte[][] segments = [Segment(1, 0, text[..cut]), Segment(2, cut, text[cut..])];
+        if (turned)
+        {
+            Array.Reverse(segments);
+        }
+        var plain = Tagged("jpeg", _ => { });
+        byte[] file = [.. plain[..2], .. segments[0], .. segments[1], .. plain[2..]];
+        var (stripped, bytes, _) = await StageAsync(file);
+        Assert.True(stripped);
+        Assert.Equal(-1, bytes.AsSpan().IndexOf("GPS"u8));
+        Assert.Equal(-1, bytes.AsSpan().IndexOf("itude"u8));
+
+        byte[] Segment(int number, int offset, byte[] part)
+        {
+            byte[] head = credential
+                ? [.. "JP\0\u0001"u8, .. Big(number), .. Big(text.Length + 8), .. "jumb"u8]
+                : [.. "http://ns.adobe.com/xmp/extension/\0"u8, .. Encoding.ASCII.GetBytes(new string('A', 32)), .. Big(text.Length), .. Big(offset)];
+            var length = 2 + head.Length + part.Length;
+            return [0xFF, credential ? (byte)0xEB : (byte)0xE1, (byte)(length >> 8), (byte)length, .. head, .. part];
+        }
+
+        static byte[] Big(int value)
+        {
+            var bytes = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(bytes, value);
+            return bytes;
+        }
+    }
+
+    [Fact]
+    public void Exif_is_read_past_an_odd_header_and_an_empty_pointer()
+    {
+        Assert.True(LocationMetadata.IsIn([.. "Exif\0"u8, 0xFF, .. Tiff()]));
+        Assert.False(LocationMetadata.IsIn([.. "Exif\0"u8, 0xFF, .. Tiff(located: false)]));
+        // The first field points to a folder without fields (the zeros behind the folder), the second to the coordinates.
+        var twice = Tiff();
+        byte[] empty = [0x25, 0x88, 4, 0, 1, 0, 0, 0, 34, 0, 0, 0];
+        empty.CopyTo(twice, 10);
+        Assert.True(LocationMetadata.IsInExif(twice));
+        Assert.True(LocationMetadata.IsIn([.. "Exif\0\0"u8, .. twice]));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(40)]
+    public async Task Coordinates_where_two_reads_of_a_file_meet_are_found(int before)
+    {
+        // The property starts this many bytes before the first megabyte ends, which is how much is read at once.
+        var path = Path.Combine(_folder, "long");
+        var property = Encoding.ASCII.GetBytes("<x " + new string(' ', 60) + "exif:GPSLatitude=\"59,54.0N\"/>");
+        var at = (1024 * 1024) - before - property.AsSpan().IndexOf("GPS"u8);
+        await File.WriteAllBytesAsync(path, [.. new byte[at], .. property, .. new byte[1000]], Ct);
+        Assert.True(LocationMetadata.IsInFile(path, Ct));
     }
 
     [Theory]

@@ -703,13 +703,15 @@ decompression-bomb checks):
   a host that dies mid-upload leaves its file there, and every start removes staged files older than an hour) while
   hashing it, sniffs the media type from the first bytes (never the name or the client's type),
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
-  `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), reads an image's header (no decoding) and refuses one over
+  `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), refuses an image made of too many parts (below), reads an image's header (no decoding) and refuses one over
   `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has coordinates (the
   re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). Coordinates are EXIF's GPS latitude and
   longitude, XMP's GPS properties (UTF-8 or UTF-16, and the same names in a content credential's JSON or CBOR), and the position of a
   video a phone keeps behind a photo; empty ones don't count. The name of a place (a city, a country, a sublocation) is text someone wrote for the photo, not
-  a coordinate, and an image without coordinates is stored byte for byte. The check takes time that follows the file's size: a file whose EXIF
-  has more fields than any photo's (100 000 in all) counts as one with coordinates.
+  a coordinate, and an image without coordinates is stored byte for byte. Metadata that a file has in parts is put together
+  first (a JPEG's extended XMP and content credentials, over several segments), and a PNG is read to its end: its EXIF and its texts, by name and by
+  value, compressed or in hexadecimal, before the picture or behind it. The check takes time that follows the file's size: a file whose EXIF
+  has more fields than any photo's (100 000 in all), or whose parts and texts take more than 64 MB unpacked, counts as one with coordinates.
   - **What a re-encoded image keeps:** it is upright, with its color profile and, for an animated WebP or GIF, its frames and timing. Its
     credits are written anew, and all other metadata goes, place names included: EXIF's `Artist`, `Copyright` and `ImageDescription`; XMP's `dc:creator`,
     `dc:rights`, `dc:description` (in every language) and `photoshop:Credit`; IPTC's by-line, credit, copyright notice and caption. JPEG carries all three
@@ -803,6 +805,11 @@ decompression-bomb checks):
     are **pregenerated**, which `transforms.cleanup` keeps (they go with their blob, through `blobs.collect`), so the
     sweep and the cleanup don't render and remove the same files in turn; renders a request queued go before the
     sweep's backlog (a request for one the sweep queued moves it up), and the sweep fills at most half the queue.
+- **The parts of an image file.** Before the image library opens a file, for an upload and for every render, its parts are counted: what a library does
+  for each is work before any pixel is looked at, and for some kinds it grows with the parts before it. A JPEG may have 4 096 segments
+  (one holds up to 64 KB, so 30 MB of depth map, extended XMP or content credentials take 480), a PNG 100 000 chunks, a WebP 16 384 chunks (a frame of an
+  animation takes two or three) and an AVIF or HEIC 4 096 outermost boxes (libheif limits the inner ones). A file with more can't be read as an image
+  (`usage`/`badUpload`, `usage`/`badTransform` for a render). A GIF's blocks aren't counted: they cost next to nothing.
 - **Decompression bombs** (M10-A, beyond the pixel cap): every upload and every render reads the image's header (no
   decoding) and refuses (`usage`/`imageTooLarge`) more than `Aronia:Media:MaxPixels` (64 megapixels), a side longer
   than `MaxInputSide` (32 768), more than `MaxFrames` frames (256; animated and multi-page images), frames whose pixels

@@ -523,7 +523,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   publishes (`sync_pending_bases`, computed with `Publisher.Prepare`); settling one a person published takes those as
   the bases, never the entries' state when the next sync runs (an edit made after that publish must stay a conflict).
 - Images (M10-A): every upload and render checks `ImageLimits.Check` on the header the processor's `Probe` reads
-  (frames, decoded bytes); keep new decoding paths behind it. AVIF encodes take an `AvifBudget` slot (non-blocking for
+  (frames, decoded bytes), after `ImageParts.Check` counted the file's segments, chunks or boxes; keep new decoding paths behind both. AVIF encodes take an `AvifBudget` slot (non-blocking for
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
 - The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the

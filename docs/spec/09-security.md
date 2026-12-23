@@ -1251,7 +1251,7 @@ lists files finds it: make the asset restricted too).
   `Content-Disposition: attachment` for active types. A separate asset host name is recommended. Serving
   uploads from the site's own origin makes HTML and SVG uploads an XSS vector.
 - As built (M6-A): the media type is sniffed from the first bytes; uploads are cut off at their type's size limit as
-  they stream; an image's header is checked against the pixel limit before anything decodes it (the v0 subset of
+  they stream; an image made of more parts than any real one is refused before the image library opens it ([10](10-platform.md#media)), and its header is checked against the pixel limit before anything decodes it (the v0 subset of
   decompression-bomb checks); coordinates (EXIF, XMP, a content credential) are stripped by re-encoding without metadata but the credits (and transforms never carry
   metadata; [10](10-platform.md#media) has the rule), and an image that can't be checked for it is refused: HEIC, without an HEVC
   decoder, and every raster image on a host without an image processor; staged uploads and the file system store's folder are

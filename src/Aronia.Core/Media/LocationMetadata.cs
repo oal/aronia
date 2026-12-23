@@ -6,8 +6,8 @@ namespace Aronia.Media;
 /// Finds the coordinates an image's metadata holds, whichever form carries them: EXIF's GPS fields, XMP's GPS properties (in
 /// UTF-8 or UTF-16, and as JSON or CBOR in a content credential), and the position of a video some phones keep behind a photo. A place's name
 /// (a city, a country) is text someone wrote for the photo and isn't one. It looks at bytes, so it also sees what an image library
-/// doesn't expose (a second image in a JPEG, XMP in a GIF), but not what is compressed: an <see cref="IImageProcessor"/>
-/// reports that in <see cref="ImageInfo.HasLocation"/>. Its work is linear in the file's size: a file whose metadata would take more is
+/// doesn't expose (a second image in a JPEG, XMP in a GIF, what a PNG has behind its picture), and what a file has in parts or compressed:
+/// a JPEG's metadata over several segments, a PNG's texts. Its work is linear in the file's size: a file whose metadata would take more is
 /// one with a location.
 /// </summary>
 public static class LocationMetadata
@@ -20,10 +20,13 @@ public static class LocationMetadata
     /// <summary>The EXIF fields read for one file, every EXIF block in it together. A photo has a few hundred.</summary>
     private const int MaxFields = 100_000;
 
+    /// <summary>EXIF's names for them.</summary>
+    private static readonly string[] Coordinates = ["GPSLatitude", "GPSLongitude", "GPSDestLatitude", "GPSDestLongitude"];
+
     /// <summary>What is read after a property's name to see whether it has a value.</summary>
     private const int ValueLength = 256;
 
-    private sealed class Budget
+    internal sealed class Budget
     {
         private int _fields = MaxFields;
 
@@ -49,7 +52,7 @@ public static class LocationMetadata
             }
             if (filled < buffer.Length || file.Position >= file.Length)
             {
-                return false;
+                return PartedMetadata.HasLocation(path, budget, cancellationToken);
             }
             kept = Overlap;
             buffer.AsSpan(filled - kept, kept).CopyTo(buffer);
@@ -59,23 +62,27 @@ public static class LocationMetadata
     /// <summary>Whether bytes of a file, or of one metadata block, hold coordinates.</summary>
     public static bool IsIn(ReadOnlySpan<byte> data) => IsIn(data, new Budget());
 
-    private static bool IsIn(ReadOnlySpan<byte> data, Budget budget) => InProperties(data) || InExif(data, budget) || InVideo(data);
+    /// <summary>Whether a block of EXIF, with its header (<c>Exif</c>) or without, holds coordinates.</summary>
+    public static bool IsInExif(ReadOnlySpan<byte> block) => IsInExif(block, new Budget());
+
+    internal static bool IsInExif(ReadOnlySpan<byte> block, Budget budget) => InTiff(block, budget) || InExif(block, budget) || budget.Spent;
+
+    internal static bool IsIn(ReadOnlySpan<byte> data, Budget budget) => InProperties(data) || InExif(data, budget) || InVideo(data);
 
     /// <summary>
-    /// Whether an EXIF field, by its name and its value as text (<c>59/1 54/1 0/1</c>), is a coordinate: not one of the GPS fields
+    /// Whether an EXIF field, by its name and its value as text (<c>59/1 54/1 0/1</c>, or with commas), is a coordinate: not one of the GPS fields
     /// that say when, how or which way, and not one left empty (<c>0/0 0/0 0/0</c>).
     /// </summary>
     public static bool IsCoordinate(string name, string value)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        if (!name.EndsWith("GPSLatitude", StringComparison.Ordinal) && !name.EndsWith("GPSLongitude", StringComparison.Ordinal)
-            && !name.EndsWith("GPSDestLatitude", StringComparison.Ordinal) && !name.EndsWith("GPSDestLongitude", StringComparison.Ordinal))
+        if (!Coordinates.Any(c => name.EndsWith(c, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
         var end = value.IndexOf('(', StringComparison.Ordinal);
-        var parts = (end < 0 ? value : value[..end]).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var parts = (end < 0 ? value : value[..end]).Split([' ', ',', '\0', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
         return parts.Any(p => !p.EndsWith("/0", StringComparison.Ordinal));
     }
 
@@ -246,11 +253,12 @@ public static class LocationMetadata
     {
         var rest = data;
         int at;
-        while ((at = rest.IndexOf("Exif\0\0"u8)) >= 0)
+        // The header ends with two zeros, but readers take any byte for the second.
+        while ((at = rest.IndexOf("Exif\0"u8)) >= 0)
         {
-            rest = rest[(at + 6)..];
+            rest = rest[(at + 5)..];
             // Many blocks can point into one long folder: past the budget, the file counts as one with a location.
-            if (InTiff(rest, budget) || budget.Spent)
+            if ((!rest.IsEmpty && InTiff(rest[1..], budget)) || budget.Spent)
             {
                 return true;
             }
@@ -269,9 +277,10 @@ public static class LocationMetadata
         var fields = Folder(tiff, U32(tiff, 4, little), little);
         for (var i = 0; i < fields.Length && budget.Take(); i += 12)
         {
-            if (U16(fields, i, little) == 0x8825)
+            // A pointer to an empty folder doesn't end it: another may follow.
+            if (U16(fields, i, little) == 0x8825 && InGps(tiff, Folder(tiff, U32(fields, i + 8, little), little), little, budget))
             {
-                return InGps(tiff, Folder(tiff, U32(fields, i + 8, little), little), little, budget);
+                return true;
             }
         }
         return false;

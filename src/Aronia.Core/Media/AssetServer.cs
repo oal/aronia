@@ -624,9 +624,10 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         try
         {
             // The decompression-bomb checks hold for every decode, not only at upload (a blob may predate a lower limit):
-            // its header is read again and checked before anything is decoded.
+            // its parts are counted before anything opens it, and its header is read again and checked before anything is decoded.
             return await Task.Run(() =>
             {
+                ImageParts.Check(path, row.MediaType, cancellationToken);
                 ImageLimits.Check(images!.Probe(path), options);
                 return images.Render(path, render);
             }, cancellationToken).ConfigureAwait(false);

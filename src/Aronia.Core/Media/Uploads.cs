@@ -212,6 +212,15 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             string? source = null;
             if (images is not null && MediaTypes.IsRaster(mediaType))
             {
+                try
+                {
+                    // Before the image library opens it, and before it takes a slot.
+                    ImageParts.Check(path, mediaType, cancellationToken);
+                }
+                catch (InvalidImageException ex)
+                {
+                    throw Unreadable(ex);
+                }
                 var info = await _gate.RunAsync(() => ProbeWhole(path, mediaType, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (info.HasLocation)
                 {
@@ -271,7 +280,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         return StoreUnavailable();
     }
 
-    /// <summary>The header's answer, and a location anywhere in the file that isn't compressed: an image library doesn't show every place one can be.</summary>
+    /// <summary>The header's answer, and a location anywhere in the file: an image library doesn't show every place one can be.</summary>
     private ImageInfo ProbeWhole(string path, string mediaType, CancellationToken cancellationToken)
     {
         var info = Probe(path, mediaType);
@@ -294,12 +303,15 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         }
         catch (InvalidImageException ex)
         {
-            throw Fail.Usage(UsageReason.BadUpload, $"The upload looks like an image but can't be read as one: {ex.Message}", "Upload a valid image file.");
+            throw Unreadable(ex);
         }
         // The decompression-bomb checks, on what the header declares, before anything is decoded (stripping a location decodes).
         ImageLimits.Check(info, options);
         return info;
     }
+
+    private static ProblemException Unreadable(InvalidImageException ex) =>
+        Fail.Usage(UsageReason.BadUpload, $"The upload looks like an image but can't be read as one: {ex.Message}", "Upload a valid image file.");
 
     private static async Task<(string Sha256, long Size)> HashFileAsync(string path, CancellationToken cancellationToken)
     {

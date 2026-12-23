@@ -107,6 +107,98 @@ public sealed class HostileImageTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => Aronia.Media.LocationMetadata.IsInFile(upload.Path, stopped.Token));
     }
 
+    /// <summary>An image of <paramref name="count"/> parts more than it needs (a WebP: a quarter of that, two for each frame), each as small as the format has them.</summary>
+    private static byte[] Parts(string kind, int count)
+    {
+        static byte[] Repeat(byte[] unit, int count)
+        {
+            var all = new byte[unit.Length * count];
+            for (var at = 0; at < all.Length; at += unit.Length)
+            {
+                unit.CopyTo(all, at);
+            }
+            return all;
+        }
+        switch (kind)
+        {
+            case "png":
+                using (var chunk = new MemoryStream())
+                {
+                    Chunk(chunk, "abCd", []);
+                    var png = Png(8, 8, 8);
+                    // Behind the header.
+                    return [.. png[..33], .. Repeat(chunk.ToArray(), count), .. png[33..]];
+                }
+            case "webp":
+                var webp = Animation(2, "webp");
+                var frame = webp.AsSpan().LastIndexOf("ANMF"u8);
+                webp = [.. webp, .. Repeat(webp[frame..], count / 8)];
+                BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(4), webp.Length - 8);
+                return webp;
+            case "avif":
+                using (var small = (Image.Black(16, 16, bands: 3) + 90).Cast(Enums.BandFormat.Uchar))
+                {
+                    return [.. small.HeifsaveBuffer(compression: Enums.ForeignHeifCompression.Av1, effort: 0), .. Repeat([0, 0, 0, 8, .. "free"u8], count)];
+                }
+            default:
+                var jpeg = Jpeg(32, 32);
+                return [.. jpeg[..2], .. Repeat([0xFF, Convert.ToByte(kind, 16), 0, 2], count), .. jpeg[2..]];
+        }
+    }
+
+    /// <summary>An image of very many parts is refused before the image library opens it, in time that follows its size; one with as many as a large real one has is taken.</summary>
+    [Theory]
+    [InlineData("E1", 4_000)]
+    [InlineData("E2", 4_000)]
+    [InlineData("ED", 4_000)]
+    [InlineData("EE", 4_000)]
+    [InlineData("png", 90_000)]
+    [InlineData("webp", 1_600)]
+    [InlineData("avif", 4_000)]
+    public async Task An_image_of_very_many_parts_is_refused_unopened(string kind, int taken)
+    {
+        var uploads = new Aronia.Media.BlobUploads(new Aronia.Media.MediaOptions { StagingDirectory = _blobs }, new Aronia.Media.FileSystemBlobStore(_blobs), new NetVipsImageProcessor());
+        using (await uploads.StageAsync(new MemoryStream(Parts(kind, taken)), "photo", Ct))
+        {
+        }
+        var (small, large) = (Parts(kind, 150_000), Parts(kind, 600_000));
+        var (quarter, whole) = (double.MaxValue, double.MaxValue);
+        for (var i = 0; i < 3; i++)
+        {
+            quarter = Math.Min(quarter, await Took(small));
+            whole = Math.Min(whole, await Took(large));
+        }
+        Assert.True(whole / Math.Max(quarter, 20) <= 10, $"{kind}: {quarter} ms, then {whole} ms");
+
+        async Task<double> Took(byte[] file)
+        {
+            var clock = Stopwatch.StartNew();
+            var refused = await Assert.ThrowsAsync<Problems.ProblemException>(() => uploads.StageAsync(new MemoryStream(file), "photo", Ct));
+            Assert.Contains("is made of more than", refused.Message, StringComparison.Ordinal);
+            return clock.Elapsed.TotalMilliseconds;
+        }
+    }
+
+    [Fact]
+    public async Task A_stored_image_of_very_many_parts_is_not_rendered()
+    {
+        await using var host = await StartAsync();
+        var upload = (await MediaTests.UploadAsync(host, Jpeg(640, 480), "photo.jpg", "image/jpeg")).Expect(HttpStatusCode.Created);
+        var create = await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = (string)upload.Json["blob"]!["sha256"]! }, ["alt"] = "Photo" },
+        });
+        var asset = (string)create.Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{asset}/publish")).Expect(HttpStatusCode.OK);
+        // As a file stored before the limit was.
+        await File.WriteAllBytesAsync(Assert.Single(Directory.GetFiles(_blobs, "*", SearchOption.AllDirectories)), Parts("E2", 800_000), Ct);
+        var watch = Stopwatch.StartNew();
+        using var response = await host.Query.GetAsync($"assets/{asset}/photo.jpg?w=64&fmt=webp", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("badTransform", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["reason"]);
+        Assert.True(watch.Elapsed < RequestBudget, $"{watch.Elapsed}");
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // The files
     // -----------------------------------------------------------------------------------------------------------------
@@ -143,7 +235,7 @@ public sealed class HostileImageTests : IDisposable
         return ~crc;
     }
 
-    private static void Chunk(Stream output, string type, ReadOnlySpan<byte> data)
+    internal static void Chunk(Stream output, string type, ReadOnlySpan<byte> data)
     {
         Span<byte> length = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(length, (uint)data.Length);
