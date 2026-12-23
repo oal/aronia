@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Razor.Tests.Site;
+using Aronia.Schema;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
@@ -317,9 +318,10 @@ public sealed class HostNameTests
         var manifest = JsonNode.Parse(SiteModel.ManifestJson)!.AsObject();
         edit(manifest);
         manifest["hash"] = $"sha256:next{number}";
+        var history = new SchemaHistory(SchemaHistory.Fold(new(), ContentSchema.Parse(SiteModel.ManifestJson), ContentSchema.Parse(manifest.ToJsonString()), number), new Dictionary<string, int>()).Serialize();
         await host.SqlAsync($"""
-            INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by)
-            SELECT gen_random_uuid(), {number}, 'sha256:next{number}', '{manifest.ToJsonString().Replace("'", "''", StringComparison.Ordinal)}'::jsonb, plan, applied_at + interval '{number} minutes', applied_by
+            INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history)
+            SELECT gen_random_uuid(), {number}, 'sha256:next{number}', '{manifest.ToJsonString().Replace("'", "''", StringComparison.Ordinal)}'::jsonb, plan, applied_at + interval '{number} minutes', applied_by, '{history}'::jsonb
             FROM aronia.schema_revisions WHERE number = 1
             """);
         await host.SqlAsync($"UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{{fields}}', '{person}'::jsonb) WHERE entry_id = '{Id("nora")}'");
