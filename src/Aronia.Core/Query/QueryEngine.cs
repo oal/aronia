@@ -1500,7 +1500,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
     /// <remarks>Fields with a visibility are never indexed (M20-B): a search can't find a public entry by a hidden value.</remarks>
-    /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values.</param>
+    /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values, nor for an embedding provider.</param>
     public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema, bool personal = true) =>
         schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
             t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null && f.Visibility is null && (personal || !t.IsPersonal(f.Key))).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],

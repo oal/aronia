@@ -404,7 +404,7 @@ public sealed class SearchableAttribute(SearchWeight weight = SearchWeight.B) : 
 /// null (its default when it can't be null, an empty list for a list), a required text field to <c>scrubbed-{8 hex}</c>,
 /// or to <see cref="Placeholder"/> when one is declared. The build refuses a field scrubbing would leave unpublishable
 /// (ARN0029): a required field of another kind, or one whose constraints the placeholder doesn't meet. The value is withheld from the
-/// admin's assistant. On a <see cref="ComputedAttribute"/>
+/// admin's assistant and never sent to an embedding provider, though full-text search may have it. On a <see cref="ComputedAttribute"/>
 /// property too, without a placeholder (it is computed again from the scrubbed fields).
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
