@@ -3,600 +3,696 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  STEPS,
-  selectSteps,
-  stepDefinition,
-  resultKey,
-  planPortAssignment,
-  parseTrx,
-  summarize,
-  formatSummaryTable,
+  STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx,
+  looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
 } from "./gate-lib.mjs";
-import { runGate, reservePorts, acquireSlot, git, gitStatus } from "./gate.mjs";
+import {
+  runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep,
+} from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
 const gateUrl = pathToFileURL(path.join(here, "gate.mjs")).href;
+const versions = { dotnet: "test-dotnet", node: process.version };
 
-function tempDir(t, prefix = "aronia-gate-test-") {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aronia-gate-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-
-function makeRepo(t) {
-  const dir = tempDir(t);
-  const gitRun = (args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
-  gitRun(["init", "-q"]);
-  gitRun(["config", "user.email", "gate@example.com"]);
-  gitRun(["config", "user.name", "Gate Test"]);
+function makeRepo(t, name = "repo") {
+  const base = tempDir(t);
+  const dir = path.join(base, name);
+  fs.mkdirSync(dir);
+  const run = (args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  run(["init", "-q"]);
+  run(["config", "user.email", "gate@example.com"]);
+  run(["config", "user.name", "Gate Test"]);
   fs.writeFileSync(path.join(dir, "tracked.txt"), "original\n");
-  gitRun(["add", "tracked.txt"]);
-  gitRun(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"]);
+  run(["add", "tracked.txt"]);
+  run(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"]);
   return dir;
 }
-
 function capture() {
   let text = "";
-  return {
-    stream: {
-      write(chunk) {
-        text += String(chunk);
-      },
-    },
-    get text() {
-      return text;
-    },
-  };
+  return { stream: { write: (c) => (text += String(c)) }, get text() { return text; } };
 }
-
-function fakeStep(name, command, extra = {}) {
-  return { name, command, deps: [], kind: "plain", env: {}, ...extra };
-}
-
-function selected(steps) {
-  return steps.map((step) => ({ step, reasons: ["test"] }));
-}
-
-const versions = { dotnet: "test-dotnet", node: process.version };
+const step = (name, command, extra = {}) => ({ name, command, deps: [], kind: "plain", env: {}, ...extra });
+const selectedOf = (stepsOrItems) => stepsOrItems.map((s) => (s.step ? s : { step: s, reason: "test" }));
 
 async function runFake(repo, steps, options = {}) {
   const aux = options.aux ?? tempDir(options.t);
   const logsDir = options.logsDir ?? fs.mkdtempSync(path.join(aux, "logs-"));
-  const stdout = capture();
-  const stderr = capture();
+  const sharedDir = options.sharedDir ?? path.join(aux, "shared");
+  const out = capture(), err = capture();
   const result = await runGate({
-    root: repo,
-    selected: selected(steps),
-    minMemoryBytes: 0,
-    slots: options.slots ?? 2,
-    versions,
-    logsDir,
-    stdout: stdout.stream,
-    stderr: stderr.stream,
-    handleSignals: false,
-    ...(options.sharedDir ? { sharedDir: options.sharedDir } : {}),
-    ...(options.fresh ? { fresh: true } : {}),
-    ...(options.quietTail ? { quietTail: true } : {}),
+    root: repo, selected: selectedOf(steps), excluded: [], logsDir, sharedDir, minMemoryBytes: 0,
+    versions, stdout: out.stream, stderr: err.stream, handleSignals: false, callerEnv: options.callerEnv ?? { PATH: process.env.PATH, HOME: process.env.HOME },
+    ...options,
+    selected: selectedOf(steps),
   });
-  return { result, out: stdout.text, err: stderr.text, logsDir };
+  return { result, out: out.text, err: err.text, logsDir, sharedDir };
 }
 
-test("the step table covers every tests/*Tests project and every scripts/e2e-*.sh", () => {
-  const testProjects = fs
-    .readdirSync(path.join(repoRoot, "tests"), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.endsWith("Tests"))
-    .map((entry) => entry.name);
-  assert.ok(testProjects.length > 0);
-  for (const project of testProjects) {
-    assert.ok(
-      STEPS.some((step) => step.kind === "dotnet-test" && step.project === project),
-      `no gate step for tests/${project}`,
-    );
+function writeFakeDotnet(aux) {
+  const file = path.join(aux, "fake-dotnet.mjs");
+  fs.writeFileSync(file, `import fs from "node:fs";
+const mode = process.argv[2];
+const args = process.argv.slice(3);
+const countFile = process.env.FAKE_COUNT;
+const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0;
+fs.writeFileSync(countFile, String(n + 1));
+const arg = (f) => args.includes(f) ? args[args.indexOf(f) + 1] : undefined;
+const logger = arg("--logger"), dir = arg("--results-directory"), filtered = args.includes("--filter");
+const file = dir + "/" + logger.slice("trx;LogFileName=".length);
+const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+function writeTrx(tests, outcome = "Completed", infos = []) {
+  const results = tests.map((t, i) => \`<UnitTestResult testId="id\${i}" testName="\${esc(t.name)}" outcome="\${t.outcome}">\${t.message ? \`<Output><ErrorInfo><Message>\${esc(t.message)}</Message></ErrorInfo></Output>\` : ""}</UnitTestResult>\`).join("");
+  const units = tests.map((t, i) => \`<UnitTest id="id\${i}" name="\${esc(t.name)}"><TestMethod className="\${esc(t.fqn.split(".").slice(0, -1).join("."))}" name="\${esc(t.fqn.split(".").pop())}" /></UnitTest>\`).join("");
+  const allInfos = [...tests.filter((t) => t.outcome === "Failed").map((t) => ({ outcome: "Error", text: "[xUnit.net 00:00:00.00] " + t.name + " [FAIL]" })), ...infos];
+  const info = allInfos.map((i) => \`<RunInfo outcome="\${i.outcome || "Error"}"><Text>\${esc(i.text)}</Text></RunInfo>\`).join("");
+  const failed = tests.filter((t) => t.outcome === "Failed").length;
+  const passed = tests.filter((t) => t.outcome === "Passed").length;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, \`<?xml version="1.0"?><TestRun><Results>\${results}</Results><TestDefinitions>\${units}</TestDefinitions><ResultSummary outcome="\${outcome}"><Counters total="\${tests.length}" executed="\${tests.length}" passed="\${passed}" failed="\${failed}" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />\${info ? \`<RunInfos>\${info}</RunInfos>\` : ""}</ResultSummary></TestRun>\`);
+}
+const fail = (name, fqn, message = "") => writeTrx([{ name, fqn, outcome: "Failed", message }], "Failed");
+const pass = (name, fqn) => writeTrx([{ name, fqn, outcome: "Passed" }], "Completed");
+const A = ["Aronia.Core.Tests.FlakeTests.A", "Aronia.Core.Tests.FlakeTests.A"];
+if (mode === "flaky") { if (filtered) { pass(...A); process.exit(0); } fail(...A); process.exit(1); }
+if (mode === "many") { writeTrx([1, 2, 3, 4].map((i) => ({ name: \`Ns.Many\${i}\`, fqn: \`Ns.Many\${i}\`, outcome: "Failed" })), "Failed"); process.exit(1); }
+if (mode === "persistent") { fail(...A); process.exit(1); }
+if (mode === "property") { fail("Ns.Prop", "Ns.Prop"); process.exit(1); }
+if (mode === "seed-message") { fail("Ns.Seeded", "Ns.Seeded", "Seed 42: bad"); process.exit(1); }
+if (mode === "seed-source") { fail("Aronia.Core.Tests.SeedTests.Random_probe", "Aronia.Core.Tests.SeedTests.Random_probe"); process.exit(1); }
+if (mode === "crash") { writeTrx([{ name: "Ns.Ok", fqn: "Ns.Ok", outcome: "Passed" }], "Failed", [{ outcome: "Error", text: "Catastrophic failure: Test process crashed with exit code 134." }]); process.exit(134); }
+if (mode === "crash-passed") { writeTrx([{ name: "Ns.Ok", fqn: "Ns.Ok", outcome: "Passed" }], "Completed", [{ outcome: "Error", text: "FATAL ERROR" }]); process.exit(134); }
+if (mode === "cleanup") { writeTrx([{ name: "Ns.Cleanup", fqn: "Ns.Cleanup", outcome: "Failed", message: "boom" }], "Failed", [{ outcome: "Error", text: "fixture cleanup threw" }]); process.exit(1); }
+if (mode === "missing") process.exit(1);
+if (mode === "no-tests") { writeTrx([], "Completed"); process.exit(0); }
+if (mode === "skipped") { writeTrx([{ name: "Ns.Pass", fqn: "Ns.Pass", outcome: "Passed" }, { name: "Ns.CrashFixTests.Skip", fqn: "Ns.CrashFixTests.Skip", outcome: "NotExecuted" }], "Completed", [{ outcome: "Warning", text: "[xUnit.net 00:00:00.00] Ns.CrashFixTests.Skip [SKIP]" }]); process.exit(0); }
+if (mode === "rerun-extra") { if (filtered) { writeTrx([{ name: "Ns.A", fqn: "Ns.A", outcome: "Passed" }, { name: "Ns.B", fqn: "Ns.B", outcome: "Passed" }], "Completed"); process.exit(0); } fail("Ns.A", "Ns.A"); process.exit(1); }
+if (mode === "pass") { pass("Ns.Pass", "Ns.Pass"); process.exit(0); }
+process.exit(9);
+`);
+  return file;
+}
+function dotnetStep(name, fake, mode, extra = {}) {
+  return step(name, `node '${fake}' ${mode}`, { kind: "dotnet-test", dotnetTest: true, project: extra.project || "Aronia.Core.Tests", ...extra });
+}
+
+function spawnGateChild(options, aux, timeoutMs = 15000) {
+  const runner = path.join(aux, "runner.mjs");
+  if (!fs.existsSync(runner)) {
+    fs.writeFileSync(runner, `import fs from "node:fs";\nimport { runGate } from ${JSON.stringify(gateUrl)};\nconst o = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));\nconst r = await runGate(o);\nprocess.exitCode = r.exitCode;\n`);
   }
-  const sqliteSuites = ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"];
-  for (const project of sqliteSuites) {
-    assert.ok(STEPS.some((step) => step.kind === "dotnet-test" && step.project === project && step.env.ARONIA_TEST_STORAGE === "sqlite"));
+  const file = path.join(aux, `opts-${Math.random().toString(16).slice(2)}.json`);
+  fs.writeFileSync(file, JSON.stringify(options));
+  const child = spawn(process.execPath, [runner, file], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  return {
+    child,
+    done: new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`gate child timed out\n${out}\n${err}`)); }, timeoutMs);
+      child.on("exit", (code, signal) => { clearTimeout(timer); resolve({ code, signal, out, err }); });
+      child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    }),
+  };
+}
+async function waitFile(file, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!fs.existsSync(file)) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${file}`);
+    await new Promise((r) => setTimeout(r, 20));
   }
-  const e2eScripts = fs.readdirSync(path.join(repoRoot, "scripts")).filter((name) => /^e2e-.*\.sh$/.test(name));
-  assert.ok(e2eScripts.length > 0);
-  for (const script of e2eScripts) {
-    assert.ok(
-      STEPS.some((step) => step.script === `scripts/${script}`),
-      `no gate step runs scripts/${script}`,
-    );
+}
+function parseIntervals(text) {
+  const starts = new Map(), intervals = [];
+  for (const line of text.trim().split("\n").filter(Boolean)) {
+    const r = JSON.parse(line);
+    if (r.event === "start") starts.set(r.gate, r.t);
+    else intervals.push({ gate: r.gate, start: starts.get(r.gate), end: r.t });
   }
-  for (const step of STEPS.filter((step) => step.script?.startsWith("scripts/e2e-"))) {
-    assert.ok(fs.existsSync(path.join(repoRoot, step.script)), `${step.name} names missing ${step.script}`);
+  return intervals;
+}
+const maxOverlap = (intervals) => {
+  const events = intervals.flatMap((i) => [[i.start, 1], [i.end, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let active = 0, max = 0;
+  for (const [, d] of events) { active += d; max = Math.max(max, active); }
+  return max;
+};
+
+test("table covers every tests/*Tests project and scripts/e2e-*.sh, and declares required properties", () => {
+  const projects = fs.readdirSync(path.join(repoRoot, "tests"), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.endsWith("Tests")).map((e) => e.name);
+  assert.ok(projects.length > 0);
+  for (const p of projects) assert.ok(STEPS.some((s) => s.kind === "dotnet-test" && s.project === p), `missing tests/${p}`);
+  for (const p of ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"]) {
+    assert.ok(STEPS.some((s) => s.kind === "dotnet-test" && s.project === p && s.env.ARONIA_TEST_STORAGE === "sqlite"), `missing sqlite ${p}`);
   }
+  const scripts = fs.readdirSync(path.join(repoRoot, "scripts")).filter((n) => /^e2e-.*\.sh$/.test(n));
+  assert.ok(scripts.length > 0);
+  for (const name of scripts) assert.ok(STEPS.some((s) => s.script === `scripts/${name}`), `missing scripts/${name}`);
+  for (const name of ["build", "pnpm-install", "pnpm-build"]) {
+    const s = STEPS.find((x) => x.name === name);
+    assert.equal(s.alwaysRun, true);
+  }
+  assert.ok(STEPS.filter((s) => s.kind === "e2e").every((s) => s.exclusive));
+  const template = STEPS.find((s) => s.name === "e2e-template");
+  assert.deepEqual(template.nameLocks, ["e2e-template"]);
+  const portNames = new Set(STEPS.flatMap((s) => (s.ports || []).map((p) => p.env)));
+  for (const env of [
+    "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_ADMIN_WEB_PORT",
+    "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_TPL_DASHBOARD_PORT", "ARONIA_E2E_RAZOR_SITE_PORT",
+  ]) assert.ok(portNames.has(env), `missing port ${env}`);
+  assert.ok(STEPS.find((s) => s.name === "openapi-current").dotnetTest);
+  assert.ok(STEPS.find((s) => s.name === "cli-reference-current").dotnetTest);
 });
 
-test("selection: an unknown path selects everything", () => {
-  const selection = selectSteps({ changedFiles: ["unclassified/new-file.xyz"] });
-  const expected = STEPS.filter((step) => !step.nightlyOnly).map((step) => step.name);
-  assert.deepEqual(selection.selected.map((item) => item.step.name).sort(), expected.sort());
-  assert.ok(selection.selected.every((item) => item.reasons.some((reason) => reason.includes("unknown path"))));
-});
-
-test("selection: core, storage providers, shared tests, props and locks select all .NET suites on both storages", () => {
-  const dotnetAll = STEPS.filter((step) => step.kind === "dotnet-test").map((step) => step.name);
-  for (const file of [
-    "src/Aronia.Core/Thing.cs",
-    "src/Aronia.Postgres/Store.cs",
-    "src/Aronia.Sqlite/Store.cs",
-    "tests/Aronia.TestStorage/TestDb.cs",
-    "tests/Aronia.TestModel/Model.cs",
-    "Directory.Build.props",
-    "Directory.Packages.props",
-    "pnpm-lock.yaml",
-    "scripts/gate.mjs",
-  ]) {
-    const names = selectSteps({ changedFiles: [file] }).selected.map((item) => item.step.name);
-    for (const name of dotnetAll) assert.ok(names.includes(name), `${file} should select ${name}`);
+test("selection: everything runs by default; docs prose omits only steps that do not read docs", () => {
+  const all = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
+  for (const file of ["unclassified/new.xyz", "docs/openapi/authoring.v1.json", "templates/Aronia.Templates/content/aronia/a.csproj",
+    "packages/admin/src/App.tsx", "packages/preview/src/x.ts", "packages/client/src/y.ts", "scripts/e2e-mcp.sh",
+    "scripts/e2e-admin.sh", "scripts/e2e-new.sh", "tests/Aronia.PropertyTests/Invariants.cs", "src/Aronia.Core/X.cs"]) {
+    const names = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name);
+    assert.deepEqual(names.slice().sort(), all, `${file} should select everything`);
   }
-});
-
-test("selection: packages/admin selects pnpm test, storybook, demo shots and e2e-admin", () => {
-  const names = selectSteps({ changedFiles: ["packages/admin/src/App.tsx"] }).selected.map((item) => item.step.name);
-  for (const name of ["pnpm-test", "storybook", "admin-demo-shots", "e2e-admin"]) {
-    assert.ok(names.includes(name), `packages/admin should select ${name}`);
+  const docs = selectSteps({ changedFiles: ["README.md", "docs/spec/07-frontend.md"] });
+  const names = docs.selected.map((i) => i.step.name);
+  for (const n of ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
+    "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]) {
+    assert.ok(names.includes(n), `docs prose should keep ${n}`);
   }
-  assert.ok(names.includes("build") && names.includes("pnpm-build"), "prerequisites are included");
+  assert.ok(!names.includes("e2e-admin") && !names.includes("pnpm-test") && !names.includes("storybook"));
+  assert.ok(docs.excluded.length > 10);
+  assert.ok(docs.excluded.every((e) => e.reason.includes("docs prose")));
+  // A mixed change runs everything.
+  const mixed = selectSteps({ changedFiles: ["README.md", "src/Aronia.Core/X.cs"] }).selected.map((i) => i.step.name);
+  assert.ok(mixed.includes("e2e-admin") && mixed.includes("pnpm-test"));
+  // Generated reference/openapi Markdown or JSON is not prose: it runs everything.
+  assert.equal(selectSteps({ changedFiles: ["docs/reference/cli.md"] }).selected.length, STEPS.filter((s) => !s.nightlyOnly).length);
 });
 
-test("selection: docs prose selects only docs-reading tests and their prerequisites", () => {
-  const selection = selectSteps({ changedFiles: ["docs/spec/07-frontend.md"] });
-  const names = selection.selected.map((item) => item.step.name);
-  for (const name of [
-    "dotnet-test-Aronia.Cli.IntegrationTests",
-    "dotnet-test-Aronia.Razor.Tests",
-    "dotnet-test-Aronia.Cli.IntegrationTests-sqlite",
-    "dotnet-test-Aronia.Razor.Tests-sqlite",
-    "build",
-    "pnpm-build",
-  ]) {
-    assert.ok(names.includes(name), `docs prose should select ${name}`);
-  }
-  assert.ok(!names.includes("e2e-admin"));
-  assert.ok(!names.includes("dotnet-test-Aronia.Core.Tests"));
-  const other = selectSteps({ changedFiles: ["src/Aronia.Core/Thing.cs"] }).selected.map((item) => item.step.name);
-  assert.ok(other.includes("e2e-admin"));
-});
-
-test("selection: scripts/e2e-m1.sh selects e2e-m1 and its prerequisites", () => {
-  const names = selectSteps({ changedFiles: ["scripts/e2e-m1.sh"] }).selected.map((item) => item.step.name);
-  assert.ok(names.includes("e2e-m1"));
-  assert.ok(names.includes("pnpm-build"));
-  assert.ok(!names.includes("e2e-mcp"));
-});
-
-test("selection: --all, --nightly and --only", () => {
-  const all = selectSteps({ all: true }).selected.map((item) => item.step.name);
-  const regular = STEPS.filter((step) => !step.nightlyOnly).map((step) => step.name);
-  assert.deepEqual(all.sort(), regular.sort());
+test("selection: --all, --nightly, --only and dependencies", () => {
+  const all = selectSteps({ all: true }).selected.map((i) => i.step.name);
+  assert.deepEqual(all.slice().sort(), STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort());
   assert.ok(!all.includes("stress-load"));
-
   const nightly = selectSteps({ nightly: true });
-  const nightlyNames = nightly.selected.map((item) => item.step.name);
-  for (const name of ["stress-load", "stress-upgrade", "stress-crash"]) assert.ok(nightlyNames.includes(name));
-  for (const item of nightly.selected.filter((item) => item.step.kind === "dotnet-test")) {
+  for (const n of ["stress-load", "stress-upgrade", "stress-crash"]) assert.ok(nightly.selected.some((i) => i.step.name === n));
+  for (const item of nightly.selected.filter((i) => i.step.kind === "dotnet-test")) {
     assert.equal(item.step.env.ARONIA_PROPERTY_ITERATIONS, "300");
   }
-  const normal = selectSteps({ all: true }).selected.find((item) => item.step.name === "dotnet-test-Aronia.PropertyTests");
-  assert.equal(normal.step.env.ARONIA_PROPERTY_ITERATIONS, null);
-
-  const only = selectSteps({ only: "dotnet-test-Aronia.Core.Tests" });
-  assert.deepEqual(
-    only.selected.map((item) => item.step.name),
-    ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Core.Tests"],
-  );
+  assert.equal(selectSteps({ all: true }).selected.find((i) => i.step.name === "dotnet-test-Aronia.PropertyTests").step.env.ARONIA_PROPERTY_ITERATIONS, null);
+  const only = selectSteps({ only: "dotnet-test-Aronia.Core.Tests" }).selected.map((i) => i.step.name);
+  assert.deepEqual(only, ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Core.Tests"]);
   assert.throws(() => selectSteps({ only: "no-such-step" }), /unknown step/);
+  assert.throws(() => selectSteps({ only: "x,y" }), /unknown step 'x'/);
 });
 
-test("keys: tree, name, definition (command and environment) and tool versions matter", () => {
-  const base = {
-    tree: "tree-1",
-    name: "build",
-    definition: stepDefinition(STEPS[0]),
-    dotnet: "10.0.100",
-    node: "v22.0.0",
-  };
+test("keys: tree, name, definition (command, after, environment) and tool versions matter; allowed env is in the key", () => {
+  const base = { tree: "t1", name: "build", definition: stepDefinition(STEPS[0], {}), dotnet: "10", node: "v22" };
   const key = resultKey(base);
   assert.equal(key, resultKey({ ...base }));
   assert.match(key, /^[0-9a-f]{64}$/);
-  assert.notEqual(key, resultKey({ ...base, tree: "tree-2" }));
-  assert.notEqual(key, resultKey({ ...base, name: "pnpm-build" }));
-  assert.notEqual(key, resultKey({ ...base, dotnet: "10.0.101" }));
-  assert.notEqual(key, resultKey({ ...base, node: "v22.1.0" }));
-  assert.notEqual(
-    key,
-    resultKey({ ...base, definition: { ...base.definition, command: base.definition.command + " --x" } }),
-  );
-  assert.notEqual(
-    key,
-    resultKey({ ...base, definition: { ...base.definition, env: { ...base.definition.env, ARONIA_TEST_STORAGE: "sqlite" } } }),
-  );
-  assert.notEqual(resultKey(base), resultKey({ ...base, definition: { ...base.definition, env: { ...base.definition.env, X: "1" } } }));
+  for (const change of [{ tree: "t2" }, { name: "pnpm-build" }, { dotnet: "11" }, { node: "v23" },
+    { definition: { ...base.definition, command: base.definition.command + " --x" } },
+    { definition: { ...base.definition, after: "git diff --exit-code" } },
+    { definition: { ...base.definition, env: { ...base.definition.env, ARONIA_TEST_STORAGE: "sqlite" } } },
+    { definition: { ...base.definition, env: { ...base.definition.env, X: "1" } } }]) {
+    assert.notEqual(key, resultKey({ ...base, ...change }));
+  }
+  const withAllowed1 = stepDefinition(STEPS[0], { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw/one" });
+  const withAllowed2 = stepDefinition(STEPS[0], { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw/two" });
+  assert.notDeepEqual(withAllowed1, withAllowed2, "allowed env that affects results is keyed");
+  assert.deepEqual(stepDefinition(STEPS[0], { ARONIA_PROPERTY_SEED: "1", E2E_ONLY: "x" }), stepDefinition(STEPS[0], {}));
 });
 
-test("reuse: only clean passes are reused; --fresh ignores them", async (t) => {
-  const repo = makeRepo(t);
-  const aux = tempDir(t);
-  const counter = path.join(aux, "runs.txt");
-  const step = fakeStep("pass-step", `printf 'x\\n' >> '${counter}'`);
-  const sharedDir = path.join(aux, "shared");
+test("environment scrubbing drops ARONIA_/E2E_/STRESS_/UPGRADE_/CRASH_/... except the allow-list", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t);
+  const outFile = path.join(aux, "env.json"), script = path.join(aux, "write-env.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs"; fs.writeFileSync(process.env.OUT, JSON.stringify(process.env));\n`);
+  const callerEnv = {
+    PATH: process.env.PATH, HOME: process.env.HOME,
+    ARONIA_PROPERTY_SEED: "7", ARONIA_TEST_STORAGE: "sqlite", E2E_ONLY: "m22a", STRESS_DURATION: "1s",
+    UPGRADE_SKIP_BUILD: "1", ARONIA_CRASH_NO_BUILD: "1", LARGE_ENTRIES: "1", SQLITE_KEEP: "1", SECURITY_X: "1",
+    ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-cache", ARONIA_E2E_CONTAINER: "my-container", AGENT: "1", ASPIRE_X: "1", CLAUDECODE: "1",
+  };
+  const s = step("env", `${process.execPath} '${script}'`, { env: { OUT: outFile } });
+  await runFake(repo, [s], { t, aux, callerEnv });
+  const env = JSON.parse(fs.readFileSync(outFile, "utf8"));
+  for (const k of ["ARONIA_PROPERTY_SEED", "ARONIA_TEST_STORAGE", "E2E_ONLY", "STRESS_DURATION", "UPGRADE_SKIP_BUILD",
+    "ARONIA_CRASH_NO_BUILD", "LARGE_ENTRIES", "SQLITE_KEEP", "SECURITY_X", "AGENT", "ASPIRE_X", "CLAUDECODE"]) {
+    assert.equal(env[k], undefined, `${k} should be dropped`);
+  }
+  assert.equal(env.ARONIA_E2E_ADMIN_PLAYWRIGHT, "/pw-cache");
+  assert.equal(env.ARONIA_E2E_CONTAINER, "my-container");
+  assert.equal(env.OUT, outFile);
+  const envWithSensitive = environmentForStep(s, { ...callerEnv, ARONIA_PROPERTY_SEED: "99" });
+  assert.equal(envWithSensitive.ARONIA_PROPERTY_SEED, undefined);
+  assert.equal(envWithSensitive.ARONIA_E2E_ADMIN_PLAYWRIGHT, "/pw-cache");
+});
 
-  const first = await runFake(repo, [step], { t, aux, sharedDir });
+test("reuse: only clean passes are reused; worktree-local prelude steps always rerun; fresh ignores passes", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const counter = path.join(aux, "runs.txt");
+  const pass = step("pass-step", `printf 'x\\n' >> '${counter}'`);
+  const first = await runFake(repo, [pass], { t, aux, shared });
   assert.equal(first.result.exitCode, 0);
   assert.equal(fs.readFileSync(counter, "utf8"), "x\n");
-  assert.equal(first.result.rows[0].result, "passed");
-
-  const second = await runFake(repo, [step], { t, aux, sharedDir });
+  const second = await runFake(repo, [pass], { t, aux, shared });
   assert.equal(second.result.exitCode, 0);
   assert.equal(second.result.rows[0].reused, true);
-  assert.equal(fs.readFileSync(counter, "utf8"), "x\n", "a reused step must not run");
+  assert.equal(fs.readFileSync(counter, "utf8"), "x\n");
   assert.match(second.out, /REUSED/);
   assert.match(second.out, /where=/);
-
-  const third = await runFake(repo, [step], { t, aux, sharedDir, fresh: true });
-  assert.equal(third.result.rows[0].reused, false);
+  const fresh = await runFake(repo, [pass], { t, aux, shared, fresh: true });
+  assert.equal(fresh.result.rows[0].reused, false);
   assert.equal(fs.readFileSync(counter, "utf8"), "x\nx\n");
 
-  const failing = fakeStep("fail-step", `printf 'y\\n' >> '${counter}'; exit 7`);
-  const fail1 = await runFake(repo, [failing], { t, aux, sharedDir });
-  assert.equal(fail1.result.exitCode, 1);
-  assert.equal(fail1.result.rows[0].result, "failed");
-  const fail2 = await runFake(repo, [failing], { t, aux, sharedDir });
-  assert.equal(fail2.result.exitCode, 1);
-  assert.equal(fail2.result.rows[0].reused, false, "failures are never reused");
-  assert.equal(fs.readFileSync(counter, "utf8"), "x\nx\ny\ny\n");
+  const local = step("local-build", `printf 'b\\n' >> '${counter}'`, { alwaysRun: true });
+  await runFake(repo, [local], { t, aux, shared });
+  const again = await runFake(repo, [local], { t, aux, shared });
+  assert.equal(again.result.rows[0].reused, false, "build/pnpm steps must always run");
+  assert.equal(fs.readFileSync(counter, "utf8"), "x\nx\nb\nb\n");
+
+  const failing = step("fail-step", `printf 'f\\n' >> '${counter}'; exit 3`);
+  await runFake(repo, [failing], { t, aux, shared });
+  const failing2 = await runFake(repo, [failing], { t, aux, shared });
+  assert.equal(failing2.result.rows[0].reused, false);
+  assert.equal(fs.readFileSync(counter, "utf8"), "x\nx\nb\nb\nf\nf\n");
 });
 
-test("dirty worktree is refused before anything runs", async (t) => {
-  const repo = makeRepo(t);
-  const aux = tempDir(t);
-  const counter = path.join(aux, "runs.txt");
-  const step = fakeStep("step", `printf 'x\\n' >> '${counter}'`);
+test("plan shows selected/excluded reasons and last result for pass, flaky, failed and never-run steps", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const fake = writeFakeDotnet(aux);
+  const pass = step("pass-step", "true"), fail = step("fail-step", "false");
+  const flaky = dotnetStep("flaky-step", fake, "flaky", { env: { FAKE_COUNT: path.join(aux, "count") } });
+  const never = step("never-step", "true");
+  await runFake(repo, [pass], { t, aux, shared });
+  await runFake(repo, [flaky], { t, aux, shared });
+  await runFake(repo, [fail], { t, aux, shared });
+  const out = capture(), err = capture();
+  const plan = await runGate({
+    root: repo, selected: selectedOf([pass, flaky, fail, never]), excluded: [{ name: "e2e-m1", reason: "test exclusion" }],
+    plan: true, fresh: false, versions, sharedDir: shared, callerEnv: {}, stdout: out.stream, stderr: err.stream, minMemoryBytes: 0,
+  });
+  assert.equal(plan.exitCode, 0);
+  assert.match(out.text, /pass-step: selected \(test\) — passed at .* \(reusable\)/);
+  assert.match(out.text, /flaky-step: selected \(test\) — last flaky at .*FlakeTests\.A/);
+  assert.match(out.text, /fail-step: selected \(test\) — last failed at /);
+  assert.match(out.text, /never-step: selected \(test\) — never run/);
+  assert.match(out.text, /e2e-m1: excluded \(test exclusion\)/);
+});
+
+test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, exit 0, not reused", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const fake = writeFakeDotnet(aux), count = path.join(aux, "count.txt");
+  const flaky = dotnetStep("dt-flaky", fake, "flaky", { env: { FAKE_COUNT: count } });
+  const run = await runFake(repo, [flaky], { t, aux, shared });
+  assert.equal(run.result.exitCode, 0);
+  assert.equal(run.result.rows[0].result, "flaky");
+  assert.deepEqual(run.result.rows[0].flakyTests, ["Aronia.Core.Tests.FlakeTests.A"]);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 4);
+  assert.match(run.out, /FLAKY TESTS/);
+  assert.match(run.out, /Aronia\.Core\.Tests\.FlakeTests\.A/);
+  assert.match(run.out, /PASSED with 1 flaky test\s*$/);
+  const summary = JSON.parse(fs.readFileSync(run.result.summaryJsonPath, "utf8"));
+  assert.deepEqual(summary.flakyTests.map((f) => f.test), ["Aronia.Core.Tests.FlakeTests.A"]);
+  const again = await runFake(repo, [flaky], { t, aux, shared });
+  assert.equal(again.result.rows[0].reused, false, "a flaky result is never reused");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 8);
+});
+
+test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra reruns and seed failures are failures, never flaky", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const fake = writeFakeDotnet(aux);
+  const count = path.join(aux, "count.txt");
+  const scenario = (mode, extra = {}) => {
+    fs.writeFileSync(count, "0");
+    return dotnetStep(`dt-${mode}${extra.suffix || ""}`, fake, mode, { env: { FAKE_COUNT: count }, ...extra });
+  };
+  const expectFailed = async (s, expectedCalls, reasonPattern) => {
+    const r = await runFake(repo, [s], { t, aux, shared });
+    assert.equal(r.result.exitCode, 1, `${s.name} should fail: ${r.out}\n${r.err}`);
+    assert.equal(r.result.rows[0].result, "failed", `${s.name}: ${JSON.stringify(r.result.rows[0])}`);
+    if (expectedCalls !== undefined) assert.equal(Number(fs.readFileSync(count, "utf8")), expectedCalls, `${s.name} retry count`);
+    if (reasonPattern) assert.match(r.result.rows[0].reason || "", reasonPattern, `${s.name} reason`);
+    return r;
+  };
+  await expectFailed(scenario("many"), 1);
+  await expectFailed(scenario("persistent"), 4);
+  await expectFailed(scenario("property", { propertySuite: true }), 1, /seed\/property/);
+  await expectFailed(scenario("seed-message"), 1, /seed\/property/);
+  await expectFailed(scenario("crash"), 1, /run-level error|crash/);
+  await expectFailed(scenario("crash-passed"), 1, /run-level error/);
+  await expectFailed(scenario("cleanup"), 1, /run-level error/);
+  await expectFailed(scenario("missing"), 1, /missing TRX/);
+  await expectFailed(scenario("no-tests"), 1, /no executed tests/);
+  await expectFailed(scenario("rerun-extra"), 4, /exactly the failed tests/);
+  fs.writeFileSync(count, "0");
+  const skippedRun = await runFake(repo, [scenario("skipped")], { t, aux, shared });
+  assert.equal(skippedRun.result.exitCode, 0, skippedRun.out);
+  assert.equal(skippedRun.result.rows[0].result, "passed");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 1);
+  const emptyCheck = scenario("no-tests", { suffix: "-check", kind: "check" });
+  await expectFailed(emptyCheck, 1, /no executed tests/);
+  fs.writeFileSync(count, "0");
+  const afterFail = step("after-fail", `node '${fake}' pass`, {
+    kind: "check", dotnetTest: true, project: "Aronia.Core.Tests", after: "exit 5", env: { FAKE_COUNT: count },
+  });
+  const af = await runFake(repo, [afterFail], { t, aux, shared });
+  assert.equal(af.result.exitCode, 1);
+  assert.match(af.result.rows[0].reason, /after command exited 5/);
+
+  // Seed source detection: a class using new Random / CsCheck / a seed env is never retried.
+  const testDir = path.join(repo, "tests", "Aronia.Core.Tests");
+  fs.mkdirSync(testDir, { recursive: true });
+  fs.writeFileSync(path.join(testDir, "SeedTests.cs"), "public sealed class SeedTests { private static readonly Random R = new Random(1); }\n");
+  execFileSync("git", ["add", "tests/Aronia.Core.Tests/SeedTests.cs"], { cwd: repo });
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed test"], { cwd: repo });
+  await expectFailed(scenario("seed-source"), 1, /seed\/property/);
+  assert.equal(looksSeededSource("using CsCheck;"), true);
+  assert.equal(looksSeededSource("new Random(3)"), true);
+  assert.equal(looksSeededSource("ARONIA_PROPERTY_SEED"), true);
+  assert.equal(looksSeededMessage("Seed 9 failed"), true);
+  const filter = displayNameFilter([{ name: 'Aronia.Core.Tests.RichTextFixtureTests.Parses(name: "nodeLimitExact")', fqn: "Aronia.Core.Tests.RichTextFixtureTests.Parses" }]);
+  assert.match(filter, /DisplayName~nodeLimitExact/);
+  assert.match(filter, /DisplayName~Aronia\.Core\.Tests\.RichTextFixtureTests\.Parses/);
+  assert.ok(!filter.includes("FullyQualifiedName"));
+  assert.equal(verifyTrx("<TestRun></TestRun>", { exitCode: 0 }).ok, false);
+  assert.equal(verifyTrx("", { exitCode: 0 }).ok, false);
+});
+
+test("skipped is not a pass; dependency failure skips dependants; zero steps never print PASSED", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t);
+  const counter = path.join(aux, "ran.txt");
+  const a = step("a", "false"), b = step("b", `echo x > '${counter}'`, { deps: ["a"] });
+  const r = await runFake(repo, [a, b], { t, aux });
+  assert.equal(r.result.exitCode, 1);
+  assert.equal(r.result.rows.find((x) => x.name === "a").result, "failed");
+  assert.equal(r.result.rows.find((x) => x.name === "b").result, "skipped");
+  assert.equal(fs.existsSync(counter), false, "dependent step must not run");
+  assert.match(r.out, /FAILED\s*$/);
+  assert.ok(!/^PASSED/m.test(r.out));
+  assert.equal(summarize([{ name: "x", result: "skipped" }]).exitCode, 1);
+  assert.equal(summarize([{ name: "x", result: "skipped" }]).lastLine, "FAILED");
+  const empty = await runFake(repo, [], { t, aux });
+  assert.equal(empty.result.exitCode, 0);
+  assert.ok(!/PASSED/.test(empty.out));
+  assert.match(empty.out, /No steps selected/);
+});
+
+test("dirty worktree is refused before anything runs; clean no-commit branch says no steps apply; missing base is an error", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), count = path.join(aux, "runs.txt");
+  const s = step("s", `echo x >> '${count}'`);
   fs.writeFileSync(path.join(repo, "untracked.txt"), "dirty\n");
-  const first = await runFake(repo, [step], { t, aux });
-  assert.equal(first.result.exitCode, 2);
-  assert.equal(first.result.refused, true);
-  assert.match(first.err, /not clean/);
-  assert.equal(fs.existsSync(counter), false, "no step may run on a dirty worktree");
+  const out = capture(), err = capture();
+  const dirty = await runCli(["--base", "HEAD"], { root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions });
+  assert.equal(dirty.exitCode, 2);
+  assert.match(err.text, /not clean/);
+  assert.ok(!/nothing to run|No files changed|PASSED/i.test(out.text));
   fs.rmSync(path.join(repo, "untracked.txt"));
+  const cleanOut = capture(), cleanErr = capture();
+  const clean = await runCli(["--base", "HEAD"], { root: repo, env: {}, stdout: cleanOut.stream, stderr: cleanErr.stream, versions });
+  assert.equal(clean.exitCode, 0);
+  assert.match(cleanOut.text, /no steps apply/);
+  assert.ok(!/PASSED/.test(cleanOut.text));
+  const missing = await runCli(["--base", "does-not-exist"], { root: repo, env: {}, stdout: capture().stream, stderr: capture().stream, versions });
+  assert.equal(missing.exitCode, 2);
   fs.writeFileSync(path.join(repo, "tracked.txt"), "modified\n");
-  const second = await runFake(repo, [step], { t, aux });
-  assert.equal(second.result.exitCode, 2);
-  assert.equal(second.result.refused, true);
-  assert.equal(fs.existsSync(counter), false);
+  const dirtyRun = await runFake(repo, [s], { t, aux });
+  assert.equal(dirtyRun.result.exitCode, 2);
+  assert.equal(fs.existsSync(count), false);
 });
 
 test("a tree or HEAD change during the run fails and records nothing", async (t) => {
   for (const command of ["printf 'changed\\n' >> tracked.txt", "git -c commit.gpgsign=false commit --allow-empty -q -m changed"]) {
-    const repo = makeRepo(t);
-    const aux = tempDir(t);
-    const sharedDir = path.join(aux, "shared");
-    const step = fakeStep("mutating", command);
-    const { result, out, err } = await runFake(repo, [step], { t, aux, sharedDir });
-    assert.equal(result.exitCode, 1);
-    assert.ok(result.worktreeChanged, "worktree/HEAD change is reported");
-    assert.match(out, /FAILED/);
-    assert.match(err, /Refusing to record results/);
-    const resultsRoot = path.join(sharedDir, "results");
-    assert.equal(fs.existsSync(resultsRoot), false, "no result is recorded when the tree changed");
+    const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+    const r = await runFake(repo, [step("mutating", command)], { t, aux, shared });
+    assert.equal(r.result.exitCode, 1);
+    assert.ok(r.result.worktreeChanged);
+    assert.match(r.out, /FAILED/);
+    assert.match(r.err, /Refusing to record results/);
+    assert.equal(fs.existsSync(path.join(shared, "results")), false);
   }
 });
 
-test("flaky classification: <=3 failed example tests retried alone 3 times, named loudly, exit 0, not reused", async (t) => {
-  const repo = makeRepo(t);
-  const aux = tempDir(t);
-  const sharedDir = path.join(aux, "shared");
-  const counter = path.join(aux, "count.txt");
-  const fake = path.join(aux, "fake-dotnet-test.mjs");
-  fs.writeFileSync(
-    fake,
-    `import fs from "node:fs";
-const mode = process.argv[2];
-const args = process.argv.slice(3);
-const countFile = process.env.FAKE_COUNT;
-let count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0;
-fs.writeFileSync(countFile, String(count + 1));
-const loggerIndex = args.indexOf("--logger");
-const resultsIndex = args.indexOf("--results-directory");
-const logger = args[loggerIndex + 1];
-const dir = args[resultsIndex + 1];
-const file = dir + "/" + logger.slice("trx;LogFileName=".length);
-const filtered = args.includes("--filter");
-function write(tests) {
-  const defs = tests.map((t, i) => \`<UnitTest id="id\${i}" name="\${t.name.split(".").pop()}"><TestMethod className="\${t.name.split(".").slice(0, -1).join(".")}" name="\${t.name.split(".").pop()}" /></UnitTest>\`).join("");
-  const results = tests.map((t, i) => \`<UnitTestResult testId="id\${i}" testName="\${t.name}" outcome="\${t.outcome}" />\`).join("");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, \`<?xml version="1.0" encoding="utf-8"?><TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>\${results}</Results><TestDefinitions>\${defs}</TestDefinitions></TestRun>\`);
-}
-if (mode === "flaky") {
-  if (filtered) { write([{ name: "Ns.FlakeTest", outcome: "Passed" }]); process.exit(0); }
-  write([{ name: "Ns.FlakeTest", outcome: "Failed" }]); process.exit(1);
-}
-if (mode === "many") {
-  write([1, 2, 3, 4].map((n) => ({ name: \`Ns.Many\${n}\`, outcome: "Failed" }))); process.exit(1);
-}
-if (mode === "persistent") {
-  write([{ name: "Ns.AlwaysFails", outcome: filtered ? "Failed" : "Failed" }]); process.exit(1);
-}
-if (mode === "property") {
-  write([{ name: "Ns.PropertyFailure", outcome: "Failed" }]); process.exit(1);
-}
-`,
-  );
-  const dotnetStep = (name, mode, extra = {}) =>
-    fakeStep(name, `node '${fake}' ${mode}`, {
-      kind: "dotnet-test",
-      property: extra.property ?? false,
-      env: { FAKE_COUNT: counter, ...(extra.env || {}) },
-    });
+test("exclusive steps never overlap; different worktrees' gates share the slot queue and honour it", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), events = path.join(aux, "events.jsonl");
+  const agent = path.join(aux, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs";
+fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "start", t: Date.now() }) + "\\n");
+setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "end", t: Date.now() }) + "\\n"), Number(process.argv[2]));
+`);
+  const mk = (name, gate, extra = {}) => step(name, `node '${agent}' 200`, { env: { EVENTS: events, GATE: gate }, ...extra });
+  const ex = await runFake(repo, [mk("ex-a", "A", { exclusive: true }), mk("ex-b", "B", { exclusive: true }), step("normal", `node '${agent}' 50`, { env: { EVENTS: events, GATE: "N" } })], { t, aux, slots: 2 });
+  assert.equal(ex.result.exitCode, 0);
+  assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8"))), 1);
 
-  const flaky = dotnetStep("dotnet-test-flaky", "flaky");
-  const run = await runFake(repo, [flaky], { t, aux, sharedDir });
-  assert.equal(run.result.exitCode, 0);
-  assert.equal(run.result.rows[0].result, "flaky");
-  assert.deepEqual(run.result.rows[0].flakyTests, ["Ns.FlakeTest"]);
-  assert.equal(Number(fs.readFileSync(counter, "utf8")), 4, "initial run + 3 retries");
-  assert.match(run.out, /FLAKY TESTS/);
-  assert.match(run.out, /Ns\.FlakeTest/);
-  assert.match(run.out, /PASSED with 1 flaky test\s*$/);
-  const summary = JSON.parse(fs.readFileSync(run.result.summaryJsonPath, "utf8"));
-  assert.deepEqual(summary.flakyTests.map((entry) => entry.test), ["Ns.FlakeTest"]);
-
-  // A flaky result is not a clean pass and is not reused.
-  const again = await runFake(repo, [flaky], { t, aux, sharedDir });
-  assert.equal(again.result.rows[0].reused, false);
-  assert.equal(Number(fs.readFileSync(counter, "utf8")), 8);
-
-  fs.writeFileSync(counter, "0");
-  const many = await runFake(repo, [dotnetStep("dotnet-test-many", "many")], { t, aux, sharedDir });
-  assert.equal(many.result.rows[0].result, "failed");
-  assert.equal(Number(fs.readFileSync(counter, "utf8")), 1, "more than 3 failed tests are not retried");
-
-  fs.writeFileSync(counter, "0");
-  const persistent = await runFake(repo, [dotnetStep("dotnet-test-persistent", "persistent")], { t, aux, sharedDir });
-  assert.equal(persistent.result.rows[0].result, "failed");
-  assert.equal(Number(fs.readFileSync(counter, "utf8")), 4, "initial run + 3 retries");
-  assert.match(persistent.out, /FAILED\s*$/);
-
-  fs.writeFileSync(counter, "0");
-  const property = await runFake(repo, [dotnetStep("dotnet-test-property", "property", { property: true })], { t, aux, sharedDir });
-  assert.equal(property.result.rows[0].result, "failed");
-  assert.equal(Number(fs.readFileSync(counter, "utf8")), 1, "property failures are never retried");
-  assert.match(property.out, /FAILED\s*$/);
+  // Two different worktrees of one clone with slots=1 serialize through the shared slot.
+  fs.rmSync(events);
+  const repoB = makeRepo(t), aux2 = tempDir(t), shared = path.join(aux2, "shared");
+  const logs = (n) => path.join(aux2, `logs-${n}`);
+  const opts = (root, gate, rootAux) => ({
+    root, sharedDir: shared, logsDir: logs(gate), minMemoryBytes: 0, slots: 1, versions, handleSignals: false, fresh: true,
+    selected: selectedOf([mk(`step-${gate}`, gate)]),
+  });
+  // sharedDir is outside the repos; the agent/events paths must be absolute (they are).
+  const a = spawnGateChild(opts(repo, "A", aux2), aux2), b = spawnGateChild(opts(repoB, "B", aux2), aux2);
+  const [ra, rb] = await Promise.all([a.done, b.done]);
+  assert.equal(ra.code, 0, ra.err); assert.equal(rb.code, 0, rb.err);
+  assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8"))), 1);
 });
 
-test("parseTrx and summary helpers classify failures, flaky entries and skipped steps", () => {
-  const xml = `<TestRun><Results><UnitTestResult testId="a" testName="Ns.A" outcome="Failed"/><UnitTestResult testId="b" testName="Ns.B" outcome="Passed"/></Results><TestDefinitions><UnitTest id="a" name="A"><TestMethod className="Ns" name="A" /></UnitTest><UnitTest id="b" name="B"><TestMethod className="Ns" name="B" /></UnitTest></TestDefinitions></TestRun>`;
-  assert.deepEqual(parseTrx(xml), { failed: ["Ns.A"], total: 2 });
-  const rows = [
-    { name: "a", result: "flaky", flakyTests: ["Ns.A"], log: "a.log" },
-    { name: "b", result: "failed", failedTests: ["Ns.B"], log: "b.log" },
-    { name: "c", result: "skipped", reason: "dependency failed: b", log: "c.log" },
-  ];
-  const summary = summarize(rows);
-  assert.equal(summary.exitCode, 1);
-  assert.equal(summary.lastLine, "FAILED");
-  assert.deepEqual(summary.flakyTests, [{ step: "a", test: "Ns.A" }]);
+test("the worktree lock serializes two gates in one worktree and says that it waits; it is not inherited by grandchildren", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), events = path.join(aux, "events.jsonl"), shared = path.join(aux, "shared");
+  const agent = path.join(aux, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs";
+fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "start", t: Date.now() }) + "\\n");
+fs.writeFileSync(process.env.MARK, String(process.pid));
+setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "end", t: Date.now() }) + "\\n"), Number(process.argv[2]));
+`);
+  const opts = (gate, ms) => ({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, `logs-${gate}`), minMemoryBytes: 0, slots: 2, versions,
+    handleSignals: false, fresh: true,
+    selected: selectedOf([step(`step-${gate}`, `node '${agent}' ${ms}`, { env: { EVENTS: events, GATE: gate, MARK: path.join(aux, `mark-${gate}`) } })]),
+  });
+  const a = spawnGateChild(opts("A", 350), aux);
+  await waitFile(path.join(aux, "mark-A"));
+  const b = spawnGateChild(opts("B", 30), aux);
+  const [ra, rb] = await Promise.all([a.done, b.done]);
+  assert.equal(ra.code, 0, ra.err); assert.equal(rb.code, 0, rb.err);
+  assert.match(rb.out, /Waiting for another gate holding the gate in this worktree/);
+  const intervals = parseIntervals(fs.readFileSync(events, "utf8"));
+  assert.equal(intervals.length, 2);
+  assert.ok(intervals.find((i) => i.gate === "B").start >= intervals.find((i) => i.gate === "A").end, "same worktree gates overlapped");
+
+  // A long-lived grandchild must not inherit the slot lock fd.
+  const detach = path.join(aux, "detach.mjs"), pidFile = path.join(aux, "grandchild.pid");
+  fs.writeFileSync(detach, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
+  const shared2 = path.join(aux, "shared2");
+  const spawn = step("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 & echo $! > '${pidFile}')`);
+  await runFake(repo, [spawn], { t, aux, shared: shared2, slots: 1 });
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  assert.doesNotThrow(() => process.kill(pid, 0));
+  const started = Date.now();
+  const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared: shared2, slots: 1, fresh: true });
+  assert.equal(quick.result.exitCode, 0);
+  assert.ok(Date.now() - started < 4000, "slot lock leaked to grandchild");
+  const fds = fs.readdirSync(`/proc/${pid}/fd`).map((fd) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { return ""; } });
+  assert.ok(fds.every((target) => !target.includes(shared2)), "grandchild holds a gate lock");
+  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+});
+
+test("SIGKILL frees the slot; a name lock serializes template-like steps; the worktree/template locks wait", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), events = path.join(aux, "events");
+  const long = path.join(aux, "long.mjs"), pidFile = path.join(aux, "long.pid"), startedFile = path.join(aux, "long.started");
+  fs.writeFileSync(long, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(startedFile)}, "1"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
+  const killer = spawnGateChild({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, "logs-kill"), minMemoryBytes: 0, slots: 1, versions,
+    handleSignals: false, fresh: true, selected: selectedOf([step("long", `node '${long}'`)]),
+  }, aux);
+  await waitFile(startedFile);
+  killer.child.kill("SIGKILL");
+  const killed = await killer.done;
+  assert.equal(killed.signal, "SIGKILL");
+  const started = Date.now();
+  const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared, slots: 1, fresh: true });
+  assert.equal(quick.result.exitCode, 0);
+  assert.ok(Date.now() - started < 4000, "slot not freed after SIGKILL");
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+
+  // Name lock: two gates on different roots, slots=2, both require the same named lock.
+  const repo2 = makeRepo(t), shared2 = path.join(aux, "shared2");
+  const agent = path.join(aux, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs";
+fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "start", t: Date.now() }) + "\\n");
+setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "end", t: Date.now() }) + "\\n"), 200);
+`);
+  const mk = (gate) => ({
+    root: gate === "A" ? repo : repo2, sharedDir: shared2, logsDir: path.join(aux, `logs-n-${gate}`), minMemoryBytes: 0, slots: 2,
+    versions, handleSignals: false, fresh: true,
+    selected: selectedOf([step(`named-${gate}`, `node '${agent}'`, { nameLocks: ["e2e-template"], env: { EVENTS: events, GATE: gate } })]),
+  });
+  const [na, nb] = await Promise.all([spawnGateChild(mk("A"), aux).done, spawnGateChild(mk("B"), aux).done]);
+  assert.equal(na.code, 0, na.err); assert.equal(nb.code, 0, nb.err);
+  assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8").trim().split("\n").map((l) => l).join("\n"))), 1);
+});
+
+test("memory is awaited before a slot and rechecked after winning it (releasing the slot while waiting)", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const high = 10000, low = 1;
+  let calls = 0;
+  const seq = [high, high, low, low, high, high, high, high, high];
+  const started = Date.now();
+  let stepStart = 0;
+  const s = step("memory", "true");
+  const r = await runFake(repo, [s], {
+    t, aux, shared, minMemoryBytes: 100, memoryPollMs: 30,
+    availableMemoryBytes: () => seq[Math.min(calls++, seq.length - 1)],
+  });
+  assert.equal(r.result.exitCode, 0);
+  assert.ok(calls >= 5, `expected memory recheck after slot, calls=${calls}`);
+  assert.ok(Date.now() - started >= 20, "waited for memory after releasing the slot");
+  // A second, always-high check runs once and has no delay.
+  calls = 0;
+  const quickStart = Date.now();
+  const r2 = await runFake(repo, [step("memory-2", "true")], {
+    t, aux, shared, minMemoryBytes: 100, memoryPollMs: 500, availableMemoryBytes: () => { calls++; return high; },
+  });
+  assert.equal(r2.result.exitCode, 0);
+  assert.ok(Date.now() - quickStart < 400);
+  assert.ok(calls >= 2, "memory is also checked before taking the slot");
+});
+
+test("ports are chosen by locking in order, probed by listening, below 32768 and disjoint between reservations", async (t) => {
+  const aux = tempDir(t), shared = path.join(aux, "shared");
+  const stop = { stopped: false, onStop: () => () => {} };
+  // Real probe listens on the port.
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve));
+  const bound = server.address().port;
+  assert.equal(await probePort(bound), false, "an occupied port is not free");
+  await new Promise((resolve) => server.close(resolve));
+  assert.equal(await probePort(bound), true, "a released port is free");
+
+  // Injected probe: port 10000 is occupied, so try locks in order and use 10001.
+  const occupied = 10000;
+  const one = await reservePorts(shared, [{ env: "X", offsets: [0] }], stop, {
+    range: [10000, 10004], rng: () => 0, probePort: async (p) => p !== occupied,
+  });
+  assert.equal(one.env.X, "10001");
+  one.release();
+
+  const fams = [{ env: "A", offsets: [0] }, { env: "B", offsets: [0] }];
+  const p1 = reservePorts(shared, fams, stop, { range: [10000, 10020], rng: () => 0, probePort: async () => true });
+  const p2 = reservePorts(shared, fams, stop, { range: [10000, 10020], rng: () => 0, probePort: async () => true });
+  const [r1, r2] = await Promise.all([p1, p2]);
+  const values = [...Object.values(r1.env), ...Object.values(r2.env)].map(Number);
+  assert.equal(new Set(values).size, values.length, "concurrent reservations overlapped");
+  for (const v of values) assert.ok(v < 32768 && v > 0);
+  r1.release(); r2.release();
+  const template = STEPS.find((s) => s.name === "e2e-template");
+  const tport = await reservePorts(shared, template.ports, stop, { rng: () => 0.3, probePort: async () => true });
+  assert.ok(tport && Object.keys(tport.env).length === 4);
+  const list = template.ports.flatMap((f) => f.offsets.map((o) => Number(tport.env[f.env]) + o));
+  assert.equal(new Set(list).size, list.length);
+  assert.ok(list.every((p) => p > 0 && p < 32768));
+  tport.release();
+});
+
+test("SIGTERM forwards to process groups, waits for cleanup traps (also behind && true), and leaves no process", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const trap = path.join(aux, "trap.mjs"), started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned"), pidFile = path.join(aux, "trap.pid");
+  fs.writeFileSync(trap, `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(started)}, "1");
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 250));
+setInterval(() => {}, 1000);
+`);
+  const gate = spawnGateChild({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions, fresh: true,
+    selected: selectedOf([step("trap-step", `node '${trap}' && true`)]),
+  }, aux);
+  await waitFile(started);
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  const signalAt = Date.now();
+  gate.child.kill("SIGTERM");
+  const done = await gate.done;
+  assert.notEqual(done.code, 0);
+  assert.ok(fs.existsSync(cleaned), "cleanup trap did not finish");
+  assert.ok(Date.now() - signalAt >= 200, "gate returned before the cleanup trap finished");
+  let alive = true;
+  try { process.kill(pid, 0); } catch { alive = false; }
+  assert.equal(alive, false, "trap process survives the gate");
+  assert.match(done.out, /INTERRUPTED/);
+});
+
+test("summary helpers and trx parser classify failures, flaky, skipped and malformed runs", () => {
+  const xml = `<TestRun><Results><UnitTestResult testId="a" testName="Ns.A" outcome="Failed"><Output><ErrorInfo><Message>seed 5</Message></ErrorInfo></Output></UnitTestResult><UnitTestResult testId="b" testName="Ns.B" outcome="Passed"/></Results><TestDefinitions><UnitTest id="a" name="A"><TestMethod className="Ns" name="A" /></UnitTest><UnitTest id="b" name="B"><TestMethod className="Ns" name="B" /></UnitTest></TestDefinitions><ResultSummary outcome="Failed"><Counters total="2" executed="2" passed="1" failed="1" /></ResultSummary></TestRun>`;
+  const t = parseTrx(xml);
+  assert.equal(t.total, 2);
+  assert.equal(t.failed.length, 1);
+  assert.equal(t.failed[0].fqn, "Ns.A");
+  assert.match(t.failed[0].message, /seed/);
+  assert.equal(verifyTrx(xml, { exitCode: 1 }).ok, true);
+  assert.equal(verifyTrx(xml, { exitCode: 0 }).ok, false);
   const table = formatSummaryTable([
-    { name: "only", result: "flaky", flakyTests: ["Ns.A"], queueSeconds: 1, runSeconds: 2, log: "only.log" },
+    { name: "x", result: "flaky", flakyTests: ["Ns.A"], queueSeconds: 1, runSeconds: 2, log: "x.log" },
+    { name: "y", result: "skipped", reason: "dependency failed: x" },
   ]);
   assert.match(table, /flaky: Ns\.A/);
-  assert.match(table, /only\.log/);
+  assert.match(table, /x\.log/);
   assert.equal(summarize([{ name: "x", result: "passed" }]).lastLine, "PASSED");
   assert.equal(summarize([{ name: "x", result: "flaky", flakyTests: ["T"] }]).lastLine, "PASSED with 1 flaky test");
+  assert.equal(summarize([]).lastLine, "No steps selected; nothing to run.");
 });
 
-test("ports: assignments are below 32768, distinct and locked across reservations", async (t) => {
-  const template = STEPS.find((step) => step.name === "e2e-template");
-  const assignment = planPortAssignment(template.ports, () => 0.42);
-  assert.ok(assignment.ports.length >= 10);
-  assert.equal(new Set(assignment.ports).size, assignment.ports.length);
-  for (const port of assignment.ports) {
-    assert.ok(port >= 1024 && port < 32768, `port ${port} out of range`);
-  }
-  assert.equal(Object.keys(assignment.env).length, 4);
-  const changed = planPortAssignment(template.ports, () => 0.7);
-  assert.ok(changed.ports.every((port) => port < 32768));
-  assert.notDeepEqual(assignment.ports, changed.ports);
+test("plan and reuse work in another checkout with the same tree, and a lock error fails instead of skipping", async (t) => {
+  const repo = makeRepo(t), repo2 = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const counter = path.join(aux, "runs.txt"), s = step("pass-step", `printf 'x\\n' >> '${counter}'`);
+  assert.equal(git(repo, ["rev-parse", "HEAD^{tree}"]).trim(), git(repo2, ["rev-parse", "HEAD^{tree}"]).trim());
+  await runFake(repo, [s], { t, aux, shared });
+  const out = capture(), err = capture();
+  const plan = await runGate({ root: repo2, selected: selectedOf([s]), excluded: [], plan: true, versions, sharedDir: shared,
+    callerEnv: {}, stdout: out.stream, stderr: err.stream, minMemoryBytes: 0 });
+  assert.equal(plan.exitCode, 0);
+  assert.match(out.text, /pass-step: selected \(test\) — passed at .* \(reusable\)/);
+  const reused = await runFake(repo2, [s], { t, aux, shared });
+  assert.equal(reused.result.exitCode, 0);
+  assert.equal(reused.result.rows[0].reused, true);
+  assert.equal(fs.readFileSync(counter, "utf8"), "x\n");
 
-  const aux = tempDir(t);
-  const shared = path.join(aux, "shared");
+  const bogus = path.join(aux, "not-a-dir");
+  fs.writeFileSync(bogus, "x");
   const stop = { stopped: false, onStop: () => () => {} };
-  const families = [
-    { env: "A", offsets: [0] },
-    { env: "B", offsets: [0] },
-  ];
-  const first = await reservePorts(shared, families, stop, () => 0.5);
-  const second = await reservePorts(shared, families, stop, () => 0.5);
-  assert.ok(first && second);
-  assert.equal(first.ports.filter((port) => second.ports.includes(port)).length, 0, "reserved ports don't overlap");
-  const envFirst = new Set(Object.values(first.env));
-  assert.ok(envFirst.size === 2);
-  first.release();
-  second.release();
-  const third = await reservePorts(shared, families, stop, () => 0.5);
-  assert.deepEqual(Object.values(third.env), Object.values(first.env), "released ports can be chosen again");
-  third.release();
+  const ctx = { root: repo, sharedDir: bogus, logsDir: path.join(aux, "logs-lock"), options: { minMemoryBytes: 0 },
+    callerEnv: {}, slots: 1, stop, active: new Set(), groups: new Set(), portOptions: {}, write: () => {}, sourceCache: new Map() };
+  const res = await executeStep(ctx, { step: step("lock-error", "true"), readyAt: Date.now(), key: "k" });
+  assert.ok(res.row, "a lock error must produce a row");
+  assert.equal(res.row.result, "failed");
+  assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
 });
 
-test("slots: two concurrent gates share one slot serialized, and SIGKILL frees the slot", async (t) => {
-  const repo = makeRepo(t);
-  const aux = tempDir(t);
-  const sharedDir = path.join(aux, "shared");
-  const events = path.join(aux, "events.jsonl");
-  const agent = path.join(aux, "agent.mjs");
-  fs.writeFileSync(
-    agent,
-    `import fs from "node:fs";
-const start = Date.now();
-fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "start", t: start }) + "\\n");
-setTimeout(() => {
-  fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: process.env.GATE, event: "end", t: Date.now() }) + "\\n");
-}, 350);
-`,
-  );
-  const runner = path.join(aux, "runner.mjs");
-  const optionsFile = path.join(aux, "options.json");
-  fs.writeFileSync(
-    runner,
-    `import fs from "node:fs";
-import { runGate } from ${JSON.stringify(gateUrl)};
-const options = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const result = await runGate(options);
-process.exitCode = result.exitCode;
-`,
-  );
-  const childOptions = (name, stepName, extra = {}) => ({
-    root: repo,
-    sharedDir,
-    logsDir: path.join(aux, `logs-${name}`),
-    minMemoryBytes: 0,
-    slots: 1,
-    versions,
-    handleSignals: false,
-    fresh: true,
-    selected: [
-      {
-        step: fakeStep(stepName, `node '${agent}'`, {
-          env: { EVENTS: events, GATE: name },
-        }),
-        reasons: ["test"],
-      },
-    ],
-    ...extra,
-  });
-  const spawnChild = (options, timeoutMs = 10000) =>
-    new Promise((resolve, reject) => {
-      const file = path.join(aux, `options-${Math.random().toString(16).slice(2)}.json`);
-      fs.writeFileSync(file, JSON.stringify(options));
-      const child = spawn(process.execPath, [runner, file], { stdio: ["ignore", "pipe", "pipe"] });
-      let out = "";
-      let err = "";
-      child.stdout.on("data", (d) => (out += d));
-      child.stderr.on("data", (d) => (err += d));
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`gate child timed out\n${out}\n${err}`));
-      }, timeoutMs);
-      child.on("exit", (code, signal) => {
-        clearTimeout(timer);
-        resolve({ code, signal, out, err, child });
-      });
-      child.on("error", (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-
-  const a = spawnChild(childOptions("A", "step-a"));
-  const b = spawnChild(childOptions("B", "step-b"));
-  const [ra, rb] = await Promise.all([a, b]);
-  assert.equal(ra.code, 0, ra.err);
-  assert.equal(rb.code, 0, rb.err);
-  const records = fs
-    .readFileSync(events, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .sort((x, y) => x.t - y.t);
-  let active = 0;
-  let maxActive = 0;
-  for (const record of records) {
-    if (record.event === "start") active++;
-    else active--;
-    maxActive = Math.max(maxActive, active);
-  }
-  assert.equal(maxActive, 1, `steps overlapped despite slots=1: ${JSON.stringify(records)}`);
-
-  // SIGKILL: a gate holding the only slot dies; the lock is released by the kernel.
-  const long = path.join(aux, "long.mjs");
-  const pidFile = path.join(aux, "long.pid");
-  const startedFile = path.join(aux, "long.started");
-  fs.writeFileSync(
-    long,
-    `import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(startedFile)}, "started");
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-setTimeout(() => {}, 30000);
-`,
-  );
-  const killerOptions = {
-    root: repo,
-    sharedDir,
-    logsDir: path.join(aux, "logs-kill"),
-    minMemoryBytes: 0,
-    slots: 1,
-    versions,
-    handleSignals: false,
-    fresh: true,
-    selected: [{ step: fakeStep("long-step", `node '${long}'`), reasons: ["test"] }],
-  };
-  const killerFile = path.join(aux, "killer-options.json");
-  fs.writeFileSync(killerFile, JSON.stringify(killerOptions));
-  const killer = spawn(process.execPath, [runner, killerFile], { stdio: "ignore" });
-  const waitFor = async (file, ms = 5000) => {
-    const end = Date.now() + ms;
-    while (!fs.existsSync(file)) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${file}`);
-      await new Promise((r) => setTimeout(r, 20));
-    }
-  };
-  await waitFor(startedFile);
-  const killed = new Promise((resolve) => killer.on("exit", (code, signal) => resolve({ code, signal })));
-  killer.kill("SIGKILL");
-  const killResult = await killed;
-  assert.equal(killResult.signal, "SIGKILL");
-  const startedAt = Date.now();
-  const quick = await runFake(repo, [fakeStep("quick", "true")], { t, aux, sharedDir, slots: 1, fresh: true });
-  const elapsed = Date.now() - startedAt;
-  assert.equal(quick.result.exitCode, 0);
-  assert.ok(elapsed < 4000, `slot was not freed after SIGKILL (${elapsed} ms)`);
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // already gone
-  }
-});
-
-test("lock descriptors do not leak to long-lived grandchildren", async (t) => {
-  const repo = makeRepo(t);
-  const aux = tempDir(t);
-  const sharedDir = path.join(aux, "shared");
-  const detach = path.join(aux, "detach.mjs");
-  const pidFile = path.join(aux, "grandchild.pid");
-  fs.writeFileSync(detach, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
-  const step = fakeStep("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 & echo $! > '${pidFile}')`);
-  const first = await runFake(repo, [step], { t, aux, sharedDir, slots: 1, fresh: true });
-  assert.equal(first.result.exitCode, 0);
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  assert.ok(pid > 0);
-  // The grandchild is alive while a second gate takes the same single slot.
-  assert.doesNotThrow(() => process.kill(pid, 0));
-  const startedAt = Date.now();
-  const second = await runFake(repo, [fakeStep("quick2", "true")], { t, aux, sharedDir, slots: 1, fresh: true });
-  const elapsed = Date.now() - startedAt;
-  assert.equal(second.result.exitCode, 0);
-  assert.ok(elapsed < 4000, `slot lock leaked to grandchild (${elapsed} ms)`);
-  const fds = fs.readdirSync(`/proc/${pid}/fd`).map((fd) => {
-    try {
-      return fs.readlinkSync(`/proc/${pid}/fd/${fd}`);
-    } catch {
-      return "";
-    }
-  });
-  assert.ok(fds.every((target) => !target.includes(`${path.sep}shared${path.sep}`)), "grandchild holds a gate lock file");
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // gone
-  }
+test("an SDK Internal CLR error during a build is retried, like the template E2E does", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), count = path.join(aux, "count.txt");
+  const script = path.join(aux, "clr.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs"; const f = process.argv[2]; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, "utf8")) : 0; fs.writeFileSync(f, String(n + 1)); if (n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }\n`);
+  const build = step("build", `node '${script}' '${count}'`, { retryClr: true });
+  const r = await runFake(repo, [build], { t, aux });
+  assert.equal(r.result.exitCode, 0, r.out);
+  assert.equal(r.result.rows[0].result, "passed");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 2);
+  assert.match(fs.readFileSync(path.join(r.logsDir, "build.log"), "utf8"), /retrying build/);
+  fs.writeFileSync(count, "0");
+  const noRetry = await runFake(repo, [step("plain-build", `node '${script}' '${count}'`)], { t, aux });
+  assert.equal(noRetry.result.exitCode, 1);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 1);
 });

@@ -282,18 +282,23 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
   suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- **The local gate is `scripts/gate.sh`** (a thin wrapper over `scripts/gate.mjs`): it selects the steps for the files
-  changed against the merge base with `origin/main`, queues single steps across all worktrees of this repository
-  (`ARONIA_GATE_SLOTS`, default 3, with a 16 GB memory threshold), keeps passes per content tree and step definition
-  in the git common dir, retries at most three failed example tests as flaky (reported, not hidden), gives each E2E
-  run free ports and serializes the template's fixed container names. Use `--plan` to see the selection and kept
-  passes, `--only <steps>` for targeted runs, `--fresh` to ignore kept passes, `--all` for everything and `--nightly`
-  for everything plus the longer property runs and `scripts/stress/{stress.sh load,upgrade.sh,crash.sh}`.
-  Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers
-  read that result (`scripts/gate.sh --plan` shows it for the same commit) and run only their own probing tests, not
-  the gate again. Before merging, several approved branches may be merged locally and gated once. The nightly run on
-  `main` is `scripts/gate.sh --nightly`; a release still needs a full `--all` pass and benchy. No agent makes its own
-  gate script or lock. A flaky test gets an issue.
+- **The local gate is `scripts/gate.sh`** (a thin wrapper over `scripts/gate.mjs`): everything runs by default, and
+  only a complete change of docs prose leaves out steps that provably don't read docs (`--plan` shows selected and
+  omitted steps with reasons and each step's last result). Its queue, kept results and per-worktree lock live in the
+  git common dir, so they are shared by all worktrees of one clone, not the whole machine; `ARONIA_GATE_SLOTS`
+  (default 3) limits concurrent steps and a 16 GB memory threshold waits between them. Build and `pnpm install`/
+  `pnpm build` are worktree-local and always rerun; other passes are kept per tree, step definition and dotnet/node
+  versions. A step passes only with a completed TRX (at least one executed test; no run-level error or crash); at
+  most three clean individual test failures retry alone three times and are reported as flaky (never reused), never
+  property/seed tests. Caller `ARONIA_*`, `E2E_*`, `STRESS_*`, `UPGRADE_*`, `CRASH_*` and similar variables are
+  scrubbed except Playwright/container settings. Each E2E run gets probed free ports below 32768; the template's
+  fixed names take their own lock. Use `--only <steps>` for targeted runs, `--fresh` to ignore kept passes, `--all`
+  for everything and `--nightly` for everything plus the longer property runs and
+  `scripts/stress/{stress.sh load,upgrade.sh,crash.sh}`. Implementers run targeted tests while working, then
+  `scripts/gate.sh` once on the committed branch. Reviewers read that result (`scripts/gate.sh --plan` shows it for
+  the same commit) and run only their own probing tests, not the gate again. Before merging, several approved
+  branches may be merged locally and gated once. The nightly run on `main` is `scripts/gate.sh --nightly`; a release
+  still needs a full `--all` pass and benchy. No agent makes its own gate script or lock. A flaky test gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK

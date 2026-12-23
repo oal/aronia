@@ -1,110 +1,59 @@
 #!/usr/bin/env node
-// The local Aronia gate: selects steps by changed path (or --all/--only), runs them under a machine-wide queue,
-// keeps passes per content tree in the git common directory, retries small example-test failures as flaky, and
-// writes a summary and logs under artifacts/gate/<time>/.
+// The local Aronia gate. scripts/gate.sh is its thin wrapper.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
+import crypto from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
-  STEPS,
-  GATE_GLOBAL_ENV,
-  selectSteps,
-  stepDefinition,
-  resultKey,
-  planPortAssignment,
-  parseTrx,
-  failedTestsFromLog,
-  summarize,
-  formatSummaryTable,
+  effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
+  looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
 } from "./gate-lib.mjs";
-
-const LOCK_FD = 9;
-const lockStdio = (fd) => [...Array(LOCK_FD).fill("ignore"), fd];
-const DEFAULT_SLOTS = 3;
-const DEFAULT_MIN_MEMORY = 16 * 1024 ** 3;
-const DEFAULT_STOP_GRACE_MS = 60_000;
-
-const SENSITIVE_ENV = [
-  "ARONIA_TEST_STORAGE",
-  "ARONIA_TEST_LOG",
-  "ARONIA_PROPERTY_ITERATIONS",
-  "ARONIA_PROPERTY_SEED",
-  "ARONIA_UPDATE_SNAPSHOTS",
-  "ARONIA_PERF",
-  "ARONIA_PERF_ENTRIES",
-  "ARONIA_PERF_SAMPLES",
-  "ARONIA_PERF_OUT",
-  "ARONIA_E2E_STORAGE",
-  "ARONIA_E2E_TPL_ONLY",
-  "ARONIA_E2E_TPL_HOLD",
-  "ARONIA_E2E_UPDATE",
-  "ARONIA_E2E_SKIP_TESTS",
-  "ARONIA_E2E_AOT_ADMIN",
-  "ARONIA_E2E_ADMIN_KEEP",
-  "ARONIA_E2E_MCP_KEEP",
-  "ARONIA_E2E_RAZOR_ONLY",
-  "ARONIA_E2E_SQLITE_MOVE",
-  "ARONIA_E2E_HOST_BINARY",
-  "ARONIA_E2E_ASPIRE",
-  "E2E_ONLY",
-  "E2E_PHASE",
-];
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
+const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const closeQuietly = (fd) => { try { if (fd !== null && fd !== undefined) fs.closeSync(fd); } catch { /* closed */ } };
+const lockStdio = (fd) => { const s = Array(LOCK_FD).fill("ignore"); s[2] = "pipe"; s[LOCK_FD] = fd; return s; };
 function git(root, args) {
-  try {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  } catch (error) {
-    const message = (error.stderr || error.message || "").toString().trim();
-    throw new Error(`git ${args.join(" ")} failed in ${root}: ${message}`);
-  }
+  try { return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 128 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }); }
+  catch (e) { throw new Error(`git ${args.join(" ")} failed: ${(e.stderr || e.message || "").toString().trim()}`); }
 }
-
-function gitStatus(root) {
-  return git(root, ["status", "--porcelain", "--untracked-files=all"]);
-}
-
+const gitStatus = (root) => git(root, ["status", "--porcelain", "--untracked-files=all"]);
+const requireFlock = () => {
+  const r = spawnSync("flock", ["--version"], { stdio: "ignore" });
+  if (r.error || r.status !== 0) throw new Error("scripts/gate.sh needs util-linux's flock command");
+};
 function parseArgs(argv) {
-  const options = { base: "origin/main", all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
+  const o = { base: "origin/main", all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
+  const next = (arg, i) => { if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    const next = () => {
-      if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
-      return argv[++i];
-    };
-    if (arg === "--all") options.all = true;
-    else if (arg === "--nightly") options.nightly = true;
-    else if (arg === "--plan") options.plan = true;
-    else if (arg === "--fresh") options.fresh = true;
-    else if (arg === "--help" || arg === "-h") options.help = true;
-    else if (arg === "--base") options.base = next();
-    else if (arg.startsWith("--base=")) options.base = arg.slice("--base=".length);
-    else if (arg === "--only") options.only = next();
-    else if (arg.startsWith("--only=")) options.only = arg.slice("--only=".length);
+    if (arg === "--all") o.all = true;
+    else if (arg === "--nightly") o.nightly = true;
+    else if (arg === "--plan") o.plan = true;
+    else if (arg === "--fresh") o.fresh = true;
+    else if (arg === "--help" || arg === "-h") o.help = true;
+    else if (arg === "--base") o.base = next(arg, i++);
+    else if (arg.startsWith("--base=")) o.base = arg.slice(7);
+    else if (arg === "--only") o.only = next(arg, i++);
+    else if (arg.startsWith("--only=")) o.only = arg.slice(7);
     else throw new Error(`unknown option '${arg}'`);
   }
-  return options;
+  return o;
 }
-
-function usage() {
-  return `Usage: scripts/gate.sh [options]
-
-Runs the verification for the files changed against origin/main (the merge base).
-
+const usage = `Usage: scripts/gate.sh [options]
+Runs the verification for the files changed against origin/main (the merge base). Everything runs by default; only
+a complete change of docs prose leaves out the steps that don't read docs.
   --all             run every step
-  --nightly         run every step plus longer property runs and the stress/upgrade/crash scripts
-  --only a,b        run the named steps (and what they need; --plan lists the names)
-  --plan            print the selected steps, why, and which already passed; run nothing
+  --nightly         run every step plus longer property runs and stress/upgrade/crash
+  --only a,b        run the named steps (and what they need)
+  --plan            print selected and excluded steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
-  --fresh           ignore previously kept passes
+  --fresh           ignore kept passes
   -h, --help        show this help
-
-Environment: ARONIA_GATE_SLOTS changes the machine-wide concurrent step limit (default 3).`;
-}
-
+ARONIA_GATE_SLOTS changes the step queue limit (default 3). The queue and kept results are shared by all worktrees of
+one clone under its git common directory.`;
 function readSlots(options) {
   if (options.slots !== undefined) {
     if (!Number.isInteger(options.slots) || options.slots < 1) throw new Error("slots must be a positive integer");
@@ -113,1064 +62,646 @@ function readSlots(options) {
   const raw = process.env.ARONIA_GATE_SLOTS;
   if (raw === undefined || raw === "") return DEFAULT_SLOTS;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) throw new Error(`ARONIA_GATE_SLOTS is '${raw}': a positive integer is needed`);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`ARONIA_GATE_SLOTS '${raw}' is not a positive integer`);
   return n;
 }
-
-function readNodeVersion(options) {
-  return options.versions?.node ?? process.version;
-}
-
-function readDotnetVersion(options, root) {
-  if (options.versions?.dotnet !== undefined) return options.versions.dotnet;
-  try {
-    return execFileSync("dotnet", ["--version"], { encoding: "utf8", cwd: root }).trim();
-  } catch (error) {
-    throw new Error(`could not run dotnet --version: ${error.message}`);
-  }
-}
-
-function readMemoryAvailable(options) {
-  if (options.availableMemoryBytes) return options.availableMemoryBytes();
-  try {
-    const text = fs.readFileSync("/proc/meminfo", "utf8");
-    const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(text);
-    if (match) return Number(match[1]) * 1024;
-  } catch {
-    // not Linux or unreadable; fall through
-  }
-  return os.freemem();
-}
-
-function requireFlock() {
-  const result = spawnSync("flock", ["--version"], { stdio: "ignore" });
-  if (result.error || result.status !== 0) throw new Error("scripts/gate.sh needs util-linux's flock command on the PATH");
-}
-
 function createStop() {
   let stopped = false;
   const listeners = new Set();
   return {
-    get stopped() {
-      return stopped;
-    },
-    onStop(fn) {
-      if (stopped) {
-        fn();
-        return () => {};
-      }
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
+    get stopped() { return stopped; },
+    onStop(fn) { if (stopped) { fn(); return () => {}; } listeners.add(fn); return () => listeners.delete(fn); },
     stop() {
       if (stopped) return;
       stopped = true;
-      for (const fn of [...listeners]) {
-        listeners.delete(fn);
-        try {
-          fn();
-        } catch {
-          // ignore
-        }
-      }
+      for (const fn of [...listeners]) { listeners.delete(fn); try { fn(); } catch { /* ignore */ } }
     },
   };
 }
-
-function sleepCancelable(ms, stop) {
-  return new Promise((resolve) => {
-    if (stop.stopped) return resolve(false);
-    let timer;
-    let off = () => {};
-    const done = (ok) => {
-      clearTimeout(timer);
-      off();
-      resolve(ok);
+const openLock = (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); return fs.openSync(file, "a+"); };
+function tryFlock(fd) {
+  const r = spawnSync("flock", ["-n", String(LOCK_FD)], { stdio: lockStdio(fd), encoding: "utf8" });
+  if (r.error) throw new Error(`flock failed: ${r.error.message}`);
+  if (r.status === 0) return true;
+  if (r.status === 1 && !String(r.stderr || "").trim()) return false;
+  throw new Error(`flock failed (exit ${r.status}): ${String(r.stderr || "").trim()}`);
+}
+function startFlockWait(fd, stop) {
+  const child = spawn("flock", [String(LOCK_FD)], { stdio: lockStdio(fd) });
+  let stderr = "", settled = false;
+  child.stderr.on("data", (c) => (stderr += c));
+  const promise = new Promise((resolve, reject) => {
+    const off = stop.onStop(() => child.kill("SIGTERM"));
+    const done = (ok, error) => {
+      if (settled) return;
+      settled = true; off();
+      if (error) reject(error); else resolve(ok);
     };
-    timer = setTimeout(() => done(true), ms);
-    off = stop.onStop(() => done(false));
+    child.on("error", (e) => done(false, e));
+    child.on("close", (code) => {
+      if (stop.stopped) done(false);
+      else if (code === 0) done(true);
+      else done(false, new Error(`flock failed (exit ${code}): ${stderr.trim()}`));
+    });
+  });
+  return { promise, cancel() { if (!settled) child.kill("SIGTERM"); } };
+}
+async function waitFlock(fd, stop) {
+  const wait = startFlockWait(fd, stop);
+  try { return await wait.promise; } catch (e) { if (stop.stopped) return false; throw e; }
+}
+function makeRelease(fd) {
+  let closed = false;
+  return () => { if (closed) return; closed = true; closeQuietly(fd); };
+}
+async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
+  const fd = openLock(path.join(sharedDir, "names", `${name}.lock`));
+  try {
+    if (tryFlock(fd)) return { release: makeRelease(fd) };
+    if (write) write(`Waiting for another gate holding ${label}...\n`);
+    if (await waitFlock(fd, stop)) return { release: makeRelease(fd) };
+    closeQuietly(fd);
+    return null;
+  } catch (e) { closeQuietly(fd); throw e; }
+}
+async function acquireSlot(sharedDir, count, stop) {
+  const waiters = [];
+  for (let i = 0; i < count; i++) {
+    const fd = openLock(path.join(sharedDir, "slots", `slot-${i}.lock`));
+    waiters.push({ fd, ...startFlockWait(fd, stop) });
+  }
+  let winner = null;
+  try {
+    winner = await new Promise((resolve, reject) => {
+      let left = waiters.length, settled = false;
+      for (const w of waiters) w.promise.then((ok) => {
+        if (settled) return;
+        if (ok) { settled = true; resolve(w); }
+        else if (--left === 0) { settled = true; resolve(null); }
+      }, (e) => { if (!settled) { settled = true; reject(e); } });
+      if (stop.stopped) { settled = true; resolve(null); }
+    });
+  } finally {
+    for (const w of waiters) if (w !== winner) w.cancel();
+    for (const w of waiters) if (w !== winner) closeQuietly(w.fd);
+    for (const w of waiters) { try { await w.promise; } catch { /* reported */ } }
+  }
+  return winner ? { release: makeRelease(winner.fd) } : null;
+}
+function probePortOn(port, host) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", (e) => resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT"));
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)));
   });
 }
-
-async function waitForMemory(options, stop) {
-  const min = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
-  while (!stop.stopped) {
-    if (min <= 0) return true;
-    let available = 0;
-    try {
-      available = readMemoryAvailable(options);
-    } catch {
-      return true;
+const probePort = async (port) => (await probePortOn(port, "127.0.0.1")) && (await probePortOn(port, "::1"));
+async function reservePorts(sharedDir, families, stop, options = {}) {
+  if (!families?.length) return { env: {}, release: () => {} };
+  const rng = options.rng ?? Math.random, probe = options.probePort ?? probePort;
+  const lo = options.range?.[0] ?? 10000, max = options.range?.[1] ?? 30000;
+  const used = new Set(), fds = [], env = {};
+  const releaseAll = () => { for (const fd of fds.splice(0)) closeQuietly(fd); };
+  try {
+    for (const family of families) {
+      const offsets = family.offsets ?? [0], hi = Math.min(max, 32767 - Math.max(...offsets));
+      if (hi < lo) throw new Error(`no port range for ${family.env}`);
+      const range = hi - lo + 1, start = lo + Math.floor(rng() * range);
+      let chosen = null;
+      for (let k = 0; k < range && !chosen; k++) {
+        if (stop.stopped) { releaseAll(); return null; }
+        const base = lo + ((start - lo + k) % range);
+        if (offsets.some((o) => used.has(base + o))) continue;
+        const candidate = [];
+        let ok = true;
+        for (const o of offsets) {
+          const fd = openLock(path.join(sharedDir, "ports", `${base + o}.lock`));
+          if (!tryFlock(fd)) { closeQuietly(fd); ok = false; break; }
+          candidate.push({ port: base + o, fd });
+        }
+        if (ok) for (const item of candidate) if (!(await probe(item.port))) { ok = false; break; }
+        if (ok) chosen = { base, candidate };
+        else for (const item of candidate) closeQuietly(item.fd);
+      }
+      if (!chosen) throw new Error(`no free ports for ${family.env} below 32768`);
+      for (const item of chosen.candidate) { fds.push(item.fd); used.add(item.port); }
+      env[family.env] = String(chosen.base);
     }
-    if (available >= min) return true;
-    await sleepCancelable(1000, stop);
+    let released = false;
+    return { env, release() { if (!released) { released = true; releaseAll(); } } };
+  } catch (e) { releaseAll(); throw e; }
+}
+function readMemory(options) {
+  if (options.availableMemoryBytes) return options.availableMemoryBytes();
+  try {
+    const m = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(fs.readFileSync("/proc/meminfo", "utf8"));
+    if (m) return Number(m[1]) * 1024;
+  } catch { /* not Linux */ }
+  return os.freemem();
+}
+const memoryOk = (ctx) => {
+  const min = ctx.options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  return min <= 0 || readMemory(ctx.options) >= min;
+};
+async function waitForMemory(ctx) {
+  while (!ctx.stop.stopped) {
+    if (memoryOk(ctx)) return true;
+    await new Promise((resolve) => {
+      let off = () => {};
+      const timer = setTimeout(() => { off(); resolve(); }, ctx.options.memoryPollMs ?? 1000);
+      off = ctx.stop.onStop(() => { clearTimeout(timer); resolve(); });
+    });
   }
   return false;
 }
-
-function openLock(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  return fs.openSync(file, "a+");
-}
-
-function tryFlockFd(fd) {
-  const result = spawnSync("flock", ["-n", String(LOCK_FD)], { stdio: lockStdio(fd) });
-  if (result.error) throw new Error(`flock failed: ${result.error.message}`);
-  return result.status === 0;
-}
-
-function startFlockWait(fd, stop) {
-  const child = spawn("flock", [String(LOCK_FD)], { stdio: lockStdio(fd) });
-  let settled = false;
-  const promise = new Promise((resolve) => {
-    const off = stop.onStop(() => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // gone
-      }
-    });
-    const done = (ok) => {
-      if (settled) return;
-      settled = true;
-      off();
-      resolve(ok && !stop.stopped);
-    };
-    child.on("error", () => done(false));
-    child.on("close", (code) => done(code === 0));
-  });
-  return {
-    promise,
-    cancel() {
-      if (settled) return;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // gone
-      }
-    },
-  };
-}
-
-async function acquireNamedLock(sharedDir, name, stop) {
-  const file = path.join(sharedDir, "names", `${name}.lock`);
-  const fd = openLock(file);
-  const ok = await startFlockWait(fd, stop).promise;
-  if (!ok) {
-    try {
-      fs.closeSync(fd);
-    } catch {
-      // ignore
-    }
-    return null;
-  }
-  return {
-    release() {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore
-      }
-    },
-  };
-}
-
-async function reservePorts(sharedDir, families, stop, rng) {
-  if (!families || families.length === 0) return { env: {}, ports: [], release() {} };
-  const dir = path.join(sharedDir, "ports");
-  let attempt = 0;
-  while (!stop.stopped) {
-    const shifted = attempt * 0.137;
-    const assignment = planPortAssignment(families, () => (rng() + shifted) % 1);
-    attempt++;
-    const fds = [];
-    let ok = true;
-    for (const port of assignment.ports) {
-      const fd = openLock(path.join(dir, `${port}.lock`));
-      if (!tryFlockFd(fd)) {
-        fs.closeSync(fd);
-        ok = false;
-        break;
-      }
-      fds.push(fd);
-    }
-    if (ok) {
-      let released = false;
-      return {
-        env: assignment.env,
-        ports: assignment.ports,
-        release() {
-          if (released) return;
-          released = true;
-          for (const fd of fds) {
-            try {
-              fs.closeSync(fd);
-            } catch {
-              // ignore
-            }
-          }
-        },
-      };
-    }
-    for (const fd of fds) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
-    if (!(await sleepCancelable(15, stop))) break;
-  }
-  return null;
-}
-
-async function acquireSlot(sharedDir, count, stop) {
-  const dir = path.join(sharedDir, "slots");
-  const waiters = [];
-  for (let i = 0; i < count; i++) {
-    const fd = openLock(path.join(dir, `slot-${i}.lock`));
-    const wait = startFlockWait(fd, stop);
-    waiters.push({ i, fd, ...wait });
-  }
-  const remaining = new Set(waiters.map((w) => w.i));
-  let winner = -1;
-  while (remaining.size > 0 && !stop.stopped) {
-    const racing = [...remaining].map((i) => waiters[i].promise.then((ok) => ({ i, ok })));
-    const result = await Promise.race(racing);
-    remaining.delete(result.i);
-    if (result.ok) {
-      winner = result.i;
-      break;
-    }
-  }
-  for (const waiter of waiters) {
-    if (waiter.i === winner) continue;
-    waiter.cancel();
-  }
-  await Promise.all(waiters.map((w) => w.promise));
-  for (const waiter of waiters) {
-    if (waiter.i === winner) continue;
-    try {
-      fs.closeSync(waiter.fd);
-    } catch {
-      // ignore
-    }
-  }
-  if (winner < 0) return null;
-  return {
-    release() {
-      try {
-        fs.closeSync(waiters[winner].fd);
-      } catch {
-        // ignore
-      }
-    },
-  };
-}
-
-function buildEnvironment(step, dynamic) {
-  const env = { ...process.env };
-  for (const key of SENSITIVE_ENV) delete env[key];
-  for (const key of Object.keys(env)) {
-    if (/^ARONIA_E2E_[A-Z0-9_]*PORT$/.test(key)) delete env[key];
-  }
-  Object.assign(env, GATE_GLOBAL_ENV);
-  for (const [key, value] of Object.entries(step.env || {})) {
-    if (value === null || value === undefined) delete env[key];
-    else env[key] = String(value);
-  }
-  for (const [key, value] of Object.entries(dynamic || {})) {
-    if (value === null || value === undefined) delete env[key];
-    else env[key] = String(value);
-  }
-  return env;
-}
-
-function shellQuote(value) {
-  return `'${String(value).replaceAll("'", "'\\''")}'`;
-}
-
+const shellQuote = (v) => `'${String(v).replaceAll("'", "'\\''")}'`;
 function displayPath(root, file) {
-  const relative = path.relative(root, file);
-  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file;
+  const rel = path.relative(root, file);
+  return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : file;
 }
-
-function writeJsonAtomic(file, data) {
+function writeAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`);
-  fs.renameSync(temporary, file);
+  const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, text); fs.renameSync(tmp, file);
 }
-
-function writeTextAtomic(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, text);
-  fs.renameSync(temporary, file);
+const resultFile = (sharedDir, tree, name) => path.join(sharedDir, "results", tree, `${name}.json`);
+function readLastResult(sharedDir, tree, name) {
+  try { return JSON.parse(fs.readFileSync(resultFile(sharedDir, tree, name), "utf8")); } catch { return null; }
 }
-
-function resultFile(sharedDir, tree, key) {
-  return path.join(sharedDir, "results", tree, `${key}.json`);
-}
-
-function readKeptPass(sharedDir, tree, key) {
-  try {
-    const data = JSON.parse(fs.readFileSync(resultFile(sharedDir, tree, key), "utf8"));
-    if (data && data.key === key && data.tree === tree && data.status === "passed") return data;
-  } catch {
-    // no kept pass
-  }
-  return null;
-}
-
-async function runShell(ctx, step, command, logPath, dynamicEnv) {
+async function runShell(ctx, step, command, logPath, dynamic) {
   fs.appendFileSync(logPath, `\n$ ${command}\n`);
-  const before = fs.statSync(logPath).size;
   const fd = fs.openSync(logPath, "a");
   let child;
   try {
     child = spawn("bash", ["-e", "-u", "-o", "pipefail", "-c", command], {
-      cwd: ctx.root,
-      env: buildEnvironment(step, dynamicEnv),
-      detached: true,
-      stdio: ["ignore", fd, fd],
+      cwd: ctx.root, env: environmentForStep(step, ctx.callerEnv, dynamic), detached: true, stdio: ["ignore", fd, fd],
     });
-  } finally {
-    fs.closeSync(fd);
-  }
-  const entry = { child, name: step.name };
+  } finally { closeQuietly(fd); }
+  const entry = { child };
   ctx.active.add(entry);
-  if (ctx.stop.stopped) {
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch {
-      // gone
-    }
-  }
-  const result = await new Promise((resolve) => {
+  if (child.pid) ctx.groups.add(child.pid);
+  if (ctx.stop.stopped && child.pid) { try { process.kill(-child.pid, "SIGTERM"); } catch { /* gone */ } }
+  return new Promise((resolve) => {
     let done = false;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      ctx.active.delete(entry);
-      resolve(value);
-    };
-    child.on("error", (error) => {
-      fs.appendFileSync(logPath, `spawn error: ${error.message}\n`);
-      finish({ code: null, signal: null, error });
-    });
+    const finish = (v) => { if (done) return; done = true; ctx.active.delete(entry); resolve(v); };
+    child.on("error", (e) => { fs.appendFileSync(logPath, `spawn error: ${e.message}\n`); finish({ code: null, signal: null }); });
     child.on("close", (code, signal) => finish({ code, signal }));
   });
-  return { ...result, before };
 }
-
-function readLogSlice(logPath, offset) {
-  try {
-    const buffer = fs.readFileSync(logPath);
-    return buffer.subarray(offset).toString("utf8");
-  } catch {
-    return "";
+function seededFailure(ctx, step, failed) {
+  if (step.propertySuite) return true;
+  const dir = path.join(ctx.root, "tests", step.project || "");
+  if (!ctx.sourceCache.has(dir)) {
+    const files = [];
+    const walk = (d) => {
+      let entries = [];
+      try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (e.name === "bin" || e.name === "obj") continue;
+        const full = path.join(d, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (e.name.endsWith(".cs")) { try { files.push(fs.readFileSync(full, "utf8")); } catch { /* ignore */ } }
+      }
+    };
+    walk(dir);
+    ctx.sourceCache.set(dir, files);
   }
+  return failed.some((test) => looksSeededMessage(test.message || "") ||
+    ctx.sourceCache.get(dir).some((text) => looksSeededSource(text) && test.fqn.split(".").some((n) => new RegExp(`\\bclass\\s+${n}\\b`).test(text))));
 }
-
-function dotnetCommand(baseCommand, trxDir, trxFile, filter) {
-  let command = `${baseCommand} --logger ${shellQuote(`trx;LogFileName=${trxFile}`)} --results-directory ${shellQuote(trxDir)}`;
-  if (filter) command += ` --filter ${shellQuote(filter)}`;
-  return command;
-}
-
-function failedInRun(step, logPath, result, trxPath) {
-  try {
-    const trx = parseTrx(fs.readFileSync(trxPath, "utf8"));
-    if (trx.failed.length > 0 || trx.total > 0) return trx;
-  } catch {
-    // fall through to the console output
-  }
-  return { failed: failedTestsFromLog(readLogSlice(logPath, result.before)), total: 0 };
-}
-
-function countRetryFailure(trx, result, logPath) {
-  if (result.code !== 0) return false;
-  if (trx.total > 0) return trx.failed.length === 0;
-  const text = readLogSlice(logPath, result.before);
-  return !/No test matches|No test is available/i.test(text);
-}
-
-async function executeStep(ctx, state, onFinish) {
-  const step = state.step;
-  const logPath = ctx.logPath(step.name);
-  const releases = [];
-  try {
-    if (!(await waitForMemory(ctx.options, ctx.stop))) return { aborted: true };
-    for (const name of [...(step.nameLocks || [])].sort()) {
-      const lock = await acquireNamedLock(ctx.sharedDir, name, ctx.stop);
-      if (!lock) return { aborted: true };
-      releases.push(() => lock.release());
+async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
+  const step = state.step, trxDir = path.join(ctx.logsDir, "trx");
+  fs.mkdirSync(trxDir, { recursive: true });
+  let attempt = 0;
+  const runAttempt = async (filter) => {
+    const tag = attempt++ === 0 ? "initial" : `retry-${attempt - 1}`, trxFile = `${step.name}-${tag}.trx`, trxPath = path.join(trxDir, trxFile);
+    const args = ` --logger ${shellQuote(`trx;LogFileName=${trxFile}`)} --results-directory ${shellQuote(trxDir)}${filter ? ` --filter ${shellQuote(filter)}` : ""}`;
+    const run = await runShell(ctx, step, `${step.command}${args}`, logPath, dynamic);
+    let xml = null;
+    try { xml = fs.readFileSync(trxPath, "utf8"); } catch { /* missing */ }
+    return { run, xml };
+  };
+  const first = await runAttempt(null);
+  if (ctx.stop.stopped) return { aborted: true };
+  const verdict = verifyTrx(first.xml, { exitCode: first.run.code });
+  if (first.run.code === 0 && verdict.ok && verdict.trx.failed.length === 0) {
+    if (step.after) {
+      const after = await runShell(ctx, step, step.after, logPath, dynamic);
+      if (ctx.stop.stopped) return { aborted: true };
+      if (after.code !== 0) return finish("failed", { reason: `after command exited ${after.code}` });
     }
-    const ports = await reservePorts(ctx.sharedDir, step.ports, ctx.stop, ctx.rng);
-    if (!ports) return { aborted: true };
-    releases.push(() => ports.release());
-    if (!(await waitForMemory(ctx.options, ctx.stop))) return { aborted: true };
-    const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
-    if (!slot) return { aborted: true };
-    releases.push(() => slot.release());
+    return finish("passed");
+  }
+  if (!verdict.ok) return finish("failed", { reason: verdict.reason, failedTests: verdict.trx ? verdict.trx.failed.map((f) => f.name) : [] });
+  const failed = verdict.trx.failed;
+  if (step.propertySuite) {
+    return finish("failed", { failedTests: failed.map((f) => f.name), reason: "seed/property test failure is never retried" });
+  }
+  if (first.run.code === 0 || step.kind !== "dotnet-test" || failed.length === 0 || failed.length > 3) {
+    return finish("failed", { failedTests: failed.map((f) => f.name), reason: failed.length ? undefined : "test command failed" });
+  }
+  if (seededFailure(ctx, step, failed)) {
+    return finish("failed", { failedTests: failed.map((f) => f.name), reason: "seed/property test failure is never retried" });
+  }
+  const expected = new Set(failed.map((f) => f.name));
+  const filter = displayNameFilter(failed);
+  let allPassed = true, reason = null;
+  const stillFailed = new Set();
+  for (let i = 0; i < 3; i++) {
+    const retry = await runAttempt(filter);
     if (ctx.stop.stopped) return { aborted: true };
-
-    const dynamicEnv = { ...ports.env };
-    for (const [envName, prefix] of Object.entries(step.uniqueContainers || {})) {
-      dynamicEnv[envName] = `${prefix}-${ctx.runId}`;
+    const v = verifyTrx(retry.xml, { exitCode: retry.run.code });
+    if (!v.ok || retry.run.code !== 0 || v.trx.failed.length > 0) {
+      allPassed = false; reason = v.reason || "retry failed";
+      for (const item of v.trx?.failed || []) stillFailed.add(item.name);
+      continue;
     }
-    if (step.ports?.length) dynamicEnv.GATE_PORTS = ports.ports.join(",");
-
+    const names = v.trx.results.map((r) => r.name);
+    if (names.length !== expected.size || !names.every((n) => expected.has(n)) || !v.trx.results.every((r) => r.outcome === "passed")) {
+      allPassed = false; reason = "rerun did not run exactly the failed tests";
+    }
+  }
+  if (allPassed) return finish("flaky", { flakyTests: failed.map((f) => f.name) });
+  return finish("failed", { failedTests: [...new Set([...failed.map((f) => f.name), ...stillFailed])], reason });
+}
+const emptyRow = (name, result, extra = {}) => ({
+  name, result, queueSeconds: 0, runSeconds: 0, failedTests: [], flakyTests: [], log: null, reused: false, reason: null, ...extra,
+});
+async function executeStep(ctx, state) {
+  const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [];
+  try {
+    if (!(await waitForMemory(ctx))) return { aborted: true };
+    for (const name of [...(step.nameLocks || [])].sort()) {
+      const lock = await acquireNamedLock(ctx.sharedDir, name, ctx.stop, ctx.write, name);
+      if (!lock) return { aborted: true };
+      releases.push(lock.release);
+    }
+    const ports = await reservePorts(ctx.sharedDir, step.ports, ctx.stop, ctx.portOptions);
+    if (!ports) return { aborted: true };
+    releases.push(ports.release);
+    for (;;) {
+      if (!(await waitForMemory(ctx))) return { aborted: true };
+      const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
+      if (!slot) return { aborted: true };
+      if (memoryOk(ctx)) { releases.push(slot.release); break; }
+      slot.release();
+    }
+    if (ctx.stop.stopped) return { aborted: true };
     fs.mkdirSync(ctx.logsDir, { recursive: true });
     fs.writeFileSync(logPath, `step: ${step.name}\nqueued: ${Math.max(0, Date.now() - state.readyAt)} ms\n`);
-    const queueSeconds = Math.max(0, (Date.now() - state.readyAt) / 1000);
-    const startedAt = Date.now();
-
-    const finish = (result, extra = {}) => {
-      const runSeconds = Math.max(0, (Date.now() - startedAt) / 1000);
-      return {
-        row: {
-          name: step.name,
-          result,
-          queueSeconds,
-          runSeconds,
-          failedTests: extra.failedTests || [],
-          flakyTests: extra.flakyTests || [],
-          log: displayPath(ctx.root, logPath),
-          reused: false,
-          reason: extra.reason || null,
-        },
-        aborted: false,
-      };
-    };
-
-    if (step.kind === "dotnet-test") {
-      const trxDir = path.join(ctx.logsDir, "trx");
-      fs.mkdirSync(trxDir, { recursive: true });
-      const initialTrx = path.join(trxDir, `${step.name}-0.trx`);
-      const initialCommand = dotnetCommand(step.command, trxDir, path.basename(initialTrx));
-      const first = await runShell(ctx, step, initialCommand, logPath, dynamicEnv);
+    const queueSeconds = Math.max(0, (Date.now() - state.readyAt) / 1000), startedAt = Date.now();
+    const finish = (result, extra = {}) => ({ row: emptyRow(step.name, result, {
+      queueSeconds, runSeconds: Math.max(0, (Date.now() - startedAt) / 1000), log: displayPath(ctx.root, logPath), ...extra,
+    }) });
+    if (step.dotnetTest) return executeDotnetStep(ctx, state, logPath, ports.env, finish);
+    const attempts = step.retryClr ? 6 : 1;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const run = await runShell(ctx, step, step.command, logPath, ports.env);
       if (ctx.stop.stopped) return { aborted: true };
-      if (first.code === 0) return finish("passed");
-
-      const initial = failedInRun(step, logPath, first, initialTrx);
-      if (!step.property && initial.failed.length > 0 && initial.failed.length <= 3) {
-        const failedTests = [...initial.failed];
-        const stillFailing = new Set();
-        let allPassed = true;
-        const filter = failedTests.map((name) => `FullyQualifiedName=${name}`).join("|");
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          if (ctx.stop.stopped) return { aborted: true };
-          const trxFile = path.join(trxDir, `${step.name}-retry-${attempt}.trx`);
-          const command = dotnetCommand(step.command, trxDir, path.basename(trxFile), filter);
-          const retry = await runShell(ctx, step, command, logPath, dynamicEnv);
-          if (ctx.stop.stopped) return { aborted: true };
-          const trx = failedInRun(step, logPath, retry, trxFile);
-          if (!countRetryFailure(trx, retry, logPath)) {
-            allPassed = false;
-            for (const name of trx.failed) stillFailing.add(name);
-          }
-        }
-        if (allPassed) return finish("flaky", { flakyTests: failedTests });
-        return finish("failed", { failedTests: [...new Set([...failedTests, ...stillFailing])] });
-      }
-      return finish("failed", { failedTests: initial.failed });
+      if (run.code === 0) return finish("passed");
+      const crash = step.retryClr && attempt < attempts && fs.readFileSync(logPath, "utf8").includes("Internal CLR error");
+      if (!crash) return finish("failed", { reason: `exit ${run.code ?? run.signal}` });
+      fs.appendFileSync(logPath, `\n(Internal CLR error; retrying build, attempt ${attempt})\n`);
     }
-
-    const result = await runShell(ctx, step, step.command, logPath, dynamicEnv);
-    if (ctx.stop.stopped) return { aborted: true };
-    if (result.code === 0) return finish("passed");
-    return finish("failed");
-  } catch (error) {
+  } catch (e) {
     fs.mkdirSync(ctx.logsDir, { recursive: true });
-    fs.appendFileSync(logPath, `gate error: ${error.stack || error.message || error}\n`);
-    return {
-      row: {
-        name: step.name,
-        result: "failed",
-        queueSeconds: 0,
-        runSeconds: 0,
-        failedTests: [],
-        flakyTests: [],
-        log: displayPath(ctx.root, logPath),
-        reused: false,
-        reason: error.message,
-      },
-      aborted: false,
-    };
-  } finally {
-    for (const release of releases.reverse()) {
-      try {
-        release();
-      } catch {
-        // ignore
-      }
-    }
-  }
+    fs.appendFileSync(logPath, `gate error: ${e.stack || e.message || e}\n`);
+    return { row: emptyRow(step.name, "failed", { log: displayPath(ctx.root, logPath), reason: e.message || String(e) }) };
+  } finally { for (const release of releases.reverse()) release(); }
 }
-
 function emitRow(write, row) {
-  const base = `step=${row.name} queue=${row.queueSeconds.toFixed(1)}s run=${row.runSeconds.toFixed(1)}s log=${row.log || "-"}`;
+  const base = `step=${row.name} queue=${(row.queueSeconds || 0).toFixed(1)}s run=${(row.runSeconds || 0).toFixed(1)}s log=${row.log || "-"}`;
   if (row.reused) {
-    const from = row.reusedFrom || {};
-    write(`REUSED ${base} passed=${from.when || "?"} where=${from.where || "?"}${from.hostname ? ` (${from.hostname})` : ""}\n`);
-  } else if (row.result === "passed") {
-    write(`PASS   ${base}\n`);
-  } else if (row.result === "flaky") {
-    write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")} passed=3/3-retries\n`);
-  } else if (row.result === "failed") {
-    write(`FAIL   ${base}${row.failedTests?.length ? ` failedTest=${row.failedTests.join(", ")}` : ""}${row.reason ? ` (${row.reason})` : ""}\n`);
-  } else if (row.result === "skipped") {
-    write(`SKIP   ${row.name} (${row.reason || "skipped"})${row.log ? ` log=${row.log}` : ""}\n`);
-  } else {
-    write(`INFO   ${row.name} ${row.result}\n`);
+    const f = row.reusedFrom || {};
+    write(`REUSED ${base} passed=${f.when || "?"} where=${f.where || "?"}${f.hostname ? ` (${f.hostname})` : ""}\n`);
+  } else if (row.result === "passed") write(`PASS   ${base}\n`);
+  else if (row.result === "flaky") write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")} passed=3/3-retries\n`);
+  else if (row.result === "failed") write(`FAIL   ${base}${row.failedTests?.length ? ` failedTest=${row.failedTests.join(", ")}` : ""}${row.reason ? ` (${row.reason})` : ""}\n`);
+  else if (row.result === "skipped") write(`SKIP   ${row.name} (${row.reason || "skipped"})${row.log ? ` log=${row.log}` : ""}\n`);
+  else write(`INFO   ${row.name} ${row.result}\n`);
+}
+function tailLog(file, lines = 40) {
+  try { return fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/).slice(-lines).join("\n"); } catch { return ""; }
+}
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const signalGroup = (pgid, sig) => { try { process.kill(-pgid, sig); } catch { /* gone */ } };
+async function drainGroups(groups, graceMs) {
+  const alive = () => groups.filter(groupAlive);
+  if (alive().length === 0) return;
+  for (const g of alive()) signalGroup(g, "SIGTERM");
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline && alive().length > 0) await sleep(100);
+  if (alive().length && Date.now() >= deadline) {
+    for (const g of alive()) signalGroup(g, "SIGKILL");
+    const end = Date.now() + 5000;
+    while (Date.now() < end && alive().length > 0) await sleep(50);
   }
 }
-
-function tailLog(root, logPath, lines = 40) {
-  try {
-    const full = path.isAbsolute(logPath) ? logPath : path.join(root, logPath);
-    const content = fs.readFileSync(full, "utf8").trimEnd().split(/\r?\n/);
-    return content.slice(-lines).join("\n");
-  } catch {
-    return "";
-  }
+function paths(root, options) {
+  const raw = git(root, ["rev-parse", "--git-common-dir"]).trim();
+  const common = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+  const sharedDir = options.sharedDir ?? path.join(common, "aronia-gate");
+  const time = options.timeName ?? `${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-")}-${process.pid}`;
+  return { sharedDir, logsDir: options.logsDir ?? path.join(root, "artifacts", "gate", time) };
 }
-
+function versionsOf(root, options) {
+  if (options.versions) return { dotnet: options.versions.dotnet, node: options.versions.node ?? process.version };
+  try { return { dotnet: execFileSync("dotnet", ["--version"], { cwd: root, encoding: "utf8" }).trim(), node: process.version }; }
+  catch (e) { throw new Error(`could not run dotnet --version: ${e.message}`); }
+}
+function worktreeLock(sharedDir, root, stop, write) {
+  const hash = crypto.createHash("sha256").update(fs.realpathSync(root)).digest("hex").slice(0, 16);
+  return acquireNamedLock(sharedDir, `worktree-${hash}`, stop, write, `the gate in this worktree (${root})`);
+}
+function planText(item, sharedDir, tree, versions, callerEnv, fresh) {
+  const step = item.step, last = readLastResult(sharedDir, tree, step.name);
+  const key = resultKey({ tree, name: step.name, definition: stepDefinition(step, callerEnv), dotnet: versions.dotnet, node: versions.node });
+  let status = "never run";
+  if (last) {
+    if (last.status === "passed" && last.key === key && last.tree === tree && !fresh && !step.alwaysRun) {
+      status = `passed at ${last.when} in ${last.where}${last.hostname ? ` (${last.hostname})` : ""} (reusable)`;
+    } else if (last.status === "passed") {
+      status = `last passed at ${last.when} in ${last.where} (not reused: ${step.alwaysRun ? "worktree-local step always reruns" : "definition or tool versions differ"})`;
+    } else if (last.status === "flaky") {
+      status = `last flaky at ${last.when} in ${last.where}${last.flakyTests?.length ? ` (${last.flakyTests.join(", ")})` : ""}`;
+    } else if (last.status === "failed") {
+      status = `last failed at ${last.when} in ${last.where}${last.failedTests?.length ? ` (${last.failedTests.join(", ")})` : ""}${last.reason ? ` — ${last.reason}` : ""}`;
+    } else status = `last ${last.status} at ${last.when} in ${last.where}${last.reason ? ` (${last.reason})` : ""}`;
+  }
+  return `${step.name}: selected (${item.reason}) — ${status}\n`;
+}
 async function runGate(options) {
-  const root = path.resolve(options.root ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  const out = options.stdout ?? process.stdout;
-  const err = options.stderr ?? process.stderr;
-  const write = (text) => out.write(text);
-  const writeErr = (text) => err.write(text);
-  const selected = options.selected;
-  if (!Array.isArray(selected)) throw new Error("runGate needs selected steps");
-  const plan = Boolean(options.plan);
-  const fresh = Boolean(options.fresh);
-  const slots = readSlots(options);
-  const minMemoryBytes = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
-  const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
-  const rng = options.rng ?? Math.random;
-
-  const head = git(root, ["rev-parse", "HEAD"]).trim();
-  const tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
-  const versions = { dotnet: readDotnetVersion(options, root), node: readNodeVersion(options) };
-  const commonDirRaw = git(root, ["rev-parse", "--git-common-dir"]).trim();
-  const commonDir = path.isAbsolute(commonDirRaw) ? commonDirRaw : path.resolve(root, commonDirRaw);
-  const sharedDir = options.sharedDir ?? path.join(commonDir, "aronia-gate");
-  const resultsDir = path.join(sharedDir, "results");
-  const timeName = options.timeName ?? `${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-")}-${process.pid}`;
-  const logsDir = options.logsDir ?? path.join(root, "artifacts", "gate", timeName);
-  const logPathFor = (name) => path.join(logsDir, `${name}.log`);
-
-  if (plan) {
-    for (const item of selected) {
-      const step = item.step;
-      const definition = stepDefinition(step);
-      const key = resultKey({ tree, name: step.name, definition, dotnet: versions.dotnet, node: versions.node });
-      const passed = fresh ? null : readKeptPass(sharedDir, tree, key);
-      const state = passed
-        ? `already passed ${passed.when} in ${passed.where}${passed.hostname ? ` (${passed.hostname})` : ""}`
-        : "not passed";
-      write(`${step.name}: ${item.reasons.join("; ")} [${state}]\n`);
-    }
-    if (selected.length === 0) write("No steps selected.\n");
-    return { exitCode: 0, selected: selected.map((item) => item.step.name) };
+  const root = path.resolve(options.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
+  const out = options.stdout ?? process.stdout, err = options.stderr ?? process.stderr;
+  const write = (t) => out.write(t), writeErr = (t) => err.write(t);
+  const callerEnv = options.callerEnv ?? process.env, selected = options.selected || [], excluded = options.excluded || [];
+  const fresh = Boolean(options.fresh), versions = versionsOf(root, options), { sharedDir, logsDir } = paths(root, options);
+  if (options.plan) {
+    if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
+    const tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
+    for (const item of selected) write(planText(item, sharedDir, tree, versions, callerEnv, fresh));
+    for (const item of excluded) write(`${item.name}: excluded (${item.reason})\n`);
+    return { exitCode: 0 };
   }
-
-  const statusBefore = gitStatus(root);
-  if (statusBefore.trim() !== "") {
-    writeErr(
-      `Refusing to run: the worktree is not clean (commit, stash or remove tracked and untracked changes first; ignored files don't matter):\n${statusBefore}`,
-    );
-    return { exitCode: 2, refused: true };
-  }
-
-  fs.mkdirSync(logsDir, { recursive: true });
-  const startedAt = new Date();
-  const stop = createStop();
-  const runId = `${Date.now().toString(36)}-${process.pid.toString(36)}-${Math.floor(rng() * 0xffffffff).toString(16)}`;
-  const ctx = {
-    root,
-    sharedDir,
-    resultsDir,
-    logsDir,
-    options: { ...options, minMemoryBytes },
-    slots,
-    rng,
-    stop,
-    active: new Set(),
-    runId,
-    tree,
-    versions,
-    logPath: logPathFor,
+  if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
+  requireFlock();
+  const slots = readSlots(options), minMemoryBytes = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS, stop = createStop();
+  let lock = options.worktreeLock || null, ownLock = false;
+  const clean = () => {
+    const s = gitStatus(root);
+    if (!s.trim()) return true;
+    writeErr(`Refusing to run: the worktree is not clean (commit, stash or remove tracked and untracked changes first):\n${s}`);
+    return false;
   };
-
-  let signalName = null;
-  let killTimer = null;
-  const sendSignalToActive = (sig) => {
-    for (const entry of ctx.active) {
-      try {
-        process.kill(-entry.child.pid, sig);
-      } catch {
-        // gone
-      }
+  try {
+    if (!options.skipCleanCheck && !clean()) return { exitCode: 2, refused: true };
+    if (!lock) {
+      lock = await worktreeLock(sharedDir, root, stop, write);
+      if (!lock) return { exitCode: 2 };
+      ownLock = true;
     }
-  };
-  const onSignal = (signal) => {
-    if (signalName) return;
-    signalName = signal;
-    stop.stop();
-    sendSignalToActive("SIGTERM");
-    killTimer = setTimeout(() => sendSignalToActive("SIGKILL"), stopGraceMs);
-    wake();
-  };
-  const onSigint = () => onSignal("SIGINT");
-  const onSigterm = () => onSignal("SIGTERM");
-  if (options.handleSignals !== false) {
-    process.on("SIGINT", onSigint);
-    process.on("SIGTERM", onSigterm);
-  }
-
-  let wakeResolve = null;
-  const wake = () => {
-    if (wakeResolve) {
-      const resolve = wakeResolve;
-      wakeResolve = null;
-      resolve();
-    }
-  };
-  const waitChange = () => new Promise((resolve) => (wakeResolve = resolve));
-  stop.onStop(() => wake());
-
-  const states = selected.map((item) => ({
-    step: item.step,
-    reasons: item.reasons,
-    status: "pending",
-    row: null,
-    readyAt: null,
-    key: resultKey({ tree, name: item.step.name, definition: stepDefinition(item.step), dotnet: versions.dotnet, node: versions.node }),
-  }));
-  const byName = new Map(states.map((state) => [state.step.name, state]));
-  for (const state of states) {
-    for (const dep of state.step.deps || []) {
-      if (!byName.has(dep)) throw new Error(`step ${state.step.name} needs ${dep}, which is not selected`);
-    }
-  }
-
-  // Reused passes finish at once and need no dependency or queue.
-  const rows = new Map();
-  for (const state of states) {
-    if (fresh) continue;
-    const kept = readKeptPass(sharedDir, tree, state.key);
-    if (!kept) continue;
-    const logPath = logPathFor(state.step.name);
-    fs.writeFileSync(
-      logPath,
-      `Reused pass from ${kept.when} in ${kept.where}${kept.hostname ? ` (${kept.hostname})` : ""}; original queue ${kept.queueSeconds ?? 0}s, run ${kept.runSeconds ?? 0}s\n`,
-    );
-    const row = {
-      name: state.step.name,
-      result: "passed",
-      queueSeconds: 0,
-      runSeconds: 0,
-      failedTests: [],
-      flakyTests: [],
-      log: displayPath(root, logPath),
-      reused: true,
-      reusedFrom: { when: kept.when, where: kept.where, hostname: kept.hostname, queueSeconds: kept.queueSeconds, runSeconds: kept.runSeconds },
-      reason: null,
+    if (!clean()) return { exitCode: 2, refused: true };
+    const head = git(root, ["rev-parse", "HEAD"]).trim(), tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
+    const startedAt = new Date();
+    fs.mkdirSync(logsDir, { recursive: true });
+    const ctx = {
+      root, sharedDir, logsDir, options: { ...options, minMemoryBytes }, callerEnv, slots, stop, active: new Set(),
+      groups: new Set(), portOptions: options.portOptions || {}, write, sourceCache: new Map(),
     };
-    state.status = "done";
-    state.row = row;
-    rows.set(state.step.name, row);
-    emitRow(write, row);
-  }
-
-  let runningLocal = 0;
-  const startState = (state) => {
-    state.status = "running";
-    if (state.readyAt === null) state.readyAt = Date.now();
-    runningLocal++;
-    executeStep(ctx, state).then((result) => {
-      runningLocal--;
-      if (result.row) {
-        state.row = result.row;
-        rows.set(state.step.name, result.row);
-        emitRow(write, result.row);
-        if (result.row.result === "failed" && result.row.log) {
-          const tail = tailLog(root, result.row.log);
-          if (tail) {
-            write(`--- last lines of ${result.row.log} ---\n${tail}\n---\n`);
-          }
-        }
-      } else if (result.aborted) {
-        const row = {
-          name: state.step.name,
-          result: "skipped",
-          queueSeconds: 0,
-          runSeconds: 0,
-          failedTests: [],
-          flakyTests: [],
-          log: null,
-          reused: false,
-          reason: signalName ? `interrupted (${signalName})` : "interrupted",
-        };
-        state.row = row;
-        rows.set(state.step.name, row);
-        emitRow(write, row);
-      }
-      state.status = "done";
-      if (ctx.active.size === 0 && killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-      wake();
-    }).catch((error) => {
-      runningLocal--;
-      const row = {
-        name: state.step.name,
-        result: "failed",
-        queueSeconds: 0,
-        runSeconds: 0,
-        failedTests: [],
-        flakyTests: [],
-        log: null,
-        reused: false,
-        reason: error.message || String(error),
+    let signalName = null, stopDrain = Promise.resolve(), wakeResolve = null;
+    const wake = () => { if (wakeResolve) { const r = wakeResolve; wakeResolve = null; r(); } };
+    stop.onStop(() => wake());
+    const onSignal = (signal) => {
+      if (signalName) return;
+      signalName = signal; stop.stop();
+      stopDrain = drainGroups([...ctx.groups], stopGraceMs); wake();
+    };
+    const onSigint = () => onSignal("SIGINT"), onSigterm = () => onSignal("SIGTERM");
+    if (options.handleSignals !== false) { process.on("SIGINT", onSigint); process.on("SIGTERM", onSigterm); }
+    const waitChange = () => new Promise((r) => (wakeResolve = r));
+    const states = selected.map((item) => {
+      const step = effectiveStep(item.step, { nightly: options.nightly });
+      return {
+        step, reason: item.reason, status: "pending", row: null, readyAt: null,
+        key: resultKey({ tree, name: step.name, definition: stepDefinition(step, callerEnv), dotnet: versions.dotnet, node: versions.node }),
       };
-      state.row = row;
-      rows.set(state.step.name, row);
-      state.status = "done";
-      emitRow(write, row);
-      wake();
     });
-    wake();
-  };
-
-  const depsSatisfied = (state) => {
-    for (const dep of state.step.deps || []) {
-      const d = byName.get(dep);
-      if (d.status !== "done" || d.row?.result === "failed" || d.row?.result === "skipped") return false;
+    const byName = new Map(states.map((s) => [s.step.name, s])), rows = new Map();
+    for (const state of states) {
+      if (!fresh && !state.step.alwaysRun) {
+        const last = readLastResult(sharedDir, tree, state.step.name);
+        if (last && last.status === "passed" && last.key === state.key && last.tree === tree) {
+          const logPath = path.join(logsDir, `${state.step.name}.log`);
+          fs.writeFileSync(logPath, `Reused pass from ${last.when} in ${last.where}${last.hostname ? ` (${last.hostname})` : ""}; original queue ${last.queueSeconds ?? 0}s, run ${last.runSeconds ?? 0}s\n`);
+          const row = emptyRow(state.step.name, "passed", {
+            log: displayPath(root, logPath), reused: true,
+            reusedFrom: { when: last.when, where: last.where, hostname: last.hostname },
+          });
+          state.status = "done"; state.row = row; rows.set(state.step.name, row);
+          emitRow(write, row);
+        }
+      }
+      if (state.status === "pending" && state.step.deps.length === 0) state.readyAt = Date.now();
     }
-    return true;
-  };
-  const failedDep = (state) => {
-    for (const dep of state.step.deps || []) {
+    let running = 0;
+    const startState = (state) => {
+      state.status = "running";
+      if (state.readyAt === null) state.readyAt = Date.now();
+      running++;
+      executeStep(ctx, state).then((result) => {
+        if (result.row) {
+          state.row = result.row; rows.set(state.step.name, result.row); emitRow(write, result.row);
+          if (result.row.result === "failed") {
+            const tail = tailLog(path.isAbsolute(result.row.log) ? result.row.log : path.join(root, result.row.log));
+            if (tail) write(`--- last lines of ${result.row.log} ---\n${tail}\n---\n`);
+          }
+        } else if (result.aborted) {
+          const row = emptyRow(state.step.name, "skipped", { reason: signalName ? `interrupted (${signalName})` : "interrupted" });
+          state.row = row; rows.set(state.step.name, row); emitRow(write, row);
+        }
+        state.status = "done"; running--; wake();
+      }).catch((e) => {
+        running--;
+        const row = emptyRow(state.step.name, "failed", { reason: e.message || String(e) });
+        state.row = row; rows.set(state.step.name, row); state.status = "done"; emitRow(write, row); wake();
+      });
+      wake();
+    };
+    const depsOk = (s) => s.step.deps.every((dep) => {
       const d = byName.get(dep);
-      if (d.status === "done" && (d.row?.result === "failed" || d.row?.result === "skipped")) return dep;
-    }
-    return null;
-  };
-  const skipState = (state, reason) => {
-    const logPath = logPathFor(state.step.name);
-    let log = null;
+      return d && d.status === "done" && d.row?.result !== "failed" && d.row?.result !== "skipped";
+    });
+    const badDep = (s) => s.step.deps.find((dep) => {
+      const d = byName.get(dep); return d && d.status === "done" && (d.row?.result === "failed" || d.row?.result === "skipped");
+    });
+    const skipState = (state, reason) => {
+      const logPath = path.join(logsDir, `${state.step.name}.log`);
+      let log = null;
+      try { fs.writeFileSync(logPath, `Skipped: ${reason}\n`); log = displayPath(root, logPath); } catch { /* ignore */ }
+      const row = emptyRow(state.step.name, "skipped", { reason, log });
+      state.status = "done"; state.row = row; rows.set(state.step.name, row); emitRow(write, row);
+    };
     try {
-      fs.writeFileSync(logPath, `Skipped: ${reason}\n`);
-      log = displayPath(root, logPath);
-    } catch {
-      // ignore
-    }
-    const row = {
-      name: state.step.name,
-      result: "skipped",
-      queueSeconds: 0,
-      runSeconds: 0,
-      failedTests: [],
-      flakyTests: [],
-      log,
-      reused: false,
-      reason,
-    };
-    state.status = "done";
-    state.row = row;
-    rows.set(state.step.name, row);
-    emitRow(write, row);
-  };
-
-  const startedMs = Date.now();
-  for (const state of states) {
-    if (state.status === "pending" && (state.step.deps || []).length === 0) state.readyAt = startedMs;
-  }
-
-  try {
-    while (true) {
-      // Propagate failures to dependants and mark ready times for those whose dependencies are done.
-      for (const state of states) {
-        if (state.status !== "pending") continue;
-        const badDep = failedDep(state);
-        if (badDep) {
-          skipState(state, `dependency failed: ${badDep}`);
-          continue;
+      for (;;) {
+        for (const s of states) {
+          if (s.status !== "pending") continue;
+          const bad = badDep(s);
+          if (bad) skipState(s, `dependency failed: ${bad}`);
+          else if (s.readyAt === null && depsOk(s)) s.readyAt = Date.now();
         }
-        if (state.readyAt === null && depsSatisfied(state)) state.readyAt = Date.now();
-      }
-
-      if (states.every((state) => state.status === "done")) break;
-      if (stop.stopped) {
-        for (const state of states) {
-          if (state.status === "pending") skipState(state, signalName ? `interrupted (${signalName})` : "interrupted");
+        if (states.every((s) => s.status === "done")) break;
+        if (stop.stopped) {
+          for (const s of states) if (s.status === "pending") skipState(s, `interrupted (${signalName || "stop"})`);
+          if (running === 0) break;
+          await waitChange(); continue;
         }
-        if (runningLocal === 0) break;
+        let started = false;
+        const normal = states.some((s) => s.status === "pending" && !s.step.exclusive);
+        if (normal) {
+          for (const s of states) {
+            if (s.status !== "pending" || s.step.exclusive) continue;
+            if (running >= slots) break;
+            if (!depsOk(s)) continue;
+            startState(s); started = true;
+          }
+        } else if (running === 0) {
+          const next = states.find((s) => s.status === "pending" && s.step.exclusive && depsOk(s));
+          if (next) { startState(next); started = true; }
+        }
+        if (states.every((s) => s.status === "done")) break;
+        if (!started && running === 0 && !stop.stopped) {
+          for (const s of states) if (s.status === "pending") skipState(s, "dependency cannot be satisfied");
+          break;
+        }
         await waitChange();
-        continue;
       }
-
-      let started = false;
-      const normalPending = states.some((state) => state.status === "pending" && !state.step.exclusive);
-      if (normalPending) {
-        for (const state of states) {
-          if (state.status !== "pending" || state.step.exclusive) continue;
-          if (runningLocal >= slots) break;
-          if (!depsSatisfied(state)) continue;
-          startState(state);
-          started = true;
-        }
-      } else if (runningLocal === 0) {
-        // E2E scripts build into the same bin/obj/dist: one at a time per worktree, never beside other steps.
-        const next = states.find((state) => state.status === "pending" && state.step.exclusive && depsSatisfied(state));
-        if (next) {
-          startState(next);
-          started = true;
-        }
+      await stopDrain;
+    } finally {
+      if (options.handleSignals !== false) { process.off("SIGINT", onSigint); process.off("SIGTERM", onSigterm); }
+    }
+    const headAfter = git(root, ["rev-parse", "HEAD"]).trim(), treeAfter = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
+    const statusAfter = gitStatus(root);
+    const worktreeChanged = headAfter !== head || treeAfter !== tree || statusAfter.trim() !== ""
+      ? { headBefore: head, headAfter, treeBefore: tree, treeAfter, status: statusAfter } : null;
+    const ordered = states.map((s) => {
+      let row = s.row || rows.get(s.step.name);
+      if (!row) {
+        row = emptyRow(s.step.name, "skipped", { reason: signalName ? `interrupted (${signalName})` : "not run" });
+        rows.set(s.step.name, row);
       }
-
-      if (states.every((state) => state.status === "done")) break;
-      if (!started && runningLocal === 0 && !stop.stopped) {
-        // A cycle or a missing dependency: fail what remains instead of hanging.
-        for (const state of states) {
-          if (state.status === "pending") skipState(state, "dependency cannot be satisfied");
-        }
-        break;
+      return row;
+    });
+    if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
+    if (!worktreeChanged && !stop.stopped) {
+      for (const row of ordered) {
+        if (row.reused || row.name === "worktree-check") continue;
+        const state = byName.get(row.name);
+        if (!state) continue;
+        const payload = {
+          version: 2, key: state.key, tree, step: row.name, definition: stepDefinition(state.step, callerEnv), versions,
+          status: row.result, when: new Date().toISOString(), where: root, hostname: os.hostname(),
+          queueSeconds: Number((row.queueSeconds || 0).toFixed(3)), runSeconds: Number((row.runSeconds || 0).toFixed(3)),
+          failedTests: row.failedTests || [], flakyTests: row.flakyTests || [], reason: row.reason || null,
+        };
+        try { writeAtomic(resultFile(sharedDir, tree, row.name), `${JSON.stringify(payload, null, 2)}\n`); }
+        catch (e) { writeErr(`warning: could not keep result for ${row.name}: ${e.message}\n`); }
       }
-      await waitChange();
     }
-  } finally {
-    if (killTimer) clearTimeout(killTimer);
-    if (options.handleSignals !== false) {
-      process.off("SIGINT", onSigint);
-      process.off("SIGTERM", onSigterm);
-    }
-  }
-
-  const finishedAt = new Date();
-  const headAfter = git(root, ["rev-parse", "HEAD"]).trim();
-  const treeAfter = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
-  const statusAfter = gitStatus(root);
-  const worktreeChanged =
-    headAfter !== head || treeAfter !== tree || statusAfter.trim() !== ""
-      ? { headBefore: head, headAfter, treeBefore: tree, treeAfter, status: statusAfter }
-      : null;
-
-  const orderedRows = [];
-  for (const state of states) {
-    let row = state.row || rows.get(state.step.name);
-    if (!row) {
-      row = {
-        name: state.step.name,
-        result: "skipped",
-        queueSeconds: 0,
-        runSeconds: 0,
-        failedTests: [],
-        flakyTests: [],
-        log: null,
-        reused: false,
-        reason: signalName ? `interrupted (${signalName})` : "not run",
-      };
-      rows.set(state.step.name, row);
-    }
-    orderedRows.push(row);
-  }
-  if (worktreeChanged) {
-    const row = {
-      name: "worktree-check",
-      result: "failed",
-      queueSeconds: 0,
-      runSeconds: 0,
-      failedTests: [],
-      flakyTests: [],
-      log: null,
-      reused: false,
-      reason: "worktree or HEAD changed during the run; no result was recorded",
+    const overall = summarize(ordered);
+    let exitCode = overall.exitCode, lastLine = overall.lastLine;
+    if (stop.stopped) { exitCode = signalName === "SIGINT" ? 130 : 143; lastLine = `INTERRUPTED (${signalName})`; }
+    const table = formatSummaryTable(ordered);
+    const summary = {
+      version: 2, mode: options.mode || "selected", base: options.base ?? null, head, tree,
+      startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), versions, slots,
+      exitCode, lastLine, flakyTests: overall.flakyTests,
+      failedSteps: ordered.filter((r) => r.result === "failed").map((r) => r.name), worktreeChanged,
+      steps: ordered, excluded,
     };
-    orderedRows.push(row);
-  }
-
-  if (!worktreeChanged && !stop.stopped) {
-    for (const row of orderedRows) {
-      if (row.reused || row.result === "skipped" || row.name === "worktree-check") continue;
-      const state = byName.get(row.name);
-      if (!state) continue;
-      const payload = {
-        version: 1,
-        key: state.key,
-        tree,
-        step: row.name,
-        definition: stepDefinition(state.step),
-        versions,
-        status: row.result,
-        when: new Date().toISOString(),
-        where: root,
-        hostname: os.hostname(),
-        queueSeconds: Number(row.queueSeconds.toFixed(3)),
-        runSeconds: Number(row.runSeconds.toFixed(3)),
-        failedTests: row.failedTests,
-        flakyTests: row.flakyTests,
-      };
-      try {
-        writeJsonAtomic(resultFile(sharedDir, tree, state.key), payload);
-      } catch (error) {
-        writeErr(`warning: could not keep result for ${row.name}: ${error.message}\n`);
-      }
+    const jsonPath = path.join(logsDir, "summary.json"), mdPath = path.join(logsDir, "summary.md");
+    try {
+      writeAtomic(jsonPath, `${JSON.stringify(summary, null, 2)}\n`);
+      const flaky = overall.flakyTests.length
+        ? ["", "*** FLAKY TESTS (passed on retry; never hidden) ***", ...overall.flakyTests.map((f) => `  - ${f.step}: ${f.test}`)] : [];
+      writeAtomic(mdPath, ["# Gate summary", "", `- mode: ${summary.mode}`, `- head: ${head}`, `- tree: ${tree}`,
+        `- started: ${summary.startedAt}`, `- finished: ${summary.finishedAt}`, `- result: ${lastLine}`, "", "```", table, "```", ...flaky, ""].join("\n"));
+    } catch (e) { writeErr(`warning: could not write summary: ${e.message}\n`); }
+    write(`\n${table}\n\nLogs: ${displayPath(root, logsDir)}/\nSummary: ${displayPath(root, jsonPath)}\n`);
+    if (worktreeChanged) writeErr(`Refusing to record results: the worktree or HEAD changed during the run.\n${statusAfter}`);
+    if (overall.flakyTests.length) {
+      write(`\n*** FLAKY TESTS (passed on retry; reported, never hidden) ***\n`);
+      for (const f of overall.flakyTests) write(`  - ${f.step}: ${f.test}\n`);
+      write("\n");
     }
-  }
-
-  const overall = summarize(orderedRows);
-  let exitCode = overall.exitCode;
-  let lastLine = overall.lastLine;
-  if (stop.stopped) {
-    exitCode = signalName === "SIGINT" ? 130 : 143;
-    lastLine = `INTERRUPTED (${signalName})`;
-  }
-
-  const table = formatSummaryTable(orderedRows);
-  const summaryJson = {
-    version: 1,
-    mode: options.mode || "selected",
-    base: options.base ?? null,
-    head,
-    tree,
-    startedAt: startedAt.toISOString(),
-    finishedAt: finishedAt.toISOString(),
-    versions,
-    slots,
-    exitCode,
-    lastLine,
-    flakyTests: overall.flakyTests,
-    failedSteps: orderedRows.filter((row) => row.result === "failed").map((row) => row.name),
-    worktreeChanged,
-    steps: orderedRows,
-  };
-  const summaryJsonPath = path.join(logsDir, "summary.json");
-  const summaryMdPath = path.join(logsDir, "summary.md");
-  try {
-    writeJsonAtomic(summaryJsonPath, summaryJson);
-    const flakyLines = overall.flakyTests.length
-      ? ["", "*** FLAKY TESTS (passed on retry; never hidden) ***", ...overall.flakyTests.map((f) => `  - ${f.step}: ${f.test}`)]
-      : [];
-    const md = [
-      `# Gate summary`,
-      "",
-      `- mode: ${summaryJson.mode}`,
-      `- head: ${head}`,
-      `- tree: ${tree}`,
-      `- started: ${summaryJson.startedAt}`,
-      `- finished: ${summaryJson.finishedAt}`,
-      `- result: ${lastLine}`,
-      "",
-      "```",
-      table,
-      "```",
-      ...flakyLines,
-      "",
-    ].join("\n");
-    writeTextAtomic(summaryMdPath, md);
-  } catch (error) {
-    writeErr(`warning: could not write summary: ${error.message}\n`);
-  }
-
-  write(`\n${table}\n\n`);
-  write(`Logs: ${displayPath(root, logsDir)}/\n`);
-  write(`Summary: ${displayPath(root, summaryJsonPath)}\n`);
-  if (worktreeChanged) {
-    writeErr(
-      `Refusing to record results: the worktree or HEAD changed during the run (head ${head} -> ${headAfter}, tree ${tree} -> ${treeAfter}).\n${statusAfter}`,
-    );
-  }
-  if (overall.flakyTests.length > 0) {
-    write(`\n*** FLAKY TESTS (passed on retry; reported, never hidden) ***\n`);
-    for (const flaky of overall.flakyTests) write(`  - ${flaky.step}: ${flaky.test}\n`);
-    write("\n");
-  }
-  write(`${lastLine}\n`);
-  return {
-    exitCode,
-    table,
-    rows: orderedRows,
-    summary: summaryJson,
-    logsDir,
-    summaryJsonPath,
-    summaryMdPath,
-    worktreeChanged,
-  };
+    write(`${lastLine}\n`);
+    return { exitCode, table, rows: ordered, summary, logsDir, summaryJsonPath: jsonPath, summaryMdPath: mdPath, worktreeChanged };
+  } finally { if (ownLock && lock) lock.release(); }
 }
-
-async function main() {
-  let options;
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    process.stderr.write(`${error.message}\n\n${usage()}\n`);
-    process.exitCode = 2;
-    return;
-  }
-  if (options.help) {
-    process.stdout.write(`${usage()}\n`);
-    return;
-  }
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+async function runCli(argv, options = {}) {
+  let args;
+  try { args = parseArgs(argv); } catch (e) { (options.stderr ?? process.stderr).write(`${e.message}\n\n${usage}\n`); return { exitCode: 2 }; }
+  const out = options.stdout ?? process.stdout, err = options.stderr ?? process.stderr;
+  const write = (t) => out.write(t), writeErr = (t) => err.write(t);
+  if (args.help) { write(`${usage}\n`); return { exitCode: 0 }; }
+  const root = path.resolve(options.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
+  const env = options.env ?? process.env;
+  let lock = null;
   try {
     requireFlock();
-    let changedFiles = [];
-    if (!options.all && !options.nightly && !options.only) {
-      const mergeBase = git(root, ["merge-base", options.base, "HEAD"]).trim();
-      if (!mergeBase) throw new Error(`no merge base between ${options.base} and HEAD`);
-      const raw = git(root, ["diff", "--name-only", "-z", mergeBase, "HEAD"]);
-      changedFiles = raw.split("\0").filter(Boolean);
-      if (changedFiles.length === 0) {
-        if (options.plan) process.stdout.write(`No files changed against ${options.base}; no steps selected.\n`);
-        else process.stdout.write(`No files changed against ${options.base}; nothing to run.\n`);
-        return;
-      }
+    const { sharedDir } = paths(root, options);
+    const stop = createStop();
+    if (!args.plan) {
+      const onSig = () => stop.stop();
+      process.once("SIGINT", onSig); process.once("SIGTERM", onSig);
+      try { lock = await worktreeLock(sharedDir, root, stop, write); }
+      finally { process.off("SIGINT", onSig); process.off("SIGTERM", onSig); }
+      if (!lock) return { exitCode: stop.stopped ? 143 : 2 };
     }
-    const selection = selectSteps({
-      changedFiles,
-      all: options.all,
-      nightly: options.nightly,
-      only: options.only,
-    });
-    const result = await runGate({
-      root,
-      selected: selection.selected,
-      mode: selection.mode,
-      base: options.base,
-      plan: options.plan,
-      fresh: options.fresh,
-    });
-    process.exitCode = result.exitCode;
-  } catch (error) {
-    process.stderr.write(`gate: ${error.message || error}\n`);
-    process.exitCode = 2;
-  }
+    try {
+      if (!args.plan && gitStatus(root).trim() !== "") {
+        writeErr(`Refusing to run: the worktree is not clean (commit, stash or remove tracked and untracked changes first):\n${gitStatus(root)}`);
+        return { exitCode: 2, refused: true };
+      }
+      let changedFiles = [];
+      if (!args.all && !args.nightly && !args.only) {
+        let mergeBase;
+        try { mergeBase = git(root, ["merge-base", args.base, "HEAD"]).trim(); }
+        catch { throw new Error(`base '${args.base}' is missing or shares no history with HEAD`); }
+        if (!mergeBase) throw new Error(`base '${args.base}' shares no merge base with HEAD`);
+        changedFiles = git(root, ["diff", "--no-renames", "--name-only", "-z", mergeBase, "HEAD"]).split("\0").filter(Boolean);
+        if (!changedFiles.length) {
+          const line = `No files changed against ${args.base}; no steps apply.`;
+          write(`${line}\n`);
+          return { exitCode: 0, lastLine: line };
+        }
+      }
+      const selection = selectSteps({ changedFiles, all: args.all, nightly: args.nightly, only: args.only });
+      if (!selection.selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0 }; }
+      if (args.plan) {
+        return await runGate({
+          root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
+          plan: true, fresh: args.fresh, callerEnv: env, stdout: out, stderr: err, versions: options.versions, sharedDir: options.sharedDir,
+        });
+      }
+      return await runGate({
+        root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
+        fresh: args.fresh, nightly: args.nightly, callerEnv: env, stdout: out, stderr: err, worktreeLock: lock,
+        skipCleanCheck: true, slots: options.slots, minMemoryBytes: options.minMemoryBytes,
+        availableMemoryBytes: options.availableMemoryBytes, memoryPollMs: options.memoryPollMs, stopGraceMs: options.stopGraceMs,
+        logsDir: options.logsDir, sharedDir: options.sharedDir, versions: options.versions, portOptions: options.portOptions,
+        handleSignals: options.handleSignals,
+      });
+    } finally { lock?.release(); }
+  } catch (e) { writeErr(`gate: ${e.message || e}\n`); return { exitCode: 2 }; }
 }
-
+async function main() {
+  const result = await runCli(process.argv.slice(2));
+  process.exitCode = result.exitCode;
+}
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) {
-  await main();
-}
-
+if (isMain) await main();
 export {
-  runGate,
-  parseArgs,
-  reservePorts,
-  acquireSlot,
-  acquireNamedLock,
-  readKeptPass,
-  resultFile,
-  git,
-  gitStatus,
-  waitForMemory,
-  executeStep,
-  DEFAULT_MIN_MEMORY,
+  runGate, runCli, parseArgs, reservePorts, acquireSlot, acquireNamedLock, worktreeLock,
+  readLastResult, resultFile, git, gitStatus, waitForMemory, executeStep, probePort, tailLog,
 };

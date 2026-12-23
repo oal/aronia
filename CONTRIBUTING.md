@@ -44,11 +44,12 @@ done
 ```
 
 CI runs the same, plus the end-to-end scripts in `scripts/`. Locally, use the shared gate rather than a gate script
-of your own: run targeted tests while working, then `scripts/gate.sh` once on your committed branch (it selects the
-steps for your changes, shares a queued slot with other worktrees and keeps passes per content tree). Reviewers read
-that result with `scripts/gate.sh --plan` and run only their own probing tests; before merging, approved branches may
-be merged locally and gated once. The nightly run on `main` is `scripts/gate.sh --nightly`; a release still needs a
-full `scripts/gate.sh --all` pass and benchy. Say in the pull request what you ran.
+of your own: run targeted tests while working, then `scripts/gate.sh` once on your committed branch (everything runs
+by default; only docs-prose changes omit what doesn't read docs; it shares its queue and kept passes with all
+worktrees of this clone). Reviewers read that result with `scripts/gate.sh --plan` (which shows each step's last
+result) and run only their own probing tests; before merging, approved branches may be merged locally and gated once.
+The nightly run on `main` is `scripts/gate.sh --nightly`; a release still needs a full `scripts/gate.sh --all` pass
+and benchy. Say in the pull request what you ran.
 
 ## Running the sample from source
 
