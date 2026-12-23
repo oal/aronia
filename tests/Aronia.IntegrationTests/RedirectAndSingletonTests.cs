@@ -432,43 +432,52 @@ public sealed class RedirectTests
         Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("/dot", "/x/../dot")]
-    [InlineData("/dot", "/x/%2e%2E/dot")]
-    [InlineData("/dot", "/x/.%2e/dot")]
-    [InlineData("/dot", "/x/%2E./dot?q=1")]
-    [InlineData("/here", "/./here")]
-    [InlineData("/here", "/%2e/here")]
-    [InlineData("/here", "/here/.")]
-    [InlineData("/here", "/here/x/.. ")]
-    [InlineData("/here", "/here/x/.\t.#top")]
-    [InlineData("/here", "./here")]
-    [InlineData("/bs/*", "/bs\\a")]
-    [InlineData("/bs", "\\bs")]
-    [InlineData("/bs", "/x\\..\\bs")]
-    public async Task A_redirect_to_a_path_browsers_rewrite_is_refused(string from, string to)
+    [Fact]
+    public async Task A_redirect_that_a_browser_reads_as_leading_to_its_own_path_is_a_loop()
     {
         await using var host = await Routes.StartAsync();
-        var redirect = await Entries.CreateAsync(host, Redirect(from, Href(to)));
+        (string From, string To)[] loops =
+        [
+            ("/n", "/x/../n"), ("/n", "/x/%2e%2E/n?q=1"), ("/n", "/%2e/n"), ("/n", "/n/x/.\t.#top"), ("/n", "\\n"), ("/n", "/x\\..\\n"),
+            ("/n", "?a=1"), ("/n", "?a=.."), ("/n", "#top"), ("/n", "n"), ("/n", "./n"), ("/n", " /n"), ("/n", "/n "), ("/n", "https:/n"),
+            ("/n/*", "x"), ("/n/*", "?a=1"), ("/n/*", "/n\\a"), ("/n/m", "m"), ("/n/m", "../n/m"),
+            ("/r%C3%B8d", "rød"), ("/a%3Fb", "?q"), ("/v%25FF", "#top"), ("/100%25", "100%"),
+        ];
+        foreach (var (from, to) in loops)
+        {
+            var redirect = await Entries.CreateAsync(host, Redirect(from, Href(to)));
+            var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+            Assert.Equal("/fields/to", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
+        }
 
-        var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
-        Assert.Equal("/fields/to", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
+        // One of several is read against its own path, also when it was stored before the spaces around it were left out.
+        await Entries.CreateAndPublishAsync(host, Redirect("/p/b", Href("a")));
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = ' a ' WHERE path = '/p/b'");
+        var back = await Entries.CreateAsync(host, Redirect("/p/a", Href("b")));
+        (await host.Authoring.PostJson($"entries/{back}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+        Assert.Equal(("a", 301), await Routes.RedirectAsync(host, "/p/b"));
     }
 
     [Fact]
-    public async Task A_redirect_to_an_address_with_other_dots_and_backslashes_works()
+    public async Task A_redirect_to_another_address_is_served_as_it_was_written()
     {
         await using var host = await Routes.StartAsync();
         string[] targets =
         [
-            "/a..b", "/v1.0", "/...", "/.well-known/x", "/a./b", "/x/%2e%2ea", "/%252e%252e/x", "/a%5Cb", "/a%2F..%2Fb", "/r%C3%B8d", "/a:b", "/x/", "/",
-            "/x?to=/a/../b\\c", "/x#/../y", "?a=..", "guide/intro", "https://example.com/a/../b", "//example.com/a/./b", "mailto:a@example.com",
+            "/x/../y", "/a..b", "/v1.0", "/...", "/.well-known/x", "/a./b", "/x/%2e%2ea", "/%252e%252e/x", "/a%5Cb", "/a%2F..%2Fb", "/r%C3%B8d", "/a:b",
+            "/x/", "/", "/x?to=/a/../b\\c", "/x#/../y", "/a b", "guide/intro", "https://example.com/a/../b", "//example.com/a/./b", "mailto:a@example.com",
         ];
         for (var i = 0; i < targets.Length; i++)
         {
             await Entries.CreateAndPublishAsync(host, Redirect($"/from-{i}", Href(targets[i])));
             Assert.Equal((targets[i], 301), await Routes.RedirectAsync(host, $"/from-{i}"));
         }
+        // The same path on another host.
+        await Entries.CreateAndPublishAsync(host, Redirect("/moved", Href("//example.com/moved")));
+        Assert.Equal(("//example.com/moved", 301), await Routes.RedirectAsync(host, "/moved"));
+        // The spaces around an address are no part of it, for a browser or here.
+        await Entries.CreateAndPublishAsync(host, Redirect("/spaced", Href(" /land ing ")));
+        Assert.Equal(("/land ing", 301), await Routes.RedirectAsync(host, "/spaced"));
     }
 
     [Fact]

@@ -979,11 +979,6 @@ internal static class Routing
         else
         {
             target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
-            if (publishing && target is not null && BrowserRewrites(target))
-            {
-                throw Invalid("/fields/to",
-                    $"The redirect's target '{target}' has a '.' or '..' segment or a backslash in its path, so browsers would go to another address. Write the path it leads to.");
-            }
             row = row with { Location = target };
         }
 
@@ -1000,10 +995,13 @@ internal static class Routing
         }
 
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
-        // person wrote is compared as the path a visitor sent there asks for; a page's path is one already.
-        static string? Led(string? address) => address is not null && address.StartsWith('/') ? RequestedPath.AsGiven(address).Normalized : null;
+        // person wrote is compared as the path a visitor sent there asks for, resolved against where they were as a browser does (the host
+        // stands for the site's own); a page's path is one already.
+        static string? Led(string? address, string from) =>
+            Uri.TryCreate(new Uri("https://site.invalid" + RequestedPath.OfServer(from, null).Written), address, out var url) && url.Host == "site.invalid"
+                ? RequestedPath.OfUrl(url).Normalized : null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var next = row.Location is { } written ? Led(written) : target; next is not null && seen.Add(next);)
+        for (var next = row.Location is { } written ? Led(written, prefix ? RouteRow.Join(path, "*") : path) : target; next is not null && seen.Add(next);)
         {
             if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
             {
@@ -1014,7 +1012,7 @@ internal static class Routing
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(next) : locale;
             var hop = await state.ManualRedirectAsync(site.Id, hopLocale, next, prefix: false, entry.Id, ct).ConfigureAwait(false);
-            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location)) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location), next) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);
@@ -1053,22 +1051,6 @@ internal static class Routing
     private static ProblemException RedirectFromPage(string path, Guid page) =>
         Fail.Conflict(ConflictReason.RouteTaken, $"The page '{page}' is published at '{path}', so a redirect from there would never apply.",
             "Redirect another path, or unpublish or move that page.", [new ProblemError("/fields/from", "routeTaken", $"'{path}' is a page")]);
-
-    /// <summary>
-    /// True for an address on the redirect's own host that a browser reads as another path than the one written, which the loop check couldn't see:
-    /// it takes out <c>.</c> and <c>..</c> segments (<c>%2e</c> is a dot there) and reads a backslash as a slash.
-    /// </summary>
-    private static bool BrowserRewrites(string address)
-    {
-        var path = address.Trim().Split('?', '#')[0];
-        // Another host's, or with a scheme (a path has a ':' only after a slash).
-        if (path.StartsWith("//", StringComparison.Ordinal) || (!path.StartsWith('/') && path.Contains(':', StringComparison.Ordinal)))
-        {
-            return false;
-        }
-        return path.Contains('\\', StringComparison.Ordinal)
-            || path.Split('/').Any(segment => segment.Replace("%2e", ".", StringComparison.OrdinalIgnoreCase) is "." or "..");
-    }
 
     private static async ValueTask<RouteRow?> FirstLiveRouteAsync(FutureState state, SiteDefinition site, string locale, Guid entryId, CancellationToken ct)
     {
