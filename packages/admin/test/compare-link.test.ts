@@ -77,3 +77,37 @@ describe("a static frame's link (M24)", () => {
     expect(previewLink(template, "arp_abc", "/en", null, "SlotA1234")).not.toContain("static");
   });
 });
+
+describe("the channel's blocks (M24)", () => {
+  const blocks = [
+    { path: "body", text: "First block", occurrence: 0 },
+    { path: "body", text: "Second block", occurrence: 1 },
+  ];
+  const withBlocks: OutlineSet = { entries: [{ entry: "a1", paths: ["body"], blocks, current: 1 }], style: "solid", labels: {} };
+
+  it("sends blocks and the current one, and a path or block scroll target, only to an overlay that names blocks", () => {
+    const { c, sent } = channel();
+    c.ready(["compare", "blocks"]);
+    c.outline(withBlocks);
+    expect(sent.at(-1)).toEqual({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["body"], blocks, current: 1 }], style: "solid", labels: {} });
+    c.reveal("a1", "body", blocks[0]!);
+    expect(sent.at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1", path: "body", block: blocks[0] });
+    c.reveal("a1", "body");
+    expect(sent.at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1", path: "body" });
+    // Only blocks up to the cap, and a current index outside them is left out.
+    const many = Array.from({ length: 100 }, (_, i) => ({ path: "body", text: `block ${i}`, occurrence: 0 }));
+    c.outline({ entries: [{ entry: "a1", blocks: many, current: 80 }], style: "solid", labels: {} });
+    const entry = (sent.at(-1) as unknown as { entries: { blocks: unknown[]; current?: number }[] }).entries[0]!;
+    expect(entry.blocks).toHaveLength(64);
+    expect(entry.current).toBeUndefined();
+  });
+
+  it("sends an older overlay (no blocks) the same outline and scroll target it got before, without blocks", () => {
+    const { c, sent } = channel();
+    c.ready(["compare"]);
+    c.outline(withBlocks);
+    expect(sent.at(-1)).toEqual({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["body"] }], style: "solid", labels: {} });
+    c.reveal("a1", "body", blocks[0]!);
+    expect(sent.at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1" });
+  });
+});
