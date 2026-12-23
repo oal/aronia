@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:049189da191dda2beb4a0eabe2b5a333acdb12cff709931ebe5ef57a7526191f",
+  "hash": "sha256:3201faff1e4804dc12b49df5657e308c9feecc8b7a650a2b0bd8c7de644435e9",
   "sites": [
     {
       "id": "main",
@@ -226,18 +226,5 @@
         }
       ]
     }
-  ],
-  "labels": {
-    "nb": {
-      "redirect": "Omdirigering",
-      "redirect.from": "Fra adresse",
-      "redirect.from:description": "Adressen som skal omdirigeres, eller et prefiks som slutter p\u00e5 /*.",
-      "redirect.fromLocale": "Spr\u00e5k for adressen",
-      "redirect.fromLocale:description": "Spr\u00e5ket adressen h\u00f8rer til, p\u00e5 et nettsted med eget vertsnavn per spr\u00e5k.",
-      "redirect.status": "Statuskode",
-      "redirect.status:description": "301, 302, 307, 308 eller 410 (borte, uten m\u00e5l).",
-      "redirect.to": "Til",
-      "redirect.to:description": "Hvor den f\u00f8rer. La st\u00e5 tom for 410 (borte)."
-    }
-  }
+  ]
 }

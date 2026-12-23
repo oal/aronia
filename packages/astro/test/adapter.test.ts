@@ -368,6 +368,15 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(cache.size).toBe(0);
   });
 
+  it("leaves an empty 410 that resolvePage didn't mark alone", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://www.example.com/endpoint-gone"));
+    const response = (await middleware(context, async () => new Response(null, { status: 410 }))) as Response;
+    expect(response.status).toBe(410);
+    expect(response.body).toBeNull();
+    expect((context.locals as { aronia?: AroniaLocals<Schema> }).aronia?.gone).not.toBe(true);
+  });
+
   it("never caches an error page for a year: a 500 after reading the CMS gets no-store, a 404 stays cacheable", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: null });
     const context = contextFor(new Request("https://www.example.com/"));

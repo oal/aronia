@@ -2030,7 +2030,7 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
 - **A redirect's form** is the model's own: its status takes 410 (gone) with no target, and its fields' labels and help
-  text come from the model (the built-in `Redirect` type's are in English and translated in `Labels.nb.resx`).
+  text come from the model (the built-in `Redirect` type's are in English, translated in a site's `Labels.nb.resx` when it has one).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
@@ -2110,7 +2110,9 @@ the editor names Publish… right for them, and Content under All sites lists th
 - The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
   `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
   so the admin reads one document. A key the model doesn't have is an error; a language that lacks a key is a warning,
-  and the default text shows instead. Labels change the manifest's hash and no storage (no plan step).
+  and the default text shows instead. The default texts of Aronia's own built-in types (the redirect's fields, an
+  image's alt text) aren't required: a site can translate them in its file, or leave them in English. Labels change the
+  manifest's hash and no storage (no plan step).
 - *As built (M11-A)*: the attributes, the `.resx` files, the manifest members and the diagnostics (`ARN0030`–`ARN0032`)
   as [04](04-schema.md#editor-and-query-metadata) describes them; the sample model is labelled in English with
   `Labels.nb.resx` complete.

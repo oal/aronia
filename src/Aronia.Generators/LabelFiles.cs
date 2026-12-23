@@ -187,15 +187,19 @@ internal static class LabelFiles
         {
             known.Add(type.Key);
             known.Add(type.Key + DescriptionSuffix);
-            if (type.Label is not null)
+            // Aronia's built-in types can be translated, but their own texts aren't a site's to supply.
+            if (!type.BuiltIn)
             {
-                defaults.Add(type.Key);
+                if (type.Label is not null)
+                {
+                    defaults.Add(type.Key);
+                }
+                if (type.Description is not null)
+                {
+                    defaults.Add(type.Key + DescriptionSuffix);
+                }
             }
-            if (type.Description is not null)
-            {
-                defaults.Add(type.Key + DescriptionSuffix);
-            }
-            AddFields(type.Key, type.Fields, ImmutableStackSet.Empty, withDefaults: true);
+            AddFields(type.Key, type.Fields, ImmutableStackSet.Empty, withDefaults: !type.BuiltIn);
         }
         foreach (var obj in objects)
         {

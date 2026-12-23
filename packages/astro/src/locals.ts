@@ -78,3 +78,8 @@ export function setGone(locals: object): void {
   const aronia = (locals as { aronia?: { gone?: boolean } }).aronia;
   if (aronia) aronia.gone = true;
 }
+
+/** Whether `resolvePage` marked the request's path as gone for good (410). */
+export function isGone(locals: object): boolean {
+  return (locals as { aronia?: { gone?: boolean } }).aronia?.gone === true;
+}

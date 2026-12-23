@@ -131,6 +131,19 @@ public sealed class EditorMetadataTests
     }
 
     [Fact]
+    public void Built_in_types_are_not_required_in_a_labels_file_but_can_be_translated()
+    {
+        var onlyOne = """
+            <root>
+              <data name="redirect.to" xml:space="preserve"><value>Til</value></data>
+            </root>
+            """;
+        var run = Run(Plain, ("/model/Labels.nb.resx", onlyOne));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Contains("\"redirect.to\": \"Til\"", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_language_lacking_a_default_text_is_a_warning_and_still_builds()
     {
         var partial = """

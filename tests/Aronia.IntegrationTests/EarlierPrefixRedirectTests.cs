@@ -181,12 +181,16 @@ public sealed class EarlierPrefixRedirectTests
             ["type"] = "redirect", ["site"] = "main",
             ["fields"] = new JsonObject { ["from"] = url[..url.LastIndexOf('/')] + "/*", ["status"] = 410 },
         });
-        await SetAsync(host, product, "slug", "racer");
 
-        // The page's own URL from before the prefix moved still leads to it; the rest of the old section is gone.
-        Assert.Equal(product, await FollowAsync(host, url));
-        var gone = (await Routes.ResolveAsync(host, url[..url.LastIndexOf('/')] + "/other")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(("gone", "en"), ((string?)gone["kind"], (string?)gone["locale"]));
+        // The editor's gone prefix answers the old URL, before and after the page below is renamed.
+        async Task GoneAsync()
+        {
+            var gone = (await Routes.ResolveAsync(host, url)).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(("gone", "en"), ((string?)gone["kind"], (string?)gone["locale"]));
+        }
+        await GoneAsync();
+        await SetAsync(host, product, "slug", "racer");
+        await GoneAsync();
     }
 
     [Fact]

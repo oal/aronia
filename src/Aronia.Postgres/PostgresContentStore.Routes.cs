@@ -871,7 +871,6 @@ internal sealed partial class PostgresContentStore
                               WHERE x.site_id = e.site_id AND x.locale = e.locale AND x.path = e.path AND x.kind = 'redirect' AND x.source_entry_id IS NULL OFFSET 0)
               AND NOT EXISTS (SELECT 1 FROM routes p
                               WHERE p.site_id = e.site_id AND p.locale = e.locale AND p.kind = 'prefixRedirect' AND p.path = ANY (ARRAY(SELECT jsonb_array_elements_text(e.prefixes)))
-                                AND p.status IS DISTINCT FROM 410
                                 AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length(e.below)
                                     ELSE p.created_at >= e.created_at AND EXISTS (
                                         SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at

@@ -1072,7 +1072,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
                   AND NOT EXISTS (SELECT 1 FROM routes p
                                   WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
-                                    AND p.status IS NOT 410
                                     AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
                                         ELSE p.created_at >= $6 AND EXISTS (
                                             SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at

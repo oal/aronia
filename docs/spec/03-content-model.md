@@ -1112,7 +1112,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
   reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
   too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
-  below (a 410 gone redirect doesn't cover it; one row per move, dated and expiring as that move's prefix
+  below (one row per move, dated and expiring as that move's prefix
   redirect): a prefix redirect only leads below the prefix's present path, where the page's old path is unknown once the
   prefix moves again. A path's prefix redirects from history lead to one place, so another mount or reference prefix that comes to the
   path, or leaves it, takes the place of the earlier one's: each page still below the earlier prefix that was there with it then

@@ -335,8 +335,9 @@ JSON body otherwise; failures throw `AroniaError`, whose `extensions` carry a pr
 Every framework gets the same pattern:
 
 1. A catch-all route calls `cms.resolve(path)`.
-2. On `kind: "redirect"` it returns a redirect. On `kind: "gone"` it answers HTTP 410 with the site's not-found page.
-   On a 404 it renders the site's not-found page.
+2. On `kind: "redirect"` it returns a redirect. On `kind: "gone"` it answers HTTP 410 with the site's not-found page (or
+   a short plain HTML body where the framework can't render a prerendered not-found page at an on-demand path). On a
+   404 it renders the site's not-found page.
 3. On `kind: "entry"` it picks the template for `entry.type` from a **template registry** and renders it with the
    typed entry.
 
@@ -473,8 +474,10 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, which the middleware renders with that
-  same page and status 410). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
+  the middleware renders it with status 410 and the cache tags and headers kept: `src/pages/404.astro` when that page is
+  on-demand, or a short plain HTML body when it is prerendered, since Astro has no supported way to rewrite an on-demand
+  route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof

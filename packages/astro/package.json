@@ -45,6 +45,7 @@
     "astro": ">=7"
   },
   "devDependencies": {
+    "@astrojs/node": "11.1.14",
     "astro": "7.4.13",
     "happy-dom": "21.0.4"
   }
