@@ -531,6 +531,13 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
   `--surface-2` box.
 
+### An address's way (Redirects)
+
+`AddressTrace` is a panel with the answer as its heading and an ordered list of steps: a 30 px dot per address, joined by a hairline, with
+the address in the monospace face and what happens there in `--text-2`. The last dot carries the outcome in shape and colour: a check on `--success-soft`,
+a warning on `--danger-soft`, neutral for another site. What can be done about it sits under a hairline at the end. A form that adds a
+row opens inside the table's card, on `--surface-2`, never in a dialog; addresses are monospace wherever they stand (`.redirect-path`).
+
 ### Charts (Statistics)
 `components/Charts.tsx`, drawn as SVG attributes and classes (never a `style`), in one tone (`.chart-people`, `.chart-ai`).
 - **The line** (`LineChart`): a 2 px line over a faint fill, three hairline gridlines with whole numbers in `--text-3`, three or four

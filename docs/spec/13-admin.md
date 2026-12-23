@@ -1468,10 +1468,37 @@ its entries by key with New for another key. Type names are the manifest's label
   newest first, is left out of it); the filters fold behind a button on a phone, where a select sorts instead of the
   headers. "Show more" continues the cursor. New creates an entry of the type and opens it; deleted rows have Restore.
   `site` is sent for routed and singleton types only.
+- **Redirects** have a view of their own in place of the list ([below](#redirects)).
 - **Singletons** open their entry (`entries.singleton`); one not made yet is created (empty) when the person may create
   entries, then opened; if someone made it meanwhile (`singletonExists`), theirs is read again and opened. A keyed
   type's entries come from `entries.find` sorted by title. "New {type}" uses the type's label as a noun (lower case
   first letter unless it is an acronym; "Opprett {type}" in Norwegian, which has no gender-free "new").
+
+### Redirects
+
+*As built (#525)*. The list of the model's redirect type (`/admin/content/types/{type}` where the type has `redirects`; `pages/content/Redirects.tsx`,
+loaded when opened) shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those
+moved pages left. The columns are the address, where it leads (the page's title and URL, or the address), the type (301, 302, 307, 308) and
+the status, which for a moved page's says so, with how long it is kept under the address. A row opens in the entry editor; it can be
+deleted and restored as in any list, and in the shared draft published from the row through the editor's own publish dialog, or sent for review where
+that needs approval. In a changeset the rows are as it has them, and it is published whole.
+
+- **One search box** filters by address and target. What reads as an address (it starts with `/`, `http://` or `https://`) is also looked up with
+  `redirects.check`, and the answer shows above the table (`AddressTrace.tsx`): how it ends, then each step with the redirect that sends a visitor on.
+  Two redirects or more on the way to a page, from one a person made, get a hint that it could lead straight there. Where
+  nothing answers, **Create redirect** opens the form with the address filled in, unless one from there waits to be published: then that
+  one is offered.
+- **New redirect** opens a form at the top of the table (`RedirectForm.tsx`): the address, where it leads (a typed address, or a page from the entry
+  picker), and the type; the locale too on a site with a host per locale. A full URL may be pasted as the address: the core says whether it is the
+  site's, and in which locale (`redirects.check`). It is an ordinary entry, drafted where the tab's edits go
+  (`createRedirect.ts`, shared with Statistics' Create redirect). The core's refusal shows in the form with what was typed kept, and its warnings when it is made.
+- **Filters** are in the address, with the search: all, added by people, from moved pages, a status, deleted, and Edited by me. Links to the plain list's
+  filters work as before. The list is by address: unlike the other lists it isn't sorted by title or last edit.
+- The view is one site's: under All sites the redirect type isn't offered, as before.
+
+What an address does, what may be made and what may be published are the core's answers; the view has no rule about redirects.
+`test/redirects.test.tsx` holds it, on `testing/redirectFixtures.ts`, which the stories and the demonstration's `redirects` scene share;
+`E2E_ONLY=redirects` runs its browser flow (screenshots in `artifacts/admin-shots/redirects/`).
 
 ## Assets
 
@@ -2493,6 +2520,7 @@ model attribute, built in M11.
 |---|---|
 | `[Display]` (types, fields, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
 | `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
+| `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
 | `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
 | `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |

@@ -148,6 +148,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
+- **The Redirects view ([13](docs/spec/13-admin.md#redirects), [06](docs/spec/06-api.md#redirects), issue 525, done).** `redirects.list` and `redirects.check`
+  (`Operations/Entries/Redirects.cs`) read redirect entries and route history together, and follow an address by the query engine's own answer
+  (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,
+  with `AddressTrace.tsx` and `RedirectForm.tsx`. Tests: `RedirectReadTests`, `test/redirects.test.tsx` on `testing/redirectFixtures.ts` (the stories', the demonstration's
+  scene `redirects`); `E2E_ONLY=redirects` runs its flow.
 - **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039, done).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
   `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
   `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).

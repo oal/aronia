@@ -85,6 +85,12 @@ const shots = {
     alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
     pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: "header button:has-text('Publish')" },
   },
+  redirects: {
+    scene: "redirects",
+    alt: "The Redirects view with an address looked up: the two redirects on the way to the page it ends at, above the list of the site's redirects that match.",
+    steps: [{ fill: '[data-testid="redirect-search"]', text: "/when-open" }, { wait: '[data-testid="address-trace"]' }],
+    pins: { search: '[data-testid="redirect-search"]', trace: '[data-testid="address-trace"]', chain: '[data-testid="redirect-chain"]', add: "header button:has-text('New redirect')", list: '[data-testid="redirect-list"]' },
+  },
   people: {
     scene: "people",
     alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
