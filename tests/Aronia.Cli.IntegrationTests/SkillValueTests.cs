@@ -18,6 +18,23 @@ public sealed class SkillValueTests
     private static readonly Guid Seed = new("9a4f0e6b-6b2d-4c58-8a29-5f0d7c1e3b44");
 
     [Fact]
+    public void Every_field_kind_has_a_row_in_the_field_type_table()
+    {
+        var kinds = Aronia.Cli.Skill.SkillGenerator.FieldTypeTable.Rows.SelectMany(r => r.Kinds).ToList();
+        Assert.Equal(kinds.Count, kinds.Distinct(StringComparer.Ordinal).Count());
+        foreach (var kind in Enum.GetValues<FieldKind>())
+        {
+            var name = char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..];
+            Assert.Contains(name, kinds);
+        }
+        foreach (var row in Aronia.Cli.Skill.SkillGenerator.FieldTypeTable.Rows)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(row.CSharp));
+            Assert.NotEmpty(row.Kinds);
+        }
+    }
+
+    [Fact]
     public void Every_field_kind_has_a_row_in_the_values_table()
     {
         var kinds = FieldValueTable.Rows.SelectMany(r => r.Kinds).ToList();
