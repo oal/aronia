@@ -736,6 +736,7 @@ Write the agent skill (SKILL.md and reference.md, from the host's catalog and th
 |---|---|
 | `--user` | Install into your user skills (~/.claude/skills/aronia), for every project, instead of .claude/skills/aronia beside aronia.json. |
 | `--repo` | Install beside aronia.json, as without it, but fail when there is none. |
+| `--out`, `-o` `<dir>` | Write SKILL.md and reference.md into this folder instead of .claude/skills/aronia beside aronia.json. |
 | `--force` | Overwrite an installed copy that has local edits. |
 
 ## `aronia skill print`
