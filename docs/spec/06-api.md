@@ -939,7 +939,8 @@ their closing tag or the end, and `noscript`, `textarea`, `select`/`option`, `ob
 text. `img` is skipped with a warning (`image`), with no upload or fetch. A link is always an external link (a safe
 scheme or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an unsafe
 or empty href loses the link and warns `unsafeLink`, while an anchor without an href (such as `<a name=x>`) unwraps
-quietly. A link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in
+quietly. A new link closes an open one; where a paragraph, list, table or other element opened inside the open one, that
+stays whole and the inner link wins for its own text. A link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in
 the document or editor — and warns `newTab`; `newTab` is never made from HTML. Event attributes and `style` are always
 dropped (`attribute`), including on `li`, `tr`, `td`/`th` and table captions and sections. A table's `caption` becomes
 a paragraph before the table, and a `div` or `p` directly in a table or a row (or other stray content there) is

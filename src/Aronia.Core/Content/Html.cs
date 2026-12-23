@@ -517,7 +517,17 @@ public static class Html
 
                 if (tag == "a")
                 {
-                    CloseTag("a");
+                    // A new link closes an open one, unless a paragraph, list, table or other element opened inside that one:
+                    // closing it would tear them apart, so the inner link wins for its own text instead.
+                    var top = stack.Count - 1;
+                    while (top >= 1 && stack[top].Tag != "a" && FormattingTags.Contains(stack[top].Tag))
+                    {
+                        top--;
+                    }
+                    if (top >= 1 && stack[top].Tag == "a")
+                    {
+                        CloseTag("a");
+                    }
                 }
                 if (tag is "tr" or "thead" or "tbody" or "tfoot" or "colgroup")
                 {
@@ -1224,12 +1234,9 @@ public static class Html
                 EmitChildren(element.Children, depth, marks, blocks, top, flow);
                 return;
             }
-            if ((allow is not null && !allow.AllowsMark("link")) || marks.Any(m => m.Type == "link"))
+            if (allow is not null && !allow.AllowsMark("link"))
             {
-                if (allow is not null && !allow.AllowsMark("link"))
-                {
-                    Report("disallowed", "link", element.Line, element.Column);
-                }
+                Report("disallowed", "link", element.Line, element.Column);
                 EmitChildren(element.Children, depth, marks, blocks, top, flow);
                 return;
             }
@@ -1245,7 +1252,7 @@ public static class Html
             {
                 title = null;
             }
-            var next = new List<Mark>(marks) { new("link", href, title) };
+            var next = new List<Mark>(marks.Where(m => m.Type != "link")) { new("link", href, title) };
             next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
             EmitChildren(element.Children, depth, next, blocks, top, flow);
         }
@@ -1322,12 +1329,9 @@ public static class Html
                 EmitInlineNodes(element.Children, marks, flow);
                 return;
             }
-            if ((allow is not null && !allow.AllowsMark("link")) || marks.Any(m => m.Type == "link"))
+            if (allow is not null && !allow.AllowsMark("link"))
             {
-                if (allow is not null && !allow.AllowsMark("link"))
-                {
-                    Report("disallowed", "link", element.Line, element.Column);
-                }
+                Report("disallowed", "link", element.Line, element.Column);
                 EmitInlineNodes(element.Children, marks, flow);
                 return;
             }
@@ -1343,7 +1347,7 @@ public static class Html
             {
                 title = null;
             }
-            var next = new List<Mark>(marks) { new("link", href, title) };
+            var next = new List<Mark>(marks.Where(m => m.Type != "link")) { new("link", href, title) };
             next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
             EmitInlineNodes(element.Children, next, flow);
         }

@@ -110,6 +110,24 @@ public sealed class HtmlInputEdgeCaseTests
         Assert.Equal("/b", (string?)second["marks"]![0]!["attrs"]!["href"]);
     }
 
+    [Theory]
+    [InlineData("<a name=top><table><tr><td><a href=/a>A</a></td><td>B</td></tr><tr><td>C</td></tr></table>", "table(tableRow(tableCell(A=/a) tableCell(B)) tableRow(tableCell(C)))")]
+    [InlineData("<a name=top><ul><li><a href=/a>A</a> x</li><li>B</li></ul>", "bulletList(listItem(A=/a  x) listItem(B))")]
+    [InlineData("<a href=/x><blockquote><p>q <a href=/y>y</a></p><p>w</p></blockquote></a>", "blockquote(q =/x y=/y w=/x)")]
+    public void New_anchor_keeps_the_structure_opened_inside_an_open_anchor(string html, string expected)
+    {
+        static string Outline(JsonNode? node)
+        {
+            if ((string?)node!["type"] == "text")
+            {
+                return (string?)node["text"] + (node["marks"] is JsonArray marks ? "=" + (string?)marks[0]!["attrs"]!["href"] : "");
+            }
+            var inner = string.Join(" ", (node["content"] as JsonArray ?? []).Select(Outline));
+            return (string?)node["type"] is "paragraph" or "doc" ? inner : $"{(string?)node["type"]}({inner})";
+        }
+        Assert.Equal(expected, Outline(Html.ToRichText(html).Document));
+    }
+
     [Fact]
     public void Style_and_event_attributes_on_li_tr_and_td_are_reported()
     {
