@@ -33,7 +33,7 @@ internal static class ChangesetPublishing
         }
         // Every entry in a fixed number of statements, as loading each would read it (deleted ones included).
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-        // The inputs have the changes of changesets that aren't published or abandoned, and only those have plans.
+        // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
         var byEntry = inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
