@@ -233,9 +233,10 @@ public interface IContentStore
     /// <summary>
     /// What loading an entry reads (its row, parts, drafts in every layer, published and last published versions,
     /// placement and open changes), for many entries in a fixed number of statements: the preview overlay loads its
-    /// entries with it. Missing ids are left out.
+    /// entries with it. Missing ids are left out. With <paramref name="onlyKeys"/>, <c>Data</c> has only the values under those top-level keys
+    /// (<c>EntryLoader.SummaryInputsAsync</c>).
     /// </summary>
-    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null);
 
     /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and

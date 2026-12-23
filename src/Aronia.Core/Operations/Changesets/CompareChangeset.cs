@@ -116,7 +116,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
         }
         var page = ids.Take(limit).ToList();
         var next = ids.Count > limit ? DiffCursor.Encode(changeset.Id, page[^1]) : null;
-        var inputs = await ctx.Content.GetEntryInputsAsync(page, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, page, ct).ConfigureAwait(false);
         var routes = (await ctx.Content.GetCanonicalRoutesAsync(page, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var placements = (await ctx.Content.GetPlacementsAsync(page, ct).ConfigureAwait(false)).ToLookup(p => p.EntryId);
         var mine = versions.Where(v => page.Contains(v.EntryId)).ToList();
@@ -286,7 +286,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
         }
         var pageIds = found.Select(f => f.Page).Distinct().ToList();
         var routes = (await ctx.Content.GetCanonicalRoutesAsync(pageIds, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
-        var inputs = await ctx.Content.GetEntryInputsAsync(pageIds, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, pageIds, ct).ConfigureAwait(false);
         var shown = new Dictionary<Guid, ComparedShownOn>();
         foreach (var (entry, page, locale) in found)
         {
