@@ -42,7 +42,7 @@ public static class IdentityUrls
         ArgumentNullException.ThrowIfNull(context);
         var configured = context.RequestServices.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value.Issuer;
         var request = context.Request;
-        return (configured ?? $"{request.Scheme}://{request.Host.Value?.ToLowerInvariant()}{request.PathBase}").TrimEnd('/');
+        return (configured ?? $"{request.Scheme}://{request.Host.ToUriComponent().ToLowerInvariant()}{request.PathBase}").TrimEnd('/');
     }
 
     /// <summary>The protected resource metadata URL of a resource path (<c>/mcp</c>), for <c>WWW-Authenticate</c>.</summary>
