@@ -973,12 +973,7 @@ internal static class QueryApi
                 CheckKnown(context, []);
                 return QueryEndpoints.SchemaAsync(context);
             }),
-        new("health", "health", "Whether the host serves reads: { status: ready | schemaPending, schema, readSchema }. Always 200.", [], "Health",
-            context =>
-            {
-                CheckKnown(context, []);
-                return QueryEndpoints.HealthAsync(context);
-            })
+        new("health", "health", "Whether the host serves reads: { status: ready | schemaPending, schema, readSchema }. Always 200.", [], "Health", QueryEndpoints.HealthAsync)
         {
             ResultDescription = "The status (Cache-Control: no-store).",
         },
@@ -1006,7 +1001,9 @@ internal static class QueryApi
         {
             if (!known.Contains(name) && !(allowWhere && name.StartsWith("where", StringComparison.Ordinal)))
             {
-                var parameters = $"Its parameters: {string.Join(", ", known)}{(allowWhere ? ", where[…]" : "")}.";
+                var parameters = known.Count == 0 && !allowWhere
+                    ? "It takes no parameters."
+                    : $"Its parameters: {string.Join(", ", known)}{(allowWhere ? ", where[…]" : "")}.";
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' isn't a parameter of this endpoint.", hint is null ? parameters : $"{parameters} {hint}",
                     [new ProblemError("/" + name, "badInput", "unknown parameter")]);
             }

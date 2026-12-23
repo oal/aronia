@@ -1187,7 +1187,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 
-`site` may be left out where the host serves one site. Unknown query parameters are `usage`/`badInput` on every Query API read. On `GET /resolve?url=`, the error hints to percent-encode the URL: one whose own query string isn't encoded spills its parameters into the request.
+`site` may be left out where the host serves one site. Unknown query parameters are `usage`/`badInput` on every Query API read except `health`, which ignores them so that a probe's own query can't make it fail, and asset files, which answer `usage`/`badTransform`. On `GET /resolve?url=`, the error hints to percent-encode the URL: one whose own query string isn't encoded spills its parameters into the request.
 
 - **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
   (any locale but a site's default), each entry is served in the first locale of the chain that has its document

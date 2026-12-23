@@ -293,14 +293,20 @@ public sealed class QueryApiTests
             "preview/stream?bogus=1",
             "graphql/schema?bogus=1",
             "schema?bogus=1",
-            "health?bogus=1",
             "openapi.json?bogus=1",
         ];
         foreach (var path in paths)
         {
             var problem = (await host.Query.GetJson(path)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
             Assert.Equal("/bogus", (string?)problem["errors"]![0]!["pointer"]);
+            if (path == "sites?bogus=1")
+            {
+                Assert.Equal("It takes no parameters.", (string?)problem["hint"]);
+            }
         }
+
+        // Health always answers 200, whatever query a probe adds.
+        (await host.Query.GetJson("health?bogus=1")).Expect(HttpStatusCode.OK);
 
         var graphql = await host.Query.GetJson("graphql?bogus=1");
         Assert.Equal(HttpStatusCode.BadRequest, graphql.Status);
