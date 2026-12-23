@@ -305,9 +305,9 @@ scripts too, as `system.reset` is: nothing it removes can be restored, so its dr
 without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
 `--confirm` elsewhere). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
 terminal it asks with what will be lost; elsewhere it stops before changing or starting anything with
-`needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`, and
-`--dry-run` returns the token without failing. The CLI keeps that token for the database it described and the state it
-read (single use, 10 minutes), and refuses another database or a changed one. The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
+`needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`
+(`--dry-run` returns the token without failing). Its stateless token binds that database and its state for ten minutes;
+it is a confirmation, not a security boundary. The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
 `longRunning`, permissions, examples and reasons) is published by `GET /operations` and the OpenAPI document.
 
 ## Plans

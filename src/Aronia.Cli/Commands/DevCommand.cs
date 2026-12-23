@@ -76,21 +76,18 @@ internal static class DevCommand
 
         // What a reset loses is read and confirmed before anything is changed or started, including the container.
         string? sqliteFile = null;
-        ResetFacts? resetFacts = null;
-        ResetAuthorization? resetAuthorization = null;
         if (reset)
         {
             if (runtime is null)
             {
                 sqliteFile = SqliteDatabasePath(context, config);
             }
-            resetFacts = await DevReset.ProbeAsync(runtime, name, sqliteFile, cancellationToken).ConfigureAwait(false);
-            resetAuthorization = await DevReset.AuthorizeAsync(context, output, log, resetFacts, dryRun, confirm, cancellationToken).ConfigureAwait(false);
-            if (resetAuthorization.DryRun)
+            var facts = await DevReset.ProbeAsync(runtime, name, sqliteFile, cancellationToken).ConfigureAwait(false);
+            if (await DevReset.AuthorizeAsync(context, output, log, facts, dryRun, confirm, cancellationToken).ConfigureAwait(false) is { } resetToken)
             {
                 output.DryRun = true;
-                output.ConfirmToken = resetAuthorization.ConfirmToken;
-                output.Result(resetFacts.ToJson(), "Reset: dry run; nothing changed or started.");
+                output.ConfirmToken = resetToken;
+                output.Result(facts.ToJson(), "Reset: dry run; nothing changed or started.");
                 return ExitCodes.Ok;
             }
         }
@@ -112,38 +109,17 @@ internal static class DevCommand
                 log.Note("Database: the host's SQLite file (no container)");
                 if (reset)
                 {
-                    try
-                    {
-                        ResetSqliteFile(log, sqliteFile!);
-                        resetAuthorization!.Complete();
-                    }
-                    catch
-                    {
-                        resetAuthorization!.Release();
-                        throw;
-                    }
+                    ResetSqliteFile(log, sqliteFile!);
                 }
             }
             else
             {
                 log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
-                try
+                await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                if (reset)
                 {
-                    await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
-                    if (reset)
-                    {
-                        await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
-                        resetAuthorization!.Complete();
-                        log.Note("Database: reset to an empty database.");
-                    }
-                }
-                catch
-                {
-                    if (reset)
-                    {
-                        resetAuthorization!.Release();
-                    }
-                    throw;
+                    await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                    log.Note("Database: reset to an empty database.");
                 }
             }
 
