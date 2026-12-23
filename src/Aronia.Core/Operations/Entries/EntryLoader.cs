@@ -487,7 +487,7 @@ internal static partial class EntryLoader
 
     /// <summary>Loads what reference stubs show, for a read in a site and locale.</summary>
     public static ReferenceExpander.Loader StubLoader(OperationContext ctx, string? siteId, string locale) =>
-        async (ids, whole, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, FallbackChain(ctx.Schema, siteId, locale), ids, whole, ct).ConfigureAwait(false));
+        async (ids, whole, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, ctx.Schema.ReadingChain(siteId, locale), ids, whole, ct).ConfigureAwait(false));
 
     public static IReadOnlyDictionary<Guid, ReferencedEntry> ToReferenced(IReadOnlyList<ReferencedRow> rows)
     {

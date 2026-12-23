@@ -57,7 +57,8 @@
 #      artifacts/admin-shots/m15-a/. E2E_ONLY=m15a skips the other milestones' flows.
 #  12. Since M15-B (m15bFlow): People (the list in English and Norwegian, light and dark, and at phone width; Nora
 #      invited in Norwegian as an editor; Kari's roles set with her configured editor role read-only; Ola's own
-#      administrator role refused by the core; Kari disabled after the dry run's count and enabled); the whole way in
+#      administrator role refused by the core; Kari disabled after the dry run's count and enabled; inviting, setting roles
+#      and enabling ask Ola to confirm it's her, and she comes back to the form as she left it); the whole way in
 #      Norwegian as Nora (her invitation's language in an English browser: a passkey, a changeset, a page made in the
 #      tree and edited beside the preview, an upload, the diff with the file's details, review requested), approved
 #      with a step-up and published by Ola; the schedule's zone names; the accessibility sweep (keyboard only with focus

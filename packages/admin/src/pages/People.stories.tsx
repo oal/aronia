@@ -52,18 +52,18 @@ export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated
 
 type Which = "invite" | "roles" | "disable" | "delete" | "enable" | "recover" | "resend";
 
-function Dialog({ which }: { which: Which }) {
+function Dialog({ which, resumed = false }: { which: Which; resumed?: boolean }) {
   const access = useAccess();
   const [open, setOpen] = useState(true);
   const close = () => setOpen(false);
   const action = (kind: Action["kind"], user: User): Action | null => (open ? { kind, user } : null);
   return (
     <StoryRouter path="/people">
-      {which === "invite" ? <InviteDialog isOpen={open} onClose={close} roles={roles} access={access.data} onDone={close} /> : null}
-      {which === "roles" ? <RolesDialog action={open ? rows[2]! : null} roles={roles} onClose={close} onDone={close} /> : null}
+      {which === "invite" ? <InviteDialog isOpen={open} onClose={close} roles={roles} access={access.data} onDone={close} resumed={resumed ? { email: "anne@example.com", name: "Anne Larsen", roles: ["editor"], grants: [], language: "nb", delivery: "email" } : null} /> : null}
+      {which === "roles" ? <RolesDialog action={open ? rows[2]! : null} roles={roles} onClose={close} onDone={close} resumed={resumed ? { roles: ["reviewer"], grants: [] } : null} /> : null}
       {which === "disable" ? <AccessDialog action={action("disable", rows[1]!)} onClose={close} onDone={close} /> : null}
       {which === "enable" ? <AccessDialog action={action("enable", rows[4]!)} onClose={close} onDone={close} /> : null}
-      {which === "delete" ? <AccessDialog action={action("delete", rows[4]!)} onClose={close} onDone={close} /> : null}
+      {which === "delete" ? <AccessDialog action={action("delete", rows[4]!)} onClose={close} onDone={close} resumed={resumed} /> : null}
       {which === "recover" ? <LinkDialog action={open ? { kind: "recover", user: rows[1]! } : null} onClose={close} onDone={close} /> : null}
       {which === "resend" ? <LinkDialog action={open ? { kind: "resend", user: rows[3]! } : null} onClose={close} onDone={close} /> : null}
     </StoryRouter>
@@ -96,6 +96,21 @@ export const InviteWithoutEmail: StoryObj<typeof Dialog> = {
     await expect(await dialog.findByRole("alert")).toBeTruthy();
   },
 };
+
+/** Back from confirming it's them: the invitation as it was filled in, still theirs to send. */
+export const InviteResumed: StoryObj<typeof Dialog> = { render: () => <Dialog which="invite" resumed /> };
+
+/** Back from confirming it's them: the roles as they were chosen, not saved yet. */
+export const SetRolesResumed: StoryObj<typeof Dialog> = { render: () => <Dialog which="roles" resumed /> };
+
+/** Delete… when the core asks the person to confirm it's them first: Delete goes there, and comes back here. */
+export const DeleteConfirmFirst: StoryObj<typeof Dialog> = {
+  render: () => <Dialog which="delete" />,
+  parameters: { fakeHost: peopleHost({ needsStepUp: true }) },
+};
+
+/** Back from confirming it's them: the deletion, still theirs to confirm. */
+export const DeleteResumed: StoryObj<typeof Dialog> = { render: () => <Dialog which="delete" resumed /> };
 
 /** Recovery link… for Nora: what it does, then by email or as a link to share. */
 export const Recover: StoryObj<typeof Dialog> = { render: () => <Dialog which="recover" /> };

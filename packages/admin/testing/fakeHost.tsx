@@ -79,8 +79,16 @@ function defaults(call: Call): Answer {
   }
 }
 
+const OLA = { id: "ola@example.com", name: "Ola Nordmann", email: "ola@example.com" };
+
+/** Whose session the fake host has (Ola's by default), and what its answer waits for (a session that loads late). */
+export interface SignedIn {
+  user?: { readonly id: string; readonly name: string; readonly email: string };
+  signedIn?: Promise<unknown>;
+}
+
 /** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
-export function fakeHost(handle: Handler) {
+export function fakeHost(handle: Handler, { user = OLA, signedIn }: SignedIn = {}) {
   const calls: Call[] = [];
   const navigated: string[] = [];
   let tokens = 0;
@@ -98,12 +106,13 @@ export function fakeHost(handle: Handler) {
     };
     calls.push(call);
     if (url.pathname === "/auth/session/token") {
+      await signedIn;
       tokens++;
       return json(200, {
         access_token: `aro_${tokens}`,
         expires_in: 900,
         csrf: "csrf-1",
-        user: { id: "ola@example.com", name: "Ola Nordmann", email: "ola@example.com" },
+        user: { ...user },
         session: { method: "passkey", authenticatedAt: "2026-11-29T10:00:00Z", steppedUpAt: null, stepUpUntil: null },
       });
     }

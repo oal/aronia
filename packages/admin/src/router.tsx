@@ -272,13 +272,16 @@ const statisticsSources = createRoute({
 /** People loads when first opened (its own chunk). */
 const PeoplePage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
 
+/** `?resume=<nonce>`: back from the step-up page, open the form this tab left, filled in as it was. */
 const people = createRoute({
   getParentRoute: () => root,
   path: "/people",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
   component: function PeopleRoute() {
+    const { resume } = people.useSearch();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <PeoplePage />
+        <PeoplePage resume={resume ?? null} />
       </Suspense>
     );
   },

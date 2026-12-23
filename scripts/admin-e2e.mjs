@@ -364,7 +364,7 @@ try {
   if (runs("m20d")) files.push(...(await m20dFlow({ browser, host, storageState: state, out: m20dOut, dev: devToken })));
   // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
-  if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail") })));
+  if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
   // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
   // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
   // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,

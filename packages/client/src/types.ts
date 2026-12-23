@@ -150,7 +150,7 @@ export interface Keyed<T> {
 /**
  * A component: embedded in an entry's fields, with a key that stays the same across reorders and versions. A shared
  * component (a standalone component's own entry) carries that entry's id in `sys.ref` and comes back resolved, with
- * the locale of the document read in `sys.locale` (the reading locale, or one from its fallback chain), so its fields
+ * the locale of the document read in `sys.locale` (the reading locale, or one from its reading chain), so its fields
  * can be addressed in its own entry. Component lists are discriminated unions on `type`.
  */
 export interface Component<TType extends string, TFields extends object, TLocale extends string = string> {
