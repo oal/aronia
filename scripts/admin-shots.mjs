@@ -4693,6 +4693,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   // A link to another page of the site (the breadcrumbs' or the header's).
   const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
   const crumbHref = await crumb.getAttribute("href");
+  await a.refreshes.settled("the page before leaving it");
   await crumb.click();
   await until(async () => `following ${crumbHref} in the frame didn't reach the address (it says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === crumbHref && (await barPath(a.page))?.trim() === crumbHref, 60);
   ok(`a link followed in the frame (${crumbHref}) is in the address and on the bar`);
@@ -5922,7 +5923,8 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const tall = b.page.viewportSize().height;
   if (frameTop > tall * 0.6) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen`);
   ok(`on a phone the rail is two selects and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
-  // The author from the entry select: its card comes into view (a first pick, as above).
+  // The author from the entry select: its card comes into view. The author is the entry selected at first; the article,
+  // below, is the first pick (as above).
   await refreshesB.settled("the phone's frame before the first pick");
   await b.page.locator(".compare-pick-entry .select-button").click();
   await b.page.getByRole("option", { name: /Hedda Compare/ }).click();
@@ -6037,6 +6039,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // Its page lists what it published, with Compare on pages.
   const c = await open({ passkeys, storageState });
+  const refreshesC = serverCalls(c.page);
   await c.page.goto(`${host}/admin/changesets/${pub}`);
   await c.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("a published changeset's page doesn't list its entries"));
   const listed = await c.page.getByTestId("published-entry").count();
@@ -6047,6 +6050,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 });
   await until("the published compare's bar doesn't say when and by whom", async () => /\S/.test((await c.page.getByTestId("compare-published").textContent().catch(() => "")) ?? ""));
   if ((await c.page.getByTestId("compare-approve").count()) !== 0) fail("a published changeset offers Approve");
+  await refreshesC.settled("the published compare's frames before the first pick");
   await pick(c.page, "The compare walk, as published").click();
   for (const side of ["before", "after"]) await frameOf(c.page, side).and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the published compare's ${side} frame didn't load`));
   const tokens = await c.page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/preview-tokens")).length);
