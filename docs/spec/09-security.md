@@ -825,8 +825,12 @@ so production can't be mistaken for anything else.
   - The same rule (`StepUps` in the core) guards what a session-bound token does that matters as much: changing
     passkeys, a destructive `jobs.run` (M18-C), and, since M18-C's verification, minting a credential that acts without
     a session (`tokens.create`, `clients.create`, `clients.rotateSecret`), so a session can't make a token to run a
-    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. Tokens without a session (the CLI's
-    sign-in minting its agent token, a service's) aren't asked.
+    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. It also guards what gives someone a
+    way in or changes what they may do, and deleting them: `users.invite` and `users.recover` (by email or as a link),
+    `users.setRoles`, `users.enable` and `users.delete`, dry runs included, with a `stepUp` that returns to `/admin/people`.
+    What only takes access away isn't asked, since it can be urgent: `users.disable`, `users.revokeInvitation`,
+    `clients.delete`, `tokens.revoke` and `connections.revoke`. Nor is `preview.createToken`, whose token reads previews
+    and, from a session, lasts at most 15 minutes. Tokens without a session (the CLI's sign-in, a service's) aren't asked.
   - **Step-up** is recorded on the session (`stepped_up_at`, `step_up_method`): signing in with a passkey (user
     verification is always required) is one; so is signing in through an identity provider whose ID token meets the
     provider's rule (`Aronia:Identity:Providers:{name}:StepUpAmr`, default `mfa` in `amr`, or `StepUpAcr`, or
@@ -840,7 +844,8 @@ so production can't be mistaken for anything else.
     are same-origin with a CSRF value derived from the session; a password never steps up.
   - **Providers that say nothing about a second factor.** Some providers send neither `amr` nor `acr` (a Keycloak
     realm without a step-up flow, Dex), so by default **their users can never step up through them, and so can't
-    approve or change their passkeys**; the "Not confirmed" page is all they see. Every way through a provider needs
+    approve, change their passkeys or do in the admin what else needs a step-up** (with built-in users off, an
+    administrator invites people and sets their roles with the CLI); the "Not confirmed" page is all they see. Every way through a provider needs
     its ID token to carry `auth_time` (the freshness rule above isn't relaxed, and `iat` doesn't stand in for it: it
     says when the token was made, not when the person last proved who they are). Where it does, pick one per
     installation: configure the provider to send `mfa` in `amr` (or an `acr`) and name it in `StepUpAmr`/`StepUpAcr`;
@@ -1311,7 +1316,7 @@ lists files finds it: make the asset restricted too).
   they reviewed it as it is now) and Reject (with a comment). Refused for want of a step-up, the page keeps what the
   person asked to approve (the changeset, the hash, the comment and a random nonce) in the tab's `sessionStorage` and
   follows the problem's `stepUp` link, returning with only `?resume=<nonce>`; it approves then only when the nonce is
-  that tab's, for that changeset, under 15 minutes old and used once, and the content hash is still the one stored
+  that tab's and the same person's, for that changeset, under 15 minutes old and used once (signing out forgets it), and the content hash is still the one stored
   (M9-A: a link carrying an approval this browser never started approves nothing). Other refusals (four-eyes, the
   policy, a stale hash) show the problem's reason and hint. The page reads the changeset again after every action and when it
   comes back into view, never trusting an `approved` it saw. `/admin/schema/plans/{hash}` shows a schema plan's steps

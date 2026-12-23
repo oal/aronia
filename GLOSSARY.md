@@ -197,7 +197,7 @@ _Avoid_: Owner (who created it), contributor
 
 **Step-up**:
 Proving again, in a session, that it is the person: a passkey with user verification, or the identity provider's
-multi-factor sign-in. Approving needs a recent one.
+multi-factor sign-in. Approving needs a recent one, and so does giving someone access from the admin.
 _Avoid_: Re-login, MFA (one way to step up), sudo mode
 
 **Plan**:

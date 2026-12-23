@@ -1473,6 +1473,9 @@ export const nb: Catalog = {
   "people.recoverEmail": "Send en gjenopprettingslenke på e-post",
   "people.recovered": "En gjenopprettingslenke er sendt til {email}.",
   "people.recoverLinkDone": "Gjenopprettingslenke opprettet for {name}.",
+  "people.stepUpText": "Du kan bli bedt om å bekrefte identiteten din først. Du kommer tilbake hit for å fullføre.",
+  "people.resumedTitle": "Ingenting er gjort ennå",
+  "people.resumedText": "Du er tilbake der du slapp. Gå gjennom opplysningene, og fullfør her.",
   // En fils detaljer i en sammenligning
   "diff.file.name": "Filnavn",
   "diff.file.size": "Størrelse",
