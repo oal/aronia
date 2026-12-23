@@ -32,6 +32,7 @@ import {
 } from "../testing/fixtures.js";
 import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createRedirectStore } from "../testing/redirectFixtures.js";
 import { createDemoStatistics, statisticsOperations, withRedirects } from "./statistics.js";
 import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
@@ -72,6 +73,7 @@ export const scenes = {
   assistant: { world: "assistant", path: "/" },
   changesets: library("/changesets"),
   review: library(`/changesets/${changesets.newsletter}`),
+  redirects: library("/content/types/redirect"),
   media: library("/assets"),
   "media-list": library("/assets?view=list"),
   asset: library(`/entries/${assetIds.blossom}`),
@@ -479,7 +481,8 @@ function libraryDirectory(): Map<string, ListedRow> {
   }
   for (const row of assetRows() as unknown as { [key: string]: Json }[]) add(row);
   for (const [type, def] of manifestTypes()) {
-    if (def.assetKind !== null) continue;
+    // The redirects are the redirect store's (libraryWorld).
+    if (def.assetKind !== null || type === "redirect") continue;
     for (const row of typeList(type) as unknown as { [key: string]: Json }[]) add(row);
   }
   for (const id of Object.keys(changesetRecords)) {
@@ -585,6 +588,9 @@ export function libraryWorld(): Handler {
   const decisions = changesetPages();
   const assetIdSet = new Set<string>(Object.values(assetIds));
   const directory = libraryDirectory();
+  const redirectStore = createRedirectStore({ titleOf: (id) => directory.get(id)?.title ?? null });
+  for (const row of redirectStore.rows())
+    directory.set(row.id, { id: row.id, type: "redirect", locale: null, title: row.title, status: row.status, site: "main", url: null, locales: [], parent: null, updatedAt: row.updatedAt, deleted: row.deleted, fields: row.fields });
   const directoryBase = directoryHost(directory);
   const editableById = new Map<string, Handler>();
   const uploads = new Map<string, Row>();
@@ -856,7 +862,7 @@ export function libraryWorld(): Handler {
     answer?.body?.operations?.forEach((o) => ops.add(o));
     answer?.body?.permissions?.forEach((p) => permissions.add(p));
   }
-  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", ...statisticsOperations]) ops.add(op);
+  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", "redirects.list", "redirects.check", ...statisticsOperations]) ops.add(op);
   permissions.add("roles.manage");
 
   return async (call: Call): Promise<Answer> => {
@@ -908,7 +914,23 @@ export function libraryWorld(): Handler {
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
     if (path.startsWith("/statistics/")) return statistics(call);
     if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
-    if (path === "/entries" && call.method === "POST") return createEntry(call);
+    if (path.startsWith("/redirects")) return redirectStore.handler(call);
+    if (path === "/entries" && call.method === "POST") {
+      const made = createEntry(call);
+      const entry = made?.status === 201 && "body" in made ? ((made.body as Body)["entry"] as Body) : null;
+      if (entry?.["type"] === "redirect") redirectStore.put(String(entry["id"]), ((call.body as Body)["fields"] ?? {}) as Body);
+      return made;
+    }
+    if (path.startsWith("/entries/") && directory.get(id)?.type === "redirect" && call.method !== "GET" && url.searchParams.get("dryRun") !== "true") {
+      const action = path.split("/")[3];
+      const answer = action === "delete" || action === "restore" ? entryAction(call, id, action) : await editableEntry(id)(call);
+      if (action === "publish" || action === "delete" || action === "restore") redirectStore.note(id, action);
+      else if (call.method === "PATCH") {
+        const entry = bodyOf(answer)?.["entry"] as Body | undefined;
+        if (entry) redirectStore.put(id, entry["fields"] as Body);
+      }
+      return answer;
+    }
     if (path === `/sites/${"main"}/tree` && call.method === "GET") return treeAnswer(call);
     if (path.startsWith("/entries/") && path.endsWith("/move") && call.method === "POST") return moveEntry(call);
     const entryActionMatch = /^\/entries\/([^/]+)\/(unpublish|delete|duplicate|restore)$/.exec(path);

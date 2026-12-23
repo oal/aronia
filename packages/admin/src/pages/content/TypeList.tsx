@@ -32,6 +32,9 @@ export interface TypeListSearch {
   locale?: string | undefined;
   mine?: boolean | undefined;
   deleted?: boolean | undefined;
+  /** The Redirects view's (Redirects.tsx), which other types' lists leave alone: the text searched for or looked up, and whose they are. */
+  q?: string | undefined;
+  origin?: "manual" | "moved" | undefined;
 }
 
 const truthy = (value: unknown) => value === true || value === "1" || value === 1 || value === "true";
@@ -46,6 +49,10 @@ export function readTypeListSearch(search: Record<string, unknown>): TypeListSea
   if (typeof locale === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(locale)) out.locale = locale;
   if (truthy(search["mine"])) out.mine = true;
   if (truthy(search["deleted"])) out.deleted = true;
+  const q = search["q"];
+  if ((typeof q === "string" || typeof q === "number") && String(q).trim().length > 0) out.q = String(q);
+  const origin = search["origin"];
+  if (origin === "manual" || origin === "moved") out.origin = origin;
   return out;
 }
 
