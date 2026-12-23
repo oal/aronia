@@ -1254,10 +1254,19 @@ lists files finds it: make the asset restricted too).
 
   As built (M6-A) for webhooks: `SafeHttp` resolves the host in its connect callback and connects only to an address it
   checked (so the answer can't change between check and connect), refuses private, loopback, link-local, CGNAT,
-  multicast, documentation and reserved ranges (IPv4-mapped and NAT64 addresses by their IPv4 address), follows no
+  multicast, documentation and reserved ranges (IPv4-mapped and NAT64 addresses by their IPv4 address; of IPv6, only what is
+  routed on the internet is allowed, so neither Teredo nor 6to4), follows no
   redirect, uses no proxy, times out after 10 seconds and reads at most 2 KB of a response. Outside development a
   webhook URL must be https and not a private literal; `Aronia:Webhooks:AllowPrivateTargets` changes that.
 
+- <a id="unencrypted-connections"></a>**Unencrypted connections.** Outside development a host logs one warning at startup that names the
+  settings whose connections may go unencrypted to somewhere that isn't clearly a private network (`UnencryptedConnectionsWarning`): a sync
+  source, an assistant model, the embedding provider, an S3 or Azure store, an identity provider or a statistics `Forward:Url` on `http:`,
+  `Aronia:Email:Smtp:Security=none`, and a Postgres connection string whose `SSL Mode` is `Disable`, `Allow` or `Prefer` (Npgsql's default, which
+  goes on without TLS when the server offers none). It gives the setting and the host name, never a URL or a connection string. Private and loopback addresses,
+  Unix sockets, names without a dot (a container's or a service's) and names under `.localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.svc` and the like are
+  quiet. It is a warning because a host can't tell a tunnel or a VPN from the internet by a name. A module that sends anything to
+  an address from configuration registers an `IUnencryptedConnections`.
 - **The review and approval UI** (M8-C, `Aronia.Admin`'s `AddAdmin()`, [ADR 0024](../adr/0024-admin-on-react-and-tanstack.md);
   since M11-B part of the admin's shell, [13](13-admin.md#structure)): `/admin/changesets` lists every changeset the
   actor can see, filtered by whose (waiting for my review, owned by me, written to by me), state and kind;

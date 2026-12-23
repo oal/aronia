@@ -825,7 +825,8 @@ through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates
   Microsoft recommends against for new code and which has no implicit TLS.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
-development environment, and none otherwise (`Sender: none` forces it); without a sender `users.invite` and recovery are
+development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it
+writes the links to the log); without a sender `users.invite` and recovery are
 `unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
 asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email — an invitation, a recovery link an administrator made, a recovery link someone asked for on `/auth/recover` — is queued in the operation's transaction and sent by the `users.recovery` job after commit, outside any request or transaction: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link for an invitation or administrator recovery link when it sends it (no secret is stored in the queue), and a send that fails fails the job's run and is logged (the administrator invites again or makes a new link, the person asks again); neither `users.invite`'s answer nor a recovery request says, by its answer or its timing, whether an address is a user's. Without jobs (`Aronia:Jobs:Enabled: false`), invitation and recovery emails are `unavailable`/`emailUnavailable`. One message per connection: these are rare.
 

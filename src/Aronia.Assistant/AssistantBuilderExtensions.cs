@@ -47,8 +47,15 @@ public static class AssistantBuilderExtensions
         services.TryAddSingleton<AssistantPrompt>();
         services.TryAddSingleton<AssistantTurn>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, AssistantStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, AssistantConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, AssistantEndpoints>());
         builder.AddJob<AssistantUsagePruneJob>();
         return builder;
     }
+}
+
+/// <summary>The models' endpoints, which get the conversation and a key.</summary>
+internal sealed class AssistantConnections(AssistantOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => options.Models.SelectMany(m => UnencryptedConnection.OfUrl($"{AssistantOptions.Section}:Models:{m.Key}:Endpoint", m.Value.Endpoint));
 }

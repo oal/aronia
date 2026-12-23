@@ -216,6 +216,7 @@ public sealed class AroniaBuilder
         // Environment sync (M10-B): the sources this environment pulls from, and blob fall-through when it has a blob store.
         Services.TryAddSingleton(new Sync.SyncOptions());
         Services.TryAddSingleton<Sync.ISyncSourceClient, Sync.HttpSyncSourceClient>();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, SyncConnections>());
         Services.TryAddSingleton<Media.IBlobFallthrough>(sp => sp.GetService<Media.IBlobStore>() is { } store
             ? new Sync.SyncBlobFallthrough(sp.GetRequiredService<Sync.ISyncSourceClient>(), store, sp.GetRequiredService<Media.MediaOptions>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
