@@ -1,9 +1,14 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Events;
+using Aronia.Operations.Access;
+using Aronia.Query;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
@@ -312,4 +317,145 @@ public sealed class WebhookDocumentTests
     [Fact]
     public void The_event_catalog_describes_every_event_type() =>
         Assert.Equal(EventTypes.All.Select(t => t.Name), EventCatalog.All.Select(t => t.Name));
+
+    /// <summary>Records how many events each claim of the event log asks for.</summary>
+    public class ClaimRecorder : DispatchProxy
+    {
+        private object _target = null!;
+        private List<int> _claims = null!;
+
+        public static T Over<T>(T target, List<int> claims) where T : class
+        {
+            var proxy = Create<T, ClaimRecorder>();
+            ((ClaimRecorder)(object)proxy)._target = target;
+            ((ClaimRecorder)(object)proxy)._claims = claims;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(IEventLog.ClaimAsync))
+            {
+                _claims.Add((int)args![1]!);
+            }
+            var result = targetMethod.Invoke(_target, BindingFlags.DoNotWrapExceptions, null, args, null);
+            return result is IEventLog log ? Over(log, _claims) : result;
+        }
+    }
+
+    [Fact]
+    public async Task A_document_that_is_too_large_leaves_the_others_and_their_order_and_the_batches_grow_back()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxExpandedSize"] = "35000" });
+        // A bit over 10 000 for each time it is expanded: five don't fit.
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = new string('h', 5000) } });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var webhook = await WebhookAsync(host, new JsonObject { ["name"] = "pages", ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray("article"), ["include"] = "document" });
+        var pages = new List<string>();
+        for (var i = 0; i < 41; i++)
+        {
+            pages.Add(await Entries.CreateAndPublishAsync(host, Entries.Article($"page-{i}", $"Page {i}", author, parent: root,
+                extra: i == 20 ? new JsonObject { ["sections"] = new JsonArray([.. Enumerable.Range(0, 5).Select(_ => (JsonNode)new JsonObject { ["type"] = "hero", ["ref"] = hero })]) } : null)));
+        }
+
+        // Every event in one run: other tests' transactions can hold the last ones back for a moment.
+        var storage = host.Services.GetRequiredService<IStorage>();
+        for (var deadline = DateTime.UtcNow.AddSeconds(30); ; await Task.Delay(50, Ct))
+        {
+            var cursor = EventCursor.Start;
+            var last = Guid.Empty;
+            while (await storage.EventLog.ReadAsync(cursor, 1000, Ct) is { Count: > 0 } more)
+            {
+                cursor = more[^1].Cursor;
+                last = more.LastOrDefault(e => e.Event.Type == "entry.published")?.Event.EntryId ?? last;
+            }
+            if (last == Guid.Parse(pages[^1]))
+            {
+                break;
+            }
+            Assert.True(DateTime.UtcNow < deadline, "the events can be read");
+        }
+        var claims = new List<int>();
+        await new WebhookDispatcher(ClaimRecorder.Over(storage, claims), host.Services.GetRequiredService<WebhookOptions>(), host.Clock, engine: host.Services.GetRequiredService<QueryEngine>(),
+            access: host.Services.GetRequiredService<AccessOptions>()).RunAsync(Ct);
+
+        Assert.Contains(1, claims);
+        Assert.InRange(claims.Skip(claims.LastIndexOf(1)).Max(), 64, WebhookDispatcher.BatchSize);
+        Assert.True(claims.Count < 40, $"claims of {string.Join(", ", claims)} events");
+
+        await using var db = await TestDb.OpenAsync(host);
+        // In the order they were inserted: by transaction, then by statement in it.
+        var inserted = (await Database.ScalarTextAsync(host, db.Of(
+            "SELECT string_agg(payload #>> '{data,entryId}', ',' ORDER BY xmin::text::bigint, cmin::text::int) FROM aronia.webhook_deliveries WHERE webhook_id = $1::uuid",
+            "SELECT group_concat(payload ->> '$.data.entryId', ',' ORDER BY rowid) FROM webhook_deliveries WHERE webhook_id = $1"), webhook))!.Split(',');
+        Assert.Equal(pages, inserted);
+        var items = await DeliveriesAsync(host, webhook, d => d.Count == 41);
+        Assert.All(items, d =>
+        {
+            Assert.Equal(EntryOf(d) == pages[20] ? "documentTooLarge" : null, (string?)Data(d)["documentReason"]);
+            Assert.Equal(EntryOf(d) == pages[20], Data(d)["document"] is null);
+        });
+    }
+
+    [Fact]
+    public async Task A_document_of_more_than_a_million_characters_goes_out_as_ids_whether_its_own_content_or_what_it_expands()
+    {
+        await using var host = await StartAsync();
+        async Task<string> HeroAsync(int length) => await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = new string('h', length) } });
+        var shared = await HeroAsync(400_000);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var webhook = await WebhookAsync(host, new JsonObject { ["name"] = "pages", ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray("article"), ["include"] = "document" });
+        async Task<string> PageAsync(string slug, params JsonNode[] sections) =>
+            await Entries.CreateAndPublishAsync(host, Entries.Article(slug, slug, author, parent: root, extra: new JsonObject { ["sections"] = new JsonArray(sections) }));
+        JsonNode Shared() => new JsonObject { ["type"] = "hero", ["ref"] = shared };
+        JsonNode Own(int length) => new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = new string('o', length) } };
+        var fits = await PageAsync("fits", Shared(), Own(400_000));
+        var expands = await PageAsync("expands", Shared(), Shared(), Shared());
+        var own = await PageAsync("own", Own(500_000), Own(500_000));
+        var last = await PageAsync("last", Own(10));
+        var items = await DeliveriesAsync(host, webhook, d => d.Count == 4);
+        Assert.Equal([(fits, null), (expands, "documentTooLarge"), (own, "documentTooLarge"), (last, null)],
+            pages(items, [fits, expands, own, last]));
+
+        static IEnumerable<(string, string?)> pages(List<JsonObject> items, string[] ids) => ids.Select(id =>
+        {
+            var data = Data(items.Single(d => EntryOf(d) == id));
+            Assert.Equal(data["documentReason"] is null, data["document"] is JsonObject);
+            return (id, (string?)data["documentReason"]);
+        });
+    }
+
+    [Fact]
+    public async Task Large_deliveries_are_claimed_a_few_at_a_time_and_one_larger_than_a_claim_is_sent_alone()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        var webhook = Guid.Parse(await WebhookAsync(host, new JsonObject { ["name"] = "pages", ["url"] = receiver.Url(), ["events"] = new JsonArray("entry.published") }));
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var now = host.Clock.GetUtcNow();
+        // The second is larger than a claim, as an earlier version could store it.
+        int[] sizes = [1_500_000, 5_000_000, 1_500_000, 1_500_000, 1_500_000, 10, 10];
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Platform.InsertDeliveriesAsync([.. sizes.Select((size, i) => new DeliveryRow(Guid.NewGuid(), webhook, $"msg_{i}", null, "entry.published",
+                new JsonObject { ["text"] = new string('x', size) }, DeliveryStates.Pending, 0, now.AddSeconds(i - 100), null, null, null, null, now, null))], Ct);
+            await session.CommitAsync(Ct);
+        }
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            async Task<string> ClaimAsync(int limit) =>
+                string.Join(' ', (await session.Platform.ClaimDeliveriesAsync(now, now.AddMinutes(1), limit, WebhookSender.ClaimSize, Ct)).Select(d => d.MessageId).Order());
+            Assert.Equal("msg_0", await ClaimAsync(20));
+            Assert.Equal("msg_1", await ClaimAsync(20));
+            Assert.Equal("msg_2 msg_3", await ClaimAsync(20));
+            Assert.Equal("msg_4 msg_5", await ClaimAsync(2));
+            Assert.Equal("msg_6", await ClaimAsync(20));
+            Assert.Equal("", await ClaimAsync(20));
+        } // rolled back
+
+        Assert.Equal(sizes.Length, await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct));
+        Assert.Equal(sizes.Select((size, i) => ($"msg_{i}", size)), receiver.Requests.Select(r => (r.Headers["webhook-id"], ((string)JsonNode.Parse(r.Body)!["text"]!).Length)).Order());
+    }
 }

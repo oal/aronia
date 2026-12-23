@@ -251,7 +251,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
     home: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
     changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
     filters: { en: "Team page update", nb: "Team page update" },
-    review: { en: "It would publish without errors.", nb: "Det kan publiseres uten feil." },
+    review: { en: "Ready to publish — no errors found.", nb: "Klart til publisering – ingen feil funnet." },
     settings: { en: "Browser default", nb: "Nettleserens språk" },
     passkeys: { en: "Add a passkey", nb: "Legg til en passnøkkel" },
     menu: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
@@ -2515,7 +2515,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const nav = a.page.getByRole("navigation", { name: "Sections" });
   const sections = await nav.getByRole("link").allTextContents();
   if (sections.join("|") !== "Home|Content|Assets|Changesets|Statistics|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, Statistics, People, System, Settings: ${sections.join(", ")}`);
-  await row(a.page, "Opening hours").getByText("Open in a form by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
+  await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
   await shoot(a.page, "tree-en-light-desktop", { fullPage: true });
@@ -3323,12 +3323,12 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+      page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
     ]);
     if (outcome === "step-up") {
       await page.getByRole("button", { name: "Confirm with your passkey" }).click();
       await page.waitForURL(new RegExp(`/admin/changesets/${id}`), { timeout: 15_000 });
-      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+      await page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 });
     }
     await waitState(id, "approved", "after approving");
   };
@@ -3608,7 +3608,7 @@ function flowKit({ browser, host, out, asDev, written }) {
   const changesetOf = (id) => asDev("GET", `changesets/${id}`);
   const waitState = (id, state, what) => until(`${what}: the changeset isn't ${state}`, async () => (await changesetOf(id)).state === state);
   /** Approves on the changeset's page (`approved` is the page's words for it), through the step-up page when asked. */
-  const approve = async (page, id, { approveLabel = "Approve", approved = "Approved. It can be published", stepUp = "Confirm with your passkey" } = {}) => {
+  const approve = async (page, id, { approveLabel = "Approve", approved = "Approved. This changeset is ready to publish", stepUp = "Confirm with your passkey" } = {}) => {
     await page.reload();
     await page.getByRole("button", { name: approveLabel, exact: true }).click();
     const outcome = await Promise.race([
@@ -4071,12 +4071,12 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   await o.page.getByRole("button", { name: "Approve", exact: true }).click();
   const refused = await Promise.race([
     o.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-    o.page.getByText("You wrote to this changeset").first().waitFor({ timeout: 15_000 }).then(() => "refused"),
+    o.page.getByText("You contributed to this changeset").first().waitFor({ timeout: 15_000 }).then(() => "refused"),
   ]);
   if (refused === "step-up") {
     await o.page.getByRole("button", { name: "Confirm with your passkey" }).click();
     await o.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
-    await o.page.getByText("You wrote to this changeset").first().waitFor({ timeout: 15_000 });
+    await o.page.getByText("You contributed to this changeset").first().waitFor({ timeout: 15_000 });
   }
   if ((await changesetOf(summer)).state !== "in_review") fail("Ola's own approval counted under four-eyes");
   await check(o.page, o.errors, "four-eyes: the author can't approve", { strict: true });
@@ -4248,7 +4248,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     if (outcome !== "step-up") fail("a destructive run from a session that hadn't stepped up recently wasn't sent to step up");
     await a.page.getByRole("button", { name: "Confirm with your passkey" }).click();
     await a.page.waitForURL(/\/admin\/system\/jobs/, { timeout: 15_000 });
-    await a.page.getByTestId("job-queued").filter({ hasText: "You confirmed it's you" }).waitFor({ timeout: 15_000 });
+    await a.page.getByTestId("job-queued").filter({ hasText: "Identity verified" }).waitFor({ timeout: 15_000 });
     if (a.page.url().includes("resume=")) fail(`the resume nonce stayed in the address: ${a.page.url()}`);
     await until("the destructive run wasn't queued once", async () => (await asDev("GET", "jobs/versions.prune?limit=50")).runs.length === runsBefore + 1);
     await a.page.reload();
@@ -6068,12 +6068,12 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (!afterText.includes("The summary this plan published.")) fail("As it published it doesn't show the summary the plan published");
   await until("the published compare's changed regions aren't outlined in both frames", async () => (await outlines(c.page, "after")) > 0 && (await outlines(c.page, "before")) > 0);
   await c.page.getByTestId("compare-note-again").waitFor({ timeout: 10_000 }).catch(() => fail("no note that the article was changed again since"));
-  if (!/^Looked at 0 of \d+$/.test((await c.page.getByTestId("compare-progress").textContent()) ?? "")) fail(`the published compare's progress: ${await c.page.getByTestId("compare-progress").textContent()}`);
-  ok("the published compare: Before this changeset shows the heading it replaced, As it published it the plan's (not today's summary), outlines in both, the changed-again note, Looked at");
+  if (!/^Checked 0 of \d+$/.test((await c.page.getByTestId("compare-progress").textContent()) ?? "")) fail(`the published compare's progress: ${await c.page.getByTestId("compare-progress").textContent()}`);
+  ok("the published compare: Before this changeset shows the heading it replaced, Published version the plan's (not today's summary), outlines in both, the changed-again note, Checked");
   await shoot(c.page, "compare-published-changed-again-en-light-desktop");
   await check(c.page, c.errors, "the published compare (en, light)");
   await tickOf(c.page, "The compare walk, as published").click();
-  await until("Looked at didn't count the tick", async () => /^Looked at 1 of/.test((await c.page.getByTestId("compare-progress").textContent()) ?? ""));
+  await until("Checked didn't count the tick", async () => /^Checked 1 of/.test((await c.page.getByTestId("compare-progress").textContent()) ?? ""));
   // The article it made: a placeholder Before; the one it took down: a placeholder After.
   await pick(c.page, "A page the plan made").click();
   await c.page.getByTestId("compare-placeholder-before").waitFor({ timeout: 15_000 }).catch(() => fail("no placeholder before for the article the plan made"));

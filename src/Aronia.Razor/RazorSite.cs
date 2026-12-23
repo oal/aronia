@@ -6,11 +6,13 @@ using System.Text.Json.Nodes;
 using System.Text.Unicode;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Reading;
+using Aronia.Storage;
 using Aronia.Webhooks;
 using System.Reflection;
 
@@ -168,6 +170,15 @@ public static class RazorSiteExtensions
         services.AddSingleton<SiteAssets>();
         services.AddSingleton<OtherMethods>();
         services.AddSingleton<SitePages>();
+        services.AddSingleton(sp =>
+        {
+            var cache = new PageCacheOptions();
+            sp.GetRequiredService<IConfiguration>().GetSection(PageCacheOptions.Section).Bind(cache);
+            return cache;
+        });
+        services.AddSingleton<PageCache>();
+        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<PageCacheFollower>(sp, sp.GetRequiredService<IStorage>().EventLog));
+        services.AddHostedService(sp => sp.GetRequiredService<PageCacheFollower>());
         services.AddSingleton<PageEndpoints>();
         services.AddScoped<SiteRequest>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, TemplateCheck>());

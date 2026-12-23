@@ -57,6 +57,20 @@ public sealed partial class NewerDatabase(StorageOptions? options = null, ILogge
         }
     }
 
+    /// <summary>
+    /// Refuses a database from before the system schema's migrations were squashed into a baseline, which only makes a new one: the last
+    /// release before that has the migrations it lacks.
+    /// </summary>
+    /// <param name="database">Which database, as the provider names it.</param>
+    /// <param name="version">The last of the schema's versions in it.</param>
+    /// <param name="baseline">The first one this build knows.</param>
+    public static AroniaStartupException TooOld(string database, string version, string baseline) => new(
+        $"Aronia: the database '{database}' is from an older version of Aronia than this one can upgrade: its schema has {version}, and this version upgrades from {baseline}. "
+        + $"Start Aronia {BeforeSquash} on it first, which upgrades it that far, and then this version. Nothing was changed.");
+
+    /// <summary>The last release with every migration that the baselines replaced.</summary>
+    private const string BeforeSquash = "0.1.0-preview.19";
+
     /// <summary>The same for <c>aronia doctor</c>, of a host that runs: it was started with the setting, or before the upgrade.</summary>
     public static StorageFinding Finding(IReadOnlyList<string> unknown, string latest) => new("systemSchema", "warning",
         string.Create(CultureInfo.InvariantCulture, $"A newer version of Aronia has upgraded the database: its schema has {string.Join(", ", unknown)}, and this host knows up to {latest}. Its statements weren't written for that schema."),

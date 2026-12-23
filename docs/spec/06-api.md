@@ -136,7 +136,7 @@ The catalog today:
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
 | `changesets.get` | Read | `GET /changesets/{changeset}` |
 | `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. M22-B: `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client). `site`: the changesets that touch an entry of the site (a draft, a structural change or a published version of one, which a published changeset leaves; checkpoints don't count, so an entry taken out of a changeset no longer ties it to the site; shared entries belong to no site, so a changeset of shared entries alone matches none), refused for a site the model doesn't have; every item, and `changesets.get`, names the sites its entries belong to in `sites` (sorted, empty for shared entries only) |
-| `changesets.update` | Write | `PATCH /changesets/{changeset}` |
+| `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`) |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
@@ -413,6 +413,8 @@ Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, use
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
 operation's input schema with the id of the page published there, before the input is validated:
 
+- An actor who may not run the operation is refused before anything is looked up, and paths are looked up only in the
+  sites the actor reads: a path or URL in another site answers as one in a site that doesn't exist.
 - A bare path is looked up in every served site and must match in exactly one; a path that matches in several is
   `usage`/`badRef` and asks for the site.
 - `site:/path` is looked up in that site.
@@ -434,7 +436,19 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   Rules:
   - `*` means all own fields, which is the default.
   - References are stubs unless selected.
-  - Components and shared components are always resolved, because they are part of the entry.
+  - Components and shared components are always resolved, because they are part of the entry. Shared components inside
+    shared components are resolved five levels deep, and for one entry (an expanded reference is an entry of its own) at
+    most 1,000, until their documents come to 4 000 000 characters of JSON (the one that reaches it is the last): the
+    outer levels first, each in the entry's order. The rest come back as they are stored, `{ key, type,
+    ref }` without `sys` and `fields`. This holds for every read, authoring reads, previews, GraphQL and webhook documents too.
+  - What references and shared components bring into **one answer** has a limit too, `Aronia:Query:MaxExpandedSize`
+    (16 000 000 characters of JSON): stubs, shared components and the entries a selection expands, at every level, counted
+    while they are expanded. A listing's items, a batch's sub-queries and a GraphQL operation's root fields share it, and an
+    answer that goes over it is refused whole (`usage`/`tooComplex`), never returned with something left out. 500 articles with
+    their stubs and shared components come to about 2 million, with their authors, tags and linked articles' summaries
+    expanded to about 4. In process each read has its own. The Authoring API reads one entry and doesn't refuse it, so it can
+    always be opened and changed; a webhook's document that is too large is left out of its delivery
+    ([10](10-platform.md#documents-in-deliveries-m18-b)).
   - `sys` selects system data only.
   - *M9-A, M9-B1:* `...article{heading}` at an entry's level selects per entry type (as GraphQL's `... on Article`): on a
     query of several types (`?type=article,author`, the tree, search, `resolve`, an entry by id, a reference to several
@@ -1518,7 +1532,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `tree`, `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
-  unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the
+  unknown kind or parameter fails that sub-query only (what they expand together is limited, and refuses the whole batch:
+  [Selection](#paging-selection-filtering)). The response's `meta.cacheTags` and tag header are the
   union of the sub-queries' tags with the budget applied once (over it, each site's `s:{site}` and `x:{site}`); `Cache-Control` is the
   strictest of theirs; the ETag covers the whole body. Sub-queries run concurrently as separate engine calls (at most
   `Aronia:Query:BatchConcurrency`, default 4, at a time) and share the request's reference cache (a stub or expansion
@@ -1805,6 +1820,7 @@ and M9-B's plan), and since M9-B1 served:
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
+  So is what an answer expands (`Aronia:Query:MaxExpandedSize`, [Selection](#paging-selection-filtering)): the operation is refused, without `data`.
   A `match` takes at most 256 characters, as `q` does (`usage`/`badInput`).
 - **Introspection** (`__schema`, `__type`) is answered in development only, from the generated schema's syntax tree, in
   a document of its own; elsewhere `refused`/`introspectionOff`, with a hint to read the committed `aronia.graphql` or
@@ -1827,8 +1843,8 @@ preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The f
 codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`. *As built (M17-A)*: the
 header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true outside a preview stack), and
 `DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
-marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text
-and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
+marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text,
+links and rich text (its attributes too) before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
 into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
 (its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
 (`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)). A shared component's fields (in a component
@@ -1842,7 +1858,8 @@ from that entry's root, so a click opens the shared entry.
 - Every response carries **cache tags**, both in a header (`Cache-Tag` / `Surrogate-Key`, configurable) and in the
   body (`meta.cacheTags`), so an SSR framework can merge the tags of every fetch a page made:
   - `e:{id}` for each entry whose fields the response includes: the entry itself, selected references and shared
-    components;
+    components, and for each page in a resolved page's breadcrumbs, whose title is there (one left out because the reader
+    isn't admitted to it adds its locale's `r:` tag instead, which a visibility change emits, so its id isn't told);
   - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
     or was in (its site's lists, every site's for a shared entry, in each locale whose fallback chain reaches one it is
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
@@ -1861,7 +1878,8 @@ from that entry's root, so a click opens the shared entry.
     anchor or an `r:` tag. Schema changes and `content.reset` emit it for every site they can change.
 - **References returned only as stubs add no tags.** A stub carries only a title and a URL. When a publish changes
   an entry's title or any of its URLs, its event also lists `e:{referrer}` for every entry that references it,
-  found through the reference index. Each page carries its own entry's tag, so pages showing the stub are purged.
+  found through the reference index. So does the event of a page that moves the pages below it, for the entries that reference those,
+  including where the page below shows a fallback's content at its address in that locale. Each page carries its own entry's tag, so pages showing the stub are purged.
   This keeps a page with a large menu from carrying hundreds of tags.
 - **Tag budget.** A response that would carry more than `Aronia:Cache:MaxTags` tags (default 200) carries
   `s:{site}` and `x:{site}` in their place, because CDN header limits (about 16 KB) would otherwise truncate them.

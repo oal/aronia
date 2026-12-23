@@ -33,6 +33,15 @@ internal sealed class Connection : IDisposable
         Credentials = new CredentialStore(context);
         Client = new HostClient(context, baseUrl, null, agent ? AgentClient : CliClient, agent) { SignInAgain = SignInAgainAsync };
         output.Environment = new EnvironmentInfo(name, null);
+        // The token and everything read and written go to the host as they are, so say so where others could read them.
+        if (baseUrl.Scheme == "http" && !IsLoopback && !baseUrl.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            var warning = $"{name} ({baseUrl.GetLeftPart(UriPartial.Authority)}) is plain HTTP: anyone on the way can read the token sent to it. Use an https URL.";
+            if (!output.Warnings.Any(o => o is JsonValue v && v.TryGetValue(out string? text) && text == warning))
+            {
+                output.Warnings.Add(warning);
+            }
+        }
     }
 
     public ProjectConfig? Config { get; }
@@ -135,7 +144,7 @@ internal sealed class Connection : IDisposable
             }
             await Credentials.SaveAsync(BaseUrl, agent: false, local, cancellationToken).ConfigureAwait(false);
             Client.Token = _signedIn = local.Token;
-            await _context.Error.WriteLineAsync($"Signed in to {Name} as the local developer.").ConfigureAwait(false);
+            _context.Say($"Signed in to {Name} as the local developer.");
         }
         finally
         {
@@ -188,8 +197,7 @@ internal sealed class Connection : IDisposable
             await Credentials.SaveAsync(BaseUrl, Agent, token, cancellationToken).ConfigureAwait(false);
             Client.Token = _signedIn = token.Token;
             SignedInAgain = true;
-            await _context.Error.WriteLineAsync($"The stored token isn't valid on {Name} (a token from an earlier project on the same URL): signed in again as the local developer.")
-                .ConfigureAwait(false);
+            _context.Say($"The stored token isn't valid on {Name} (a token from an earlier project on the same URL): signed in again as the local developer.");
             return true;
         }
         finally

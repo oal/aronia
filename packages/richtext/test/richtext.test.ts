@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { fromMarkdown, toMarkdown, emptyRichText, isEmptyRichText, isSafeHref, toHtml, toPlainText, type RichText } from "../src/index.js";
 
@@ -138,6 +141,9 @@ describe("toHtml", () => {
     };
     expect(toHtml(withHero)).toBe("");
     expect(toHtml(withHero, { components: { hero: (n) => `<section>${n.attrs.fields.headline}</section>` } })).toBe("<section>Hi</section>");
+    // A shared one past what an entry's read expands comes without fields.
+    const left = { ...withHero, content: [{ type: "component", attrs: { key: "Q81m", componentType: "hero", ref: "shared" } }] } as unknown as RichText<Hero>;
+    expect(toHtml(left, { components: { hero: (n) => `<section>${n.attrs.fields.headline}</section>` } })).toBe("");
   });
 
   it("renders the empty document as nothing", () => {
@@ -155,20 +161,24 @@ describe("toPlainText", () => {
   });
 });
 
+// tests/fixtures/links, which the core's tests run too (LinkFixtureTests).
+const links = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/links/cases.json"), "utf8")) as {
+  cases: { href: string; safe: boolean }[];
+};
+
 describe("isSafeHref", () => {
-  it.each([
-    ["https://example.com", true],
-    ["mailto:a@example.com", true],
-    ["tel:+4712345678", true],
-    ["/relative", true],
-    ["guide/intro", true],
-    ["#top", true],
-    ["javascript:alert(1)", false],
-    [" JavaScript:alert(1)", false],
-    ["data:text/html,x", false],
-    ["", false],
-  ])("%s → %s", (href, safe) => {
+  it.each(links.cases.map((c) => [JSON.stringify(c.href), c] as const))("%s", (_, { href, safe }) => {
     expect(isSafeHref(href)).toBe(safe);
+  });
+});
+
+describe("embedded components", () => {
+  it("render with the renderers given, never with what every object has", () => {
+    const doc = (componentType: string) =>
+      ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "component", attrs: { key: "a", componentType, fields: { text: "x" } } }] }) as unknown as RichText<{ type: "quote"; fields: { text: string } }>;
+    const components = { quote: () => "<q>x</q>" };
+    expect(toHtml(doc("quote"), { components })).toBe("<q>x</q>");
+    for (const type of ["constructor", "toString", "valueOf", "__proto__", "hero"]) expect(toHtml(doc(type), { components })).toBe("");
   });
 });
 

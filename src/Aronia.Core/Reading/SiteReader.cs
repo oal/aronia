@@ -74,6 +74,7 @@ public sealed class SiteReader
     private readonly HashSet<string> _tags = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
     private bool _restricted;
+    private bool _failed;
 
     internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
     {
@@ -108,6 +109,27 @@ public sealed class SiteReader
             lock (_lock)
             {
                 return [.. _tags.Order(StringComparer.Ordinal)];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether anything was searched for. The search index follows a publish a moment after its cache tags are purged, so a cache that keeps
+    /// what is read just then would keep the old results.
+    /// </summary>
+    public bool Searched { get; private set; }
+
+    /// <summary>
+    /// Whether a read threw something other than the engine's <c>badCursor</c> refusal. What was read may be
+    /// incomplete, with no tag that a later publish would purge, so no cache should keep it.
+    /// </summary>
+    public bool Failed
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _failed;
             }
         }
     }
@@ -338,6 +360,7 @@ public sealed class SiteReader
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
+        Searched = true;
         var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true)));
@@ -348,6 +371,7 @@ public sealed class SiteReader
         IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
+        Searched = true;
         var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"]);
     }
@@ -381,7 +405,19 @@ public sealed class SiteReader
     /// <summary>A read's answer, once its tags are kept.</summary>
     private async Task<QueryResult> Track(ValueTask<QueryResult> read)
     {
-        var result = await read.ConfigureAwait(false);
+        QueryResult result;
+        try
+        {
+            result = await read.ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not ProblemException { Problem: { Code: ProblemCode.Usage, Reason: "badCursor" } })
+        {
+            lock (_lock)
+            {
+                _failed = true;
+            }
+            throw;
+        }
         lock (_lock)
         {
             _tags.UnionWith(result.CacheTags);

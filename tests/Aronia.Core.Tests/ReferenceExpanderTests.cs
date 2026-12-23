@@ -164,4 +164,151 @@ public sealed class ReferenceExpanderTests
         Assert.Equal(Stub(1), outer["to"]!.ToJsonString());
         Assert.Equal(Stub(0), outer["inner"]!["fields"]!["to"]!.ToJsonString());
     }
+
+    [Fact]
+    public async Task A_target_named_by_a_stub_first_is_loaded_whole_for_a_field_the_caller_expands_in_a_shared_component()
+    {
+        // The value's own 'one' shows the target as a stub; the shared component, which comes in later, has it in 'to', which the caller expands.
+        var schema = Schema();
+        var values = JsonNode.Parse($$"""{ "one": { "id": "{{Shared(1)}}" }, "parts": [ { "key": "a", "type": "part", "ref": "{{Shared(0)}}" } ] }""")!.AsObject();
+        var whole = new List<Guid>();
+        await ReferenceExpander.ExpandAsync(schema, schema.FindType("thing")!, values, (ids, all, _) =>
+        {
+            whole.AddRange(all);
+            return ValueTask.FromResult<IReadOnlyDictionary<Guid, ReferencedEntry>>(ids.ToDictionary(id => id, id =>
+                new ReferencedEntry(id, "part", "T", null, true, id == Shared(0) ? new JsonObject { ["to"] = new JsonObject { ["id"] = Shared(1).ToString() } } : []) { Whole = all.Contains(id) }));
+        }, new ExpandOptions(DropNotLive: true) { Whole = field => field.Key == "to" }, TestContext.Current.CancellationToken);
+        Assert.Equal([Shared(0), Shared(1)], whole);
+        Assert.NotNull(values["parts"]![0]!["fields"]!["to"]!["sys"]);
+    }
+
+    [Fact]
+    public async Task A_shared_component_that_holds_itself_is_expanded_five_levels_deep()
+    {
+        var stored = new Dictionary<Guid, JsonObject>
+        {
+            [Shared(0)] = JsonNode.Parse($$"""
+                { "text": "0", "to": { "id": "{{Shared(1)}}" },
+                  "more": [ { "key": "e", "type": "part", "fields": { "text": "between" } }, { "key": "m", "type": "part", "ref": "{{Shared(1)}}" } ] }
+                """)!.AsObject(),
+            [Shared(1)] = JsonNode.Parse($$"""{ "text": "1", "inner": { "key": "i", "type": "part", "ref": "{{Shared(0)}}" } }""")!.AsObject(),
+        };
+        var values = await ExpandAsync($$"""{ "parts": [ { "key": "a", "type": "part", "ref": "{{Shared(0)}}" } ] }""", stored);
+        var at = values["parts"]![0]!;
+        for (var n = 1; n < ReferenceExpander.MaxDepth; n++)
+        {
+            at = n % 2 == 1 ? at["fields"]!["more"]![1]! : at["fields"]!["inner"]!;
+        }
+        // The deepest one's own references and embedded components are as everywhere else; the shared component in it stays as stored.
+        Assert.NotNull(at["fields"]!["to"]!["sys"]);
+        Assert.Equal("""{"key":"e","type":"part","sys":{"ref":null},"fields":{"text":"between"}}""", at["fields"]!["more"]![0]!.ToJsonString());
+        Assert.Equal($$"""{"key":"m","type":"part","ref":"{{Shared(1)}}"}""", at["fields"]!["more"]![1]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task At_most_a_thousand_shared_components_are_expanded_in_a_value_the_outer_ones_first()
+    {
+        // One that holds 60, which hold 60 each: 1 + 60 + the first 939 of the 3 600.
+        var stored = Enumerable.Range(0, 3).ToDictionary(Shared, n => new JsonObject
+        {
+            ["more"] = new JsonArray([.. Enumerable.Range(0, n == 2 ? 0 : 60).Select(k => (JsonNode)new JsonObject { ["key"] = $"k{k}", ["type"] = "part", ["ref"] = Shared(n + 1).ToString() })]),
+        });
+        var values = await ExpandAsync($$"""{ "parts": [ { "key": "a", "type": "part", "ref": "{{Shared(0)}}" } ] }""", stored);
+        var second = values["parts"]![0]!["fields"]!["more"]!.AsArray();
+        Assert.All(second, item => Assert.NotNull(item!["fields"]));
+        var third = second.SelectMany(item => item!["fields"]!["more"]!.AsArray()).ToList();
+        Assert.Equal(3600, third.Count);
+        Assert.All(third.Take(939), item => Assert.NotNull(item!["sys"]));
+        Assert.All(third.Skip(939), item => Assert.Equal(["key", "type", "ref"], item!.AsObject().Select(p => p.Key)));
+    }
+
+    [Fact]
+    public async Task A_shared_component_past_the_limit_is_not_loaded_and_each_value_has_a_limit_of_its_own()
+    {
+        var schema = Schema();
+        var ids = Enumerable.Range(0, ReferenceExpander.MaxShared + 5).Select(_ => Guid.NewGuid()).ToList();
+        JsonObject Value(IEnumerable<Guid> held) =>
+            new() { ["parts"] = new JsonArray([.. held.Select((id, k) => (JsonNode)new JsonObject { ["key"] = $"k{k}", ["type"] = "part", ["ref"] = id.ToString() })]) };
+        var (many, one) = (Value(ids), Value(ids.TakeLast(1)));
+        var asked = new List<Guid>();
+        await ReferenceExpander.ExpandAllAsync(schema, [(schema.FindType("thing")!, many), (schema.FindType("thing")!, one)], (wanted, _, _) =>
+        {
+            asked.AddRange(wanted);
+            return ValueTask.FromResult<IReadOnlyDictionary<Guid, ReferencedEntry>>(wanted.ToDictionary(id => id, id => new ReferencedEntry(id, "part", "T", null, true, [])));
+        }, new ExpandOptions(DropNotLive: true), TestContext.Current.CancellationToken);
+        Assert.Equal([.. ids.Take(ReferenceExpander.MaxShared), ids[^1]], asked);
+        Assert.Equal(ReferenceExpander.MaxShared, many["parts"]!.AsArray().Count(item => item!["sys"] is not null));
+        Assert.NotNull(one["parts"]![0]!["sys"]);
+    }
+
+    private static ReferenceExpander.Loader Sized(int size) => (ids, _, _) =>
+        ValueTask.FromResult<IReadOnlyDictionary<Guid, ReferencedEntry>>(ids.ToDictionary(id => id, id => new ReferencedEntry(id, "part", "T", null, true, new JsonObject { ["text"] = "t" }) { Size = size }));
+
+    private static JsonObject Holds(int count) =>
+        new() { ["parts"] = new JsonArray([.. Enumerable.Range(0, count).Select(k => (JsonNode)new JsonObject { ["key"] = $"k{k}", ["type"] = "part", ["ref"] = Shared(k % 3).ToString() })]) };
+
+    [Fact]
+    public async Task Shared_components_are_expanded_in_a_value_until_what_they_bring_in_reaches_the_limit()
+    {
+        var schema = Schema();
+        var (many, one) = (Holds(20), Holds(1));
+        await ReferenceExpander.ExpandAllAsync(schema, [(schema.FindType("thing")!, many), (schema.FindType("thing")!, one)], Sized((ReferenceExpander.MaxSharedSize / 4) + 1), new ExpandOptions(DropNotLive: true),
+            TestContext.Current.CancellationToken);
+        // The one that reaches it is the last, and the next value has room of its own.
+        Assert.Equal(["k0", "k1", "k2", "k3"], many["parts"]!.AsArray().Where(p => p!["sys"] is not null).Select(p => (string?)p!["key"]));
+        Assert.All(many["parts"]!.AsArray().Skip(4), p => Assert.Equal(["key", "type", "ref"], p!.AsObject().Select(f => f.Key)));
+        Assert.NotNull(one["parts"]![0]!["sys"]);
+        // One larger than the limit is still expanded, alone.
+        var large = Holds(2);
+        await ReferenceExpander.ExpandAsync(schema, schema.FindType("thing")!, large, Sized(ReferenceExpander.MaxSharedSize * 2), new ExpandOptions(DropNotLive: true), TestContext.Current.CancellationToken);
+        Assert.Equal([true, false], large["parts"]!.AsArray().Select(p => p!["sys"] is not null));
+    }
+
+    [Fact]
+    public async Task What_several_values_bring_in_is_counted_together_and_refused_past_the_budget()
+    {
+        var schema = Schema();
+        async Task<bool> FitsAsync(Aronia.Query.ExpansionBudget? budget, params JsonObject[] values)
+        {
+            try
+            {
+                await ReferenceExpander.ExpandAllAsync(schema, [.. values.Select(v => ((IFieldSet)schema.FindType("thing")!, v))], Sized(1000), new ExpandOptions(DropNotLive: true) { Budget = budget },
+                    TestContext.Current.CancellationToken);
+                return true;
+            }
+            catch (Aronia.Problems.ProblemException e)
+            {
+                Assert.Equal("tooComplex", e.Problem.Reason);
+                Assert.True(budget!.Exceeded);
+                return false;
+            }
+        }
+        Assert.True(await FitsAsync(new(4000), Holds(2), Holds(2)));
+        Assert.False(await FitsAsync(new(3999), Holds(2), Holds(2)));
+        Assert.True(await FitsAsync(null, Holds(2), Holds(2)));
+        // Over several calls too, and stubs count with their texts.
+        var budget = new Aronia.Query.ExpansionBudget(2500);
+        Assert.True(await FitsAsync(budget, Holds(2)));
+        Assert.True(await FitsAsync(budget, new JsonObject { ["one"] = new JsonObject { ["id"] = Thing.ToString() } }));
+        Assert.False(await FitsAsync(budget, Holds(1)));
+    }
+
+    /// <summary>Through its own fields, an embedded component's or an object's; not a type that only holds one that may.</summary>
+    [Fact]
+    public void A_type_may_hold_itself_when_its_fields_allow_it_at_any_depth()
+    {
+        string Type(string key, bool standalone, string fields) =>
+            $$"""{ "key": "{{key}}", "name": "{{key}}", "kind": "component", "standalone": {{(standalone ? "true" : "false")}}, "localized": false, "fields": [ {{fields}} ] }""";
+        string Holds(string kind, string component) => $$"""{ "key": "f", "kind": "{{kind}}", "components": ["{{component}}"], {{Plain}} }""";
+        var schema = ContentSchema.Parse($$"""
+            { "formatVersion": 1, "hash": "sha256:self", "sites": [ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" } ],
+              "objects": [ { "name": "Box", "fields": [ {{Holds("component", "boxed")}} ] } ],
+              "types": [ {{string.Join(", ",
+                Type("own", true, Holds("components", "own")),
+                Type("text", true, Holds("richText", "embedded")), Type("embedded", false, Holds("component", "text")),
+                Type("boxed", true, $$"""{ "key": "f", "kind": "object", "object": "Box", {{Plain}} }"""),
+                Type("holder", true, Holds("components", "own")), Type("leaf", true, $$"""{ "key": "f", "kind": "text", {{Plain}} }"""))}} ] }
+            """);
+        Assert.Equal(["own", "text", "boxed"], schema.Types.Where(t => t.MayHoldItself).Select(t => t.Key));
+    }
 }

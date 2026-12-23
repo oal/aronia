@@ -28,7 +28,7 @@ public sealed class NewerDatabaseTests
         await using var host = await Hosts.StartAsync();
         await UpgradeAsync(host);
         // What a start writes: a migration it lacks, and the keys hosts share.
-        await Database.ExecuteAsync(host, "DELETE FROM aronia.system_migrations WHERE version = 12");
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.system_migrations WHERE version < 9000");
         await Database.ExecuteAsync(host, "DELETE FROM aronia.system_keys");
 
         var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
@@ -37,18 +37,28 @@ public sealed class NewerDatabaseTests
         Assert.Contains("knows up to " + Postgres.Migrator.Migrations[^1].Name, refused.Message, StringComparison.Ordinal);
         Assert.Contains(Setting + " to true", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Aronia__Storage__AllowNewerDatabase=true", refused.Message, StringComparison.Ordinal);
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_migrations WHERE version = 12"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_migrations WHERE version < 9000"));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_keys"));
     }
 
-    /// <summary>The version it doesn't know needn't be the highest: a build from another branch has one in between.</summary>
+    /// <summary>A database with the migrations the baseline was squashed from goes on, and one that lacks some is sent through the release that has them.</summary>
     [Fact]
-    public async Task A_version_lower_than_the_last_one_known_is_refused_too()
+    public async Task One_from_before_the_baseline_starts_only_with_all_it_was_squashed_from()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
         await using var host = await Hosts.StartAsync();
-        await Database.ExecuteAsync(host, "INSERT INTO aronia.system_migrations (version, name) VALUES (0, '0000_other')");
-        Assert.Contains("0000_other", (await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync())).Message, StringComparison.Ordinal);
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.system_migrations (version, name) VALUES (1, '0001_initial'), (20, '0020_search_snippets')");
+        await using (await host.StartReplicaAsync())
+        {
+        }
+
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.system_migrations WHERE version > 20");
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.system_keys");
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
+        Assert.Contains("0020_search_snippets", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Start Aronia 0.1.0-preview.19 on it first", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_migrations"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_keys"));
     }
 
     [Fact]

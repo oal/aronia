@@ -155,7 +155,7 @@ As built (M6-A):
   than the event, with the message id `msg_{eventId}` (and `_{part}`), unique per webhook, so a batch processed again
   after a crash adds nothing twice. The delivery loop (the worker role's `WebhookService`, every
   `Aronia:Webhooks:Interval`, default 2 s, or when events commit) claims due deliveries with `FOR UPDATE SKIP LOCKED`
-  under a lease and posts them, eight at a time.
+  under a lease, at most 20 whose payloads come to at most 4 MB together (a larger one alone), and posts them, eight at a time.
 - **Signatures** follow Standard Webhooks: `webhook-id` (the message id, the same on every retry and redelivery),
   `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
   keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
@@ -282,7 +282,9 @@ As built (M18-B):
 - **The delivery.** `data` gains `locale`, `document` (`source`, `layer`: null for published, `shared` or the
   changeset id for drafts, `version`: the document's `sys.version`, the published version's id (null for a draft
   never published), `locale`, `body`) and, when the source has no document, `documentReason`: `documentGone` (nothing
-  in that source and locale when it was dispatched) or `documentWithheld`. A *none* event carries `document: null`
+  in that source and locale when it was dispatched), `documentWithheld` or `documentTooLarge` (its `body` is more than
+  1 000 000 characters of JSON as sent, where a letter outside ASCII is six (`\u00e5`), with what it expands, or expands more than an answer may,
+  [06](06-api.md#paging-selection-filtering); a narrower `select` helps). A *none* event carries `document: null`
   without a reason. With no document to check the `where` against, the event goes out (ids only); with one, an event
   whose document doesn't match isn't delivered. Message ids are `msg_{eventId:N}_{locale}` for webhooks with
   `include`; others keep `msg_{eventId:N}`.
@@ -290,7 +292,8 @@ As built (M18-B):
   query and then the documents in one query per webhook, source, layer, site and locale (two with a `where`: every
   document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
   listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
-  per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
+  per event (a batch whose documents are together more than an answer may expand is read again with half as many events, down to one,
+  and the batches after it grow back), and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
 - **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
   them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
   `payloads` shows a stored document only as the caller may read it (gated fields stripped by the same rule, no document without
@@ -497,7 +500,7 @@ public sealed class NotifySlack : IEventHandler
   caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself. The
   same goes for the recommended pattern, a job that does the edit: a run queued through the handler's context records
   the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
-  `origin`, carried on through jobs it queues in turn), and the handler skips events whose actor has it as origin. A
+  `origin`, carried on through jobs it queues in turn, a run's later chunks and a changeset it scheduled), and the handler skips events whose actor has it as origin. A
   handler and a job can't share a name (they would be one actor): the host refuses to start.
 - **Operations.** `handlers.list` (definitions with their events and kinds, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
@@ -564,9 +567,8 @@ public sealed class NotifySlack : IEventHandler
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
-  (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; migration
-  0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it; a pass also
-  rebuilds them all when one has no words, as one written by an older host during a rolling deploy would). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+  (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
+  rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -580,9 +582,6 @@ public sealed class NotifySlack : IEventHandler
     entry no longer says, or a field that isn't searched. A move changes only the URLs of the pages below, which keep their texts
     (one the indexer is writing as the page moves is indexed again after it, from the event's `moved`).
   - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave.
-  - **Upgrading.** Migration 0020 (SQLite's 0009) adds the columns empty, and the indexer's first pass after it builds every search document
-    again. Until that pass is done a search finds the same entries with the same snippets, made from the documents, at the speed it had
-    before.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec

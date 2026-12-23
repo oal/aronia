@@ -67,6 +67,48 @@ internal static class Cs
 /// <summary>Changesets: forked drafts published atomically, field-level merge, conflicts, and their lifecycle.</summary>
 public sealed class ChangesetTests
 {
+    [Theory]
+    [InlineData("open", true)]
+    [InlineData("in_review", true)]
+    [InlineData("approved", true)]
+    [InlineData("scheduled", false)]
+    [InlineData("failed", false)]
+    [InlineData("published", false)]
+    [InlineData("abandoned", false)]
+    public async Task A_changeset_is_renamed_only_while_its_content_can_change(string state, bool renamed)
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>());
+        var changeset = await Cs.CreateAsync(host);
+        switch (state)
+        {
+            case "published":
+                (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+                break;
+            case "abandoned":
+                (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+                break;
+            case "scheduled":
+                (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") })).Expect(HttpStatusCode.OK);
+                break;
+            case not "open":
+                await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = $1 WHERE id = $2", state, Guid.Parse(changeset));
+                break;
+        }
+        foreach (var body in new[] { new JsonObject { ["title"] = "Autumn campaign" }, new JsonObject { ["description"] = "Late" }, new JsonObject() })
+        {
+            var reply = await host.Authoring.PatchJson($"changesets/{changeset}", body);
+            if (renamed)
+            {
+                reply.Expect(HttpStatusCode.OK);
+            }
+            else
+            {
+                reply.Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
+            }
+        }
+        Assert.Equal(renamed ? "Autumn campaign" : "Spring campaign", (string?)(await Cs.GetAsync(host, changeset))["title"]);
+    }
+
     [Fact]
     public async Task A_changeset_publishes_several_entries_atomically_and_leaves_the_shared_drafts_alone()
     {

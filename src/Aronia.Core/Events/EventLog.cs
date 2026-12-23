@@ -19,6 +19,9 @@ public sealed record LoggedEvent(long Position, ulong TxId, EventRecord Event)
     public EventCursor Cursor => new(TxId, Position);
 }
 
+/// <summary>An event's cache tags, and whether no event that sorts before it can still come (<see cref="IEventLog.ReadTagsAsync"/>).</summary>
+public sealed record EventTags(EventCursor Cursor, bool Settled, IReadOnlyList<string> Tags);
+
 /// <summary>
 /// A batch claimed by a consumer. The batch's transaction holds an advisory lock on the consumer while it is open (no
 /// row lock, so it takes no transaction id and doesn't hold back the horizon), so two workers of the same consumer never
@@ -54,6 +57,13 @@ public interface IEventLog
 
     /// <summary>Reads up to <paramref name="limit"/> events after <paramref name="after"/>, without a consumer.</summary>
     ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The cache tags of up to <paramref name="limit"/> events after <paramref name="after"/>, for a cache in this process: every committed
+    /// event, also those that other reads hold back until older transactions finish. Such an event isn't <see cref="EventTags.Settled"/>: one
+    /// that sorts before it may still come, so a reader moves its cursor past settled events only, and sees the others again.
+    /// </summary>
+    ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// Whether a cursor kept outside the database (a feed's reader's, another environment's) is one this log gave out. One from before

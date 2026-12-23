@@ -321,6 +321,13 @@ public interface IContentStore
     /// <summary>The stored effective visibility of each entry that exists (<see cref="EntryRow.EffectiveVisibility"/>).</summary>
     ValueTask<IReadOnlyDictionary<Guid, string>> GetEffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// These entries and their placed ancestors, with each one's stored type, own visibility (<see cref="EntryRow.Visibility"/>)
+    /// and placement parent: what its effective visibility is computed from when a schema plan is judged as it will leave
+    /// them (a plan may change a type's minimum or rename a visibility group).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Sets (or clears, for a deleted keyed singleton) the key a singleton holds within its site.</summary>
     ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken cancellationToken);
 
@@ -603,9 +610,10 @@ public interface IContentStore
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
     /// rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of an entry in
     /// <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish decides them).
-    /// Returns the entries whose canonical routes moved.
+    /// Returns the entries whose routes moved, and whether each one's was its canonical route: a page that shows a fallback's content there
+    /// has moved too, with no redirect and no document of its own.
     /// </summary>
-    ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
+    ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
     /// <summary>
@@ -756,6 +764,9 @@ public interface IContentStore
 
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
+
+    /// <summary>The shared components the published versions of any of these entries hold, in any locale, each once for the entry that holds it. One statement.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// A page of reference rows to an entry (<see cref="ReferencePageQuery.Incoming"/>) or from it, in key order after the
@@ -1065,8 +1076,11 @@ public interface IContentStore
     /// <summary>Whether any draft or version of an entry of the type holds a value under the key.</summary>
     ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects).</summary>
-    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
+    /// <summary>
+    /// Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects), or of the one
+    /// <paramref name="entry"/>, whatever key its type has by now.
+    /// </summary>
+    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken, Guid? entry = null);
 
     /// <summary>Whether the SQL/JSON path finds anything in a document of the type, published or drafted in any layer: computed values are stored nowhere else.</summary>
     ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
@@ -1101,11 +1115,11 @@ public interface IContentStore
     /// <summary>Moves stored entries, documents and anchor keys from a type's earlier key to its current one.</summary>
     ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken cancellationToken);
 
-    /// <summary>Removes a field's key from the drafts of a type's entries (in every layer) and its rows from the reference index.</summary>
-    ValueTask PruneFieldAsync(string type, string key, CancellationToken cancellationToken);
+    /// <summary>Removes a field's key from the drafts of a type's entries (in every layer) and its rows from the reference index. Returns the entries whose drafts held it, as the removal itself found them.</summary>
+    ValueTask<IReadOnlyList<Guid>> PruneFieldAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries.</summary>
-    ValueTask PruneTypeAsync(string type, CancellationToken cancellationToken);
+    /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries. Returns the entries whose drafts it removed, as the removal itself found them.</summary>
+    ValueTask<IReadOnlyList<Guid>> PruneTypeAsync(string type, CancellationToken cancellationToken);
 
     /// <summary>
     /// What removing a site would remove, and what stops it (docs/spec/04-schema.md#removing-a-site): its entries (live
@@ -1119,8 +1133,8 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Right before a site's removal: keeps any other transaction from making a new reference to its entries until this one
-    /// ends (on Postgres its entries' rows are locked, which a reference's foreign key check waits for; on SQLite the
+    /// Right before a site's removal: keeps any other transaction from making an entry in it, or a new reference to its entries, until this one
+    /// ends (on Postgres its row and its entries' are locked, which a foreign key check waits for; on SQLite the
     /// transaction is already the only writer), then returns the active entries outside it whose drafts or published
     /// versions refer to one (the first <paramref name="sample"/>), and how many there are. Its entries must be locked.
     /// </summary>

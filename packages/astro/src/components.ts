@@ -57,7 +57,7 @@ export type ComponentItemProps<C extends EditableComponent, O extends EditableEn
 
 /**
  * A component's view and its props, for the `.astro` components that render one and for an app that writes the loop
- * itself (`Component` is null without a view). `extra` is spread on the props after its own `fields`, `componentKey` and
+ * itself (`Component` is null without a view, and for a shared component past what an entry's read expands, which has no fields). `extra` is spread on the props after its own `fields`, `componentKey` and
  * `edit` (as `ComponentList.astro`'s `props`, which may not replace those three).
  */
 export function viewOf(
@@ -70,9 +70,11 @@ export function viewOf(
   extra: object = {},
 ): { Component: ((props: ComponentViewProps<EditableComponent> & Record<string, unknown>) => unknown) | null; props: ComponentViewProps<EditableComponent> & Record<string, unknown> } {
   return {
-    Component: viewFor(components as Record<string, ((props: ComponentViewProps<EditableComponent> & Record<string, unknown>) => unknown) | null>, component.type) as
-      | ((props: ComponentViewProps<EditableComponent> & Record<string, unknown>) => unknown)
-      | null,
+    Component: component.fields
+      ? (viewFor(components as Record<string, ((props: ComponentViewProps<EditableComponent> & Record<string, unknown>) => unknown) | null>, component.type) as
+          | ((props: ComponentViewProps<EditableComponent> & Record<string, unknown>) => unknown)
+          | null)
+      : null,
     props: { fields: component.fields, componentKey: component.key, edit: componentEdit(of, field, key, component.sys, active), ...extra },
   };
 }
