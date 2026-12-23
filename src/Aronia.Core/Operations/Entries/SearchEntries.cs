@@ -111,7 +111,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
         var rows = await ctx.Content.SearchEntriesAsync(query, ct).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();
         var ids = page.Select(r => r.EntryId).ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
         var routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var items = new List<EntrySearchHit>();
         foreach (var row in page)

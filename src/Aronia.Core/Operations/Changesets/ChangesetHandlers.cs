@@ -18,7 +18,7 @@ internal static class ChangesetViews
         var entries = new List<ChangesetEntry>();
         var ids = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Order().ToList();
         // Every entry read in a fixed number of statements (a changeset can hold hundreds).
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
         foreach (var id in ids)
         {
             if (!inputs.TryGetValue(id, out var input))

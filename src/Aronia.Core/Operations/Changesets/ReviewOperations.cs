@@ -225,7 +225,7 @@ public static class ChangesetReviews
         var drafts = (await ctx.Content.GetChangesetDraftsAsync(candidates, ct).ConfigureAwait(false)).ToLookup(d => d.ChangesetId);
         var changes = (await ctx.Content.GetChangesAsync(candidates, ct).ConfigureAwait(false)).ToLookup(c => c.ChangesetId);
         var entryIds = drafts.SelectMany(g => g).Select(d => d.EntryId).Concat(changes.SelectMany(g => g).Select(c => c.EntryId)).Distinct().ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(entryIds, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, entryIds, ct).ConfigureAwait(false);
         var parents = candidates.SelectMany(id => ChangesetRules.ParentIds(id, drafts[id], changes[id], inputs)).Distinct().Order().ToList();
         var snapshot = await ChangesetRules.SnapshotAsync(ctx, entryIds, parents, inputs, ct).ConfigureAwait(false);
         var states = candidates.ToDictionary(id => id, id => ChangesetRules.EntryStates(id, drafts[id], changes[id], snapshot));

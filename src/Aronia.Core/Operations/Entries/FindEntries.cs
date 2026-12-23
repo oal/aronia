@@ -235,7 +235,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
 
         // The page's entries and canonical routes in bulk (a few reads for the page, none per row).
         var ids = page.Select(r => r.Id).ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
         var routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.LastEditBy.Id), ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);

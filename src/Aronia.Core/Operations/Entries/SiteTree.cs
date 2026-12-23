@@ -146,7 +146,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         {
             var structural = (await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
                 .Where(c => c.Kind is ChangeKinds.Move or ChangeKinds.Create).ToList();
-            var rows = await ctx.Content.GetEntryInputsAsync([.. structural.Select(c => c.EntryId).Distinct()], ct).ConfigureAwait(false);
+            var rows = await EntryLoader.SummaryInputsAsync(ctx, [.. structural.Select(c => c.EntryId).Distinct()], ct).ConfigureAwait(false);
             foreach (var change in structural.OrderBy(c => c.Kind == ChangeKinds.Move))
             {
                 if (!rows.TryGetValue(change.EntryId, out var input) || input.Entry.SiteId != site.Id || input.Entry.Lifecycle != "active"
@@ -284,7 +284,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
 
         // The page's pages in bulk, their children probed once (a few statements for the page).
         var ids = page.Select(n => n.Row.EntryId).ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
         // A page's address in the view: the layer's draft route where its drafts give it one (a page never published, a
         // slug changed, a move), else its published route; the address its preview opens at. In a changeset's view a page
         // read from its shared draft (never published, no draft in the changeset) takes the shared draft's route when the
@@ -324,7 +324,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
             LoadedEntry? entry = known;
             if (entry is null)
             {
-                var read = await ctx.Content.GetEntryInputsAsync([id], ct).ConfigureAwait(false);
+                var read = await EntryLoader.SummaryInputsAsync(ctx, [id], ct).ConfigureAwait(false);
                 if (!read.TryGetValue(id, out var input))
                 {
                     resolving.Remove(id);

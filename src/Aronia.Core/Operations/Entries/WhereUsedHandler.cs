@@ -42,7 +42,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
 
         // The other ends as the layer has them (draft titles, statuses, addresses), in bulk: a few reads for the page.
         var others = page.Select(r => incoming ? r.FromEntryId : r.ToEntryId).Distinct().ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(others, ct).ConfigureAwait(false);
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, others, ct).ConfigureAwait(false);
         var routes = (await ctx.Content.GetCanonicalRoutesAsync(others, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var views = new Dictionary<Guid, (LoadedEntry Loaded, bool Shared)>();
         foreach (var id in others)

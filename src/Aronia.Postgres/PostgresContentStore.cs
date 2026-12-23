@@ -82,26 +82,36 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return rows.ToDictionary(r => r.Id, r => r.Site);
     }
 
-    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    /// <summary>
+    /// An object with only the values under some keys (a <c>text[]</c>) of a <c>jsonb</c> column. Joining the empty object to it reads a large value out
+    /// of its TOAST table once, and not again for each key.
+    /// </summary>
+    private static string OnlyKeys(string column, string keys) =>
+        $"(SELECT coalesce(jsonb_object_agg(k, o.data -> k), '{{}}') FROM (SELECT {column} || '{{}}'::jsonb AS data OFFSET 0) o, unnest({keys}::text[]) k WHERE o.data ? k)";
+
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null)
     {
         if (ids.Count == 0)
         {
             return new Dictionary<Guid, EntryInputs>();
         }
+        string Columns(string columns, string row) =>
+            string.Join(", ", columns.Split(", ").Select(c => c == "data" && onlyKeys is not null ? OnlyKeys($"{row}.data", "$2") : $"{row}.{c}"));
+        NpgsqlParameter[] Values() => onlyKeys is null ? [Sql.UuidArray(ids)] : [Sql.UuidArray(ids), Sql.TextArray(onlyKeys)];
         var entries = await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var parts = (await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = ANY($1) ORDER BY entry_id, locale COLLATE \"C\"", MapPart, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
             .ToLookup(p => p.EntryId);
-        var drafts = (await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
-            Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(d => d.EntryId);
+        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
+            Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
         var versions = (await ListAsync(
-            $"SELECT {VersionColumns} FROM versions WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
-            MapVersion, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(v => v.EntryId);
+            $"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
+            MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         var last = (await ListAsync(
-            $"SELECT DISTINCT ON (v.entry_id, v.locale) {string.Join(", ", VersionColumns.Split(", ").Select(c => "v." + c))} FROM versions v " +
+            $"SELECT DISTINCT ON (v.entry_id, v.locale) {Columns(VersionColumns, "v")} FROM versions v " +
             "JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale " +
             "WHERE p.entry_id = ANY($1) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published' " +
             "ORDER BY v.entry_id, v.locale, v.number DESC",
-            MapVersion, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(v => v.EntryId);
+            MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         // Placements and drafted places in one read: a tree page has one or the other.
         var places = await ListAsync(
             $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
