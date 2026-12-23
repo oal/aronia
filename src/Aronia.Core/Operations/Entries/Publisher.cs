@@ -198,7 +198,11 @@ internal static class Publisher
             {
                 // Named, so a caller that publishes many entries (environment sync) can tell which one failed.
                 var named = ex.Entry is null
-                    ? new ProblemException(ex.Problem with { EntryType = ex.Problem.EntryType ?? outcome.After.Entry.Type }) { Entry = outcome.After.Entry.Id }
+                    ? new ProblemException(ex.Problem with
+                    {
+                        EntryType = ex.Problem.EntryType ?? outcome.After.Entry.Type,
+                        EntrySite = ex.Problem.EntrySite ?? outcome.After.Entry.SiteId,
+                    }) { Entry = outcome.After.Entry.Id }
                     : ex;
                 if (problems is null)
                 {

@@ -736,7 +736,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 
   Await every read that was started: `Task.WhenAll` also waits for the others when one fails. `ResolveAsync` sets the locale of the
   reads after it, so it is awaited before any other starts (a template's and a layout's reads always come after it). Cache tags
-  are in the order the reads were started, whichever ends first. Components beside each other already read at once, as Blazor
+  are in ordinal order, whichever read ends first. Components beside each other already read at once, as Blazor
   doesn't wait for one before it starts the next. Each read takes one connection at a time and never waits for a second while it holds one, so a small
   pool makes reads wait their turn, not stop.
 - **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale

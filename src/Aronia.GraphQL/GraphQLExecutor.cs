@@ -366,7 +366,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 allErrors.Add((JsonNode)ex.ToJson(call.Key));
             }
         }
-        var budgeted = _engine.Options.Budget(tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), sites);
+        var budgeted = _engine.Options.Budget(tags, sites);
         var body = new JsonObject { ["data"] = data };
         if (allErrors.Count > 0)
         {

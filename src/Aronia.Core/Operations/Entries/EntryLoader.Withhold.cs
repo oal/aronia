@@ -16,19 +16,24 @@ using Aronia.Webhooks;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// What an actor that <see cref="Actor.WithholdsPersonalData"/> gets instead of a <c>[PersonalData]</c> field's values
-/// (docs/spec/08-agents.md#personal-data). The executor runs every result and every problem through it, so a result type
+/// What an actor gets instead of values that aren't its to read: one that <see cref="Actor.WithholdsPersonalData"/>, a
+/// <c>[PersonalData]</c> field's (docs/spec/08-agents.md#personal-data); one that may write but not read content, every field's
+/// (docs/spec/09-security.md#authorization); one with a site limit, what a problem says of an entry of another site. The executor runs every result and every problem through it, so a result type
 /// that carries field values is a case here (<c>WithheldResultTests</c> lists them).
 /// </summary>
 internal static partial class EntryLoader
 {
+    /// <summary>Whether anything can be withheld from the actor, so its results and problems go through <c>Withhold</c>.</summary>
+    public static bool Withholds(Actor actor) => actor.WithholdsPersonalData || !actor.ReadsContent || actor.ReadableSites is not null;
+
     /// <summary>
     /// For an actor that <see cref="Actor.WithholdsPersonalData"/> (the admin assistant's, docs/spec/08-agents.md#personal-data):
     /// takes the values of the type's <c>[PersonalData]</c> fields (an entry type's own fields only, ARN0028) out of
     /// <paramref name="fields"/>, under an earlier key too, and returns the fields' keys, so the reader knows they exist and
     /// hold a value; null when nothing was withheld. A field without a value stays as it is (there is nothing to withhold).
     /// Nothing stands in for a value, so nothing can be written back: writes are patches, and a field a patch doesn't name
-    /// keeps its value.
+    /// keeps its value. What an actor that reads no content gets is taken out of the operation's result alone: a handler may read an
+    /// entry through a view to write it (<c>components.inline</c>).
     /// </summary>
     public static IReadOnlyList<string>? Withhold(Actor actor, ContentTypeSchema type, JsonObject fields)
     {
@@ -36,11 +41,16 @@ internal static partial class EntryLoader
         {
             return null;
         }
+        return TakeOut(fields, type, type.IsPersonal);
+    }
+
+    private static List<string>? TakeOut(JsonObject fields, ContentTypeSchema? type, Func<string, bool> hidden)
+    {
         List<string>? withheld = null;
-        foreach (var key in fields.Where(f => f.Value is not null && type.IsPersonal(f.Key)).Select(f => f.Key).ToList())
+        foreach (var key in fields.Where(f => f.Value is not null && hidden(f.Key)).Select(f => f.Key).ToList())
         {
             fields.Remove(key);
-            var name = type.Fields.FirstOrDefault(f => f.IsReadFrom(key, type))?.Key ?? key;
+            var name = type?.Fields.FirstOrDefault(f => f.IsReadFrom(key, type))?.Key ?? key;
             if (withheld?.Contains(name) != true)
             {
                 (withheld ??= []).Add(name);
@@ -59,25 +69,26 @@ internal static partial class EntryLoader
     /// </summary>
     internal static object? Withhold(Actor actor, ContentSchema schema, object? result)
     {
-        if (!actor.WithholdsPersonalData)
+        if (!Withholds(actor))
         {
             return result;
         }
+        var personal = actor.WithholdsPersonalData;
         return result switch
         {
             EntryView view => View(view),
             EntryWriteResult write => Write(write),
             ComponentResult component => component with { Entry = Write(component.Entry) },
             VersionView version => Version(version),
-            EntryDiff diff => Type(diff.Type) is { } type
-                ? diff with { Parts = [.. diff.Parts.Select(p => p with { Changes = WithholdChanges(type, p.Changes) })] }
+            EntryDiff diff => Hidden(diff.Type) is { } hidden
+                ? diff with { Parts = [.. diff.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes) })] }
                 : diff,
-            DraftDiscardResult discard => discard with { Warnings = WithholdWarnings(schema, null, discard.Warnings) },
+            DraftDiscardResult discard => discard with { Warnings = WithholdWarnings(actor, schema, null, discard.Warnings) },
             ChangesetView changeset => Changeset(changeset),
             ChangesetDiff diff => diff with
             {
-                Entries = [.. diff.Entries.Select(e => Type(e.Type) is { } type
-                    ? e with { Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(type, p.Changes), Conflicts = WithholdMarkers(type, p.Conflicts) })] }
+                Entries = [.. diff.Entries.Select(e => Hidden(e.Type) is { } hidden
+                    ? e with { Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes), Conflicts = WithholdMarkers(hidden, p.Conflicts) })] }
                     : e)],
             },
             ChangesetValidation validation => validation with
@@ -85,73 +96,78 @@ internal static partial class EntryLoader
                 Problem = validation.Problem is { } problem ? Withhold(actor, schema, problem) : null,
                 Problems = [.. validation.Problems.Select(p => p with { Problem = Withhold(actor, schema, p.Problem) })],
             },
-            ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(schema, null, published.Warnings) },
-            ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(schema, null, scheduled.Warnings) },
+            ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(actor, schema, null, published.Warnings) },
+            ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(actor, schema, null, scheduled.Warnings) },
             PlanApplyResult plan => plan with
             {
                 Run = plan.Run is { } run ? Run(run) : null,
-                Warnings = WithholdWarnings(schema, null, plan.Warnings),
-                Skipped = [.. plan.Skipped.Select(s => s with { Reason = WithheldText })],
+                Warnings = WithholdWarnings(actor, schema, null, plan.Warnings),
+                Skipped = [.. plan.Skipped.Select(s => s with { Reason = personal || !actor.ReadsContent ? ForeignText(actor) : s.Reason })],
             },
             RunView run => Run(run),
             RunList runs => runs with { Items = [.. runs.Items.Select(Run)] },
             SyncResult sync => sync with { Conflicts = [.. sync.Conflicts.Select(Conflict)] },
-            DeliveryView delivery => Delivery(delivery),
-            HandlerList handlers => handlers with { Items = [.. handlers.Items.Select(h => h with { WaitingOn = h.WaitingOn is { } waiting ? Failure(waiting) : null })] },
-            HandlerFailureList failures => failures with { Items = [.. failures.Items.Select(Failure)] },
-            HandlerSkipResult skipped => skipped with { Skipped = Failure(skipped.Skipped) },
-            JobRunView run => JobRun(run),
-            JobList jobs => jobs with { Items = [.. jobs.Items.Select(Job)] },
-            JobDetail job => job with { Job = Job(job.Job), Runs = [.. job.Runs.Select(JobRun)] },
-            DeliveryList deliveries => deliveries with { Items = [.. deliveries.Items.Select(Delivery)] },
-            WebhookView webhook => Webhook(webhook),
-            WebhookCreated created => created with { Webhook = Webhook(created.Webhook) },
-            WebhookList webhooks => webhooks with { Items = [.. webhooks.Items.Select(Webhook)] },
+            DeliveryView delivery when personal => Delivery(delivery),
+            HandlerList handlers when personal => handlers with { Items = [.. handlers.Items.Select(h => h with { WaitingOn = h.WaitingOn is { } waiting ? Failure(waiting) : null })] },
+            HandlerFailureList failures when personal => failures with { Items = [.. failures.Items.Select(Failure)] },
+            HandlerSkipResult skipped when personal => skipped with { Skipped = Failure(skipped.Skipped) },
+            JobRunView run when personal => JobRun(run),
+            JobList jobs when personal => jobs with { Items = [.. jobs.Items.Select(Job)] },
+            JobDetail job when personal => job with { Job = Job(job.Job), Runs = [.. job.Runs.Select(JobRun)] },
+            DeliveryList deliveries when personal => deliveries with { Items = [.. deliveries.Items.Select(Delivery)] },
+            WebhookView webhook when personal => Webhook(webhook),
+            WebhookCreated created when personal => created with { Webhook = Webhook(created.Webhook) },
+            WebhookList webhooks when personal => webhooks with { Items = [.. webhooks.Items.Select(Webhook)] },
             _ => result,
         };
 
-        ContentTypeSchema? Type(string key) => schema.FindType(key) is { HoldsPersonalData: true } type ? type : null;
+        // Which of a type's fields are withheld; null when none are. A type this host doesn't know has no personal data it can name.
+        Func<string, bool>? Hidden(string key) =>
+            !actor.ReadsContent ? _ => true
+            : personal && schema.FindType(key) is { HoldsPersonalData: true } type ? type.IsPersonal
+            : null;
 
         EntryView View(EntryView view)
         {
-            if (Type(view.Type) is not { } type)
+            if (Hidden(view.Type) is not { } hidden)
             {
                 return view;
             }
             var fields = (JsonObject)view.Fields.DeepClone();
+            var sys = actor.ReadsContent ? view.Sys : view.Sys with { Title = null };
             return view with
             {
-                Sys = view.Sys.Conflicts is { } markers ? view.Sys with { Conflicts = WithholdMarkers(type, markers) } : view.Sys,
-                Withheld = Withhold(actor, type, fields) is { } withheld ? [.. (view.Withheld ?? []).Union(withheld)] : view.Withheld,
+                Sys = sys.Conflicts is { } markers ? sys with { Conflicts = WithholdMarkers(hidden, markers) } : sys,
+                Withheld = TakeOut(fields, schema.FindType(view.Type), hidden) is { } withheld ? [.. (view.Withheld ?? []).Union(withheld)] : view.Withheld,
                 Fields = fields,
             };
         }
 
-        EntryWriteResult Write(EntryWriteResult write) => Type(write.Entry.Type) is not { } type ? write : write with
+        EntryWriteResult Write(EntryWriteResult write) => Hidden(write.Entry.Type) is not { } hidden ? write : write with
         {
             Entry = View(write.Entry),
-            Changes = WithholdChanges(type, write.Changes),
-            SideEffects = WithholdChanges(type, write.SideEffects),
-            Draft = write.Draft is { } draft ? draft with { Conflicts = WithholdMarkers(type, draft.Conflicts) } : null,
-            Undo = write.Undo is { } undo ? WithholdUndo(type, undo) : null,
-            Warnings = WithholdWarnings(schema, type, write.Warnings),
+            Changes = WithholdChanges(hidden, write.Changes),
+            SideEffects = WithholdChanges(hidden, write.SideEffects),
+            Draft = write.Draft is { } draft ? draft with { Conflicts = WithholdMarkers(hidden, draft.Conflicts) } : null,
+            Undo = write.Undo is { } undo ? WithholdUndo(actor, hidden, undo) : null,
+            Warnings = WithholdWarnings(actor, schema, schema.FindType(write.Entry.Type), write.Warnings),
         };
 
         VersionView Version(VersionView version)
         {
-            if (Type(version.Type) is not { } type)
+            if (Hidden(version.Type) is not { } hidden)
             {
                 return version;
             }
             var fields = (JsonObject)version.Fields.DeepClone();
-            return version with { Withheld = Withhold(actor, type, fields) is { } withheld ? [.. (version.Withheld ?? []).Union(withheld)] : version.Withheld, Fields = fields };
+            return version with { Withheld = TakeOut(fields, schema.FindType(version.Type), hidden) is { } withheld ? [.. (version.Withheld ?? []).Union(withheld)] : version.Withheld, Fields = fields };
         }
 
         ChangesetView Changeset(ChangesetView changeset) => changeset with
         {
-            Entries = [.. changeset.Entries.Select(e => Type(e.Type) is { } type ? e with { Parts = [.. e.Parts.Select(p => p with { Conflicts = WithholdMarkers(type, p.Conflicts) })] } : e)],
+            Entries = [.. changeset.Entries.Select(e => Hidden(e.Type) is { } hidden ? e with { Parts = [.. e.Parts.Select(p => p with { Conflicts = WithholdMarkers(hidden, p.Conflicts) })] } : e)],
             Failure = StoredProblem(changeset.Failure),
-            Warnings = WithholdWarnings(schema, null, changeset.Warnings),
+            Warnings = WithholdWarnings(actor, schema, null, changeset.Warnings),
         };
 
         RunView Run(RunView run) => run with { Problem = StoredProblem(run.Problem), Result = StoredWarnings(run.Result) };
@@ -159,7 +175,7 @@ internal static partial class EntryLoader
         // Stored as a whole problem, or as a code, a title and perhaps a detail alone, which name no field.
         JsonObject? StoredProblem(JsonObject? stored)
         {
-            if (stored is null || (stored["errors"] is not JsonArray && stored["extensions"] is not JsonObject))
+            if (stored is null || (!personal && actor.ReadsContent) || (stored["errors"] is not JsonArray && stored["extensions"] is not JsonObject))
             {
                 return stored;
             }
@@ -168,7 +184,7 @@ internal static partial class EntryLoader
             whole["title"] ??= "";
             if (Text(whole["code"]) == ProblemCode.Internal.WireName() && whole["detail"] is not null)
             {
-                whole["detail"] = WithheldText; // an exception's
+                whole["detail"] = ForeignText(actor); // an exception's
             }
             return (JsonObject)JsonSerializer.SerializeToNode(Withhold(actor, schema, whole.Deserialize(AroniaJson.Context.Problem)!), AroniaJson.Context.Problem)!;
         }
@@ -176,28 +192,28 @@ internal static partial class EntryLoader
         // A run's result is its operation's, kept as JSON: a plan's, whose warnings may name values.
         JsonNode? StoredWarnings(JsonNode? stored)
         {
-            if (stored is not JsonObject)
+            if (stored is not JsonObject || (!personal && actor.ReadsContent))
             {
                 return stored;
             }
             var shown = (JsonObject)stored.DeepClone();
             foreach (var skipped in (shown["skipped"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                skipped["reason"] = WithheldText;
+                skipped["reason"] = ForeignText(actor);
             }
             foreach (var warning in (shown["warnings"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                if (Text(warning["path"]) is { } path && Text(warning["message"]) is { } message && PersonalKey(schema, null, path) is { } key && NamesValue(message))
+                if (Text(warning["path"]) is { } path && Text(warning["message"]) is { } message && HiddenKey(actor, schema, null, path) is { } key && NamesValue(message))
                 {
-                    warning["message"] = WithheldMessage(key);
+                    warning["message"] = WithheldMessage(actor, key);
                 }
             }
             return shown;
         }
 
         // An entry set aside says why in words, which may name the value that broke a rule.
-        SyncConflict Conflict(SyncConflict conflict) => conflict.Reason == "invalid" && (conflict.Type is null || Type(conflict.Type) is not null)
-            ? conflict with { Detail = "It can't be published here as it is. The details are withheld: the entry holds personal data." }
+        SyncConflict Conflict(SyncConflict conflict) => (personal || !actor.ReadsContent) && conflict.Reason == "invalid" && (conflict.Type is null || Hidden(conflict.Type) is not null)
+            ? conflict with { Detail = "It can't be published here as it is. The details are withheld: " + (actor.ReadsContent ? "the entry holds personal data." : "they may name values, and this needs 'content.read'.") }
             : conflict;
 
         // What a receiver answered may repeat what it was sent. Without a status the error is an exception's, which may quote the answer.
@@ -224,6 +240,40 @@ internal static partial class EntryLoader
     /// </summary>
     internal const string WithheldText = "Withheld: the text may name personal data.";
 
+    private static string ForeignText(Actor actor) => actor.ReadsContent ? WithheldText : "Withheld: the text may name an entry's values, and reading them needs 'content.read'.";
+
+    /// <summary>
+    /// A problem about an entry in a site the actor doesn't read (<see cref="Problem.EntrySite"/>): its code and reason, the
+    /// scheduled changeset it names and a tree loop's pages by id and type, without what else it says of the entry. Any other problem as it is.
+    /// </summary>
+    internal static Problem WithholdSite(Actor actor, Problem problem)
+    {
+        if (problem.EntrySite is null || actor.ReadsSite(problem.EntrySite))
+        {
+            return problem;
+        }
+        JsonObject? extensions = null;
+        foreach (var key in new[] { "changeset", "cause", "pages", "acrossLayers" })
+        {
+            if (problem.Extensions?[key] is { } kept)
+            {
+                (extensions ??= [])[key] = kept.DeepClone();
+            }
+        }
+        foreach (var page in TreeCycles.PagesOf(extensions))
+        {
+            page["title"] = null;
+        }
+        return problem with
+        {
+            Detail = "It is about an entry in a site you don't have access to.",
+            Hint = "Ask someone with access to that site.",
+            Fix = null,
+            Errors = [],
+            Extensions = extensions,
+        };
+    }
+
     /// <summary>
     /// A problem as an actor that withholds personal data gets it: a conflict's <c>current</c> and <c>yours</c> are null with
     /// <c>withheld: true</c>, as is a page's title that comes from such a field (<see cref="TreeCycles"/>), and a message that names a personal-data field's value says it is withheld, wherever the
@@ -231,7 +281,9 @@ internal static partial class EntryLoader
     /// </summary>
     internal static Problem Withhold(Actor actor, ContentSchema schema, Problem problem)
     {
-        if (!actor.WithholdsPersonalData)
+        problem = WithholdSite(actor, problem);
+        // A usage problem is about the input, which is the actor's own.
+        if (actor.ReadsContent ? !actor.WithholdsPersonalData : !actor.WithholdsPersonalData && problem.Code == ProblemCode.Usage)
         {
             return problem;
         }
@@ -263,29 +315,29 @@ internal static partial class EntryLoader
         List<ProblemError> errors = [];
         foreach (var error in problem.Errors)
         {
-            if (PersonalKey(schema, type, error.Pointer) is { } key && error.Code is not ("requiredMissing" or "fieldConflict") && NamesValue(error.Message))
+            if (HiddenKey(actor, schema, type, error.Pointer) is { } key && error.Code is not ("requiredMissing" or "fieldConflict") && NamesValue(error.Message))
             {
-                replaced.Add((error.Message, WithheldMessage(key)));
+                replaced.Add((error.Message, WithheldMessage(actor, key)));
                 if (error.Target is { } target)
                 {
                     targets.Add(target.ToString());
                 }
-                errors.Add(error with { Message = WithheldMessage(key), Target = null });
+                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null });
             }
             else
             {
                 errors.Add(error);
             }
         }
-        var foreign = HoldsForeignText(schema, type, problem);
+        var foreign = HoldsForeignText(actor, schema, type, problem);
         if (foreign)
         {
             // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
-            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = WithheldText } : e)];
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor) } : e)];
         }
         if (replaced.Count == 0)
         {
-            return problem with { Extensions = extensions, Errors = foreign ? errors : problem.Errors, Detail = foreign ? WithheldText : problem.Detail };
+            return problem with { Extensions = extensions, Errors = foreign ? errors : problem.Errors, Detail = foreign ? ForeignText(actor) : problem.Detail };
         }
         // Longest first: one message may begin as another does.
         replaced.Sort((a, b) => b.From.Length.CompareTo(a.From.Length));
@@ -295,13 +347,13 @@ internal static partial class EntryLoader
             Extensions = extensions,
             Errors = [.. errors.Select(e => e with { Message = Replace(e.Message) })],
             // A detail that puts it in other words than its errors do is written from them.
-            Detail = foreign ? WithheldText : said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
+            Detail = foreign ? ForeignText(actor) : said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
             Fix = problem.Fix is { } fix && targets.Any(t => fix.Input.ToJsonString().Contains(t, StringComparison.Ordinal)) ? null : problem.Fix,
         };
 
-        bool PersonalTitle(JsonObject page) => page["title"] is not null && Text(page["type"]) is { } key && schema.FindType(key) is { } titled && titled.TitleFields.Any(titled.IsPersonal);
+        bool PersonalTitle(JsonObject page) => page["title"] is not null && Text(page["type"]) is { } key && (!actor.ReadsContent || (schema.FindType(key) is { } titled && titled.TitleFields.Any(titled.IsPersonal)));
 
-        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsPersonalField(schema, type, EntryWrites.ChangedField(key));
+        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsHidden(actor, schema, type, EntryWrites.ChangedField(key));
 
         string Replace(string text) => replaced.Aggregate(text, (t, r) => t.Replace(r.From, r.To, StringComparison.Ordinal));
     }
@@ -311,19 +363,24 @@ internal static partial class EntryLoader
     /// field of its entry, or what a sync source answered. A problem kept on a changeset doesn't say which type it is about, and the
     /// model may have changed since (the computed field renamed or removed), so then any type with personal data is reason enough.
     /// </summary>
-    private static bool HoldsForeignText(ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
-        problem.Reason == "syncSourceUnavailable"
-        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData));
+    private static bool HoldsForeignText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
+        (problem.Reason == "syncSourceUnavailable" && actor.WithholdsPersonalData)
+        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
 
-    private static IReadOnlyList<FieldChange> WithholdChanges(ContentTypeSchema type, IReadOnlyList<FieldChange> changes) =>
-        [.. changes.Select(c => type.IsPersonal(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
+    private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
+        [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
-    private static IReadOnlyList<WriteWarning> WithholdWarnings(ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
-        [.. warnings.Select(w => w.Path is { } path && PersonalKey(schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(key) } : w)];
+    private static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
+        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key) } : w)];
 
-    private static UndoCall? WithholdUndo(ContentTypeSchema type, UndoCall undo)
+    private static UndoCall? WithholdUndo(Actor actor, Func<string, bool> hidden, UndoCall undo)
     {
-        var personal = undo.Input["set"] is JsonObject set ? set.Select(f => f.Key).Where(type.IsPersonal).ToList() : [];
+        if (!actor.ReadsContent)
+        {
+            // An undo that puts values back holds them; one that names only the entry (publishing's) stays.
+            return undo.Input["set"] is null && undo.Input["ops"] is null && undo.Input["fields"] is null ? undo : null;
+        }
+        var personal = undo.Input["set"] is JsonObject set ? set.Select(f => f.Key).Where(hidden).ToList() : [];
         if (personal.Count == 0)
         {
             return undo;
@@ -337,10 +394,10 @@ internal static partial class EntryLoader
         return input["set"]!.AsObject().Count == 0 ? null : undo with { Input = input, Withheld = personal };
     }
 
-    private static JsonArray WithholdMarkers(ContentTypeSchema type, JsonArray markers)
+    private static JsonArray WithholdMarkers(Func<string, bool> hidden, JsonArray markers)
     {
         var shown = (JsonArray)markers.DeepClone();
-        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && type.IsPersonal(EntryWrites.ChangedField(field))))
+        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && hidden(EntryWrites.ChangedField(field))))
         {
             marker["theirs"] = null;
             marker["mine"] = null;
@@ -349,21 +406,23 @@ internal static partial class EntryLoader
         return shown;
     }
 
-    /// <summary>The personal-data field a JSON Pointer goes into (<c>/fields/email</c>, <c>/steps/2/set/email</c>), or null.</summary>
-    private static string? PersonalKey(ContentSchema schema, ContentTypeSchema? type, string pointer)
+    /// <summary>The withheld field a JSON Pointer goes into (<c>/fields/email</c>, <c>/steps/2/set/email</c>), or null.</summary>
+    private static string? HiddenKey(Actor actor, ContentSchema schema, ContentTypeSchema? type, string pointer)
     {
         var segments = pointer.Split('/');
         var at = Array.FindIndex(segments, s => s is "fields" or "set");
-        return at >= 0 && at + 1 < segments.Length && IsPersonalField(schema, type, segments[at + 1]) ? segments[at + 1] : null;
+        return at >= 0 && at + 1 < segments.Length && IsHidden(actor, schema, type, segments[at + 1]) ? segments[at + 1] : null;
     }
 
-    /// <summary>Whether a key is a personal-data field's: of the type when it is known, else of any type.</summary>
-    private static bool IsPersonalField(ContentSchema schema, ContentTypeSchema? type, string key) => type?.IsPersonal(key) ?? schema.Types.Any(t => t.IsPersonal(key));
+    /// <summary>Whether a field's values are withheld: every one for an actor that reads no content, else a personal-data field's, of the type when it is known and of any type when it isn't.</summary>
+    private static bool IsHidden(Actor actor, ContentSchema schema, ContentTypeSchema? type, string key) =>
+        !actor.ReadsContent || (actor.WithholdsPersonalData && (type?.IsPersonal(key) ?? schema.Types.Any(t => t.IsPersonal(key))));
 
     /// <summary>Whether a message about a field may name its value: every one that isn't only about what is accepted.</summary>
     private static bool NamesValue(string message) => !AcceptedOnly().IsMatch(message);
 
-    private static string WithheldMessage(string key) => $"'{key}' holds a value that can't be published as it is (withheld: personal data)";
+    private static string WithheldMessage(Actor actor, string key) =>
+        $"'{key}' holds a value that can't be published as it is (withheld: {(actor.ReadsContent ? "personal data" : "reading it needs 'content.read'")})";
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
