@@ -11,10 +11,9 @@ internal sealed record ResetFacts(string Storage, string Database, string Target
 {
     public JsonObject ToJson() => new()
     {
-        ["reset"] = true, ["storage"] = Storage, ["database"] = Database, ["counted"] = Counts is not null,
+        ["storage"] = Storage, ["database"] = Database, ["counted"] = Counts is not null,
         ["entries"] = Counts?[0], ["drafts"] = Counts?[1], ["users"] = Counts?[2], ["apiTokens"] = Counts?[3],
-        ["loses"] = new JsonArray("content", "users", "passkeys", "apiTokens"), ["blobsStay"] = true, ["bytes"] = Bytes,
-        ["countsUnavailable"] = Counts is null && Storage == "postgres" ? Reason : null,
+        ["bytes"] = Bytes, ["countsUnavailable"] = Counts is null && Storage == "postgres" ? Reason : null,
     };
 }
 
@@ -27,8 +26,8 @@ internal static class DevReset
 {
     public const long LifetimeSeconds = 600;
     private const string CountsQuery = """
-        SELECT (SELECT count(*) FROM entries), (SELECT count(*) FROM drafts), (SELECT count(*) FROM users), (SELECT count(*) FROM api_tokens),
-               (SELECT coalesce(max(position), 0) FROM events), (SELECT count(*) FROM events), (SELECT oid FROM pg_database WHERE datname = current_database())
+        SELECT (SELECT count(*) FROM aronia.entries), (SELECT count(*) FROM aronia.drafts), (SELECT count(*) FROM aronia.users), (SELECT count(*) FROM aronia.api_tokens),
+               (SELECT coalesce(max(position), 0) FROM aronia.events), (SELECT oid FROM pg_database WHERE datname = current_database())
         """;
 
     public static async Task<ResetFacts> ProbeAsync(string? runtime, string name, string? sqliteFile, CancellationToken cancellationToken) =>
@@ -119,17 +118,23 @@ internal static class DevReset
         var (inspectExit, inspect) = await DevCommand.RunToEndAsync(runtime,
             ["container", "inspect", "-f", "{{.State.Running}}|{{.Id}}|{{.State.StartedAt}}|{{.Config.Cmd}}", name], cancellationToken).ConfigureAwait(false);
         if (inspectExit != 0)
-            return new ResetFacts("postgres", database, target, "missing", null, null, $"the container {name} doesn't exist yet");
+        {
+            if (inspect.Contains("no such container", StringComparison.OrdinalIgnoreCase) || inspect.Contains("no such object", StringComparison.OrdinalIgnoreCase))
+                return new ResetFacts("postgres", database, target, "missing", null, null,
+                    $"there is no container {name} to count in; its volume {name}-pgdata may still hold content");
+            return new ResetFacts("postgres", database, target, "inspect-failed", null, null,
+                $"couldn't inspect the Postgres container {name}: {inspect.Trim()}");
+        }
         var parts = inspect.Trim().Split('|', 4);
         if (parts.Length < 4 || parts[0] != "true")
-            return new ResetFacts("postgres", database, target, parts.Length < 4 ? "unreadable" : $"stopped:{parts[1]}:{parts[2]}", null, null,
-                $"the Postgres container {name} is {(parts.Length < 4 ? "unreadable" : "stopped")}");
+            return new ResetFacts("postgres", database, target, parts.Length < 4 ? "unreadable" : $"not-running:{parts[1]}:{parts[2]}", null, null,
+                $"the Postgres container {name} {(parts.Length < 4 ? "couldn't be inspected" : "isn't running")}");
         var (exit, output) = await DevCommand.RunToEndAsync(runtime,
-            ["exec", "-e", "PGCONNECT_TIMEOUT=3", name, "psql", "-U", "postgres", "-d", "aronia", "-p", InspectPort(parts[3]) ?? "5432",
-                "-Atw", "-v", "ON_ERROR_STOP=1", "-c", $"SET search_path TO aronia; {CountsQuery}"], cancellationToken).ConfigureAwait(false);
+            ["exec", "-e", "PGCONNECT_TIMEOUT=3", "-e", "PGOPTIONS=-c statement_timeout=5000", name, "psql", "-U", "postgres", "-d", "aronia",
+                "-p", InspectPort(parts[3]) ?? "5432", "-Atw", "-v", "ON_ERROR_STOP=1", "-c", CountsQuery], cancellationToken).ConfigureAwait(false);
         if ((exit == 0 ? ParseCounts(output) : null) is not { } v)
             return new ResetFacts("postgres", database, target, $"unreadable:{parts[1]}:{parts[2]}", null, null, $"the database in {name} couldn't be read");
-        var state = $"oid={v[6]};entries={v[0]};drafts={v[1]};users={v[2]};apiTokens={v[3]};events={v[4]}:{v[5]}";
+        var state = $"oid={v[5]};entries={v[0]};drafts={v[1]};users={v[2]};apiTokens={v[3]};events={v[4]}";
         return new ResetFacts("postgres", database, target, state, [v[0], v[1], v[2], v[3]], null, null);
     }
 
@@ -142,7 +147,6 @@ internal static class DevReset
     }
 
     private static long[]? ParseCounts(string output) =>
-        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Reverse().Select(line => line.Split('|'))
-            .Where(p => p.Length == 7 && p.All(x => long.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
-            .Select(p => p.Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToArray()).FirstOrDefault();
+        output.Trim().Split('|') is { Length: 6 } parts && parts.All(x => long.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+            ? [.. parts.Select(x => long.Parse(x, CultureInfo.InvariantCulture))] : null;
 }

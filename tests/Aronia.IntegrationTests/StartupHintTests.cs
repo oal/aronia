@@ -43,6 +43,6 @@ public sealed class StartupHintTests
         Assert.DoesNotContain("aronia dev --reset", staging.Message, StringComparison.Ordinal);
 
         var development = await Assert.ThrowsAsync<AroniaStartupException>(() => host.RestartAsync());
-        Assert.Contains("In development, `aronia dev --reset` starts over with an empty database, losing all content, users, passkeys and tokens.", development.Message, StringComparison.Ordinal);
+        Assert.Contains("If `aronia dev` runs this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens.", development.Message, StringComparison.Ordinal);
     }
 }
