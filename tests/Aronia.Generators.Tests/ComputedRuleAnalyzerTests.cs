@@ -24,6 +24,7 @@ public sealed class ComputedRuleAnalyzerTests
                 [PersonalData] public string? Email { get; init; }
                 [Visibility("members")] public string? Phone { get; init; }
                 [RequiresPermission<SeoPermission>] public string? Seo { get; init; }
+                [PersonalData] public int? Age { get; init; }
                 public Person? Other() => null;
                 {{members}}
             }
@@ -39,21 +40,28 @@ public sealed class ComputedRuleAnalyzerTests
     [InlineData("[Computed] public string Line { get { var all = new[] { Name, Email }; return string.Join(\" \", all.Where(a => a != Phone)); } }",
         "ARN0041 Warning Line Email PersonalData", "ARN0041 Warning Line Phone Visibility")]
     // One rule doesn't stand for the other.
-    [InlineData("[Computed, Visibility(\"members\")] public string? Line => Email + Phone + Email;", "ARN0041 Warning Line Email PersonalData")]
+    [InlineData("[Computed, Visibility(\"members\")] public partial string? Line { get; } private string? ComputeLine() => Email + Phone + Email;", "ARN0041 Warning Line Email PersonalData")]
+    // More than whether there is a value, or a value of another kind than bool.
+    [InlineData("[Computed] public bool Line => Email != null && Email.Length > 3;", "ARN0041 Warning Line Email PersonalData")]
+    [InlineData("[Computed] public bool Line => Email == Name;", "ARN0041 Warning Line Email PersonalData")]
+    [InlineData("[Computed] public bool Line => Email is \"x\";", "ARN0041 Warning Line Email PersonalData")]
+    [InlineData("[Computed] public string Line => Email is null ? Name : \"\";", "ARN0041 Warning Line Email PersonalData")]
     public async Task Warns_of_a_rule_the_value_doesnt_have(string members, params string[] expected) =>
         Assert.Equal(expected, await RunAsync(members));
 
     [Theory]
     [InlineData("[Computed, PersonalData] public string? Line => Email;")]
-    [InlineData("[Computed, Visibility(Visibility.Nobody), PersonalData] public string? Line => Email + Phone;")]
+    [InlineData("[Computed, Visibility(Visibility.Nobody), PersonalData] public partial string? Line { get; } private string? ComputeLine() => Email + Phone;")]
     [InlineData("[Computed] public string Line => Name + nameof(Email);")]
     [InlineData("[Computed] public string? Line => Seo;")]
     // Another entry's, and a property that isn't computed.
     [InlineData("[Computed] public string? Line => Other()?.Email;")]
     [InlineData("public string? Contact() => Email;")]
+    [InlineData("[Computed] public bool HasEmail => Email is not null;")]
+    [InlineData("[Computed] public bool Reachable => this.Email != null || !(Phone is null) || null == Phone || Age.HasValue;")]
     [InlineData("""
         #pragma warning disable ARN0041
-        [Computed] public bool HasEmail => Email is not null;
+        [Computed] public int Length => Email!.Length;
         #pragma warning restore ARN0041
         """)]
     public async Task Says_nothing_otherwise(string members) => Assert.Empty(await RunAsync(members));

@@ -702,6 +702,11 @@ HTTP client for .NET.
 - **`[Include]`** on a template or component view names the references to read whole. `[Include("Author", "Company")]` goes
   a level deeper. The analyzer reports a name the type doesn't have. Reading an `Entry` that wasn't included
   throws, naming the include to add; a reference that was included and isn't live is `null`.
+- **An instance has what its visitor may read.** A field or computed value whose `[Visibility]` doesn't admit the visitor is `null`, or an
+  empty list, in a template's `Entry`, a query's entries and an included reference's, so `@if (Entry.MemberTeaser is { } teaser)` is all a page
+  needs. The page of a visitor with groups is `private`; the one without the value may be kept by any cache. `[RequiresPermission]` and
+  `[PersonalData]` hide nothing from a site's visitors, on a field or a computed value: use `[Visibility]` for that
+  ([04](04-schema.md#computed-values-rules)).
 - **A small typed query** reads lists:
 
   ```csharp

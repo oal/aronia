@@ -95,8 +95,8 @@ public sealed class VisibilityTests
             public sealed partial record Note : IEntry
             {
                 [Title] public required string Title { get; init; }
-                [Computed, Visibility("members")] public string? Inside => Title;
-                [Computed, Visibility(Visibility.Nobody)] public IReadOnlyList<string> Words => Title.Split(' ');
+                [Computed, Visibility("members")] public partial string? Inside { get; } private string? ComputeInside() => Title;
+                [Computed, Visibility(Visibility.Nobody)] public partial IReadOnlyList<string> Words { get; } private string[] ComputeWords() => Title.Split(' ');
                 [Computed, PersonalData, RequiresPermission<SeoPermission>] public int Length => Title.Length;
                 [Computed] public string Open => Title;
             }
@@ -121,7 +121,7 @@ public sealed class VisibilityTests
             public sealed partial record Note : IEntry
             {
                 [Title] public required string Title { get; init; }
-                [Computed, {{rule}}] public string? Line => Title;
+                {{(rule.StartsWith("Visibility", StringComparison.Ordinal) ? $"[Computed, {rule}] public partial string? Line {{ get; }} private string? ComputeLine() => Title;" : $"[Computed, {rule}] public string? Line => Title;")}}
             }
             """);
         var found = run.GeneratorDiagnostics.Concat(run.CompileErrors).ToList();
@@ -133,6 +133,28 @@ public sealed class VisibilityTests
         var diagnostic = Assert.Single(found);
         Assert.Equal(id, diagnostic.Id);
         Assert.Contains(message!, diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A getter of its own would run for every reader of an instance: the generator writes it, and asks for what it needs.</summary>
+    [Theory]
+    [InlineData("[Computed, Visibility(\"signedIn\")] public string? Line => Title;", "write 'public partial string? Line { get; }' and compute the value in 'private string? ComputeLine()'")]
+    [InlineData("[Computed, Visibility(\"signedIn\")] public partial string? Line { get; } public partial string? Line => Title;", "write 'public partial string? Line { get; }'")]
+    [InlineData("[Computed, Visibility(\"signedIn\")] public partial string? Line { get; }", "'private string? ComputeLine()'")]
+    [InlineData("[Computed, Visibility(\"signedIn\")] public partial string? Line { get; } public string? ComputeLine() => Title;", "a private method")]
+    [InlineData("[Computed, Visibility(\"signedIn\")] public partial string? Line { get; } private int ComputeLine() => 1;", "'private string? ComputeLine()'")]
+    public void A_computed_value_with_a_visibility_is_partial(string members, string message)
+    {
+        var run = Run($$"""
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                {{members}}
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0025", diagnostic.Id);
+        Assert.Contains(message, diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]

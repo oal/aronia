@@ -1519,6 +1519,35 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task An_instance_gives_a_computed_value_with_a_visibility_only_to_a_reader_it_admits()
+    {
+        await using var host = await StartAsync();
+        var anonymous = await OpenAsync(host);
+        var read = (await anonymous.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!;
+        Assert.Equal((null, 0, "THE RIDGE"), (read.Entry.InsideLine, read.Entry.InsideWords.Count, read.Entry.SEOHeadline));
+        Assert.False(anonymous.Personal);
+        // A copy is still that reader's, and it is equal to one that hides nothing.
+        var copy = read.Entry with { Heading = "Another" };
+        Assert.Null(copy.InsideLine);
+        var listed = Assert.Single(await anonymous.Query<Essay>().Where("id", Id("ridge")).ToListAsync(Ct));
+        Assert.Null(listed.Entry.InsideLine);
+
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var admitted = (await signedIn.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!;
+        Assert.Equal("Inside: The ridge", admitted.Entry.InsideLine);
+        Assert.Equal(["The", "ridge"], admitted.Entry.InsideWords);
+        Assert.True(signedIn.Personal);
+
+        // One the code makes itself is nobody's read, and what a read hides doesn't make two entries different.
+        var made = new Essay { Heading = "Made here", Author = null! };
+        var restricted = made with { };
+        ((Aronia.Serialization.IComputedAccess)restricted).Restrict(new Aronia.Serialization.ComputedAccess(["insideLine"]));
+        Assert.Equal(("Inside: Made here", null), (made.InsideLine, restricted.InsideLine));
+        Assert.Equal(made, restricted);
+        Assert.Equal(made.GetHashCode(), restricted.GetHashCode());
+    }
+
+    [Fact]
     public async Task An_entry_of_a_type_the_model_does_not_know_returns_no_fields_by_a_selection_as_before()
     {
         await using var host = await StartAsync();

@@ -129,10 +129,14 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
 
     /// <summary>Computed values for signed-in readers, from a field everyone gets: the rule is the value's own.</summary>
     [Computed, Visibility(Visibility.SignedIn)]
-    public string? InsideLine => $"Inside: {Heading}";
+    public partial string? InsideLine { get; }
+
+    private string ComputeInsideLine() => $"Inside: {Heading}";
 
     [Computed, Visibility(Visibility.SignedIn)]
-    public IReadOnlyList<string> InsideWords => Heading.Split(' ');
+    public partial IReadOnlyList<string> InsideWords { get; }
+
+    private string[] ComputeInsideWords() => Heading.Split(' ');
 
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;

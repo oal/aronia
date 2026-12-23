@@ -346,18 +346,24 @@ purges the type's cached responses in every site, `purgeType`: `s:{site}`, `x:{s
 ```csharp
 [PersonalData] public string? Email { get; init; }
 [Computed, PersonalData] public string? EmailDomain => Email?.Split('@')[^1];
-[Computed, Visibility("members")] public string? MemberTeaser => MemberText?.Split('.')[0];
+
+[Computed, Visibility("members")] public partial string? MemberTeaser { get; }
+private string? ComputeMemberTeaser() => MemberText?.Split('.')[0];
 ```
 
 - **None is inherited.** A value computed from a field with a rule has that rule only when it declares it; whether a word count of a
   members-only text is for members is the model's to say. `ARN0041` warns of a getter that names a field of its own type with a
   `[Visibility]` or `[PersonalData]` that the computed property doesn't have (any `[Visibility]` will do; the names aren't compared).
   It doesn't see what a method the getter calls reads, or a referenced entry's fields, and says nothing of `[RequiresPermission]`, which is mostly about who edits a
-  field. A value meant for everyone silences it with `#pragma warning disable ARN0041`.
+  field. Nor of a `bool` that only compares the field with null (`HasEmail => Email is not null`). Any other value meant for everyone silences it with `#pragma warning disable ARN0041`.
 - **`[Visibility]`**: the property is nullable or a list, as a field's is (`ARN0036`). A reader it doesn't admit gets the entry without the
-  value, everywhere a document is shaped ([09](09-security.md#visibility-m20)), and a typed projection reads it as null, or an empty list. In a C# instance of
-  the type (a template's `Model`, an entry read whole) the property is code: it runs on the fields the reader got, so it shows nothing they
-  don't have, but it doesn't know its own rule.
+  value, everywhere a document is shaped ([09](09-security.md#visibility-m20)), and typed reads give null, or an empty list.
+- **A computed property with a `[Visibility]` is `partial`**, and a private method named `Compute` and the property's name computes the value
+  (`ARN0025` otherwise, saying what to write). In a C# instance (a template's `Entry`, an entry read whole) a property is code that runs on the
+  fields the reader got, which may be everyone's, so the generator writes the getter: on an instance read for someone the rule doesn't admit it
+  gives null or an empty list, also after `with`. Whoever is admitted reads as a visitor with groups, whose answers no shared cache keeps. An instance that the code
+  makes itself hides nothing, nor does one the EF Core bridge reads, which has every stored field. A host that still runs
+  a model from before the property had the attribute doesn't hide it in its instances, though its documents do.
 - **`[PersonalData]`**: withheld from the assistant. Sync leaves computed values out and computes them again from the scrubbed fields, so a
   `Placeholder` is refused (`ARN0029`).
 - **`[RequiresPermission]`**: a webhook's documents leave it out for a reader without the permission ([10](10-platform.md#webhooks)). Nobody writes a computed value.
@@ -974,7 +980,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0022` | A plain object type can't be a field: it contains itself, can't be constructed, or shares its name with another plain object |
 | `ARN0023` | A field is a `JsonElement` (a warning: an escape hatch with no schema) |
 | `ARN0024` | An enum type can't be a field: `[Flags]`, two members with one value, no members, or its name is taken by another enum |
-| `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, or its key is taken |
+| `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, its key is taken, or it has a `[Visibility]` and isn't `partial` with a private `Compute…` method ([Computed values' rules](#computed-values-rules)) |
 | `ARN0026` | `[Singleton]` is on a type that isn't an entry or page type, or its `Key` doesn't name a required, invariant text field |
 | `ARN0027` | *M9-B1*: a generated name is taken: two interfaces share a C# name, or a GraphQL name the schema derives (a type's `…Where`, `…Sort`, `…Connection` or `…CountBy`, a component field's union, a root field, a type that counts return) would name two things, or a field's key is one its GraphQL type uses itself (`id`, `locale`, `sys`, an asset's `url`…, a component's `key`). See [06](06-api.md#graphql)'s naming rule. |
 | `ARN0028` | *M10-B*: `[PersonalData]` is on a field inside a component or plain object; mark the entry type's own field |
@@ -988,7 +994,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0038` | A typed query (`SiteQuery<T>`, or `SiteQuery<T, TResult>` after `Select`; [07](07-frontend.md#reading)) filters, sorts or counts on a field the query engine refuses: `Where`, `WhereIn`, `WhereContains` or `WhereExists` on a field that isn't `[Filterable]`, `OrderBy` or `OrderByDescending` on one that isn't `[Sortable]` or is a decimal, `CountByAsync` on one that isn't `[Filterable]` or isn't a reference, reference list, list, enum or boolean, or an operator the field's kind doesn't take (`Is.GreaterThan` on a decimal or a boolean, `Where` on a list, `WhereContains` on text; a comparison that isn't a constant is checked for `[Filterable]` only). An error: the query fails on every read. Over an interface it counts the types that have it: it reports a field one of them without `[AllowedIn]` refuses (that type is in every site), or that all of them refuse. A system field named by a constant (`Where("parent", …)`, `OrderBy("publishedAt")`) is checked too: that the engine can filter or sort on it, and that it takes the operator |
 | `ARN0039` | *Write mode*: `[WriteMode]` doesn't apply: on a component or asset type or a plain object, or on a type with no text, rich-text or component-list field outside a group to write in (every such field grouped, hidden or retired) |
 | `ARN0040` | New content needs something `[Retired]` (a warning). A field, which nobody can set: a field the route pattern uses, or takes from a referenced entry (`.Segment(p => p.Category, c => c.Slug)`), the reference a collection is mounted by (`.MountedAt<T>`), or a singleton's `Key`. Or a type, which nobody can create an entry of: the settings type of a mount, or every type that a mount or a segment's reference can point to. It names the pattern or the singleton and what can't be published or created ([Retired fields that are still needed](#retired-fields-that-are-still-needed)) |
-| `ARN0041` | A `[Computed]` property's getter reads a field of its own type with `[Visibility]` or `[PersonalData]`, and the property doesn't have that attribute (a warning; [Computed values' rules](#computed-values-rules)) |
+| `ARN0041` | A `[Computed]` property reads a field of its own type with `[Visibility]` or `[PersonalData]`, for more than whether it has a value, and doesn't have that attribute itself (a warning; [Computed values' rules](#computed-values-rules)) |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`

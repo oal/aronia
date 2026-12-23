@@ -594,7 +594,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
   every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.
 - Field visibility (M20-B): `[Computed]` values have rules of their own (`[Visibility]`, `[RequiresPermission]`, `[PersonalData]`), so what decides who gets a
-  value goes through `ContentTypeSchema.DocumentFields`, never `Fields` alone. A new path that builds documents for a reader goes through `DocumentShaper` (which drops
+  value goes through `ContentTypeSchema.DocumentFields`, never `Fields` alone. A computed property with a `[Visibility]` is `partial`: the generator writes its getter, which asks
+  the `ComputedAccess` that `ReadModel.Restrict` gives each instance it makes, so a new way to make instances for a reader does that too. A new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,

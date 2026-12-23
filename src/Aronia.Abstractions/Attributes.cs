@@ -331,7 +331,9 @@ public sealed class AllowedInAttribute<T1, T2, T3> : Attribute where T1 : ISite 
 /// value is stored and returned like an ordinary field, and has rules of its own: the ones of the fields it is computed from don't
 /// follow it. Give it <see cref="VisibilityAttribute"/>, <see cref="PersonalDataAttribute"/> or
 /// <see cref="RequiresPermissionAttribute{TPermission}"/> itself (the build warns, ARN0041, of a getter that reads a field with one of the
-/// first two and lacks it).
+/// first two and lacks it). With a <see cref="VisibilityAttribute"/> the property is <c>partial</c> and a private method computes it:
+/// <c>[Computed, Visibility("members")] public partial string? Teaser { get; }</c> with <c>private string? ComputeTeaser() => …;</c>. The
+/// generator writes the getter, which gives nothing on an instance read for someone the rule doesn't admit.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class ComputedAttribute : Attribute;
@@ -418,7 +420,7 @@ public sealed class PersonalDataAttribute : Attribute
     public string? Placeholder { get; set; }
 }
 
-/// <summary>Editing the field needs this permission (a type implementing <see cref="IPermission"/>). Recorded in the manifest; enforced with authorization. A webhook whose reader lacks it gets documents without the field; that is all it does on a computed value, which nobody edits.</summary>
+/// <summary>Editing the field needs this permission (a type implementing <see cref="IPermission"/>). Recorded in the manifest; enforced with authorization. A webhook whose reader lacks it gets documents without the field; that is all it does on a computed value, which nobody edits. It hides nothing from a site's readers: that is <see cref="VisibilityAttribute"/>.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class RequiresPermissionAttribute<TPermission> : Attribute where TPermission : IPermission;
 
@@ -593,7 +595,8 @@ public sealed class VisibilityGroupAttribute(string name) : Attribute
 /// doesn't admit gets the entry without the field (left out, never null), and the field is never indexed for search.
 /// <see cref="Visibility.Nobody"/> keeps a field for authoring only. Names are <see cref="Visibility.SignedIn"/> or
 /// declared visibility groups, any of which admits a reader (docs/spec/09-security.md#visibility). On a
-/// <see cref="ComputedAttribute"/> property as on a field: it doesn't take the rule from the fields it is computed from.
+/// <see cref="ComputedAttribute"/> property as on a field: it doesn't take the rule from the fields it is computed from, and the
+/// property is <c>partial</c>, so that a C# instance (a template's <c>Entry</c>) keeps the rule too.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = false)]
 public sealed class VisibilityAttribute(params string[] names) : Attribute

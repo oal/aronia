@@ -66,7 +66,9 @@ internal sealed record FieldModel(
     string? PersonalDataPlaceholder = null,
     EditorModel? Editor = null,
     bool NoStega = false,
-    EquatableArray<string> Visibility = default);
+    EquatableArray<string> Visibility = default,
+    // A partial computed property's type as C# writes it: the generator makes its getter.
+    string? GuardedType = null);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -136,7 +138,8 @@ internal sealed record TypeModel(
     string? Label = null,
     string? Description = null,
     EquatableArray<string> Visibility = default,
-    bool WriteMode = false)
+    bool WriteMode = false,
+    bool IsRecord = false)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -403,6 +406,16 @@ internal static class ModelParser
             {
                 continue;
             }
+            if (property.IsPartialDefinition || field.Visibility.Count > 0)
+            {
+                // Its getter would otherwise be code that runs for every reader of an instance (docs/spec/04-schema.md#computed-values-rules).
+                if (GuardProblem(type, property, compilation) is { } problem)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, problem));
+                    continue;
+                }
+                field = field with { GuardedType = property.Type.ToDisplayString(GuardedTypeFormat) };
+            }
             if (fields.Any(f => f.Key == field.Key))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, $"a field already has the key '{field.Key}'"));
@@ -511,7 +524,8 @@ internal static class ModelParser
             Label: display?.Name,
             Description: display?.Description,
             Visibility: visibility.ToEquatableArray(),
-            WriteMode: writeMode);
+            WriteMode: writeMode,
+            IsRecord: type.IsRecord);
     }
 
     /// <summary>
@@ -1960,6 +1974,32 @@ internal static class ModelParser
 
     private static bool HasAttribute(ISymbol symbol, string name) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
+
+    private static readonly SymbolDisplayFormat GuardedTypeFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>Why the generator can't write a computed property's getter, or null when it can.</summary>
+    private static string? GuardProblem(INamedTypeSymbol type, IPropertySymbol property, Compilation compilation)
+    {
+        var method = ComputeMethod(property.Name);
+        var shown = property.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        if (!property.IsPartialDefinition || property.PartialImplementationPart is not null)
+        {
+            return $"with a [Visibility] it is partial, so that a reader it doesn't admit gets nothing from an instance either: write 'public partial {shown} {property.Name} {{ get; }}' and compute the value in 'private {shown} {method}()'";
+        }
+        if (type.ContainingType is not null || !IsPartial(type))
+        {
+            return "a partial computed property is on a partial type that isn't inside another";
+        }
+        var computes = type.GetMembers(method).OfType<IMethodSymbol>().Where(m => m.Parameters.Length == 0 && m.TypeParameters.Length == 0).ToList();
+        return computes.Count == 1 && computes[0] is { ReturnsVoid: false, DeclaredAccessibility: Accessibility.Private } found
+            && compilation.HasImplicitConversion(found.ReturnType, property.Type)
+            ? null
+            : $"its value comes from a private method without parameters: 'private {shown} {method}()'";
+    }
+
+    /// <summary>The method that computes a partial computed property's value.</summary>
+    public static string ComputeMethod(string property) => "Compute" + property;
 
     private static bool IsPartial(INamedTypeSymbol type) =>
         type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax t &&

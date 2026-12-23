@@ -351,11 +351,15 @@ public sealed partial record Article : IPage<Article>
 
     /// <summary>A computed value with the rule of the field it reads.</summary>
     [Computed, Visibility("members")]
-    public string? MemberNoteLine => MemberNote is null ? null : $"Note: {MemberNote}";
+    public partial string? MemberNoteLine { get; }
+
+    private string? ComputeMemberNoteLine() => MemberNote is null ? null : $"Note: {MemberNote}";
 
     /// <summary>A computed value for authoring only.</summary>
     [Computed, Visibility(Visibility.Nobody)]
-    public string? EditorNoteLine => EditorNote is null ? null : $"Note: {EditorNote}";
+    public partial string? EditorNoteLine { get; }
+
+    private string? ComputeEditorNoteLine() => EditorNote is null ? null : $"Note: {EditorNote}";
 
     /// <summary>A computed value a webhook's reader gets with the permission only.</summary>
     [Computed, RequiresPermission<SeoPermission>]

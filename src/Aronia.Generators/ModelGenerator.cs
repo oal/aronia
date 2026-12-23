@@ -101,6 +101,12 @@ public sealed class ModelGenerator : IIncrementalGenerator
             hasErrors |= diagnostic.Severity == DiagnosticSeverity.Error;
         }
 
+        // Whatever else is wrong with the model: a partial property without its getter would be one error more for each.
+        foreach (var type in types.Where(t => t.Computed.Any(c => c.GuardedType is not null)))
+        {
+            context.AddSource($"{type.FullName.Replace("global::", "")}.Computed.g.cs", EmitGuarded(type));
+        }
+
         foreach (var group in types.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {
             foreach (var type in group)
@@ -697,6 +703,28 @@ public sealed class ModelGenerator : IIncrementalGenerator
         sb.Append("    public const string Sdl = \"\"\"\"\"\n");
         sb.Append(sdl);
         sb.Append("\"\"\"\"\";\n");
+        sb.Append("}\n");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The getters of a type's partial computed properties: what the type's own method computes, or nothing where the reader the instance was
+    /// read for isn't admitted to the value (docs/spec/04-schema.md#computed-values-rules).
+    /// </summary>
+    private static string EmitGuarded(TypeModel type)
+    {
+        const string Serialization = "global::Aronia.Serialization.";
+        var fullName = type.FullName.Replace("global::", "");
+        var dot = fullName.LastIndexOf('.');
+        var sb = new StringBuilder(Header(dot < 0 ? null : fullName.Substring(0, dot)));
+        sb.Append("partial ").Append(type.IsRecord ? "record" : "class").Append(' ').Append(fullName.Substring(dot + 1)).Append(" : ").Append(Serialization).Append("IComputedAccess\n{\n");
+        sb.Append("    private ").Append(Serialization).Append("ComputedAccess __computedAccess;\n\n");
+        sb.Append("    void ").Append(Serialization).Append("IComputedAccess.Restrict(").Append(Serialization).Append("ComputedAccess access) => __computedAccess = access;\n");
+        foreach (var field in type.Computed.Where(c => c.GuardedType is not null))
+        {
+            sb.Append("\n    public partial ").Append(field.GuardedType).Append(' ').Append(field.PropertyName).Append(" =>\n        __computedAccess.Hides(").Append(Literal(field.Key)).Append(") ? ")
+                .Append(field.Kind == "list" ? "[]" : "default").Append(" : ").Append(ModelParser.ComputeMethod(field.PropertyName)).Append("();\n");
+        }
         sb.Append("}\n");
         return sb.ToString();
     }

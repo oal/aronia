@@ -337,8 +337,9 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     /// <param name="query">The read is a list's (a query): a missing include goes in the query.</param>
     /// <param name="template">The read is a page a template renders (its includes apply): a missing include goes there.</param>
     /// <param name="includes">The read's declared includes, which know the classes that render model types.</param>
-    /// <param name="projectedFor">For a typed projection, whose computed properties are the stored values: the reader it is for.</param>
-    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes, Reader? projectedFor = null)
+    /// <param name="reader">Who the read is for: the instances' computed properties give nothing where they don't admit it.</param>
+    /// <param name="projected">The read is a typed projection's, whose computed properties are the stored values.</param>
+    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes, Reader reader, bool projected = false)
     {
         var key = (string)document["type"]!;
         if (Code.FindTypeOrAlias(key) is not { } type)
@@ -351,7 +352,8 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         {
             Declared = includes,
             OwnerType = _byKey[type.Key].ClrType,
-            ProjectedFor = projectedFor,
+            Reader = reader,
+            Projected = projected,
         });
     }
 
@@ -397,11 +399,40 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         }
         var info = _byKey[type.Key];
         var instance = FieldJson.Read(level, current, info.FromFields);
-        if (level is Level { ProjectedFor: { } reader })
+        if (level is Level at)
         {
-            AttachComputedValues(instance, type, ReadType(type), info.ClrType, fields, current, reader);
+            Restrict(instance, type, at.Reader);
+            if (at.Projected)
+            {
+                AttachComputedValues(instance, type, ReadType(type), info.ClrType, fields, current, at.Reader);
+            }
         }
         return instance;
+    }
+
+    /// <summary>
+    /// Tells an instance which of its computed values the reader doesn't get: its getters run on the fields it was read with, which may be
+    /// everyone's (docs/spec/04-schema.md#computed-values-rules). The code's rule and the applied schema's both hold.
+    /// </summary>
+    private void Restrict(object instance, ContentTypeSchema type, Reader reader)
+    {
+        if (instance is not IComputedAccess access)
+        {
+            return;
+        }
+        var read = ReadType(type);
+        List<string>? hidden = null;
+        foreach (var field in type.Computed)
+        {
+            if (!field.Admits(reader) || read?.Computed.FirstOrDefault(c => c.Key == field.Key)?.Admits(reader) == false)
+            {
+                (hidden ??= []).Add(field.Key);
+            }
+        }
+        if (hidden is not null)
+        {
+            access.Restrict(new ComputedAccess(hidden));
+        }
     }
 
     /// <summary>Where an include that is missing would be declared.</summary>
@@ -428,8 +459,11 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         /// <summary>The C# type of the owner (the entry read, or the component a view renders), for naming its renderer.</summary>
         public Type? OwnerType { get; init; }
 
-        /// <summary>The reader of a typed projection, which reads the stored computed values of each level it builds; null for any other read.</summary>
-        public Reader? ProjectedFor { get; init; }
+        /// <summary>Who the read is for.</summary>
+        public required Reader Reader { get; init; }
+
+        /// <summary>Whether it is a typed projection, which reads the stored computed values of each level it builds.</summary>
+        public bool Projected { get; init; }
 
         private FieldSelection? Of(string key) =>
             selection is null ? null
@@ -446,7 +480,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             {
                 return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared)
                 {
-                    Included = Included, Declared = Declared, OwnerType = OwnerType, ProjectedFor = ProjectedFor,
+                    Included = Included, Declared = Declared, OwnerType = OwnerType, Reader = Reader, Projected = Projected,
                 };
             }
             var type = model.Code.FindTypeOrAlias(component);
@@ -455,12 +489,12 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
                 : type?.RenamedFrom.FirstOrDefault(inner.Fragments.ContainsKey) is { } earlier ? inner.ForComponent(earlier)
                 : inner.ForComponent(component);
             return Included
-                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType, ProjectedFor = ProjectedFor }
+                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType, Reader = Reader, Projected = Projected }
                 : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView)
                 {
                     Declared = Declared,
                     OwnerType = type is not null && model._byKey.TryGetValue(type.Key, out var info) ? info.ClrType : null,
-                    ProjectedFor = ProjectedFor,
+                    Reader = Reader, Projected = Projected,
                 };
         }
 
@@ -503,7 +537,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             model.Code.FindTypeOrAlias(type) is { } target
                 ? model.Read(target, fields, new Level(model, target, Of(field)?.Expand?.ForEntryType(type), owner, [.. path, PropertyName(field)], declared)
                 {
-                    Included = true, Declared = Declared, OwnerType = OwnerType, ProjectedFor = ProjectedFor,
+                    Included = true, Declared = Declared, OwnerType = OwnerType, Reader = Reader, Projected = Projected,
                 })
                 : null;
 

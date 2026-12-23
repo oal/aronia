@@ -11,7 +11,7 @@ namespace Aronia.Generators;
 /// <summary>
 /// Finds a <c>[Computed]</c> property whose getter reads a field with <c>[Visibility]</c> or <c>[PersonalData]</c> of its own type and that
 /// doesn't declare that rule itself (docs/spec/04-schema.md#computed-values-rules): the value is stored, and goes to every reader. Only what the
-/// getter names is seen, not what a method it calls reads. <c>[RequiresPermission]</c> is left out: it is mostly about who writes a field, and
+/// getter (or a partial property's method) names is seen, not what a method it calls reads, and a bool that only says whether the field has a value is fine. <c>[RequiresPermission]</c> is left out: it is mostly about who writes a field, and
 /// nobody writes a computed value.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -35,7 +35,7 @@ public sealed class ComputedRuleAnalyzer : DiagnosticAnalyzer
 
     private static void Check(OperationBlockAnalysisContext context)
     {
-        if (context.OwningSymbol is not IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol computed } || !Has(computed, "Computed"))
+        if (ComputedBy(context.OwningSymbol) is not { } computed)
         {
             return;
         }
@@ -47,7 +47,8 @@ public sealed class ComputedRuleAnalyzer : DiagnosticAnalyzer
         var reported = new HashSet<string>(StringComparer.Ordinal);
         foreach (var read in context.OperationBlocks.SelectMany(b => b.DescendantsAndSelf()).OfType<IPropertyReferenceOperation>())
         {
-            if (read.Instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } || Named(read))
+            if (read.Instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } || Named(read)
+                || (computed.Type.SpecialType == SpecialType.System_Boolean && OnlyTestedForNull(read)))
             {
                 continue;
             }
@@ -59,6 +60,42 @@ public sealed class ComputedRuleAnalyzer : DiagnosticAnalyzer
                 }
             }
         }
+    }
+
+    /// <summary>The computed property a getter is of, or a partial one's method computes; null for anything else.</summary>
+    private static IPropertySymbol? ComputedBy(ISymbol owner) => owner switch
+    {
+        IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property } when Has(property, "Computed") => property,
+        IMethodSymbol { MethodKind: MethodKind.Ordinary, Parameters.Length: 0 } method =>
+            method.ContainingType.GetMembers().OfType<IPropertySymbol>().FirstOrDefault(p => ModelParser.ComputeMethod(p.Name) == method.Name && p.IsPartialDefinition && Has(p, "Computed")),
+        _ => null,
+    };
+
+    /// <summary>Whether a read is only compared with null (<c>Email is not null</c>, <c>Email != null</c>, <c>Age.HasValue</c>), so a bool says no more than whether there is a value.</summary>
+    private static bool OnlyTestedForNull(IOperation read)
+    {
+        var parent = read.Parent;
+        while (parent is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
+        {
+            read = parent;
+            parent = parent.Parent;
+        }
+        return parent switch
+        {
+            IIsPatternOperation test => IsNull(test.Pattern),
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test => IsNullConstant(test.LeftOperand == read ? test.RightOperand : test.LeftOperand),
+            IPropertyReferenceOperation { Property: { Name: "HasValue", ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } } => true,
+            _ => false,
+        };
+
+        static bool IsNull(IPatternOperation pattern) => pattern switch
+        {
+            INegatedPatternOperation not => IsNull(not.Pattern),
+            IConstantPatternOperation constant => IsNullConstant(constant.Value),
+            _ => false,
+        };
+
+        static bool IsNullConstant(IOperation operation) => operation.ConstantValue is { HasValue: true, Value: null };
     }
 
     /// <summary>In <c>nameof</c>, which reads nothing.</summary>

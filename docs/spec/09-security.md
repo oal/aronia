@@ -1112,7 +1112,7 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
   and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
   for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has
-  it `null` (a list empty).
+  it `null` (a list empty). A computed value's property is `partial`, so that an instance keeps its rule ([04](04-schema.md#computed-values-rules)).
 - **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
   never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
   has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a

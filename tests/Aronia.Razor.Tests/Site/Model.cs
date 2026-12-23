@@ -84,6 +84,12 @@ public sealed partial record Story : IPage<Story>
     public Component<Banner>? Feature { get; init; }
 
     public Seo Seo { get; init; } = new();
+
+    /// <summary>For signed-in visitors, from a heading everyone gets.</summary>
+    [Computed, Visibility(Visibility.SignedIn)]
+    public partial string? InsideLine { get; }
+
+    private string ComputeInsideLine() => $"Inside: {Heading}";
 }
 
 /// <summary>A page type that the site's template for every page renders.</summary>
