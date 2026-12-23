@@ -201,7 +201,7 @@ public sealed class Selection
             // A type only the applied model has: shaping leaves out every field, so none is read.
             return new KeptFieldKeys(keys);
         }
-        foreach (var computed in type.Computed)
+        foreach (var computed in type.Computed.Where(c => c.Admits(reader)))
         {
             keys.Add(computed.Key);
         }

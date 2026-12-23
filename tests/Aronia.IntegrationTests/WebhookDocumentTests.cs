@@ -78,11 +78,11 @@ public sealed class WebhookDocumentTests
         var published = await WebhookAsync(host, new JsonObject
         {
             ["name"] = "published", ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray("article"), ["include"] = "document",
-            ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-01-01" } }, ["select"] = "heading,seo",
+            ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-01-01" } }, ["select"] = "heading,seo,seoLine",
         }, hooks);
         var view = (await host.Authoring.GetJson($"webhooks/{published}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("document", (string?)view["include"]);
-        Assert.Equal("heading,seo", (string?)view["select"]);
+        Assert.Equal("heading,seo,seoLine", (string?)view["select"]);
         Assert.Equal("service", (string?)view["reader"]!["kind"]);
 
         var old = await Entries.CreateAndPublishAsync(host, Entries.Article("old", "Old", author, parent: root, extra: new JsonObject { ["publishedOn"] = "2026-01-01" }));
@@ -98,6 +98,7 @@ public sealed class WebhookDocumentTests
         Assert.NotNull((string?)document["version"]);
         Assert.Equal("Fresh", (string?)document["body"]!["fields"]!["heading"]);
         Assert.Equal("Search title", (string?)document["body"]!["fields"]!["seo"]!["title"]);
+        Assert.Equal("SEO: Search title", (string?)document["body"]!["fields"]!["seoLine"]);
         Assert.Null(document["body"]!["fields"]!["summary"]);
         Assert.False(((JsonObject)document["body"]!["fields"]!).ContainsKey("summary"));
         Assert.Equal($"msg_{Guid.Parse((string)Data(delivery)["id"]!):N}_en", (string?)delivery["messageId"]);
@@ -118,6 +119,7 @@ public sealed class WebhookDocumentTests
         var body = (JsonObject)Data(items.Single(x => EntryOf(x) == again))["document"]!["body"]!;
         Assert.Equal("Again", (string?)body["fields"]!["heading"]);
         Assert.False(((JsonObject)body["fields"]!).ContainsKey("seo"));
+        Assert.False(((JsonObject)body["fields"]!).ContainsKey("seoLine"));
     }
 
     [Fact]

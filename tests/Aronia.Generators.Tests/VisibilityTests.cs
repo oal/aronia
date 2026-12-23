@@ -86,19 +86,53 @@ public sealed class VisibilityTests
     }
 
     [Fact]
-    public void Computed_values_are_public_and_refuse_visibility()
+    public void Writes_a_computed_values_rules_into_the_manifest()
     {
         var run = Run("""
             [assembly: VisibilityGroup("members")]
+            public sealed class SeoPermission : IPermission;
             [Entry("note")]
             public sealed partial record Note : IEntry
             {
                 [Title] public required string Title { get; init; }
-                [Computed, Visibility("members")] public string? TitleUpper => Title.ToUpperInvariant();
+                [Computed, Visibility("members")] public string? Inside => Title;
+                [Computed, Visibility(Visibility.Nobody)] public IReadOnlyList<string> Words => Title.Split(' ');
+                [Computed, PersonalData, RequiresPermission<SeoPermission>] public int Length => Title.Length;
+                [Computed] public string Open => Title;
             }
             """);
-        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0036");
-        Assert.Contains("computed value is a public stored field", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var note = Aronia.Schema.ContentSchema.Parse(ManifestOf(run.Source("aronia.schema.g.cs"))).FindType("note")!;
+        Assert.Equal(["title", "inside", "words", "length", "open"], note.DocumentFields.Select(f => f.Key));
+        Assert.Equal(["members||False", "nobody||False", "|SeoPermission|True", "||False"],
+            note.Computed.Select(c => $"{string.Join(',', c.Visibility?.Names ?? [])}|{string.Join(',', c.RequiredPermissions)}|{c.PersonalData}"));
+    }
+
+    [Theory]
+    [InlineData("PersonalData(Placeholder = \"x-{hash}\")", "ARN0029", "takes no placeholder")]
+    [InlineData("Visibility(\"members\")", "ARN0036", "isn't a declared visibility group")]
+    [InlineData("Visibility(Visibility.SignedIn)", null, null)]
+    [InlineData("PersonalData", null, null)]
+    public void A_computed_values_rules_are_checked_as_a_fields(string rule, string? id, string? message)
+    {
+        var run = Run($$"""
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                [Computed, {{rule}}] public string? Line => Title;
+            }
+            """);
+        var found = run.GeneratorDiagnostics.Concat(run.CompileErrors).ToList();
+        if (id is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        var diagnostic = Assert.Single(found);
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Contains(message!, diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -128,7 +162,7 @@ public sealed class VisibilityTests
     }
 
     [Theory]
-    // Inside a component or a plain object, on a computed value, the title, a route pattern's field.
+    // Inside a component or a plain object, on a computed value that can't be left out, the title, a route pattern's field.
     [InlineData("[Component(\"c\")] public sealed partial record C : IComponent { [Visibility(\"signedIn\")] public string? Text { get; init; } }")]
     [InlineData("public sealed record Box { [Visibility(\"signedIn\")] public string? Text { get; init; } }\n[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } public Box? Box { get; init; } }")]
     [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title, Visibility(\"signedIn\")] public string? Title { get; init; } }")]

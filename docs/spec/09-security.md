@@ -1000,9 +1000,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
   can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
   `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A computed value is a stored field of its
-  own, public by default and not automatically restricted by the visibility of fields it derives from: `[Visibility]`
-  is refused on a computed property (derive it only from fields the intended readers may see, or narrow the entry's
-  visibility).
+  own: it takes a `[Visibility]` as a field does, and none from the fields it is computed from (the build warns,
+  [04](04-schema.md#computed-values-rules)).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
   refuses one to an entry that isn't live ([03](03-content-model.md#references)). A schema plan's step that makes a
@@ -1107,9 +1106,9 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
-- **Where it goes.** `[Visibility]` on an entry type's own field (`signedIn`, declared groups, or `Visibility.Nobody`
-  alone), recorded as `fields[].visibility` in the manifest (names sorted). The generator refuses it (ARN0036) on a
-  component's or plain object's field, a computed value, the `[Title]` field, a field the type's route pattern names
+- **Where it goes.** `[Visibility]` on an entry type's own field or computed value (`signedIn`, declared groups, or `Visibility.Nobody`
+  alone), recorded as `fields[].visibility` (`computed[].visibility`) in the manifest (names sorted). The generator refuses it (ARN0036) on a
+  component's or plain object's field, the `[Title]` field, a field the type's route pattern names
   (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
   and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
   for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has

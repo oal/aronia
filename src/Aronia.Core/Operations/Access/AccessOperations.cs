@@ -102,7 +102,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
     {
         var actor = ctx.Actor;
         var schema = ctx.Schema;
-        var fieldPermissions = schema.Types.SelectMany(t => t.Fields).SelectMany(f => f.RequiredPermissions).Distinct(StringComparer.Ordinal);
+        var fieldPermissions = schema.Types.SelectMany(t => t.DocumentFields).SelectMany(f => f.RequiredPermissions).Distinct(StringComparer.Ordinal);
         var permissions = Permissions.BuiltIn.Concat(fieldPermissions.Order(StringComparer.Ordinal)).Where(actor.HasPermission).Distinct(StringComparer.Ordinal).ToList();
 
         // The operations the actor may run at all: the executor's own policy, asked without an input.

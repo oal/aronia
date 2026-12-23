@@ -587,7 +587,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
   missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
   every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.
-- Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
+- Field visibility (M20-B): `[Computed]` values have rules of their own (`[Visibility]`, `[RequiresPermission]`, `[PersonalData]`), so what decides who gets a
+  value goes through `ContentTypeSchema.DocumentFields`, never `Fields` alone. A new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,

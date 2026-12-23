@@ -342,7 +342,7 @@ public sealed class SiteReader
         var items = new List<EntryValue<TResult>>();
         foreach (var item in result.Body!["items"]!.AsArray().OfType<JsonObject>())
         {
-            var entry = (T)Model.ReadEntry(item, selection, query: true, template: false, _includes, computedValues: true)!;
+            var entry = (T)Model.ReadEntry(item, selection, query: true, template: false, _includes, projectedFor: Scope.Reader)!;
             var value = projection.Read(entry);
             if (projection.HasComputed)
             {

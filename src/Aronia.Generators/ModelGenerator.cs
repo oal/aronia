@@ -425,7 +425,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         return node;
     }
 
-    /// <summary>A computed field: its key and value shape (it has no default, constraints or localization).</summary>
+    /// <summary>A computed field: its key, value shape and rules (it has no default, constraints or localization).</summary>
     private static JNode BuildComputed(FieldModel field, IReadOnlyDictionary<string, EnumModel> enums)
     {
         var node = new JObject()
@@ -434,6 +434,18 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Add("format", field.Format)
             .Add("nullable", field.Nullable);
         AddValueShape(node, field, enums);
+        if (field.Permission is { } permission)
+        {
+            node.Add("requiresPermission", permission);
+        }
+        if (field.PersonalData)
+        {
+            node.Add("personalData", true);
+        }
+        if (field.Visibility.Count > 0)
+        {
+            node.Add("visibility", new JArray(field.Visibility.Select(v => (JNode)new JString(v))));
+        }
         return node;
     }
 

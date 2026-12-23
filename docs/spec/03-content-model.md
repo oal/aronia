@@ -834,6 +834,11 @@ validation computed, and so runs the code once for each document. Sync sets such
 ([11](11-dx-testing.md#environment-sync)). Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
+A computed value has **rules of its own**: `[Visibility]`, `[RequiresPermission]` and `[PersonalData]` on the property hold for it as for a
+stored field ([04](04-schema.md#computed-values-rules)). It doesn't take them from the fields it is computed from, which would hide a word
+count because the text is for members. The build warns (`ARN0041`) of a getter that reads a field with a visibility or personal data when the
+value doesn't declare the same.
+
 ## Assets
 
 - An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).

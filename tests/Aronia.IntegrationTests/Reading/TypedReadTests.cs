@@ -1501,6 +1501,24 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_projection_reads_a_computed_value_with_a_visibility_as_nothing_where_it_doesnt_admit_the_reader()
+    {
+        await using var host = await StartAsync();
+        var anonymous = await OpenAsync(host);
+        // Heading is everyone's, so the getters could work the values out: the rule is theirs, not the heading's.
+        var hidden = Assert.Single(await anonymous.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.InsideLine, e.InsideWords, e.Heading }).ToListAsync(Ct));
+        Assert.Equal((null, 0, "The ridge"), (hidden.Value.InsideLine, hidden.Value.InsideWords.Count, hidden.Value.Heading));
+        Assert.DoesNotContain(hidden.Document["fields"]!.AsObject(), f => f.Key.StartsWith("inside", StringComparison.Ordinal));
+        Assert.False(anonymous.Personal);
+
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var read = Assert.Single(await signedIn.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.InsideLine, e.InsideWords }).ToListAsync(Ct));
+        Assert.Equal("Inside: The ridge", read.Value.InsideLine);
+        Assert.Equal(["The", "ridge"], read.Value.InsideWords);
+        Assert.True(signedIn.Personal);
+    }
+
+    [Fact]
     public async Task An_entry_of_a_type_the_model_does_not_know_returns_no_fields_by_a_selection_as_before()
     {
         await using var host = await StartAsync();

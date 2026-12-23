@@ -638,7 +638,7 @@ internal static class ModelParser
                 yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
-            foreach (var field in type.Fields.Where(f => f.Visibility.Count > 0))
+            foreach (var field in type.Fields.Concat(type.Computed).Where(f => f.Visibility.Count > 0))
             {
                 if (type.Kind == "component")
                 {
@@ -1056,10 +1056,13 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
-            if (HasAttribute(property, VisibilityAttribute))
+            // Rules of its own, as a field's (docs/spec/04-schema.md#computed-values-rules): what it is computed from gives it none.
+            var computedVisibility = ReadFieldVisibility(property, nested: false, kind == "list" || clrNullable, location, diagnostics);
+            var personal = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.PersonalDataAttribute");
+            if (personal?.NamedArguments.Any(a => a.Key == "Placeholder") == true)
             {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
-                    "a computed value is a public stored field, so [Visibility] goes on fields and types, not on a computed value; narrow the fields it derives from or the entry"));
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.PersonalDataUnscrubbable, location, property.Name,
+                    "a computed value takes no placeholder (sync leaves it out, and it is computed again from the scrubbed fields)"));
             }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
@@ -1071,7 +1074,10 @@ internal static class ModelParser
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
                 kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
                 EnumName: enumName, ItemKind: itemKind, ItemFormat: itemFormat, ItemAccessor: itemAccessor, ItemType: itemType,
-                Location: LocationInfo.From(location));
+                Location: LocationInfo.From(location),
+                Permission: PermissionOf(property),
+                PersonalData: personal is not null,
+                Visibility: computedVisibility.ToEquatableArray());
         }
         var isList = kind is "refs" or "components" or "list";
         if (isList && clrNullable)
@@ -1137,15 +1143,7 @@ internal static class ModelParser
 
         // Constraints on a list apply to its items, except [MaxItems].
         var valueKind = kind == "list" ? itemKind! : kind;
-        string? permission = null;
-        foreach (var attribute in property.GetAttributes())
-        {
-            if (attribute.AttributeClass is { IsGenericType: true } permissionAttribute &&
-                permissionAttribute.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
-            {
-                permission = permissionAttribute.TypeArguments[0].Name;
-            }
-        }
+        var permission = PermissionOf(property);
 
         var allowedNodes = ImmutableArray<string>.Empty;
         var allowedMarks = ImmutableArray<string>.Empty;
@@ -1336,6 +1334,11 @@ internal static class ModelParser
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray());
     }
+
+    /// <summary>The permission a field's or a computed value's <c>[RequiresPermission&lt;T&gt;]</c> names, or null.</summary>
+    private static string? PermissionOf(IPropertySymbol property) => property.GetAttributes().Select(a => a.AttributeClass)
+        .LastOrDefault(a => a is { IsGenericType: true } && a.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
+        ?.TypeArguments[0].Name;
 
     /// <summary>
     /// A field's visibility (<c>[Visibility]</c> on the property, M20-B): who reads it on the Query API, as declared
