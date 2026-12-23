@@ -231,7 +231,8 @@ public sealed class CompleteModelTests
     public async Task Terms_may_nest_many_levels_and_still_without_cycles()
     {
         await using var host = await Hosts.StartAsync();
-        const int levels = 400;
+        // In one transaction, which holds back the event log for the other tests on the server: enough levels, and no more.
+        const int levels = 100;
         var steps = new JsonArray([.. Enumerable.Range(0, levels).Select(i => (JsonNode)new JsonObject
         {
             ["create"] = "tag", ["key"] = $"t{i}",
@@ -252,7 +253,7 @@ public sealed class CompleteModelTests
 
         // Published: the write was accepted while the chain was broken in the middle, and publishing it once it isn't is refused.
         var other = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Other", ["parent"] = terms[^1] } });
-        await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'was' WHERE field_path = 'parent' AND from_entry_id = $1::uuid", terms[200]);
+        await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'was' WHERE field_path = 'parent' AND from_entry_id = $1::uuid", terms[50]);
         (await Cs.PatchAsync(host, terms[0], null, new JsonObject { ["parent"] = other })).Expect(HttpStatusCode.OK);
         await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'parent' WHERE field_path = 'was'");
         cycle = (await host.Authoring.PostJson($"entries/{terms[0]}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
