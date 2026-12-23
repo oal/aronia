@@ -1205,7 +1205,7 @@ internal static class SchemaApplication
 
     /// <summary>
     /// A visibility group's rename: every stored value that names it, rewritten value by value in the canonical form
-    /// (<see cref="VisibilityRule.Rename"/>), and read tokens' groups. Readers see the same content as before.
+    /// (<see cref="VisibilityRule.Rename"/>), read tokens' groups, and the visibilities in events. Readers see the same content as before.
     /// </summary>
     private static async ValueTask RenameGroupAsync(OperationContext ctx, string from, string to, List<string> tags, CancellationToken ct)
     {
@@ -1219,6 +1219,7 @@ internal static class SchemaApplication
             }
         }
         await ctx.Content.RenameTokenGroupAsync(from, to, ct).ConfigureAwait(false);
+        await ctx.Content.RenameEventGroupAsync(from, to, ct).ConfigureAwait(false);
         // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all.
         tags.AddRange(SiteTags(ctx));
     }

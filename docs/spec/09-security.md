@@ -1056,7 +1056,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   then says `restricted`. A singleton the reader isn't admitted to is still `not_found`. Typed reads: `ResolveAsync`
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
-  attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
+  attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values, read tokens' groups and the
+  visibilities in `entry.visibilityChanged` events (so a consumer that polls the feed after it is still told of what the group lost), and
   purges the site (`s:{site}` and `x:{site}`, where `s:` is the revalidation contract's tag for the whole site, and since
   the M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with

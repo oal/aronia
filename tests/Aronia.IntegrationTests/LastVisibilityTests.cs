@@ -360,4 +360,56 @@ public sealed class LastVisibilityTests
         (await publisher.PostJson($"entries/{inside}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
         Assert.Equal("public", await EffectiveAsync(host, inside));
     }
+
+    /// <summary>The feed read after a deploy renames a group still tells its readers of what the group lost before it, and only them.</summary>
+    [Fact]
+    public async Task A_group_renamed_since_a_page_was_narrowed_is_still_told()
+    {
+        EditedModel.Use(m =>
+        {
+            var group = m["visibilityGroups"]!.AsArray().Single(g => (string?)g!["key"] == "members")!.AsObject();
+            group["key"] = "subscribers";
+            group.Remove("renamedFrom");
+            NameSubscribers(m);
+        });
+        await using var host = await EditedModel.StartAsync();
+        var home = await PageAsync(host, "home", null);
+        var narrowed = await PageAsync(host, "narrowed", home, "subscribers");
+        await PostAsync(host, narrowed, "visibility", Visible("staff"));
+
+        EditedModel.Use(_ => { });
+        await using var after = await host.RestartAsync();
+        await SchemaPlanTests.ApplyAsync(after, allowDestructive: true);
+        var member = await MemberTokenAsync(after);
+        var marker = await PageAsync(after, "marker", home);
+
+        Assert.Contains(narrowed, Of((await FeedAsync(after, marker, token: member)).Items, "remove"));
+        Assert.DoesNotContain((await FeedAsync(after, marker)).Items, i => (string?)i["id"] == narrowed);
+        Assert.Equal(0, await Database.ScalarAsync(after, "SELECT count(*) FROM aronia.events WHERE type = 'entry.visibilityChanged' AND CAST(payload AS text) LIKE '%subscribers%'"));
+    }
+
+    private static void NameSubscribers(JsonNode? node)
+    {
+        if (node is JsonArray list)
+        {
+            foreach (var item in list)
+            {
+                NameSubscribers(item);
+            }
+        }
+        else if (node is JsonObject o)
+        {
+            foreach (var (key, value) in o.ToList())
+            {
+                if (key == "visibility" && value is JsonArray names)
+                {
+                    o[key] = new JsonArray([.. names.Select(n => (JsonNode)((string?)n == "members" ? "subscribers" : (string)n!))]);
+                }
+                else
+                {
+                    NameSubscribers(value);
+                }
+            }
+        }
+    }
 }

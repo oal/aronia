@@ -247,6 +247,18 @@ internal sealed partial class PostgresContentStore
             """,
             ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
 
+    public async ValueTask RenameEventGroupAsync(string from, string to, CancellationToken ct) =>
+        // A group's key is letters and digits, so quoted it is a whole name.
+        await WriteAsync(
+            """
+            UPDATE events SET payload = payload || (
+                SELECT jsonb_object_agg(key, replace(value::text, '"' || $1 || '"', '"' || $2 || '"')::jsonb) FROM jsonb_each(payload)
+                WHERE key IN ('visibility', 'effective', 'previous'))
+            WHERE type = 'entry.visibilityChanged'
+              AND strpos(concat(payload -> 'visibility', payload -> 'effective', payload -> 'previous'), '"' || $1 || '"') > 0
+            """,
+            ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
         await ListAsync(
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id, " +

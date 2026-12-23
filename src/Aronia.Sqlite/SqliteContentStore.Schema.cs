@@ -197,6 +197,19 @@ internal sealed partial class SqliteContentStore
             """,
             ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
 
+    public async ValueTask RenameEventGroupAsync(string from, string to, CancellationToken ct) =>
+        // A group's key is letters and digits, so quoted it is a whole name. json_replace adds nothing an event doesn't say.
+        await WriteAsync(
+            """
+            UPDATE events SET payload = json_replace(payload,
+                '$.visibility', json(replace(payload -> '$.visibility', '"' || $1 || '"', '"' || $2 || '"')),
+                '$.effective', json(replace(payload -> '$.effective', '"' || $1 || '"', '"' || $2 || '"')),
+                '$.previous', json(replace(payload -> '$.previous', '"' || $1 || '"', '"' || $2 || '"')))
+            WHERE type = 'entry.visibilityChanged'
+              AND instr(coalesce(payload -> '$.visibility', '') || coalesce(payload -> '$.effective', '') || coalesce(payload -> '$.previous', ''), '"' || $1 || '"') > 0
+            """,
+            ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
         await ListAsync(
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id, " +
