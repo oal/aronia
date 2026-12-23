@@ -43,7 +43,7 @@ public sealed class RichTextFixtureTests
 
         var document = JsonNode.Parse("""
             { "type": "doc", "content": [ { "type": "blockquote", "content": [ { "type": "codeBlock", "attrs": { "language": "cs" }, "content": [ { "type": "text", "text": "a < b" } ] } ] },
-              { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "bold" }, { "type": "link", "attrs": { "kind": "external", "href": "https://example.com" } } ] } ] } ] }
+              { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "bold" }, { "type": "link", "attrs": { "kind": "external", "href": "https://example.com", "newTab": true } } ] } ] } ] }
             """)!.AsObject();
         var html = await RenderAsync(host, "main", "en", document, p =>
         {
@@ -65,7 +65,8 @@ public sealed class RichTextFixtureTests
                     b.OpenElement(0, "a");
                     b.AddAttribute(1, "href", mark.Href);
                     b.AddAttribute(2, "rel", "external");
-                    b.AddContent(3, mark.Content);
+                    b.AddAttribute(3, "data-new-tab", mark.NewTab ? "yes" : null);
+                    b.AddContent(4, mark.Content);
                     b.CloseElement();
                 }
                 else
@@ -75,7 +76,7 @@ public sealed class RichTextFixtureTests
             });
             p[nameof(RichTextView.Class)] = "text";
         });
-        Assert.Equal("""<div class="text"><blockquote><figure>cs:5</figure></blockquote><p><strong><a href="https://example.com" rel="external">x</a></strong></p></div>""", html);
+        Assert.Equal("""<div class="text"><blockquote><figure>cs:5</figure></blockquote><p><strong><a href="https://example.com" rel="external" data-new-tab="yes">x</a></strong></p></div>""", html);
 
         static void Same(JsonNode? expected, string actual) => Assert.Equal(FixtureTests.Plain((string)expected!), FixtureTests.Plain(actual));
     }

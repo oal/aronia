@@ -224,6 +224,17 @@ describe("toMarkdown", () => {
     expect(toMarkdown(doc)).toBe(':::card{#a title="Two words"}\nHi\n:::');
   });
 
+  it("drops a link's newTab and says so when asked", () => {
+    const doc: RichText = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }] }] }],
+    };
+    const warnings: string[] = [];
+    expect(toMarkdown(doc, { warnings })).toBe("[Read](https://example.com)");
+    expect(warnings).toEqual(["newTab"]);
+  });
+
   it("drops what Markdown can't express and keeps the text", () => {
     const doc: RichText = {
       type: "doc",

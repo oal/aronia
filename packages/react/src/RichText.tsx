@@ -186,7 +186,15 @@ function wrap(mark: Mark, inner: ReactNode, context: Context): ReactNode {
     case "link": {
       const href = linkHref(mark, context.links);
       if (href === null) return inner;
-      return createElement("a", { href, ...(mark.attrs.title ? { title: mark.attrs.title } : {}) }, inner);
+      return createElement(
+        "a",
+        {
+          href,
+          ...(mark.attrs.newTab === true ? { target: "_blank", rel: "noopener" } : {}),
+          ...(mark.attrs.title ? { title: mark.attrs.title } : {}),
+        },
+        inner,
+      );
     }
   }
 }

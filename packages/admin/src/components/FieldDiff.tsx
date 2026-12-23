@@ -38,23 +38,40 @@ import { sizeText } from "../model/assets.js";
 /** Entries referenced in a diff, by id: their title and type, or null when they couldn't be read. */
 export type Titles = ReadonlyMap<string, { title: string | null; type: string } | null>;
 
-/** A link in reviewed rich text: an external one opens in a new tab; an internal one names the entry it links to. */
-export const reviewMarks: RichTextMarks = {
-  link: ({ mark, children }) =>
-    mark.attrs.kind === "external" ? (
-      isSafeHref(mark.attrs.href) ? (
-        <a href={mark.attrs.href} target="_blank" rel="noreferrer noopener">
-          {children}
-        </a>
-      ) : (
-        <>{children}</>
-      )
-    ) : (
-      <InternalLink id={mark.attrs.ref.id} query={mark.attrs.query} anchor={mark.attrs.anchor}>
+/** A link in reviewed rich text: an external one opens in a new tab; an internal one names the entry it links to. A link
+ * that opens in a new tab in the content says so with a mark, so a reviewer sees that choice and screen readers hear it. */
+function NewTabMark() {
+  const { t } = useI18n();
+  return (
+    <>
+      {" "}
+      <span className="new-tab-mark" aria-hidden="true">
+        ↗
+      </span>
+      <span className="visually-hidden"> ({t("diff.newTab")})</span>
+    </>
+  );
+}
+
+function ReviewLink({ mark, children }: { mark: Extract<Mark, { type: "link" }>; children: React.ReactNode }) {
+  if (mark.attrs.kind === "external") {
+    if (!isSafeHref(mark.attrs.href)) return <>{children}</>;
+    return (
+      <a href={mark.attrs.href} target="_blank" rel="noreferrer noopener">
         {children}
-      </InternalLink>
-    ),
-};
+        {mark.attrs.newTab === true ? <NewTabMark /> : null}
+      </a>
+    );
+  }
+  return (
+    <InternalLink id={mark.attrs.ref.id} query={mark.attrs.query} anchor={mark.attrs.anchor}>
+      {children}
+      {mark.attrs.newTab === true ? <NewTabMark /> : null}
+    </InternalLink>
+  );
+}
+
+export const reviewMarks: RichTextMarks = { link: ReviewLink };
 
 function linkSuffix(query: JsonValue | undefined, anchor: JsonValue | undefined): string {
   return (typeof query === "string" && query.length > 0 ? `?${query}` : "") + (typeof anchor === "string" && anchor.length > 0 ? `#${anchor}` : "");

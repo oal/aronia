@@ -50,6 +50,17 @@ describe("diffRichText", () => {
     expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }] });
   });
 
+  it("keeps a link's newTab on the edited text", () => {
+    const link = (newTab: boolean): JsonValue => ({
+      type: "paragraph",
+      content: [{ type: "text", text: "the guide", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", ...(newTab ? { newTab: true } : {}) } }] }],
+    });
+    const rows = diffRichText(doc(link(false)), doc(link(true)));
+    expect(kinds(rows)).toEqual(["edited"]);
+    const spans = rows[0]?.kind === "edited" ? rows[0].spans : [];
+    expect(spans).toEqual([{ op: "same", text: "the guide", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }] }]);
+  });
+
   it("keeps line breaks as their own spans", () => {
     const withBreak: JsonValue = { type: "paragraph", content: [{ type: "text", text: "one two" }, { type: "hardBreak" }, { type: "text", text: "three" }] };
     const rows = diffRichText(doc(p("one two three")), doc(withBreak));

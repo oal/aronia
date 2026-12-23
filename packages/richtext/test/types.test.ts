@@ -49,7 +49,8 @@ describe("rich-text types", () => {
                     attrs: {
                       kind: "external",
                       href: "https://example.com",
-                      // @ts-expect-error a link has no target: it is the front end's choice
+                      newTab: true,
+                      // @ts-expect-error a link has no target: newTab is the attribute
                       target: "_blank",
                     },
                   },

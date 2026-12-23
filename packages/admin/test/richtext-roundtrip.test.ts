@@ -270,6 +270,14 @@ describe("pasted HTML", () => {
     expect(mark["attrs"]).toEqual({ kind: "internal", ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77", type: "article" }, anchor: "install", query: "tab=news" });
   });
 
+  it("keeps a pasted link's target=_blank as newTab, and drops it when false", () => {
+    const doc = load('<p><a href="https://example.com" target="_blank" rel="noopener">a</a><a data-aronia-ref="0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77" target="_BLANK">b</a><a href="/x" target="_self">c</a></p>');
+    const text = first(doc)["content"] as JsonObject[];
+    expect((text[0]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "external", href: "https://example.com", newTab: true });
+    expect((text[1]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "internal", ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77" }, newTab: true });
+    expect((text[2]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "external", href: "/x" });
+  });
+
   it("loads a read link's resolved url and writes the stored format without it", () => {
     const id = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
     const link = (url?: string) => ({

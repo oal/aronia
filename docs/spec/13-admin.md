@@ -510,10 +510,11 @@ Decisions the bullets above leave open:
   A shared component shows its entry's title, read-only, with a link that opens it.
 - **Links**: a dialog (the toolbar, Mod-K) for internal links (the entry picker over types with an address, Create new
   included, with an optional anchor; an existing query is kept, not shown) or external ones (`isSafeHref` before Apply),
-  with an optional title; a link bar under the toolbar names the link the cursor is in (anchor and query included) and
-  edits or removes it. Copying and pasting internal links in the editor keeps their anchor and query
-  (`data-aronia-anchor`/`data-aronia-query`), and the schema has no `target`: opening a new window is the front end's
-  choice.
+  with an optional title and **Open in a new tab** (`newTab: true`, stored only when true); a link bar under the toolbar
+  names the link the cursor is in (anchor and query included) and edits or removes it. Copying and pasting links in the
+  editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/`data-aronia-query`, and `target`), and pasted HTML
+  with `target="_blank"` keeps `newTab`; the schema has no free `target`. The review diff marks a link that opens in a
+  new tab.
 - **Paste**: plain text that reads as Markdown (a block marker at a line's start, emphasis, code or a link, decided in
   linear time) and comes without structured HTML goes through `fromMarkdown`, and directives become components (their
   attributes as fields over the type's defaults, the directive's content into the type's first rich-text field); the

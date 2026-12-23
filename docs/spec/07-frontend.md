@@ -682,7 +682,7 @@ app.Run();
   focal point as `object-position`, the asset's text alternative unless `Alt` says another, `Priority`). A preset the model
   doesn't have throws and lists those it has. There is no placeholder: no host makes one and no adapter shows one.
 - **`RichTextView`** writes what `toHtml` does. `<Node>` and `<Mark>` render a kind of block or mark another way, with
-  `Default` for the rest. Components in the text are rendered by their views; `Field` names the rich-text field, so that their
+  `Default` for the rest; a link mark has `NewTab`. Components in the text are rendered by their views; `Field` names the rich-text field, so that their
   fields can be edited on the page. There is no raw HTML: all text and attributes are encoded, and a link with an unsafe URL is its text.
 - **Encoding.** Letters outside ASCII are written as they are (å, not a character reference). Characters outside Unicode's
   first plane, emoji among them, are written as references, which browsers show the same.
@@ -2027,14 +2027,15 @@ against it. TipTap's own export format is not the contract.
   language), `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's
   own `component` node for embedded components.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
-  - Links carry either an internal reference or an external URL with a safe scheme. An internal link's optional
+  - Links carry either an internal reference or an external URL with a safe scheme, and an optional boolean
+    `newTab`. `newTab: true` renders `target="_blank" rel="noopener"`; absent and `false` mean the same, and a stored
+    link never has `newTab: false`. There is no free `target` or `rel`, and every renderer lets a site replace the link
+    mark (which gets `newTab`, so a site can add an icon or a note for screen readers). An internal link's optional
     `anchor` and `query` hold no `#`, whitespace, control characters, `(`, `)`, `<` or `>` (a leading `#` or `?` is
-    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`. There is no
-    `target` or `rel`: opening another window is the front end's choice, and every renderer lets a site replace the link
-    mark.
+    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`.
   - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
-    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`
-    and `query` are never `null`. The validator, the TS types and the renderers share the fixtures in
+    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`,
+    `query` and `newTab` are never `null`. The validator, the TS types and the renderers share the fixtures in
     `tests/fixtures/richtext` (`valid/` with the expected HTML and text, `invalid/` with the rejected pointer), so they
     can't drift apart.
   - A field can restrict which nodes, marks and components it allows (`[RichText(Allow = …)]`).
@@ -2067,19 +2068,21 @@ against it. TipTap's own export format is not the contract.
     (`isLinkableKey`); `#` starts an anchor, and because a key may hold `?` a key link is split at `#` only (a query
     belongs to the `aronia:<id>` form).
     `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
-    table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
-    writes what reads back as the same document; underline, sub- and superscript marks, heading ids and cell spans have
-    no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
+    table alignment is dropped, and each kind is named in `unsupported`; Markdown has no syntax for a link's `newTab`,
+    so it never sets it. `toMarkdown(doc, { component, internalLinks })`
+    writes what reads back as the same document; underline, sub- and superscript marks, a link's `newTab`, heading ids
+    and cell spans have no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
     that are one-line strings, numbers or booleans, and a body: `attrs.body` or its one field holding a document) and
     is otherwise left out unless a `component` renderer writes it (a shared one, list and object fields), and internal links are written as
     their resolved URL (`url` beside `ref`, or `ref.sys.url` from an older host), or as `aronia:` refs with `internalLinks: "ref"` for
     agents that edit and send back (with `keyOf`, a function from id to key, an entry that has a key is written as a key link with
-    its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link). The
-    shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
+    its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link), and a link's `newTab` is left out
+    (`warnings: string[]` names the kinds dropped). The shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
     for the key links' ids) are run by
     the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and
     the valid AST fixtures carry their expected Markdown too. `toHtml` renders components through `components`
-    renderers and internal links by their resolved URL; `toPlainText` takes a `component` hook.
+    renderers, internal links by their resolved URL, and a link's `newTab` as `target="_blank" rel="noopener"`;
+    `toPlainText` takes a `component` hook.
     **Directives (since v1).** A component at the top level of a document is written as a container directive:
 
     ```markdown
@@ -2126,8 +2129,9 @@ against it. TipTap's own export format is not the contract.
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
   to a React component (what a [component view](#component-views) gets, and `node`), required exactly when the field allows any, so a missing one is a type
-  error; `marks` and `nodes` override single marks and block nodes; internal links render by their resolved URL and
-  unsafe links as text. `of` and `field` say where the text is, so its components' fields can be edited on the page.
+  error; `marks` and `nodes` override single marks and block nodes (a link override gets its `newTab`); internal links
+  render by their resolved URL and unsafe links as text. `of` and `field` say where the text is, so its components'
+  fields can be edited on the page.
 
   A renderer that sanitizes at render time pulls jsdom into server bundles through DOMPurify. Sanitizing happens on save here, so renderers
   only escape.

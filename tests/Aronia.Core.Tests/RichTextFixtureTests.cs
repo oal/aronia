@@ -148,6 +148,18 @@ public sealed class RichTextFixtureTests
         Assert.Equal("> Two words", MarkdownWriter.Write(doc, new MarkdownWriteOptions { Component = attrs => (string?)attrs["key"] == "a" ? "> Two words" : "" }));
     }
 
+    [Fact]
+    public void Writes_a_new_tab_link_without_its_target_and_reports_it_dropped()
+    {
+        var doc = JsonNode.Parse("""
+            { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
+              { "type": "text", "text": "Read", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "https://example.com", "newTab": true } } ] } ] } ] }
+            """)!.AsObject();
+        var warnings = new List<string>();
+        Assert.Equal("[Read](https://example.com)", MarkdownWriter.Write(doc, new MarkdownWriteOptions { Warnings = warnings }));
+        Assert.Equal(["newTab"], warnings);
+    }
+
     public static TheoryData<string> AdversarialCases =>
         [.. Load("markdown/adversarial", "cases")["cases"]!.AsArray().Select(c => (string)c!["name"]!)];
 
