@@ -153,7 +153,7 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
         // The input is checked here, in the core, whatever surface sent it (the CLI's --input, the admin's editor).
         if (job.CheckInput(op.Input) is { Count: > 0 } errors)
         {
-            throw Fail.Usage(UsageReason.BadInput, $"The input for the job '{job.Definition.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}",
+            throw Fail.Usage(UsageReason.BadInput, $"The input for the job '{job.Definition.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}" + InputBinding.More(errors.Count),
                 job.InputType is null ? "Leave out input: this job takes none." : $"See the job's input schema with jobs.get (aronia jobs show {job.Definition.Name}).", errors);
         }
         var run = await scheduler.QueueAsync(ctx.Session, job, ctx.Actor.ToRef(), op.Input, ct).ConfigureAwait(false);
