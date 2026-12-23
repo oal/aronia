@@ -78,6 +78,15 @@ public interface IOperationStore
     ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The token, as <see cref="GetTokenAsync"/> reads it, for a transaction that acts because it isn't revoked: when it is
+    /// revoked (or gone) by the time the transaction commits, the commit fails as a serialization failure does
+    /// (<see cref="IStorage.IsTransient"/>) and the work runs again from the start. A revoke that comes while it commits waits
+    /// for it, so once a revoke has returned nothing acts through the token any more. Nothing is locked before the commit:
+    /// a row lock would give the transaction its id before its entry locks (ADR 0022), and keep a revoke waiting for all of its work.
+    /// </summary>
+    ValueTask<TokenRow?> RelyOnTokenAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Serializes token creation and revocation for the rest of the transaction (one transaction-scoped exclusive
     /// advisory lock per schema on Postgres; SQLite's single writer): taken before reading the creator or snapshotting a
     /// revocation, so a revoke sees every token committed before it got the lock and a creation sees the revoke that

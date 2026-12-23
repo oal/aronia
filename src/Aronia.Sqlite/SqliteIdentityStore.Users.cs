@@ -115,7 +115,7 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask DeleteUserAsync(string id, string pseudonym, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         SqliteParameter[] names = [Sql.Text(id), Sql.Text(pseudonym)];
         // The audit trail stays, under a pseudonymous id, without the person's name or email (docs/spec/09-security.md#audit).
         foreach (var rewrite in PseudonymizeEventsSql())
@@ -344,7 +344,7 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask<RevokedAccess> RevokeUserAccessAsync(string userId, DateTimeOffset at, Guid? keepSession, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         var authorizations = await WriteListAsync($"UPDATE authorizations SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL RETURNING {AuthorizationColumns}",
             MapAuthorization, ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
         await WriteAsync("UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id IN (SELECT id FROM authorizations WHERE user_id = $1)",

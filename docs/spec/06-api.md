@@ -619,7 +619,8 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   (`Aronia-Idempotent-Replay: true`). A different body with the same key is a `conflict`. As built (M3): keys are per
   actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so concurrent
   requests with one key run once (the others get the stored result, or `conflict`/`concurrentChange` while the first
-  is still running). Dry runs and reads ignore the key.
+  is still running). A secret shown once (a token's, a service client's, a webhook's, a preview link) is never stored: the
+  replay has `null` in its place ([09](09-security.md#identity)). Dry runs and reads ignore the key.
 
 ### Write results
 

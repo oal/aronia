@@ -26,10 +26,10 @@ public sealed class M10C1FixTests
         try
         {
             // What aronia login against a development host stores: a token of the local developer.
-            var token = (await host.ExecuteAsync(new CreateToken { Name = "aronia login", Scopes = ["content:read", "admin"] })).Secret;
+            var token = (await host.ExecuteAsync(new CreateToken { Name = "aronia login", Scopes = ["content:read", "admin"] })).Secret!;
             (await host.Authoring.GetJson("status", Bearer(token))).Expect(HttpStatusCode.OK);
             // A service token it made (refused too since M10-C2: nothing the local developer made works outside development).
-            var service = (await host.ExecuteAsync(new CreateToken { Name = "Deploy", Kind = "service", Scopes = ["content:read", "admin"], Roles = ["admin"] })).Secret;
+            var service = (await host.ExecuteAsync(new CreateToken { Name = "Deploy", Kind = "service", Scopes = ["content:read", "admin"], Roles = ["admin"] })).Secret!;
 
             // The development database restored on a staging host: the token signs in to nothing there.
             host = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
