@@ -263,6 +263,21 @@ order before, after, after, before (`81351f0c` → `641371e8`; the later one als
 The statements are steady. The times aren't: the machine was busy, and actions that didn't change (autosave, the admin's search) moved as much, so
 these runs alone don't show that a page got faster beside the database.
 
+**Lists read what they show of their entries.** Lists of entries read each one whole, texts included, for a title and an address. Storage now cuts drafts
+and versions to the title fields, an asset's file and the reference an address goes by. Allocated per request on the small site, with 60 articles in the changeset
+(`5e8fcea2` → `8136f6db`; the sample's Razor host outside a container, one run a side):
+
+| | Postgres | SQLite |
+|---|---|---|
+| `entries.find`, 50 articles | 10.1 → 1.0 MB | 10.0 → 1.3 MB |
+| `entries.search`, 8 hits | 1.2 → 0.3 MB | 3.3 → 2.4 MB |
+| Where an entry is used | 4.0 → 0.6 MB | 4.0 → 0.7 MB |
+| `sites.tree` | 1.3 → 0.4 MB | 1.3 → 0.4 MB |
+| `changesets.compare` | 16.3 → 1.1 MB | 15.9 → 1.4 MB |
+| `changesets.get` | 32.0 → 12.3 MB | 31.1 → 12.2 MB |
+
+They send the same statements as before (counted on Postgres).
+
 **Reads' connections without a reset.** Npgsql reset a connection each time it was given back, sent with the next statement on it. The reads' connections
 leave nothing behind to reset ([02](../spec/02-architecture.md#connections-without-a-reset)), so theirs is off. `vps`, three rounds each (`f599abf8`, then this change):
 

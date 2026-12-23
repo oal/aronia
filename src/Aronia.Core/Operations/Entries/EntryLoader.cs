@@ -624,6 +624,27 @@ internal static partial class EntryLoader
     };
 
     /// <summary>
+    /// What a summary of entries is loaded from: <see cref="IContentStore.GetEntryInputsAsync"/> with only the values under
+    /// <see cref="SummaryKeys"/>, so a list doesn't read its entries' texts. Any other field reads as its default in what is loaded from it:
+    /// for titles, addresses, states and content hashes, never to show, check or write an entry's fields.
+    /// </summary>
+    public static ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> SummaryInputsAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ctx.Content.GetEntryInputsAsync(ids, ct, SummaryKeys(ctx.Schema));
+
+    /// <summary>
+    /// The fields <see cref="SummaryInputsAsync"/> reads, by every key a draft or version may have them under. A field that a summary
+    /// (<see cref="FindEntriesHandler.Summarize"/>) or a content hash comes to read joins them here.
+    /// </summary>
+    internal static HashSet<string> SummaryKeys(ContentSchema schema) =>
+        [.. from type in schema.Types
+            from field in type.Fields
+            where type.TitleFields.Contains(field.Key) // Title
+                || field.Kind == FieldKind.Blob // an asset's file, whose name its title may be
+                || field.Key == type.Route?.Reference?.Field // the anchor a content hash and grant limits go by
+            from key in field.VersionKeys
+            select key];
+
+    /// <summary>
     /// An entry's title as a layer has it, in the locale it is summarised in, or null when it isn't the actor's to read there: it was
     /// created in another changeset, or a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21).
     /// </summary>

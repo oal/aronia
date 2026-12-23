@@ -208,7 +208,7 @@ internal static class ChangesetRules
         var missing = ids.Where(id => !result.ContainsKey(id)).Distinct().ToList();
         if (missing.Count > 0)
         {
-            foreach (var (id, input) in await ctx.Content.GetEntryInputsAsync(missing, ct).ConfigureAwait(false))
+            foreach (var (id, input) in await EntryLoader.SummaryInputsAsync(ctx, missing, ct).ConfigureAwait(false))
             {
                 result[id] = input;
             }
