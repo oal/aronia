@@ -629,6 +629,11 @@ public sealed class NotifySlack : IEventHandler
     field, whether or not the provider answers, then builds the index again. An index from before it kept `fields`
     is treated as one that held personal data, so upgrading rebuilds it only where the model has some. What a provider already received is
     beyond the host's reach.
+  - **After a rolling deploy with such a change**, have the index built once more. A worker still on the previous version of Aronia (the one
+    that sent personal data) or of the model can embed an entry by the old rule after the new one has rebuilt, and that chunk stays until the
+    entry is published again or the index is built again. Once the last old host has stopped, run
+    `UPDATE aronia.vector_meta SET fields = NULL, built_at = NULL WHERE id = 1` (with the site's own schema name): a worker's next pass builds the index, and sends the provider only text it has no embedding for. Stopping
+    the old workers before the new version starts avoids it.
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
     cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after

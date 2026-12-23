@@ -570,6 +570,16 @@ public sealed class VectorSearchTests
         (await newer.Authoring.PostJson($"entries/{cakes}/publish")).Expect(HttpStatusCode.OK);
         await IndexUntilAsync(newer, () => Task.FromResult(!provider.Sent.IsEmpty));
         Assert.Equal(["Waves on the beach."], provider.Sent);
+
+        // A chunk that a host on the previous version embeds meanwhile stays, until the statement the spec gives has the index built again
+        // (docs/spec/10-platform.md#search).
+        const string Late = "SELECT count(*) FROM aronia.vector_chunks WHERE text_hash = 'late'";
+        await Database.ExecuteAsync(newer, $"UPDATE aronia.vector_chunks SET text_hash = 'late' WHERE entry_id = '{cars}'");
+        await indexer.RunAsync(Ct);
+        Assert.NotEqual(0, await Database.ScalarAsync(newer, Late));
+        await Database.ExecuteAsync(newer, "UPDATE aronia.vector_meta SET fields = NULL, built_at = NULL WHERE id = 1");
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, Late) == 0 && await newer.Services.GetRequiredService<VectorStore>().IsBuiltAsync(Ct));
+        Assert.Equal((0, 3), (await Database.ScalarAsync(newer, Late), await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes)));
     }
 
     [Fact]
