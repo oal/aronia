@@ -93,8 +93,8 @@ describe("pickLanguage", () => {
 describe("messages that come from elsewhere", () => {
   it("say a browser that made no passkey in the UI language, and call passkeys passnøkler in nb", async () => {
     const { NoPasskeyError, ceremonyMessage } = await import("../src/webauthn.js");
-    expect(ceremonyMessage(new NoPasskeyError(), createI18n("en"))).toBe("No passkey was made. Try again.");
-    expect(ceremonyMessage(new NoPasskeyError(), createI18n("nb"))).toBe("Ingen passnøkkel ble laget. Prøv igjen.");
+    expect(ceremonyMessage(new NoPasskeyError(), createI18n("en"))).toBe("No passkey was created. Try again.");
+    expect(ceremonyMessage(new NoPasskeyError(), createI18n("nb"))).toBe("Ingen passnøkkel ble opprettet. Prøv igjen.");
     const nb = Object.values(catalogs.nb).flatMap((m) => (typeof m === "string" ? [m] : Object.values(m)));
     expect(nb.filter((text) => typeof text === "string" && /tilgangsnøk/i.test(text))).toEqual([]);
   });

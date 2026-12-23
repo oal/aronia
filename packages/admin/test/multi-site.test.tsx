@@ -67,14 +67,14 @@ describe("the site switcher and what follows it", () => {
     await waitFor(() => expect(screen.queryByText("Autumn newsletter")).toBeNull());
     expect(await screen.findByText("Summer reading")).toBeTruthy();
     expect(listCalls(fake.calls).at(-1) && url(listCalls(fake.calls).at(-1)!).searchParams.get("site")).toBe("events");
-    expect(screen.getByText(/Changesets that touch Events/)).toBeTruthy();
+    expect(screen.getByText(/Changesets affecting Events/)).toBeTruthy();
     expect(sessionStorage.getItem("aronia:site")).toBe("events");
   });
 
   it("starts on the one site a person reads, with labels in Norwegian", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
     renderAt("/admin/changesets", fake, { browserLanguages: ["nb-NO"] });
-    await screen.findByText("Endringssett som berører Biblioteket, sist endret først. Velg Alle nettsteder i velgeren for å se alle.");
+    await screen.findByText("Endringssett som berører Biblioteket, sortert etter sist oppdatert. Bytt til Alle nettsteder for å se alle.");
     expect(((await screen.findAllByTestId("site-switcher"))[0])?.textContent).toContain("Biblioteket");
     await waitFor(() => expect(listCalls(fake.calls).some((c) => url(c).searchParams.get("site") === "main")).toBe(true));
   });
@@ -90,7 +90,7 @@ describe("the site switcher and what follows it", () => {
     sessionStorage.setItem("aronia:site", "*");
     const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
     renderAt("/admin/changesets", fake);
-    await screen.findByText(/Changesets that touch Library/);
+    await screen.findByText(/Changesets affecting Library/);
     const switcher = (await screen.findAllByTestId("site-switcher"))[0]!;
     expect(switcher.textContent).toContain("Library");
     fireEvent.click(within(switcher).getByRole("button"));
@@ -136,7 +136,7 @@ describe("the site switcher and what follows it", () => {
     sessionStorage.setItem("aronia:site", "main");
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/", fake);
-    await screen.findByText("What needs you today in Library, and what you worked on last.");
+    await screen.findByText("Pending reviews, active changesets, and recent edits in Library.");
     const author = (await screen.findByText("Ingrid Berg")).closest("li")!;
     expect((author)?.textContent).toContain("Shared");
     expect(listCalls(fake.calls).length).toBeGreaterThan(0);
@@ -167,7 +167,7 @@ describe("preview per site", () => {
 
   it("says in full screen that a site has no preview address", async () => {
     renderAt("/admin/preview?site=events&layer=shared&path=/garden-party&locale=en", fakeHost(editorHost({ site: "events" })), { previewUrl: PREVIEW });
-    expect((await screen.findByTestId("fs-no-preview"))?.textContent).toContain("Events has no preview address in this environment");
+    expect((await screen.findByTestId("fs-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
   });
 
   it("shows each site's preview address, or why there is none, in Settings → Sites", async () => {
@@ -429,7 +429,7 @@ describe("Content under All sites", () => {
         </StoryRouter>
       </FakeAdmin>,
     );
-    expect(await screen.findByText("None of the sites here is open to you. Ask someone who gives roles for access to a site.")).toBeTruthy();
+    expect(await screen.findByText("You don't have access to any sites here. Ask an administrator for access.")).toBeTruthy();
     expect(screen.queryByTestId(/^site-card-/)).toBeNull();
   });
 });

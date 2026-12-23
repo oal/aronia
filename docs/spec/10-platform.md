@@ -503,7 +503,7 @@ public sealed class NotifySlack : IEventHandler
   caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself. The
   same goes for the recommended pattern, a job that does the edit: a run queued through the handler's context records
   the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
-  `origin`, carried on through jobs it queues in turn), and the handler skips events whose actor has it as origin. A
+  `origin`, carried on through jobs it queues in turn, a run's later chunks and a changeset it scheduled), and the handler skips events whose actor has it as origin. A
   handler and a job can't share a name (they would be one actor): the host refuses to start.
 - **Operations.** `handlers.list` (definitions with their events and kinds, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission

@@ -6,6 +6,7 @@ using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Tokens;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -256,6 +257,22 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task A_version_of_a_draft_is_saved_only_where_the_grant_covers_the_parts_it_keeps()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        foreach (var page in new[] { site.Post, site.About })
+        {
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Draft" } })).Expect(HttpStatusCode.OK);
+        }
+        (await blogger.PostJson($"entries/{site.Post}/checkpoints")).Expect(HttpStatusCode.Created);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/checkpoints?dryRun=true"), site.About);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/checkpoints"), site.About);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE kind = 'checkpoint' AND entry_id = $1", Guid.Parse(site.About)));
+    }
+
+    [Fact]
     public async Task A_changeset_holding_a_page_outside_the_subtree_is_neither_published_nor_approved_by_the_limited_author()
     {
         await using var host = await StartAsync();
@@ -270,16 +287,7 @@ public sealed class GrantLimitTests
         RefusedFor(await blogger.PostJson($"changesets/{changeset}/publish?dryRun=true"), site.About);
 
         // Approving: a person who stepped up, limited to /blog, can't approve a changeset reaching outside it.
-        var now = host.Clock.GetUtcNow();
-        var session = Guid.CreateVersion7(now);
-        await Database.ExecuteAsync(host, """
-            INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
-            VALUES ($1, $2, $3, 'passkey', $4, $4, $5, $4, 'passkey')
-            """, session, Blogger, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
-        var access = host.Services.GetRequiredService<AccessOptions>();
-        var approver = Actor.ForUser(Blogger, access, ["admin"])
-            .WithGrants([new GrantedRole("viewer", GrantLimits.None), new GrantedRole("editor", new GrantLimits { Site = "main", Subtree = Guid.Parse(site.Blog) })], access)
-            with { SessionId = session };
+        var approver = await ApproverAsync(host, site.Blog);
         (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
         var hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
         var refused = await Assert.ThrowsAsync<Problems.ProblemException>(() => host.Executor.ExecuteAsync(
@@ -295,6 +303,109 @@ public sealed class GrantLimitTests
         hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
         await host.Executor.ExecuteAsync(new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash }, new ExecutionOptions(approver), Ct);
         (await blogger.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>
+    /// Where each entry is decides whether a limited approver's approval counts. That is read for all of them at once, wherever approvals are counted, so
+    /// neither a view, a list, a schedule nor a publish asks the database more for a changeset, or a list, that holds more.
+    /// </summary>
+    [Fact]
+    public async Task Counting_a_limited_approvers_approval_does_not_read_for_each_entry_or_changeset()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read is decided in the core, for both storages.");
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        var approvals = host.Services.GetRequiredService<IApprovalPolicy>().Options;
+        var approver = await ApproverAsync(host, site.Blog);
+        var sets = 0;
+        async Task<string> ApprovedAsync(int size)
+        {
+            sets++;
+            var changeset = await Cs.CreateAsync(host);
+            approvals.Required = false;
+            for (var i = 0; i < size; i++)
+            {
+                // New pages in the tree, pages moved further down in it, and stories, which hang under the blog through the site's settings.
+                switch (i % 3)
+                {
+                    case 0:
+                        await Entries.CreateAsync(host, Entries.LandingPage($"new-{size}-{sets}-{i}", $"Page {i}", "main", site.Post).With("changeset", changeset));
+                        break;
+                    case 1:
+                        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"moved-{size}-{sets}-{i}", $"Page {i}", "main", site.Blog));
+                        (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = site.Post, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+                        break;
+                    default:
+                        await Entries.CreateAsync(host, Routes.Story($"story-{size}-{sets}-{i}").With("changeset", changeset));
+                        break;
+                }
+            }
+            approvals.Required = true;
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+            var hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
+            await host.Executor.ExecuteAsync(new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash }, new ExecutionOptions(approver), Ct);
+            return changeset;
+        }
+        async Task<long> ListAsync() => await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+        {
+            var items = (await host.Authoring.GetJson("changesets?state=approved")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            Assert.All(items, c => Assert.Equal("approved", (string?)c!["state"]));
+            Assert.NotEmpty(items);
+        });
+
+        async Task<long[]> DecideAsync(HttpClient who, string changeset)
+        {
+            var at = new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") };
+            return
+            [
+                await DerivedDraftRouteTests.RoundTripsAsync(host, async () => (await who.PostConfirmed($"changesets/{changeset}/schedule", at)).Expect(HttpStatusCode.OK)),
+                await DerivedDraftRouteTests.RoundTripsAsync(host, async () => (await who.PostJson($"changesets/{changeset}/unschedule")).Expect(HttpStatusCode.OK)),
+                await DerivedDraftRouteTests.RoundTripsAsync(host, async () => (await who.PostConfirmed($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK)),
+            ];
+        }
+
+        var trips = new List<long[]>();
+        foreach (var size in new[] { 6, 36 })
+        {
+            var changeset = await ApprovedAsync(size);
+            long[] shown =
+            [
+                await DerivedDraftRouteTests.RoundTripsAsync(host, async () => Assert.True((bool)(await Cs.GetAsync(host, changeset))["review"]!["approved"]!)),
+                await ListAsync(),
+            ];
+            // What scheduling, unscheduling and publishing it ask more for a limited publisher and an approval to count than without either.
+            var limited = await DecideAsync(blogger, changeset);
+            changeset = await ApprovedAsync(size);
+            approvals.Required = false;
+            var without = await DecideAsync(host.Authoring, changeset);
+            trips.Add([.. shown, .. limited.Zip(without, (l, w) => l - w)]);
+        }
+        Assert.Equal(trips[0][..2], trips[1][..2]);
+        // These ask a few times more or less by what else they find to do, but not once for each of the 30 entries more.
+        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.InRange(more, -15, 15));
+
+        // A list of more changesets asks no more either.
+        await ApprovedAsync(3);
+        var one = await ListAsync();
+        await ApprovedAsync(4);
+        await ApprovedAsync(5);
+        Assert.Equal(one, await ListAsync());
+    }
+
+    /// <summary>The blogger as a person who stepped up, whose right to approve holds under /blog alone.</summary>
+    private static async Task<Actor> ApproverAsync(AroniaTestHost host, string blog)
+    {
+        var now = host.Clock.GetUtcNow();
+        var session = Guid.CreateVersion7(now);
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
+            VALUES ($1, $2, $3, 'passkey', $4, $4, $5, $4, 'passkey')
+            """, session, Blogger, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        return Actor.ForUser(Blogger, access, ["admin"])
+            .WithGrants([new GrantedRole("viewer", GrantLimits.None), new GrantedRole("editor", new GrantLimits { Site = "main", Subtree = Guid.Parse(blog) })], access)
+            with { SessionId = session };
     }
 
     [Fact]

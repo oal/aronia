@@ -1100,7 +1100,8 @@ the operation requires one.
 the core's do. One without writes something of the module's own, and makes no changeset; it runs like any other tool.
 Neither can write content elsewhere: the actor of every tool, one marked as a read too, is confined to the conversation's changeset
 (`Actor.ConfinedTo`; to none before there is one), and the core refuses content written to the shared draft or another
-changeset, or published, with `outsideChangeset`, whatever the tool's handler does. Moving a shared draft into the
+changeset, or published, with `outsideChangeset`, whatever the tool's handler does. Edit leases are the same: one is taken
+or released in that changeset only. Moving a shared draft into the
 changeset is refused too, since it discards the draft there, and so is a plan large enough to apply as a background run. A
 job a module's tool queues runs later as `system:{name}` with that job's own grants, outside the confinement.
 
