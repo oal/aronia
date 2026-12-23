@@ -445,7 +445,8 @@ internal static class Publisher
             // so a changeset of new pages reads no subtree per page.
             var subtree = outcome.Before.Placement is null ? [] : await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
             more.UnionWith(subtree.Where(id => !locked.Contains(id)));
-            if (moves || gains)
+            // One that isn't live shows its own visibility to the drafts below it, though its effective one stays the last it was live with.
+            if (moves || gains || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility)
             {
                 parents.Add(outcome.After.Entry.Id);
             }
