@@ -5,7 +5,7 @@ namespace Aronia.Operations.Access;
 /// <summary>
 /// What a user may do and why: the roles granted to them (in configuration, <c>Aronia:Access:Grants</c>, and in storage,
 /// by hand or from an identity provider's claims), the permissions those give, and whether the user is disabled (then
-/// nothing). The local developer identity is granted everything.
+/// nothing). The local developer identity is granted everything on a development host, and nothing elsewhere.
 /// </summary>
 public sealed record UserAccess(IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, bool Disabled)
 {
@@ -36,7 +36,7 @@ public static class AccessGrants
         ArgumentNullException.ThrowIfNull(access);
         if (userId == Actor.LocalDeveloperId)
         {
-            return UserAccess.Everything;
+            return access.LocalDeveloperAllowed ? UserAccess.Everything : new UserAccess([], [], false);
         }
         var user = await store.GetUserAsync(userId, cancellationToken).ConfigureAwait(false);
         if (user?.DisabledAt is not null)
