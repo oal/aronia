@@ -9,7 +9,7 @@ import type * as AroniaRichText from "@aronia-cms/richtext";
 export const manifestHash = "sha256:ce120082874196d816317ae438949daaa3cda523eaf2b7bce21ad34dbf612a5c";
 
 /** The entry type `menu` (C# `Menu`). */
-export type Menu = Aronia.Entry<"menu", MenuFields>;
+export type Menu = Aronia.Entry<"menu", MenuFields, Locale>;
 
 /** The fields of {@link Menu}. */
 export interface MenuFields {
@@ -31,7 +31,7 @@ export interface MenuItemFields {
 }
 
 /** The page type `page` (C# `Page`). */
-export type Page = Aronia.Entry<"page", PageFields>;
+export type Page = Aronia.Entry<"page", PageFields, Locale>;
 
 /** The fields of {@link Page}. */
 export interface PageFields {
@@ -46,7 +46,7 @@ export interface PageFields {
 }
 
 /** The entry type `redirect` (C# `Redirect`). */
-export type Redirect = Aronia.Entry<"redirect", RedirectFields>;
+export type Redirect = Aronia.Entry<"redirect", RedirectFields, Locale>;
 
 /** The fields of {@link Redirect}. */
 export interface RedirectFields {
@@ -80,6 +80,7 @@ export type AnyEmbeddedComponent = MenuItem;
 
 export type SiteId = "main";
 
+/** The model's locales. A locale the host serves but the generated types don't know yet still arrives at run time. */
 export type Locale = "en";
 
 /** Types `createClient<Schema>()` from `@aronia-cms/client`. */

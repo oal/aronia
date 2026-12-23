@@ -46,7 +46,7 @@ public sealed class CliTests : IDisposable
         Assert.StartsWith("sha256:", (string?)envelope["data"]!["hash"], StringComparison.Ordinal);
         var meta = envelope["meta"]!.AsObject();
         Assert.Equal(["environment", "actor", "version", "next", "warnings", "changeset"], meta.Select(p => p.Key));
-        Assert.Contains("export type Article = Aronia.Entry<\"article\", ArticleFields>;", _cli.Read("web/src/aronia.gen.ts"), StringComparison.Ordinal);
+        Assert.Contains("export type Article = Aronia.Entry<\"article\", ArticleFields, Locale>;", _cli.Read("web/src/aronia.gen.ts"), StringComparison.Ordinal);
 
         var again = await _cli.RunAsync("codegen");
         Assert.False((bool)again.Json["data"]!["changed"]!);

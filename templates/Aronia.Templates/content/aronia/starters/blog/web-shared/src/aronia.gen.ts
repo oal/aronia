@@ -9,7 +9,7 @@ import type * as AroniaRichText from "@aronia-cms/richtext";
 export const manifestHash = "sha256:b3ed55a616302b62558679f30671c929b3cb2860196cedeb7155e877379dd266";
 
 /** The entry type `author` (C# `Author`). */
-export type Author = Aronia.Entry<"author", AuthorFields>;
+export type Author = Aronia.Entry<"author", AuthorFields, Locale>;
 
 /** The fields of {@link Author}. */
 export interface AuthorFields {
@@ -30,7 +30,7 @@ export interface BoxFields {
 }
 
 /** The page type `category` (C# `Category`). */
-export type Category = Aronia.Entry<"category", CategoryFields>;
+export type Category = Aronia.Entry<"category", CategoryFields, Locale>;
 
 /** The fields of {@link Category}. */
 export interface CategoryFields {
@@ -43,7 +43,7 @@ export interface CategoryFields {
 }
 
 /** The page type `frontPage` (C# `FrontPage`). */
-export type FrontPage = Aronia.Entry<"frontPage", FrontPageFields>;
+export type FrontPage = Aronia.Entry<"frontPage", FrontPageFields, Locale>;
 
 /** The fields of {@link FrontPage}. */
 export interface FrontPageFields {
@@ -58,7 +58,7 @@ export interface FrontPageFields {
 }
 
 /** The entry type `menu` (C# `Menu`). */
-export type Menu = Aronia.Entry<"menu", MenuFields>;
+export type Menu = Aronia.Entry<"menu", MenuFields, Locale>;
 
 /** The fields of {@link Menu}. */
 export interface MenuFields {
@@ -80,7 +80,7 @@ export interface MenuItemFields {
 }
 
 /** The page type `page` (C# `Page`). */
-export type Page = Aronia.Entry<"page", PageFields>;
+export type Page = Aronia.Entry<"page", PageFields, Locale>;
 
 /** The fields of {@link Page}. */
 export interface PageFields {
@@ -95,7 +95,7 @@ export interface PageFields {
 }
 
 /** The image asset type `photo` (C# `Photo`). */
-export type Photo = Aronia.Entry<"photo", PhotoFields>;
+export type Photo = Aronia.Entry<"photo", PhotoFields, Locale>;
 
 /** The fields of {@link Photo}. */
 export interface PhotoFields {
@@ -107,7 +107,7 @@ export interface PhotoFields {
 }
 
 /** The page type `post` (C# `Post`). */
-export type Post = Aronia.Entry<"post", PostFields>;
+export type Post = Aronia.Entry<"post", PostFields, Locale>;
 
 /** The fields of {@link Post}. */
 export interface PostFields {
@@ -131,7 +131,7 @@ export interface PostFields {
 }
 
 /** The entry type `redirect` (C# `Redirect`). */
-export type Redirect = Aronia.Entry<"redirect", RedirectFields>;
+export type Redirect = Aronia.Entry<"redirect", RedirectFields, Locale>;
 
 /** The fields of {@link Redirect}. */
 export interface RedirectFields {
@@ -146,7 +146,7 @@ export interface RedirectFields {
 }
 
 /** The page type `tag` (C# `Tag`). */
-export type Tag = Aronia.Entry<"tag", TagFields>;
+export type Tag = Aronia.Entry<"tag", TagFields, Locale>;
 
 /** The fields of {@link Tag}. */
 export interface TagFields {
@@ -176,6 +176,7 @@ export type AnyEmbeddedComponent = Box | MenuItem;
 
 export type SiteId = "main";
 
+/** The model's locales. A locale the host serves but the generated types don't know yet still arrives at run time. */
 export type Locale = "en";
 
 /** Types `createClient<Schema>()` from `@aronia-cms/client`. */
