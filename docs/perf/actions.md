@@ -78,6 +78,10 @@ Every release is measured on the same small machine, a VM with 2 cores of an Int
 What a release didn't have is left out: SQLite came in preview.9 and the Razor front end in preview.4 (before it the host is the CMS alone, so
 it has no pages of a site to measure, and its memory is of less work).
 
+Each release runs its own sample site, so a change to the sample moves the numbers as well. Search in the admin went from 17 to 57 ms in preview.11 because
+the sample's articles became searchable by their text there; preview.11 without that change takes 18 ms. Look at `git diff <old> <new> -- samples` before
+calling a step in the table a slowdown.
+
 preview.16 was measured three times, hours apart. In `vps` no action's time or CPU was more than 6 % off, and memory not more than 8 %; in `small` the same held for
 most, but a list in the admin took 31 ms once and 50 ms once, with the same allocations. What the script calls worse than the release before is
 set by that (`worse` in `report.mjs`), and how to read it is in [the skill](../../.claude/skills/benchy/SKILL.md).

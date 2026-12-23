@@ -36,6 +36,8 @@ A commit after the measurement that changes only docs needs no new run. One that
 - **Times and CPU on `vps`** stay within 6 % between runs of the same code, and are listed from 10 %. Believe them, after one more run (`--again`) if nothing else moved.
 - **Times and CPU on `small`** are mostly as steady, but single actions jump (a list took 31 ms in one run and 50 in the next), and are listed from 20 %.
   Believe one only when it is on the list in two runs, or when allocations moved with it.
+- **The sample site is each release's own.** When `git diff v<previous>..HEAD -- samples` changes its model or seed, that may be the whole reason: measure
+  HEAD without that change (`--try` on a commit that reverts it) before calling it slower.
 - **Small steps add up**: a few per cent a release never makes the list. Read the columns of `docs/perf/releases.md` downwards too, and say so when
   one has crept up over several releases. `scripts/perf/perf.sh compare <old>.json <new>.json` shows any two.
 - A new .NET or Postgres image on benchy moves every number at once. The script keeps the images it has; to update them, `docker pull` there, then

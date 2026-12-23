@@ -128,7 +128,9 @@ measure() { # <name> <commit> <version or nothing> <1 for an earlier release>
 STATUS=0
 if [[ -n "$TRY" ]]; then
   commit="$(git -C "$ROOT" rev-parse --verify -q "$TRY^{commit}")" || stop "There is no commit $TRY."
-  measure try "$commit" "" 0 || STATUS=$?
+  # A commit HEAD is built on may be from before some of the actions, as a release is.
+  earlier=0; [[ "$commit" != "$(git -C "$ROOT" rev-parse HEAD)" ]] && git -C "$ROOT" merge-base --is-ancestor "$commit" HEAD && earlier=1
+  measure try "$commit" "" "$earlier" || STATUS=$?
   PERF_ROOT="$ROOT" node "$ROOT/scripts/perf/report.mjs" release "$OUT/results/try"
   exit "$STATUS"
 fi
