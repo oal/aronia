@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:fb23f2a72eb3a5454b5004e329a93a823bc4eff9881fcc92cc6c479870b05c14",
+  "hash": "sha256:b45c77ea814ba0dc2bc5511c79c478c42f25918c294404715cf8e363bc299c6d",
   "sites": [
     {
       "id": "docs",
@@ -474,6 +474,7 @@
             "nodes": ["paragraph"],
             "marks": ["bold", "italic", "link"]
           },
+          "searchable": "C",
           "label": "Note",
           "description": "A line under the facts."
         }
@@ -511,6 +512,7 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
+          "searchable": "C",
           "label": "Text",
           "multiLine": true
         },
@@ -803,6 +805,7 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
+          "searchable": "C",
           "label": "Quotation",
           "multiLine": true
         },
@@ -967,6 +970,7 @@
             "maxLength": 200
           },
           "builtIn": false,
+          "searchable": "C",
           "label": "Fact"
         }
       ]

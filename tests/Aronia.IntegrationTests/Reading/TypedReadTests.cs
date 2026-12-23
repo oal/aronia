@@ -1009,6 +1009,18 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_projected_search_finds_text_inside_nested_components()
+    {
+        await using var host = await StartAsync();
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RebuildAsync(Ct);
+        var site = await OpenAsync(host);
+        var hits = await site.Search<Essay>("Deep").WithSnippets().Select(e => e.Heading).ToListAsync(Ct);
+        var hit = Assert.Single(hits);
+        Assert.Equal("The ridge", hit.Entry.Value);
+        Assert.Contains("Deep", hit.Snippet, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_projected_search_matches_REST_and_reads_only_what_its_selector_names()
     {
         await using var host = await StartAsync();

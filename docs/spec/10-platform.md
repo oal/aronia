@@ -565,7 +565,14 @@ public sealed class NotifySlack : IEventHandler
   configurations the search documents were built with (recorded in `system_keys` as `search.fts`, checked at the start
   of every pass). Indexing is idempotent, so a batch processed twice after a crash does
   no harm. The vector is computed in SQL from the document: the title at weight A, each `[Searchable]` field at its
-  weight (rich text by its text nodes), in `locales.fts_config` of the document's locale. The same expression gives a
+  weight (rich text by its text nodes), in `locales.fts_config` of the document's locale. A `[Searchable]` field inside
+  an embedded component or plain object (any depth, also a component embedded in rich text) contributes its occurrences,
+  in document order, at its own weight; a shared component is not followed, and a field with a visibility, a permission,
+  personal data withheld for the reader, or the applied model's restriction, takes its branch out. The C# definition
+  (`SearchTexts`, `SearchSections`) resolves the same paths and orders the same texts; the suite compares the kept text
+  with `SearchSql.SnippetText` over entries holding nested components, plain objects and rich-text components. A nested
+  field's occurrences together contribute at most the 20 000 characters snippets are excerpted from
+  (`SearchSections.SourceLength`), so a page of many components stays bounded. The same expression gives a
   preview stack's drafted documents their vectors when searched. Since v1 a search can return snippets (`snippet=true`,
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
@@ -602,8 +609,9 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` (`site_id`, `entry_id`, `locale`, `chunk`, `type`, `visibility`, `text_hash`, `embedding
     vector(Dimensions)`, an HNSW index with `vector_cosine_ops`). Another model or dimensions at startup drop and make
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
-  - **Chunks.** A published document's text is its title and its `[Searchable]` fields (rich text block by block),
-    as paragraphs packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with
+  - **Chunks.** A published document's text is its title and its `[Searchable]` fields (rich text block by block; the
+    same nested components and plain objects, skipping shared components and inherited restrictions, and the same
+    20 000-character limit per nested field), as paragraphs packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with
     `ChunkOverlap` (200) repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk.
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:0281d9de27bb251dff6f455d4b32d298410a8aaa25916d5009acc92a0fc0b324",
+  "hash": "sha256:fac320787d549e0597092e90b7b1f1946348250772a0c485322ffce6130f96ee",
   "sites": [
     {
       "id": "canonical",
@@ -427,7 +427,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         },
         {
           "key": "wide",
@@ -539,7 +540,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "answer",
@@ -550,7 +552,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         }
       ]
     },
@@ -652,7 +655,8 @@
           "localized": true,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "callToAction",
@@ -1389,7 +1393,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         }
       ]
     },
@@ -1577,7 +1582,8 @@
           "constraints": {
             "maxLength": 40
           },
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "target",
@@ -1619,7 +1625,8 @@
             "maxLength": 60
           },
           "builtIn": false,
-          "renamedFrom": ["metaTitle"]
+          "renamedFrom": ["metaTitle"],
+          "searchable": "B"
         },
         {
           "key": "noIndex",

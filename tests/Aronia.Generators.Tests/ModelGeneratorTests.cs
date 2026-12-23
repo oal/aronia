@@ -493,6 +493,8 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Filterable] public RichText Body { get; init; } = RichText.Empty; }""")]
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Sortable] public Refs<E> Related { get; init; } = []; }""")]
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Searchable(SearchWeight.A)] public int Count { get; init; } }""")]
+    [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { public Components<C> Sections { get; init; } = []; } [Component("c")] public sealed partial record C : IComponent { [Searchable(SearchWeight.A)] public int Count { get; init; } }""")]
+    [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { public O? Meta { get; init; } } public sealed record O { [Searchable] public bool Flag { get; init; } }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { [Title] public int N { get; init; } }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title, Computed] public string Label => Name.ToUpperInvariant(); }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title] public string Label => Name; }""")]
@@ -514,6 +516,44 @@ public sealed class ModelGeneratorTests
             """;
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
+    }
+
+    [Fact]
+    public void Searchable_fields_inside_components_and_plain_objects_are_accepted()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("page")] public sealed partial record Page : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                public Components<Section> Sections { get; init; } = [];
+                public Meta? Meta { get; init; }
+            }
+            [Component("section")] public sealed partial record Section : IComponent
+            {
+                [Searchable(SearchWeight.C)] public string? Text { get; init; }
+                [Searchable(SearchWeight.B)] public required RichText Body { get; init; }
+                public Components<Item> Items { get; init; } = [];
+            }
+            [Component("item")] public sealed partial record Item : IComponent
+            {
+                [Searchable] public required Slug Slug { get; init; }
+            }
+            public sealed record Meta
+            {
+                [Searchable(SearchWeight.A)] public string? Label { get; init; }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0007");
+        Assert.Empty(run.CompileErrors);
+        var manifest = Manifest(run);
+        Assert.Equal("C", manifest.FindType("section")!.FindField("text")!.Manifest.Searchable);
+        Assert.Equal("B", manifest.FindType("section")!.FindField("body")!.Manifest.Searchable);
+        Assert.Equal("B", manifest.FindType("item")!.FindField("slug")!.Manifest.Searchable);
+        Assert.Equal("A", manifest.Objects.Single(o => o.Name == "Meta").FindField("label")!.Manifest.Searchable);
     }
 
     [Fact]

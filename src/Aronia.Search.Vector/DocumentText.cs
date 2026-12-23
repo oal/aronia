@@ -12,11 +12,6 @@ namespace Aronia.Search.Vector;
 /// </summary>
 public static class DocumentText
 {
-    private static readonly HashSet<string> Blocks = new(StringComparer.Ordinal)
-    {
-        "paragraph", "heading", "codeBlock", "blockquote", "listItem", "tableCell", "tableHeader", "callout",
-    };
-
     /// <summary>The document's paragraphs: the title first, then each searchable field's text in the model's order.</summary>
     public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields)
     {
@@ -29,61 +24,37 @@ public static class DocumentText
         var values = document["fields"] as JsonObject;
         foreach (var field in fields)
         {
-            var value = values?[field.Key];
-            if (field.RichText)
+            // A nested field's occurrences together contribute no more than a snippet's source does.
+            var left = field.Nested ? SearchSections.SourceLength : int.MaxValue;
+            void Add(string text)
             {
-                var buffer = new StringBuilder();
-                RichText(value, buffer, paragraphs);
-                Flush(buffer, paragraphs);
+                if (left <= 0 || text.Length == 0)
+                {
+                    return;
+                }
+                var taken = SearchTexts.Truncate(text, left);
+                left -= taken.Length + 1;
+                paragraphs.Add(taken);
             }
-            else if (value is JsonValue v && v.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            foreach (var value in SearchTexts.Values(values, field))
             {
-                paragraphs.AddRange(text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                if (field.RichText)
+                {
+                    foreach (var block in SearchTexts.Blocks(value))
+                    {
+                        Add(block.Trim());
+                    }
+                }
+                else if (value is JsonValue v && v.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+                {
+                    foreach (var paragraph in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        Add(paragraph);
+                    }
+                }
             }
         }
         return paragraphs;
-    }
-
-    private static void RichText(JsonNode? node, StringBuilder buffer, List<string> paragraphs)
-    {
-        if (node is JsonArray array)
-        {
-            foreach (var item in array)
-            {
-                RichText(item, buffer, paragraphs);
-            }
-            return;
-        }
-        if (node is not JsonObject obj)
-        {
-            return;
-        }
-        var type = (string?)obj["type"];
-        if (type == "text")
-        {
-            buffer.Append((string?)obj["text"]);
-            return;
-        }
-        if (type == "hardBreak")
-        {
-            buffer.Append(' ');
-            return;
-        }
-        RichText(obj["content"], buffer, paragraphs);
-        if (type is not null && Blocks.Contains(type))
-        {
-            Flush(buffer, paragraphs);
-        }
-    }
-
-    private static void Flush(StringBuilder buffer, List<string> paragraphs)
-    {
-        var text = buffer.ToString().Trim();
-        if (text.Length > 0)
-        {
-            paragraphs.Add(text);
-        }
-        buffer.Clear();
     }
 
     /// <summary>The paragraphs as chunks of at most <paramref name="size"/> characters (about), at most <paramref name="max"/> of them.</summary>

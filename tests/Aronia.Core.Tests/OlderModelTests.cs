@@ -185,6 +185,27 @@ public sealed class OlderModelTests
     }
 
     [Fact]
+    public void A_search_leaves_out_a_nested_field_the_applied_model_restricts()
+    {
+        static string Searchable(string field) => field[..^1] + ", \"searchable\": \"A\" }";
+        static string WithRules(string field, string rules) => field[..^1] + ", " + rules + " }";
+        var card = Field("card", "\"kind\": \"component\", \"components\": [\"card\"]");
+        ContentSchema WithStrap(string hash, string strap) => Model(hash, [card], Card(strap), Members);
+        var older = WithStrap("sha256:older", Searchable(Field("strap", Text)));
+        Assert.Contains(QueryEngine.SearchFields(older)["article"], f => f.Key == "strap" && f.Nested);
+        // Visibility from the applied model keeps the nested field, and its branch, out of the search for every reader.
+        var hidden = Followed(older, WithStrap("sha256:newer", Admitting(Searchable(Field("strap", Text)), "members")));
+        Assert.DoesNotContain(QueryEngine.SearchFields(hidden)["article"], f => f.Key == "strap");
+        // A permission from the applied model keeps it out too.
+        var gated = Followed(older, WithStrap("sha256:newer", WithRules(Searchable(Field("strap", Text)), Permission("Admin"))));
+        Assert.DoesNotContain(QueryEngine.SearchFields(gated)["article"], f => f.Key == "strap");
+        // Personal data from the applied model is among the fields, and left out when snippets withhold it.
+        var personal = Followed(older, WithStrap("sha256:newer", WithRules(Searchable(Field("strap", Text)), Personal)));
+        Assert.Contains(QueryEngine.SearchFields(personal)["article"], f => f.Key == "strap");
+        Assert.DoesNotContain(QueryEngine.SearchFields(personal, personal: false)["article"], f => f.Key == "strap");
+    }
+
+    [Fact]
     public void Only_the_model_followed_last_counts_and_the_host_keeps_its_own_unchanged()
     {
         var older = Older(Field("cover", Text), Field("image", Text));

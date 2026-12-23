@@ -998,7 +998,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using (var read = new NpgsqlCommand { Connection = connection, Transaction = transaction })
         {
             read.Parameters.Add(Sql.UuidArray(ids));
-            var cut = new DocumentFieldCut(fields.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)[.. f.Value.Select(x => x.Key)], StringComparer.Ordinal));
+            var cut = new DocumentFieldCut(fields.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)[.. f.Value.Select(x => x.RootKey).Distinct(StringComparer.Ordinal)], StringComparer.Ordinal));
             var document = DocumentCutSql.Text("d", "d.type", cut, p =>
             {
                 read.Parameters.Add(p);

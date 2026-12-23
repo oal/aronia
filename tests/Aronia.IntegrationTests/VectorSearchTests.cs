@@ -356,6 +356,40 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
+    public async Task Vector_search_embeds_the_text_of_components_and_plain_objects()
+    {
+        var (host, _) = await StartAsync();
+        await using var _ = host;
+        var (root, _, _, _) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        // Nothing here says "flowers": only by meaning (garden, soil) does it match.
+        var nested = await Entries.CreateAndPublishAsync(host, Entries.Article("nested", "Notes", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Short notes.",
+            ["sections"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "f", ["type"] = "faq",
+                ["fields"] = new JsonObject
+                {
+                    ["items"] = new JsonArray(new JsonObject
+                    {
+                        ["key"] = "i", ["type"] = "faqItem",
+                        ["fields"] = new JsonObject { ["question"] = "Soil for the garden.", ["answer"] = Paragraphs("Nothing else.") },
+                    }),
+                },
+            }),
+            ["social"] = new JsonObject { ["title"] = "Garden notes" },
+        }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", nested) == 1
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", nested) == 1);
+
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=flowers&type=article")).Expect(HttpStatusCode.OK).Json));
+        Assert.Contains(nested, Ids((await host.Query.GetJson("search?site=docs&q=flowers&type=article&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        Assert.Contains(nested, Ids((await host.Query.GetJson("search?site=docs&q=Garden+notes&type=article")).Expect(HttpStatusCode.OK).Json));
+    }
+
+    [Fact]
     public async Task A_vector_search_where_reads_the_previews_stack()
     {
         var (host, _) = await StartAsync();

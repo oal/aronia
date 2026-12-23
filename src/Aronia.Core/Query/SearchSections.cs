@@ -53,7 +53,7 @@ public static class SearchSections
             made.Append('\n').Append(type);
             foreach (var field in list)
             {
-                made.Append(' ').Append(field.Key).Append(field.RichText ? "*" : "");
+                made.Append(' ').Append(field.PathSignature()).Append(field.RichText ? "*" : "");
             }
         }
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(made.ToString())))[..16];
@@ -160,29 +160,14 @@ public static class SearchSections
                 outline.Add(new SnippetMark(text.Length + (any ? 1 : 0), section));
             }
         }
-        foreach (var field in fields)
+        void Rich(JsonElement? value, string fieldKey, SnippetSection? inherited)
         {
-            if (text.Length >= Enough)
-            {
-                // The rest is past what is excerpted from.
-                break;
-            }
-            var value = values is { } set ? Property(set, field.Key) : null;
-            Mark(null);
-            if (!field.RichText)
-            {
-                if (value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
-                {
-                    Append(Clean(plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain)));
-                }
-                continue;
-            }
             found.Clear();
             var room = Enough - text.Length;
             Walk(value, -1, depth: 0, found, ref room);
-            using var headings = Headings(field.Key, value).GetEnumerator();
+            using var headings = Headings(fieldKey, value).GetEnumerator();
             var more = headings.MoveNext();
-            SnippetSection? under = null;
+            var under = inherited;
             foreach (var (top, block) in found)
             {
                 for (; more && headings.Current.Top <= top; more = headings.MoveNext())
@@ -191,6 +176,48 @@ public static class SearchSections
                 }
                 Mark(under);
                 Append(block);
+            }
+        }
+        foreach (var field in fields)
+        {
+            if (text.Length >= Enough)
+            {
+                // The rest is past what is excerpted from.
+                break;
+            }
+            if (!field.Nested)
+            {
+                var value = values is { } set ? Property(set, field.Key) : null;
+                Mark(null);
+                if (!field.RichText)
+                {
+                    if (value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
+                    {
+                        Append(Clean(plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain)));
+                    }
+                    continue;
+                }
+                Rich(value, field.Key, inherited: null);
+                continue;
+            }
+            if (values is not { } nested)
+            {
+                continue;
+            }
+            foreach (var (match, context) in Resolve(nested, field))
+            {
+                if (!field.RichText)
+                {
+                    if (match is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
+                    {
+                        Mark(context);
+                        Append(Clean(plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain)));
+                    }
+                }
+                else if (match is { ValueKind: JsonValueKind.Object } doc)
+                {
+                    Rich(doc, field.Key, context);
+                }
             }
         }
         if (text.Length == 0)
@@ -217,6 +244,95 @@ public static class SearchSections
         outline.RemoveAll(m => m.Start >= length);
         return new SnippetSource(text.ToString(), outline);
     }
+
+    /// <summary>
+    /// The values a nested search field has in a document's fields, each with the heading it is under when its path goes
+    /// through a rich-text component (the nearest heading above that component node, or the one above that).
+    /// </summary>
+    private static List<(JsonElement? Value, SnippetSection? Context)> Resolve(JsonElement fields, SearchField field)
+    {
+        var results = new List<(JsonElement?, SnippetSection?)>();
+        WalkPath(fields, field.Path!, 0, null, lastKey: null, results);
+        return results;
+
+        void WalkPath(JsonElement node, IReadOnlyList<SearchStep> path, int index, SnippetSection? context, string? lastKey, List<(JsonElement?, SnippetSection?)> foundIn)
+        {
+            var step = path[index];
+            var last = index == path.Count - 1;
+            switch (step.Kind)
+            {
+                case SearchStepKind.Key:
+                    if (node.ValueKind == JsonValueKind.Object && step.Key is { } key && node.TryGetProperty(key, out var value))
+                    {
+                        if (last)
+                        {
+                            foundIn.Add((value, context));
+                        }
+                        else
+                        {
+                            WalkPath(value, path, index + 1, context, key, foundIn);
+                        }
+                    }
+                    break;
+                case SearchStepKind.Items:
+                    if (node.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in node.EnumerateArray())
+                        {
+                            WalkPath(item, path, index + 1, context, lastKey, foundIn);
+                        }
+                    }
+                    break;
+                case SearchStepKind.ObjectFields:
+                    if (node.ValueKind == JsonValueKind.Object && Property(node, "fields") is { ValueKind: JsonValueKind.Object } objectFields)
+                    {
+                        WalkPath(objectFields, path, index + 1, context, lastKey, foundIn);
+                    }
+                    break;
+                case SearchStepKind.Component:
+                    if (node.ValueKind == JsonValueKind.Object && !IsShared(node) && StringOf(Property(node, "type")) == step.Key
+                        && Property(node, "fields") is { ValueKind: JsonValueKind.Object } componentFields)
+                    {
+                        WalkPath(componentFields, path, index + 1, context, lastKey, foundIn);
+                    }
+                    break;
+                case SearchStepKind.RichTextComponent:
+                    if (node.ValueKind == JsonValueKind.Object && Property(node, "content") is { ValueKind: JsonValueKind.Array } content)
+                    {
+                        var headings = Headings(lastKey ?? field.Key, node).ToList();
+                        var position = -1;
+                        foreach (var item in content.EnumerateArray())
+                        {
+                            position++;
+                            if (item.ValueKind != JsonValueKind.Object || StringOf(Property(item, "type")) != "component"
+                                || Property(item, "attrs") is not { ValueKind: JsonValueKind.Object } attrs
+                                || IsShared(attrs) || StringOf(Property(attrs, "componentType")) != step.Key
+                                || Property(attrs, "fields") is not { ValueKind: JsonValueKind.Object } attrsFields)
+                            {
+                                continue;
+                            }
+                            var section = context;
+                            foreach (var heading in headings)
+                            {
+                                if (heading.Top <= position)
+                                {
+                                    section = heading.Section;
+                                }
+                                else
+                                {
+                                    break;
+                                }
+                            }
+                            WalkPath(attrsFields, path, index + 1, section, lastKey, foundIn);
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static bool IsShared(JsonElement item) =>
+        Property(item, "ref") is not null || (Property(item, "sys") is { ValueKind: JsonValueKind.Object } sys && Property(sys, "ref") is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) });
 
     /// <summary>The top-level headings of a rich text field's document, with where in its <c>content</c> each is.</summary>
     private static IEnumerable<(int Top, SnippetSection Section)> Headings(string field, JsonElement? document)

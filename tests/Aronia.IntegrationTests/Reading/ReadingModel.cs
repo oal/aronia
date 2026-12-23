@@ -190,7 +190,7 @@ public interface IHeaded : IEntry
 [Component("byline", Standalone = true)]
 public sealed partial record Byline : IPart
 {
-    [Title]
+    [Title, Searchable(SearchWeight.B)]
     public string? Text { get; init; }
 
     [RenamedFrom("who")]

@@ -178,7 +178,7 @@ public sealed partial record Hero : ISection
     [Title, Display("Headline")]
     public required string Headline { get; init; }
 
-    [MultiLine, Display("Text")]
+    [MultiLine, Searchable(SearchWeight.C), Display("Text")]
     public string? Text { get; init; }
 
     [Display("Call to action")]
@@ -189,7 +189,7 @@ public sealed partial record Hero : ISection
 [Component("quote"), Display("Quote")]
 public sealed partial record Quote : ISection
 {
-    [MultiLine, Display("Quotation")]
+    [MultiLine, Searchable(SearchWeight.C), Display("Quotation")]
     public required string Text { get; init; }
 
     [Display("Attribution", Description = "Who said it.")]
@@ -210,14 +210,14 @@ public sealed partial record FactBox : IComponent
     public FactSource Source { get; init; } = new();
 
     /// <summary>A short note under the facts: paragraphs, bold, italic and links only.</summary>
-    [RichText(Allow = RichTextFeatures.Basic), Display("Note", Description = "A line under the facts.")]
+    [RichText(Allow = RichTextFeatures.Basic), Searchable(SearchWeight.C), Display("Note", Description = "A line under the facts.")]
     public RichText Note { get; init; } = RichText.Empty;
 }
 
 /// <summary>One fact in a fact box.</summary>
 public sealed record Fact
 {
-    [MaxLength(200), Display("Fact")]
+    [MaxLength(200), Searchable(SearchWeight.C), Display("Fact")]
     public required string Text { get; init; }
 }
 

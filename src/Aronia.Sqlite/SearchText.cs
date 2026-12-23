@@ -133,9 +133,10 @@ internal static class SearchText
             vector.Append('\n');
         }
         Add(Title(document), "A");
+        var values = document["fields"] as JsonObject;
         foreach (var field in fields)
         {
-            Add(Text(document, field), field.Weight);
+            Add(SearchTexts.FieldText(values, field), field.Weight);
         }
         return vector.ToString();
     }
@@ -144,44 +145,6 @@ internal static class SearchText
     public const string Weights = "*+-.";
 
     private static string? Title(JsonObject document) => TextOf((document["sys"] as JsonObject)?["title"]);
-
-    /// <summary>A field's text: a rich text's blocks, each with its text as it reads, joined by spaces.</summary>
-    private static string? Text(JsonObject document, SearchField field)
-    {
-        var value = (document["fields"] as JsonObject)?[field.Key];
-        if (!field.RichText)
-        {
-            return TextOf(value);
-        }
-        var blocks = new List<string>();
-        Collect(value, blocks);
-        return blocks.Count == 0 ? null : string.Join(' ', blocks);
-    }
-
-    private static void Collect(JsonNode? node, List<string> blocks)
-    {
-        switch (node)
-        {
-            case JsonObject parent:
-                if (parent["content"] is JsonArray children && children.Any(c => TypeOf(c) == "text"))
-                {
-                    blocks.Add(string.Concat(children.Select(c => TypeOf(c) switch { "text" => TextOf(c!["text"]), "hardBreak" => " ", _ => null })));
-                }
-                foreach (var (_, value) in parent)
-                {
-                    Collect(value, blocks);
-                }
-                break;
-            case JsonArray items:
-                foreach (var item in items)
-                {
-                    Collect(item, blocks);
-                }
-                break;
-        }
-    }
-
-    private static string? TypeOf(JsonNode? node) => node is JsonObject o && o["type"] is JsonValue type && type.TryGetValue<string>(out var name) ? name : null;
 
     private static string? TextOf(JsonNode? value) => value switch
     {

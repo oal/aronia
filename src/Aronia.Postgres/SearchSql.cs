@@ -50,9 +50,11 @@ internal static class SearchSql
             foreach (var field in list)
             {
                 var key = field.Key.Replace("'", "''", StringComparison.Ordinal);
-                var text = field.RichText
-                    ? $"(SELECT string_agg(t #>> '{{}}', ' ') FROM jsonb_path_query(d.doc -> 'fields' -> '{key}', 'strict $.** ? (@.type == \"text\").text') AS t)"
-                    : $"(d.doc -> 'fields' ->> '{key}')";
+                var text = field.Nested
+                    ? field.RichText ? NestedRichTextText(field) : NestedPlainText(field)
+                    : field.RichText
+                        ? $"(SELECT string_agg(t #>> '{{}}', ' ') FROM jsonb_path_query(d.doc -> 'fields' -> '{key}', 'strict $.** ? (@.type == \"text\").text') AS t)"
+                        : $"(d.doc -> 'fields' ->> '{key}')";
                 cases.Append(" || ").Append(Weighted(text, field.Weight));
             }
         }
@@ -146,14 +148,67 @@ internal static class SearchSql
         foreach (var (type, kept) in cut.Types)
         {
             if (kept is null || !fields.TryGetValue(type, out var searchable) || !searchable.Any(f => f.RichText)
-                || searchable.All(f => kept.Contains(f.Key, StringComparer.Ordinal)))
+                || searchable.All(f => kept.Contains(f.RootKey, StringComparer.Ordinal)))
             {
                 continue;
             }
             map ??= new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
-            map[type] = [.. searchable.Select(f => f.Key)];
+            // A nested searchable field is kept by keeping the entry field that holds it whole; where the selection
+            // omitted that, the whole document is sent (it is a draft, or the indexer hasn't built the kept text yet).
+            map[type] = searchable.Any(f => f.Nested) ? null : [.. searchable.Select(f => f.Key)];
         }
         return map is null ? null : new DocumentFieldCut(map);
+    }
+
+    /// <summary>The values of a nested plain-text search field, in path order, joined by spaces.</summary>
+    private static string NestedPlainText(SearchField field) =>
+        $"left((SELECT string_agg(v.node #>> '{{}}', ' ' ORDER BY v.n) FROM jsonb_path_query(d.doc -> 'fields', '{JsonPath(field)}') WITH ORDINALITY AS v(node, n)), {SearchSections.SourceLength})";
+
+    /// <summary>The text nodes of a nested rich-text search field's documents, in path and document order, joined by spaces.</summary>
+    private static string NestedRichTextText(SearchField field) => $$"""
+        left((SELECT string_agg(t.node #>> '{}', ' ' ORDER BY t.n)
+         FROM jsonb_path_query(jsonb_path_query_array(d.doc -> 'fields', '{{JsonPath(field)}}'), 'strict $[*].** ? (@.type == "text").text') WITH ORDINALITY AS t(node, n)), {{SearchSections.SourceLength}})
+        """;
+
+    /// <summary>The text blocks of a nested rich-text search field's documents, in path and block order, joined by spaces.</summary>
+    private static string NestedRichTextBlocks(SearchField field) => $$"""
+        left((SELECT string_agg(block.text, ' ' ORDER BY b.n)
+         FROM jsonb_path_query(jsonb_path_query_array(d.doc -> 'fields', '{{JsonPath(field)}}'), 'strict $[*].** ? (exists(@.content[*] ? (@.type == "text")))') WITH ORDINALITY AS b(node, n)
+         CROSS JOIN LATERAL (
+             SELECT string_agg(CASE x.node ->> 'type' WHEN 'text' THEN x.node ->> 'text' WHEN 'hardBreak' THEN ' ' END, '' ORDER BY x.n) AS text
+             FROM jsonb_array_elements(b.node -> 'content') WITH ORDINALITY AS x(node, n)
+         ) block), {{SearchSections.SourceLength}})
+        """;
+
+    /// <summary>The SQL/JSON path to a nested search field's value from a document's <c>fields</c> object.</summary>
+    private static string JsonPath(SearchField field)
+    {
+        var path = new StringBuilder("$");
+        foreach (var step in field.Path!)
+        {
+            switch (step.Kind)
+            {
+                case SearchStepKind.Key:
+                    path.Append(".\"").Append(step.Key!.Replace("\"", "\\\"", StringComparison.Ordinal)).Append('"');
+                    break;
+                case SearchStepKind.Items:
+                    path.Append("[*]");
+                    break;
+                case SearchStepKind.ObjectFields:
+                    path.Append(".\"fields\"");
+                    break;
+                case SearchStepKind.Component:
+                    path.Append(" ? (@.\"type\" == \"").Append(step.Key!.Replace("\"", "\\\"", StringComparison.Ordinal))
+                        .Append("\" && !exists(@.\"ref\") && !exists(@.\"sys\".\"ref\")).\"fields\"");
+                    break;
+                case SearchStepKind.RichTextComponent:
+                    path.Append(".\"content\"[*] ? (@.\"type\" == \"component\" && @.\"attrs\".\"componentType\" == \"")
+                        .Append(step.Key!.Replace("\"", "\\\"", StringComparison.Ordinal))
+                        .Append("\" && !exists(@.\"attrs\".\"ref\") && !exists(@.\"attrs\".\"sys\".\"ref\")).\"attrs\".\"fields\"");
+                    break;
+            }
+        }
+        return path.ToString().Replace("'", "''", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -204,6 +259,10 @@ internal static class SearchSql
             var parts = list.Select(field =>
             {
                 var key = field.Key.Replace("'", "''", StringComparison.Ordinal);
+                if (field.Nested)
+                {
+                    return field.RichText ? NestedRichTextBlocks(field) : NestedPlainText(field);
+                }
                 return field.RichText
                     ? $"""
                       (SELECT string_agg((SELECT string_agg(CASE x.node ->> 'type' WHEN 'text' THEN x.node ->> 'text' WHEN 'hardBreak' THEN ' ' END, '' ORDER BY x.n)
