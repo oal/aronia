@@ -870,6 +870,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
+- **A page the browser has already** isn't sent again. A page (200) carries an `ETag` of its finished HTML, and a `GET` or `HEAD` whose `If-None-Match` names it
+  gets a 304 with the same headers and no body. The page is still rendered; only sending it is saved. The tag is weak (`W/"…"`), since a proxy or the app may compress
+  the page. There is none in a preview, with `no-store`, on an answer that sets a cookie, or from a page endpoint; one the app sets itself stays.
 - **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host

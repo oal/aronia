@@ -230,8 +230,8 @@ the document heads above), run twice in opposite order:
 The machine was busy, so search moved both ways and no difference can be told there. The first page after a start takes 104 statements instead of 35, since its
 connections prepare theirs then, in about the same time.
 
-The statements it adds cost no round trip of their own: one chooses the plan mode, and Npgsql resets a connection that holds prepared statements with
-seven small statements instead of one `DISCARD ALL`. The harness' "Postgres ms" leaves planning out, so it hardly changes. On
+The statements it adds cost no round trip of their own: one chooses the plan mode, and Npgsql reset a connection that holds prepared statements with
+seven small statements instead of one `DISCARD ALL` (until the reads' connections were no longer reset, below). The harness' "Postgres ms" leaves planning out, so it hardly changes. On
 100 000 pages, p50 of `LatencyBenchmark` and the blocks a request's statements read, planning included (`pg_stat_statements`), on an earlier
 version that also kept documents by id and lookups for a selection of fields:
 
@@ -293,3 +293,19 @@ the sample's Razor host outside a container, one run a side):
 | `entries.find`, 50 articles | 10.1 → 8.1 MB | 10.0 MB |
 
 Validating sends one statement less; the others send the same (counted on Postgres). Content hashes are the same as before.
+
+**Reads' connections without a reset.** Npgsql reset a connection each time it was given back, sent with the next statement on it. The reads' connections
+leave nothing behind to reset ([02](../spec/02-architecture.md#connections-without-a-reset)), so theirs is off. `vps`, three rounds each (`f599abf8`, then this change):
+
+| | Statements |
+|---|---|
+| A page of the site | 69.5 → 18.1 |
+| The front page | 102 → 24.1 |
+| Resolve a page | 29.9 → 8.80 |
+| Search | 18.2 → 4.00 |
+| Search with snippets | 20.2 → 7.30 |
+| The first page after a start | 82 → 23 |
+| 1 000 pages, 16 at once | 69 618 → 18 091 |
+
+It saves no round trips, and allocations are the same. Times fell too (a page's p50 from 7.4 to 4.2 ms), but the machine was busy and actions that
+don't use these connections fell as much, so these runs don't show how much faster a page got.

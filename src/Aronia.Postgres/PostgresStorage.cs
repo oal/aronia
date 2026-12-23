@@ -99,7 +99,7 @@ public sealed partial class PostgresStorageOptions
     /// Whether the Query API's lookups and the tree's walk are prepared, so the server plans the lookups once per connection
     /// (docs/spec/02-architecture.md#kept-plans). Null: yes, unless the connection string says <c>Max Auto Prepare=0</c> or the connection goes
     /// through a pooler. True prepares behind a pooler too, which must then follow prepared statements and needs <c>No Reset On Close=true</c>
-    /// in the connection string: without them reads fail, or answer with another statement's rows.
+    /// in the connection string, for the operations' pool: without them reads fail, or answer with another statement's rows.
     /// </summary>
     public bool? PrepareStatements { get; set; }
 
@@ -178,6 +178,9 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
         options.CloseIdleConnections(reads.ConnectionStringBuilder);
+        // Reads set nothing that outlives their transaction, so Npgsql's reset between two of them would find nothing to put back
+        // (ReadConnectionTests). Without it, closing a connection still rolls back a transaction left open.
+        reads.ConnectionStringBuilder.NoResetOnClose = true;
         reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
         var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
         if (timeout > 0)

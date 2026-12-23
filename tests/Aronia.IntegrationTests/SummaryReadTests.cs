@@ -16,7 +16,7 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// Lists of entries read what they show of each (<see cref="EntryLoader.SummaryInputsAsync"/>), never its texts, and answer what they would from the
-/// whole entries: titles, files, states, addresses and content hashes, also where a value is stored under a key its field had before.
+/// whole entries: titles, states, addresses and content hashes (an asset's file: the media tests), also where a value is stored under a key its field had before.
 /// </summary>
 public sealed class SummaryReadTests
 {
