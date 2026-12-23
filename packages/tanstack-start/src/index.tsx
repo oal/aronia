@@ -71,18 +71,26 @@ export type AroniaStatisticsProps =
 export function AroniaStatistics({ page, preview = null, missing }: AroniaStatisticsProps): null {
   // The address once the router has arrived there: on the way, the page shown is still the one before.
   const address = useRouterState({ select: ({ location, resolvedLocation }) => (resolvedLocation?.pathname === location.pathname ? location.pathname : null) });
+  // A path gone for good (410) renders the not-found page too, but it isn't a missing address to fix.
+  const gone = useRouterState({
+    select: (state) => {
+      const match = [...state.matches].reverse().find((m) => m.status === "notFound");
+      const error = match?.error as { data?: { gone?: boolean } } | undefined;
+      return error?.data?.gone === true;
+    },
+  });
   const inPreview = usePreview() !== null || preview !== null;
   const entry = page?.entry.id;
   const locale = page?.entry.locale;
   const counted = useRef<string | null>(null);
   useEffect(() => {
-    if (address === null || inPreview) return;
+    if (address === null || inPreview || (missing && gone)) return;
     const key = `${missing === true} ${entry} ${locale} ${address}`;
     if (counted.current === key) return;
     counted.current = key;
     if (missing) countMissing();
     else if (entry !== undefined && locale !== undefined) countView({ entry, locale });
-  }, [address, inPreview, missing, entry, locale]);
+  }, [address, inPreview, missing, entry, locale, gone]);
   return null;
 }
 

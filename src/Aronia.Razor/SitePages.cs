@@ -100,6 +100,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             case ResolvedRestricted restricted:
                 await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
                 break;
+            case ResolvedGone:
+                await NotFoundAsync(context, request, gone: true, StatusCodes.Status410Gone).ConfigureAwait(false);
+                break;
             case ResolvedNothing when methods.Allowed(context) is { } allowed:
                 // The app has something here for other methods: what ASP.NET Core answers without a site behind it.
                 context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
@@ -135,6 +138,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 return true;
             case ResolvedRedirect redirect:
                 Redirect(context, request, PageEndpoints.Append(HostRules.RedirectTo(redirect, request.Site.Locale, request.Preview is not null, request.Address), name), redirect.Status);
+                return true;
+            case ResolvedGone:
+                await NotFoundAsync(context, request, gone: true, StatusCodes.Status410Gone).ConfigureAwait(false);
                 return true;
             case ResolvedRestricted restricted:
                 await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
@@ -331,17 +337,17 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     // Responses
     // ---------------------------------------------------------------------------------------------------------------
 
-    private async Task NotFoundAsync(HttpContext context, SiteRequest request, bool gone)
+    private async Task NotFoundAsync(HttpContext context, SiteRequest request, bool gone, int status = StatusCodes.Status404NotFound)
     {
         request.Page = null;
         if (map.Current.NotFound is not { } template)
         {
-            Finish(context, request, StatusCodes.Status404NotFound);
-            await PlainAsync(context, "Not found").ConfigureAwait(false);
+            Finish(context, request, status);
+            await PlainAsync(context, status == StatusCodes.Status410Gone ? "Gone" : "Not found").ConfigureAwait(false);
             return;
         }
         request.Body = (template, new Dictionary<string, object?> { [nameof(NotFoundTemplate.Gone)] = gone });
-        await RenderAsync(context, request, StatusCodes.Status404NotFound).ConfigureAwait(false);
+        await RenderAsync(context, request, status).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -425,7 +431,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // What a Blazor app's script would read; a site has none. It is added, so a second render would fail on it.
             response.Headers.Remove("blazor-enhanced-nav");
         }
-        if (request.NothingFound && status != StatusCodes.Status404NotFound)
+        if (request.NothingFound && status is not (StatusCodes.Status404NotFound or StatusCodes.Status410Gone))
         {
             if (request.PageEndpoint is not null)
             {
@@ -637,7 +643,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     }
 
     /// <summary>
-    /// How an answer may be kept. A page, a redirect and a not-found are until a tag purges them, so only with one; an error and
+    /// How an answer may be kept. A page, a redirect, a not-found and a gone answer are until a tag purges them, so only with one; an error and
     /// what a made-up host name got never are. A page where a read threw is <c>no-store</c>. What the app or the template set as
     /// <c>private</c> or <c>no-store</c> stays.
     /// </summary>

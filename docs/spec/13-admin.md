@@ -427,7 +427,7 @@ form changes the invariant part.
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
 | `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC |
-| `slug` | Generated from the title until edited by hand, editable |
+| `slug` | Generated from the title until edited by hand, editable; a valid slug is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit, and an invalid one stays unsaved with the reason in the admin's language |
 | `richText` | The rich-text editor ([Rich text](#rich-text)) |
 | `link` | Internal (the entry picker) or external (a URL, checked for a safe scheme) |
 | `ref`, `refs` | The entry picker, limited to the field's targets; `refs` reorder |
@@ -554,7 +554,9 @@ M12-B (as built below). Decisions the sections here leave open:
   field.
 - **Values.** An emptied text field is `null` when the field is nullable and `""` otherwise; a non-nullable field set to
   nothing is `unset`. A value the editor can't send yet (a half-typed number, date or JSON, an unsafe link) stays
-  local, marked on the field, and is sent once it is valid. `components` and `objects` lists are written as `ops`
+  local, marked on the field, and is sent once it is valid; so is a slug with a character it can't hold (`.` or upper
+  case, or `-` or `_` at either end), and the message is in the admin's language (English or Norwegian).
+  `components` and `objects` lists are written as `ops`
   (insert, move, remove by item key, the keys made by the admin) with the item's own fields as paths inside it
   (`sections[k:KEY].headline`). A single `component` field is set whole only when it is chosen or removed; its fields
   are paths inside it as an item's are (`factBox.title`, `factBox.facts` for ops, `factBox.source.name`), which the
@@ -562,8 +564,10 @@ M12-B (as built below). Decisions the sections here leave open:
   follow the title while the entry has never been published and the slug is empty or still the title's. The rule is
   the core's (`Routing.Slugify`); the admin mirrors it in `model/slug.ts` so the slug follows every keystroke without
   a round trip, and `tests/fixtures/slugs/cases.json` is run by both suites (`slug.test.ts`, `SlugFixtureTests`), so
-  the two can't drift: a change to one is a change to both and to the fixtures. (A read operation for one string per
-  keystroke would have been a second surface for nothing the fixtures don't already guard.)
+  the two can't drift: a change to one is a change to both and to the fixtures. The valid-slug rule is shared the same
+  way in `tests/fixtures/slugs/valid.json` (`isValidSlug` in `model/slug.ts` and the core's `FieldValues`/`Slug`); the
+  slug editor and the create dialog check it as the author types and keep an invalid slug unsaved; `hello-` on the way to `hello-world` is only marked once the field is left. (A read operation
+  for one string per keystroke would have been a second surface for nothing the fixtures don't already guard.)
 - **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time. Each
   change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
@@ -1478,7 +1482,7 @@ its entries by key with New for another key. Type names are the manifest's label
 
 *As built (#525)*. The list of the model's redirect type (`/admin/content/types/{type}` where the type has `redirects`; `pages/content/Redirects.tsx`,
 loaded when opened) shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those
-moved pages left. The columns are the address, where it leads (the page's title and URL, or the address), the type (301, 302, 307, 308) and
+moved pages left. The columns are the address, where it leads (the page's title and URL, the address, or Gone for a 410 with no target), the type (301, 302, 307, 308 or 410) and
 the status, which for a moved page's says so, with how long it is kept under the address. A row opens in the entry editor; it can be
 deleted and restored as in any list, and in the shared draft published from the row through the editor's own publish dialog, or sent for review where
 that needs approval. In a changeset the rows are as it has them, and it is published whole.
@@ -1487,9 +1491,9 @@ that needs approval. In a changeset the rows are as it has them, and it is publi
   `redirects.check`, and the answer shows above the table (`AddressTrace.tsx`): how it ends, then each step with the redirect that sends a visitor on.
   Two redirects or more on the way to a page, from one a person made, get a hint that it could lead straight there. Where
   nothing answers, **Create redirect** opens the form with the address filled in, unless one from there waits to be published: then that
-  one is offered.
+  one is offered. An address that ends at a live 410 (gone) redirect isn't offered one.
 - **New redirect** opens a form at the top of the table (`RedirectForm.tsx`): the address, where it leads (a typed address, or a page from the entry
-  picker), and the type; the locale too on a site with a host per locale. A full URL may be pasted as the address: the core says whether it is the
+  picker), and the type; the locale too on a site with a host per locale. A type of 410 (gone) asks for no target and sends none. A full URL may be pasted as the address: the core says whether it is the
   site's, and in which locale (`redirects.check`). It is an ordinary entry, drafted where the tab's edits go
   (`createRedirect.ts`, shared with Statistics' Create redirect). The core's refusal shows in the form with what was typed kept, and its warnings when it is made.
 - **Filters** are in the address, with the search: all, added by people, from moved pages, a status, deleted, and Edited by me. Links to the plain list's
@@ -2067,6 +2071,8 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
   unpublishing or deleting an entry says how much it was read and fetched in the last 28 days.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
+- **A redirect's form** is the model's own: its status takes 410 (gone) with no target, and its fields' labels and help
+  text come from the model (the built-in `Redirect` type's are in English, translated in a site's `Labels.nb.resx` when it has one).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
@@ -2146,7 +2152,9 @@ the editor names Publish… right for them, and Content under All sites lists th
 - The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
   `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
   so the admin reads one document. A key the model doesn't have is an error; a language that lacks a key is a warning,
-  and the default text shows instead. Labels change the manifest's hash and no storage (no plan step).
+  and the default text shows instead. The default texts of Aronia's own built-in types (the redirect's fields, an
+  image's alt text) aren't required: a site can translate them in its file, or leave them in English. Labels change the
+  manifest's hash and no storage (no plan step).
 - *As built (M11-A)*: the attributes, the `.resx` files, the manifest members and the diagnostics (`ARN0030`–`ARN0032`)
   as [04](04-schema.md#editor-and-query-metadata) describes them; the sample model is labelled in English with
   `Labels.nb.resx` complete.

@@ -43,6 +43,9 @@ describe("the redirects view", () => {
     expect(within(moved).queryByRole("link")).toBeNull();
     const gone = await rowOf("/board");
     expect(within(gone).getByText("The page isn't published")).toBeTruthy();
+    const manualGone = await rowOf("/old-promo");
+    expect(within(manualGone).getByText("410")).toBeTruthy();
+    expect(within(manualGone).getByText("Gone (410), no target")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -108,10 +111,11 @@ describe("the redirects view", () => {
 
 describe("looking an address up", () => {
   it("knows an address from words", () => {
-    expect(["/a", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
+    expect(["/a", "/Old_Dir/v1.2", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
     expect(["a", "garden talk", "https://", "example.com/a", ""].some(readsAsAddress)).toBe(false);
     expect(pathOfAddress(" https://example.com/a%20b?c=1#d ")).toBe("/a%20b?c=1#d");
     expect(pathOfAddress("/a")).toBe("/a");
+    expect(pathOfAddress("/Old_Dir/v1.2/Page")).toBe("/Old_Dir/v1.2/Page");
   });
 
   it("shows each step, how it ends, and that a chain could be shorter", async () => {
@@ -141,6 +145,32 @@ describe("looking an address up", () => {
     expect(trace.getAttribute("data-outcome")).toBe(outcome);
     expect(within(trace).queryByTestId("redirect-chain")).toBeNull();
     expect(within(trace).queryByTestId("redirect-offer") !== null).toBe(outcome === "nothing" || outcome === "gone");
+  });
+
+  it("says an address ends at a 410 gone redirect, with no offer to replace it", async () => {
+    open("?q=%2Fold-promo");
+    const trace = await screen.findByTestId("address-trace");
+    expect(within(trace).getByRole("heading").textContent).toBe("Gone for good (410)");
+    expect(trace.getAttribute("data-outcome")).toBe("gone");
+    expect(trace.textContent).toContain("Answers 410 Gone with no target.");
+    expect(trace.textContent).toContain("Visitors get the site's not-found page with status 410.");
+    expect(within(trace).queryByTestId("redirect-offer")).toBeNull();
+  });
+
+  it("says a redirect chain ending at a 410 ends at a gone redirect", async () => {
+    open("?q=%2Fa-gone");
+    const trace = await screen.findByTestId("address-trace");
+    expect(within(trace).getByRole("heading").textContent).toBe("Ends at a 410 gone redirect");
+    expect(trace.getAttribute("data-outcome")).toBe("gone");
+    expect(trace.textContent).toContain("Answers 410 Gone with no target.");
+    expect(within(trace).queryByTestId("redirect-offer")).toBeNull();
+  });
+
+  it("shows a drafted 410 waiting to be published", async () => {
+    open("?q=%2Fdraft-gone");
+    const waiting = await screen.findByTestId("redirect-waiting");
+    expect(waiting.textContent).toContain("A redirect that answers 410 Gone at /draft-gone is waiting to be published.");
+    expect(waiting.querySelector("code")?.textContent).toBe("/draft-gone");
   });
 
   it("offers the redirect that waits to be published in place of a new one, and publishes it", async () => {
@@ -202,6 +232,21 @@ describe("a new redirect", () => {
     expect(within(await screen.findByTestId("redirect-made")).getByRole("link", { name: "Open /old%20page" })).toBeTruthy();
     const body = host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body as { [key: string]: Json };
     expect(body["fields"]).toEqual({ from: "/old%20page", to: { kind: "external", href: "https://example.org/new" } });
+  });
+
+  it("makes a 410 gone redirect with no target", async () => {
+    const { host } = open();
+    fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
+    const form = await screen.findByTestId("redirect-add");
+    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "/old-promo-2" } });
+    fireEvent.click(within(form).getByRole("button", { name: /301 Permanent/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "410 Gone, no target" }));
+    expect(within(form).getByTestId("redirect-gone")).toBeTruthy();
+    expect(within(form).queryByLabelText("Leads to")).toBeNull();
+    fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
+    await waitFor(() => expect(host.calls.some((c) => c.path === `${BASE}/entries` && c.method === "POST")).toBe(true));
+    const made = host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!;
+    expect(made.body).toEqual({ type: "redirect", site: "main", target: "shared", fields: { from: "/old-promo-2", status: 410 } });
   });
 
   it("asks the core whose address a pasted URL is, and makes nothing from another site's", async () => {

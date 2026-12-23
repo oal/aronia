@@ -333,11 +333,13 @@ internal static class ContentCommands
                     text.Append($"  not published yet: {RedirectLine(waiting)}\n");
                 }
             }
+            var manualGone = data?["steps"]?.AsArray().LastOrDefault()?["redirect"] is { } last && (int?)last["status"] == 410 && last["location"] is null;
             text.Append((string?)data?["outcome"] switch
             {
                 "page" => "Ends at a page.",
                 "elsewhere" => "Ends at another site, whose answer isn't checked.",
                 "loop" => "Never ends: the redirects lead round in a loop.",
+                "gone" when manualGone => "Gone for good: it answers 410 Gone, and nothing is served there.",
                 "gone" => "What was there isn't published any more.",
                 _ => "Nothing answers there.",
             });
@@ -353,7 +355,8 @@ internal static class ContentCommands
         var to = item["to"];
         var title = (string?)to?["title"] is { } named ? $" ({named})" : "";
         var state = item["entry"] is { } entry ? $"{entry["status"]}  {entry["id"]}" : $"moved, until {((string?)item["expiresAt"])?[..10] ?? "it is taken"}";
-        return $"{item["from"]} → {(string?)to?["url"] ?? "nothing published"}{title}  {item["status"]}  {state}";
+        var target = to is null ? "gone (410), no target" : (string?)to["url"] ?? "nothing published";
+        return $"{item["from"]} → {target}{title}  {item["status"]}  {state}";
     }
 
     private static Command Refs(CliContext context, Func<CliOutput> output)

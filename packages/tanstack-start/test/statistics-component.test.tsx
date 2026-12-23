@@ -24,6 +24,7 @@ async function start(path: string, options: { preview?: boolean; loads?: string[
     loader: async ({ location }) => {
       options.loads?.push(location.pathname);
       await new Promise((resolve) => setTimeout(resolve, 5));
+      if (location.pathname.startsWith("/retired")) throw notFound({ data: { gone: true } });
       if (location.pathname.startsWith("/gone")) throw notFound();
       return { page: { entry: { id: location.pathname.startsWith("/same") ? "same" : location.pathname, locale: "en" } } };
     },
@@ -95,6 +96,15 @@ describe("AroniaStatistics", () => {
     await go("/gone/2");
     await go("/gone/3");
     expect(counted).toEqual(["missing", "/a en", "missing", "missing"]);
+  });
+
+  it("does not count a path gone for good (410) as missing", async () => {
+    const { go } = await start("/retired");
+    expect(counted).toEqual([]);
+    await go("/gone");
+    expect(counted).toEqual(["missing"]);
+    await go("/retired/2");
+    expect(counted).toEqual(["missing"]);
   });
 
   it("counts nothing in a preview", async () => {

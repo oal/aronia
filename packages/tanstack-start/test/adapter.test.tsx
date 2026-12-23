@@ -72,6 +72,7 @@ const cms: typeof fetch = async (input, init) => {
     );
   }
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
+  if (path === "/gone") return Response.json({ kind: "gone", locale: "en", meta: { cacheTags: ["r:main:en", "e:0195-gone"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   const heading = preview ? "Draft home" : "Home";
   return Response.json(
@@ -94,6 +95,7 @@ describe("loadPage", () => {
   beforeEach(() => {
     headers.clear();
     cookie = undefined;
+    status = 200;
   });
 
   it("resolves a page with its cache tags and public caching", async () => {
@@ -134,6 +136,13 @@ describe("loadPage", () => {
     await expect(loadPage(client, "/old", options)).rejects.toMatchObject({ options: { href: "/", statusCode: 301 } });
     await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
     expect(headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+
+  it("throws not-found with status 410 for a gone path, still tagging it", async () => {
+    await expect(loadPage(client, "/gone", options)).rejects.toMatchObject({ isNotFound: true, data: { gone: true } });
+    expect(status).toBe(410);
+    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-gone");
+    expect(headers.get("Cache-Control")).toContain("s-maxage");
   });
 
   it("asks for the path as the router has it, and redirects to the location as it is", async () => {

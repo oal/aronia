@@ -177,6 +177,30 @@ public sealed class StatisticsFixTests
     }
 
     [Fact]
+    public async Task A_gone_address_is_not_a_missing_page_and_the_two_ways_of_asking_agree()
+    {
+        await using var host = await StartAsync();
+        await PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/old/*", ["status"] = 410 },
+        });
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/retired", ["status"] = 410 },
+        });
+        await CountAsync(host,
+        [
+            .. Missing("/old/a").Times(4), .. FetchMissing("/old/b").Times(4),
+            .. Missing("/retired").Times(4),
+            .. Missing("/never").Times(4), .. FetchMissing("/never-ai").Times(4),
+        ]);
+        Assert.Equal(["missingPage::/never", "missingForAi::/never-ai"], await FindingsAsync(host));
+        var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, "main", "/old/a", "/retired", "/never");
+        Assert.True(differences.Count == 0, string.Join('\n', differences));
+    }
+
+    [Fact]
     public async Task Many_addresses_get_the_answer_each_gets_alone()
     {
         await using var host = await StartAsync(configure: cms => cms.AddSite<RedirectingSite>().AddSite<CanonicalSite>());

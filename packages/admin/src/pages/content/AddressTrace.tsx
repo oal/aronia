@@ -14,6 +14,12 @@ const ENDS = { page: "check", elsewhere: "external", loop: "alert", gone: "alert
 const HOWS = { manual: "redirects.step.manual", moved: "redirects.step.moved", fallback: "redirects.step.fallback", alias: "redirects.step.alias" } as const satisfies { readonly [origin: string]: MessageKey };
 const FINAL = { elsewhere: "redirects.end.elsewhere", loop: "redirects.end.loop", gone: "redirects.end.gone", nothing: "redirects.end.nothing" } as const satisfies { readonly [outcome: string]: PlainKey };
 
+/** Whether the address ends at a manual redirect with status 410 (gone): visitors get the not-found page with status 410. */
+function isManualGone(check: AddressCheck): boolean {
+  const last = check.steps.at(-1);
+  return check.outcome === "gone" && last?.redirect?.status === 410 && last.redirect.location === null;
+}
+
 /** The answer in a few words. */
 export function useVerdict(): (check: AddressCheck) => string {
   const { t } = useI18n();
@@ -27,7 +33,7 @@ export function useVerdict(): (check: AddressCheck) => string {
       case "loop":
         return t("redirects.verdict.loop");
       case "gone":
-        return t(sent ? "redirects.verdict.endsGone" : "redirects.verdict.gone");
+        return t(isManualGone(check) ? (sent ? "redirects.verdict.endsManualGone" : "redirects.verdict.manualGone") : sent ? "redirects.verdict.endsGone" : "redirects.verdict.gone");
       case "nothing":
         return t(sent ? "redirects.verdict.endsNothing" : "redirects.verdict.nothing");
     }
@@ -55,7 +61,7 @@ export function AddressTrace({
   const first = check.steps[0];
   const last = check.steps.at(-1);
   const times = redirectsOn(check);
-  const nowhere = check.outcome === "nothing" || check.outcome === "gone";
+  const nowhere = check.outcome === "nothing" || (check.outcome === "gone" && !isManualGone(check));
   const waits = check.steps.filter((s) => s.waiting != null);
   return (
     <section className="panel redirect-trace" aria-labelledby={heading} data-testid="address-trace" data-outcome={check.outcome}>
@@ -74,7 +80,11 @@ export function AddressTrace({
       ) : null}
       {waits.map((step) => (
         <div key={step.address} className="redirect-fix" data-testid="redirect-waiting">
-          <p>{i18n.rich("redirects.waiting", { from: <code>{step.address}</code>, to: <strong>{step.waiting!.to.title ?? step.waiting!.to.url ?? t("entry.untitled")}</strong> })}</p>
+          <p>
+            {step.waiting!.to === null
+              ? i18n.rich("redirects.waitingGone", { from: <code>{step.address}</code> })
+              : i18n.rich("redirects.waiting", { from: <code>{step.address}</code>, to: <strong>{step.waiting!.to.title ?? step.waiting!.to.url ?? t("entry.untitled")}</strong> })}
+          </p>
           <div className="redirect-actions">{actions?.(step.waiting!)}</div>
         </div>
       ))}
@@ -96,7 +106,7 @@ function Step({ step, end, changeset }: { step: AddressStep; end: AddressCheck["
   const redirect = step.redirect;
   const facts: string[] = [];
   if (redirect) {
-    facts.push(t(HOWS[redirect.origin], { status: redirect.status }));
+    facts.push(redirect.status === 410 && redirect.location === null ? t("redirects.step.manualGone") : t(HOWS[redirect.origin], { status: redirect.status }));
     if (redirect.from.endsWith("/*")) facts.push(t("redirects.step.below", { from: redirect.from.slice(0, -2) || "/" }));
     if (redirect.movedAt && redirect.expiresAt) facts.push(t("redirects.step.kept", { from: i18n.day(redirect.movedAt), until: i18n.day(redirect.expiresAt) }));
     const edit = redirect.entry?.lastEdit;
@@ -105,7 +115,7 @@ function Step({ step, end, changeset }: { step: AddressStep; end: AddressCheck["
   if (step.page) {
     facts.push(t("redirects.step.page", { title: step.page.title ?? t("entry.untitled") }));
     if (step.page.visibility.length > 0) facts.push(t("redirects.step.restricted"));
-  } else if (end !== null && end !== "page") facts.push(t(FINAL[end]));
+  } else if (end !== null && end !== "page") facts.push(t(end === "gone" && redirect?.status === 410 && redirect.location === null ? "redirects.end.manualGone" : FINAL[end]));
   const opens = redirect?.entry?.id ?? step.page?.id;
   return (
     <li data-end={end ?? undefined}>

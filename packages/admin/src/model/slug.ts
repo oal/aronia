@@ -20,3 +20,17 @@ export function slugify(text: string): string {
   }
   return out.replace(/^-+|-+$/g, "");
 }
+
+/**
+ * Whether a text is a valid slug: lowercase letters and digits, with hyphens and underscores inside, starting and ending
+ * with a lowercase letter or digit. The core's rule, shared through tests/fixtures/slugs/valid.json.
+ */
+export function isValidSlug(value: string): boolean {
+  if (value.length === 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const alphanumeric = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+    if (!alphanumeric && (i === 0 || i === value.length - 1 || (code !== 45 && code !== 95))) return false;
+  }
+  return true;
+}

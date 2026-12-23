@@ -6,13 +6,13 @@ namespace Sample.Model;
 partial class SampleModel
 {
     /// <summary>The schema manifest hash.</summary>
-    public const string ManifestHash = "sha256:6a465acafdedb56b5b88a1e49ba196cbed2c9278e91b1c9cfedc6875d5ca02f5";
+    public const string ManifestHash = "sha256:1fd898fac8db1bc83d61e702fcae025760c74c0f49b5e6b9f5439c76df02be87";
 
     /// <summary>The schema manifest, exactly as the build writes it to aronia.schema.json.</summary>
     public const string ManifestJson = """"
 {
   "formatVersion": 1,
-  "hash": "sha256:6a465acafdedb56b5b88a1e49ba196cbed2c9278e91b1c9cfedc6875d5ca02f5",
+  "hash": "sha256:1fd898fac8db1bc83d61e702fcae025760c74c0f49b5e6b9f5439c76df02be87",
   "sites": [
     {
       "id": "main",
@@ -527,18 +527,22 @@ partial class SampleModel
           "constraints": {
             "maxLength": 2048
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From",
+          "description": "The path to redirect, or a prefix ending in /*."
         },
         {
           "key": "to",
           "kind": "link",
           "format": null,
-          "required": true,
-          "nullable": false,
+          "required": false,
+          "nullable": true,
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "label": "To",
+          "description": "Where it goes. Leave empty for 410 Gone."
         },
         {
           "key": "status",
@@ -548,11 +552,10 @@ partial class SampleModel
           "nullable": true,
           "localized": false,
           "default": null,
-          "constraints": {
-            "min": 301,
-            "max": 308
-          },
-          "builtIn": false
+          "constraints": {},
+          "builtIn": false,
+          "label": "Status",
+          "description": "301, 302, 307, 308, or 410 (Gone, with no target)."
         },
         {
           "key": "fromLocale",
@@ -565,7 +568,9 @@ partial class SampleModel
           "constraints": {
             "maxLength": 35
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From locale",
+          "description": "The locale whose URLs the path is among, on a site with a host per locale."
         }
       ]
     },

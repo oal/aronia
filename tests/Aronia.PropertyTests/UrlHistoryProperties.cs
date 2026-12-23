@@ -45,39 +45,86 @@ public sealed record AddItem(bool Legal, int Category, int Slug) : UrlCommand;
 public sealed record AddCategory(int Slug) : UrlCommand;
 
 /// <summary>
+/// Publishes a manual prefix redirect from the category-prefix pool, or removes the one there: as gone (410) or to an
+/// external URL (301). A rename or move must never change what it answers.
+/// </summary>
+public sealed record ManualPrefix(int Slug, bool Gone) : UrlCommand;
+
+/// <summary>
 /// Every URL that was ever a page's leads to the page that had it last, wherever that is now, or says it is gone; and the
 /// preview of a changeset leads there before it is published. The programs move category prefixes and a mount over a small
 /// pool of paths, among renames and moves of the pages below them: leaving, taking, swapping and returning to a path all
 /// happen (#201, #278). Two types are below each category, so a category is two prefixes at one path.
 /// The mount comes to a category's path beside it too, where no two pages may get one URL: a step that would give them one is
-/// refused, and no other for that (#311).
+/// refused, and no other for that (#311). An editor's manual prefix redirect (301 or gone, 410) answers everything below it
+/// that no page holds, and a rename or move never changes what it answers.
 /// <see cref="RouteProperties"/> checks that redirects lead somewhere, not where to.
 /// </summary>
 public sealed class UrlHistoryProperties
 {
-    private static readonly string[] Prefixes = ["x", "y", "z", "w", "v"];
-    private static readonly string[] Slugs = ["a", "b", "c", "d"];
+    private static readonly string[] Prefixes = ["x", "y", "z", "w", "v", "x_b", "xyb", "x--b"];
+    private static readonly string[] Slugs = ["a", "b", "c", "d", "a_b", "axb", "a--b"];
 
     private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(60, n / 2) : 60;
 
     private static readonly Gen<UrlCommand> Command = Gen.Frequency(
-        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 4], (c, s) => (UrlCommand)new RenameCategory(c, s))),
-        (3, Gen.Int[0, 4].Select(s => (UrlCommand)new RenameMountPage(s))),
-        (3, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 4], (p, s) => (UrlCommand)new Join(p, s))),
-        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 3], (i, s) => (UrlCommand)new RenameItem(i, s))),
+        (8, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 7], (c, s) => (UrlCommand)new RenameCategory(c, s))),
+        (3, Gen.Int[0, 7].Select(s => (UrlCommand)new RenameMountPage(s))),
+        (3, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 7], (p, s) => (UrlCommand)new Join(p, s))),
+        (3, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 6], (i, s) => (UrlCommand)new RenameItem(i, s))),
         (2, Gen.Select(Gen.Int[0, 9], Gen.Int[0, 5], (i, c) => (UrlCommand)new Recategorize(i, c))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new TakeDown(i))),
         (1, Gen.Int[0, 9].Select(i => (UrlCommand)new PutBack(i))),
-        (2, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Int[0, 3], (l, c, s) => (UrlCommand)new AddItem(l, c, s))),
-        (1, Gen.Int[0, 4].Select(s => (UrlCommand)new AddCategory(s))));
+        (2, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Int[0, 6], (l, c, s) => (UrlCommand)new AddItem(l, c, s))),
+        (1, Gen.Int[0, 7].Select(s => (UrlCommand)new AddCategory(s))),
+        (3, Gen.Select(Gen.Int[0, 7], Gen.Bool, (s, g) => (UrlCommand)new ManualPrefix(s, g))));
 
     private static readonly Gen<UrlCommand[][]> Program =
         Gen.Frequency((3, Command.Array[1, 1]), (2, Command.Array[2, 4])).Array[2, 14];
+
+    /// <summary>
+    /// A category moves off its prefix, an editor publishes a manual prefix there (301 or 410), and a page below the
+    /// category is renamed: the manual prefix must keep answering where the page's earlier URL was.
+    /// </summary>
+    private static readonly Gen<UrlCommand[][]> ManualProgram = Gen.Select(
+        Gen.Int[0, 2], Gen.Int[3, 7], Gen.Bool, Gen.Int[0, 2], Gen.Int[0, 6],
+        (category, targetSlug, gone, itemChoice, newSlug) =>
+        {
+            var (item, oldSlug) = category switch
+            {
+                0 => (itemChoice % 2, itemChoice % 2 == 0 ? 0 : 1),
+                1 => (2 + itemChoice % 2, itemChoice % 2 == 0 ? 0 : 2),
+                _ => (4, 2),
+            };
+            var slug = newSlug == oldSlug ? (newSlug + 1) % Slugs.Length : newSlug;
+            return new UrlCommand[][]
+            {
+                [new RenameCategory(category, targetSlug)],
+                [new ManualPrefix(category, gone)],
+                [new RenameItem(item, slug)],
+                [new ManualPrefix(category, gone)],
+            };
+        });
 
     [Fact]
     public async Task Every_url_leads_to_the_page_that_had_it_last()
     {
         await Program.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
+                await new Runner(host).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}")));
+    }
+
+    [Fact]
+    public async Task A_manual_prefix_keeps_answering_through_a_rename()
+    {
+        await ManualProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
@@ -115,8 +162,16 @@ public sealed class UrlHistoryProperties
 
     private sealed class Runner(AroniaTestHost host)
     {
+        private const string ManualHref = "https://example.com/manual";
         private readonly List<string> _categories = [];
         private readonly Dictionary<string, string> _lastAt = new(StringComparer.Ordinal);
+        /// <summary>The live manual prefix redirects, by the path below root they cover (x, y, ...): their entry and whether gone.</summary>
+        private readonly Dictionary<string, (string Id, bool Gone)> _manual = new(StringComparer.Ordinal);
+        /// <summary>URLs an editor's manual prefix has answered, which a rename or move must leave answered the same way.</summary>
+        private readonly HashSet<string> _editorAt = new(StringComparer.Ordinal);
+        /// <summary>URLs a manual prefix has covered: removing it may leave no history redirect, since it held them.</summary>
+        private readonly HashSet<string> _underManual = new(StringComparer.Ordinal);
+        private bool _comparedGone;
         /// <summary>The slugs of the categories and the mount page.</summary>
         private Dictionary<string, string> _prefixes = new(StringComparer.Ordinal);
         private List<Item> _items = [];
@@ -152,9 +207,18 @@ public sealed class UrlHistoryProperties
         private async Task StepAsync(UrlCommand[] commands, string when)
         {
             host.Clock.Advance(TimeSpan.FromMinutes(1));
+            foreach (var command in commands.OfType<ManualPrefix>())
+            {
+                await ManualAsync(command);
+            }
+            if (!commands.Any(c => c is not ManualPrefix))
+            {
+                await CheckAsync(when, null);
+                return;
+            }
             var changeset = (string)(await SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Step" })).Json!["id"]!;
             var (categories, items, prefixes) = (_categories.Count, _items.ToList(), new Dictionary<string, string>(_prefixes, StringComparer.Ordinal));
-            foreach (var command in commands)
+            foreach (var command in commands.Where(c => c is not ManualPrefix))
             {
                 await ExecuteAsync(command, changeset);
             }
@@ -226,6 +290,60 @@ public sealed class UrlHistoryProperties
             }
         }
 
+        /// <summary>Publishes a manual prefix redirect from a path of the pool, or removes the one there.</summary>
+        private async Task ManualAsync(ManualPrefix command)
+        {
+            var slug = Prefixes[command.Slug % Prefixes.Length];
+            var path = $"/products/{slug}";
+            if (_manual.Remove(path, out var live))
+            {
+                var unpublished = await SendAsync(HttpMethod.Post, $"entries/{live.Id}/unpublish", new JsonObject());
+                Expect(unpublished.Status == HttpStatusCode.OK, $"Unpublishing the manual prefix '{path}/*' answered {unpublished.Json}");
+                return;
+            }
+            var fields = new JsonObject { ["from"] = $"{path}/*" };
+            if (command.Gone)
+            {
+                fields["status"] = 410;
+            }
+            else
+            {
+                fields["to"] = new JsonObject { ["kind"] = "external", ["href"] = ManualHref };
+            }
+            var id = await CreateAsync(new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = fields }, null);
+            var published = await SendAsync(HttpMethod.Post, $"entries/{id}/publish", new JsonObject());
+            Expect(published.Status == HttpStatusCode.OK, $"Publishing the manual prefix '{path}/*' answered {published.Json}");
+            _manual[path] = (id, command.Gone);
+            await RememberManualAsync(path);
+        }
+
+        /// <summary>Notes the URLs below a new manual prefix that no page held when it was published: it answers them now.</summary>
+        private async Task RememberManualAsync(string path)
+        {
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
+            {
+                await using var command = connection.Command(
+                    """
+                    SELECT CASE WHEN a.id IS NULL THEN r.path ELSE a.path || '/' || r.path END
+                    FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
+                    WHERE r.kind = 'canonical' OR (r.kind = 'redirect' AND r.source_entry_id IS NULL)
+                    """);
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    taken.Add(reader.GetString(0));
+                }
+            }
+            foreach (var url in _lastAt.Keys)
+            {
+                if (url.StartsWith(path + "/", StringComparison.Ordinal) && !taken.Contains(url))
+                {
+                    _editorAt.Add(url);
+                }
+            }
+        }
+
         /// <summary>Gives a category or the mount page a slug; what has it takes the other's, as two can't be at one path.</summary>
         private async Task MovePrefixAsync(string entry, string slug, string changeset)
         {
@@ -283,6 +401,7 @@ public sealed class UrlHistoryProperties
         private async Task CheckAsync(string when, Dictionary<string, string>? previewed)
         {
             var live = new HashSet<string>(StringComparer.Ordinal);
+            var currently = new Dictionary<string, string>(StringComparer.Ordinal);
             await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
             {
                 await using var command = connection.Command(
@@ -294,7 +413,9 @@ public sealed class UrlHistoryProperties
                 while (await reader.ReadAsync())
                 {
                     var entry = reader.GetGuid(1).ToString();
-                    _lastAt[reader.GetString(0)] = entry;
+                    var url = reader.GetString(0);
+                    _lastAt[url] = entry;
+                    currently[url] = entry;
                     live.Add(entry);
                 }
             }
@@ -303,16 +424,76 @@ public sealed class UrlHistoryProperties
                 await using var command = connection.Command(Invariants.SharedUrlsSql);
                 Expect(Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) == 0, $"{when}, two pages have one URL.");
             }
+            foreach (var url in _lastAt.Keys)
+            {
+                if (ManualAt(url, out _))
+                {
+                    _underManual.Add(url);
+                }
+            }
+            _editorAt.RemoveWhere(url => currently.ContainsKey(url) || !ManualAt(url, out _));
+            string? Expected(string url, string entry)
+            {
+                if (currently.TryGetValue(url, out var here))
+                {
+                    return here;
+                }
+                if (_editorAt.Contains(url) && ManualAt(url, out var manual))
+                {
+                    return manual;
+                }
+                if (_underManual.Contains(url))
+                {
+                    // A manual prefix covered the URL: its history redirect may be absent or held back while it lived.
+                    return null;
+                }
+                return live.Contains(entry) ? entry : "404 gone";
+            }
             foreach (var (url, entry) in _lastAt)
             {
-                var expected = live.Contains(entry) ? entry : "404 gone";
+                var expected = Expected(url, entry);
+                if (expected is null)
+                {
+                    continue;
+                }
                 var found = await FollowAsync(url, null);
-                Expect(found == expected, $"{when}, '{url}' leads to {found}; the page last there is {entry} ({(live.Contains(entry) ? "live" : "not live")}).");
+                Expect(found == expected, $"{when}, '{url}' leads to {found}; expected {expected} (the page last there is {entry}).");
                 if (previewed?.TryGetValue(url, out var preview) == true)
                 {
                     Expect(preview == expected, $"{when}, '{url}' leads to {expected}; its preview led to {preview}.");
                 }
             }
+            // A manual prefix answers everything below it that no page holds now, whatever renames and moves happened.
+            foreach (var path in _manual.Keys)
+            {
+                var url = $"{path}/never";
+                Expect(ManualAt(url, out var expected), $"{when}, the model's manual prefix doesn't match '{url}'.");
+                var found = await FollowAsync(url, null);
+                Expect(found == expected, $"{when}, the manual prefix '{path}/*' answers '{found}' at '{url}', expected {expected}.");
+            }
+            if (!_comparedGone && _manual.Values.Any(m => m.Gone))
+            {
+                _comparedGone = true;
+                var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, "main", _lastAt.Keys.ToArray());
+                Expect(differences.Count == 0, $"{when}, LeadsSomewhere differs from resolve: {string.Join("; ", differences)}");
+            }
+        }
+
+        /// <summary>What a manual prefix answers for a path below it, when one covers it (the deeper prefix wins).</summary>
+        private bool ManualAt(string url, out string answer)
+        {
+            string? best = null;
+            var gone = false;
+            foreach (var (path, manual) in _manual)
+            {
+                if (url.StartsWith($"{path}/", StringComparison.Ordinal) && (best is null || path.Length > best.Length))
+                {
+                    best = path;
+                    gone = manual.Gone;
+                }
+            }
+            answer = best is null ? "" : gone ? "410 gone" : $"301 {ManualHref}{url[best.Length..]}";
+            return best is not null;
         }
 
         private async Task<string> FollowAsync(string url, string? token)
@@ -330,11 +511,23 @@ public sealed class UrlHistoryProperties
                 {
                     return $"{(int)response.StatusCode} {(string?)json?["reason"]}";
                 }
+                if ((string?)json!["kind"] == "gone")
+                {
+                    return "410 gone";
+                }
                 if ((string?)json!["entry"]?["id"] is { } entry)
                 {
                     return entry;
                 }
-                url = (string)json["location"]!;
+                if ((string?)json!["location"] is not { } location)
+                {
+                    return $"unexpected {json.ToJsonString()}";
+                }
+                if (!location.StartsWith('/'))
+                {
+                    return $"{(int?)json["status"] ?? 0} {location}";
+                }
+                url = location;
             }
             return "a loop";
         }

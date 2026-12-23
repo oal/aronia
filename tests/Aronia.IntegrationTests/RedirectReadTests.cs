@@ -21,10 +21,15 @@ public sealed class RedirectReadTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JsonObject Redirect(string from, JsonObject to, int? status = null, string site = "main") => new()
+    private static JsonObject Redirect(string from, JsonObject? to, int? status = null, string site = "main")
     {
-        ["type"] = "redirect", ["site"] = site, ["fields"] = new JsonObject { ["from"] = from, ["to"] = to, ["status"] = status },
-    };
+        var fields = new JsonObject { ["from"] = from, ["status"] = status };
+        if (to is not null)
+        {
+            fields["to"] = to;
+        }
+        return new JsonObject { ["type"] = "redirect", ["site"] = site, ["fields"] = fields };
+    }
 
     private static JsonObject To(string entry) => new() { ["kind"] = "internal", ["ref"] = entry };
 
@@ -41,7 +46,7 @@ public sealed class RedirectReadTests
 
     /// <summary>A list's items in short: origin, from → to.</summary>
     private static IReadOnlyList<string> Items(JsonObject list) =>
-        [.. list["items"]!.AsArray().Select(i => $"{i!["origin"]} {i["from"]} > {i["to"]!["url"]}")];
+        [.. list["items"]!.AsArray().Select(i => $"{i!["origin"]} {i["from"]} > {(i["to"] is { } to ? to["url"] : "(gone)")}")];
 
     /// <summary>A check in short: each step's address with what sends the visitor on, then the outcome.</summary>
     private static string Trail(JsonObject check) =>
@@ -124,6 +129,23 @@ public sealed class RedirectReadTests
         Assert.Equal(["/apply", "/early"], (await ListAsync(host, "site=main&status=deleted"))["items"]!.AsArray().Select(i => (string?)i!["from"]).Order(StringComparer.Ordinal));
         host.Clock.Advance(TimeSpan.FromDays((3 * 365) + 1));
         Assert.Equal(["manual /campaign > /updates/story", "manual /shop/* > https://shop.example.org/"], Items(await ListAsync(host, "site=main")));
+    }
+
+    [Fact]
+    public async Task A_manual_gone_redirect_is_listed_and_checked_as_gone()
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, Redirect("/closed", null, 410));
+
+        var closed = (await ListAsync(host, "site=main"))["items"]!.AsArray().Single(i => (string?)i!["from"] == "/closed")!;
+        Assert.Equal((410, (JsonNode?)null), ((int)closed["status"]!, closed["to"]));
+        Assert.Equal(["manual /closed > (gone)"], Items(await ListAsync(host, "site=main")));
+
+        var check = await CheckAsync(host, "/closed");
+        Assert.Equal("/closed (manual 410): gone", Trail(check));
+        Assert.Equal((null, 410), ((string?)check["steps"]![0]!["redirect"]!["location"], (int)check["steps"]![0]!["redirect"]!["status"]!));
+        Assert.Equal("gone", (string?)(await Routes.ResolveAsync(host, "/closed")).Expect(HttpStatusCode.OK).Json["kind"]);
     }
 
     [Fact]
@@ -415,6 +437,9 @@ public sealed class RedirectReadTests
         (await host.Authoring.PatchJson($"entries/{live}", new JsonObject { ["set"] = new JsonObject { ["to"] = To(news) }, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
 
         string? Waiting(JsonObject check) => (string?)check["steps"]![0]!["waiting"]?["entry"]!["id"];
+        var soonGone = await Entries.CreateAsync(host, Redirect("/soon-gone", null, 410));
+        var draftedGone = await CheckAsync(host, "/soon-gone");
+        Assert.Equal(("nothing", soonGone, (JsonNode?)null), ((string?)draftedGone["outcome"], (string?)draftedGone["steps"]![0]!["waiting"]?["entry"]?["id"], draftedGone["steps"]![0]!["waiting"]?["to"]));
         Assert.Equal(below, Waiting(await CheckAsync(host, "/old/deep")));
         Assert.Equal(inChangeset, Waiting(await CheckAsync(host, "/old/deep", $"site=main&changeset={changeset}")));
         Assert.Equal(below, Waiting(await CheckAsync(host, "/old/other", $"site=main&changeset={changeset}")));
@@ -479,6 +504,29 @@ public sealed class RedirectReadTests
     }
 
     [Fact]
+    public async Task A_published_gone_prefix_is_not_replaced_by_a_shorter_draft_but_by_a_longer_one_or_an_exact()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, Redirect("/a/old/*", null, 410));
+        await Entries.CreateAsync(host, Redirect("/a/*", To(root)));
+        var longer = await Entries.CreateAsync(host, Redirect("/a/old/x/*", To(root)));
+        var exact = await Entries.CreateAsync(host, Redirect("/a/old/x/page", To(root)));
+
+        var covered = await CheckAsync(host, "/a/old/y");
+        Assert.Equal("/a/old/y (manual 410): gone", Trail(covered));
+        Assert.Null(covered["steps"]![0]!["waiting"]);
+        Assert.Null(covered["steps"]![0]!["redirect"]!["location"]);
+
+        var deeper = await CheckAsync(host, "/a/old/x/other");
+        Assert.Equal(longer, (string?)deeper["steps"]![0]!["waiting"]?["entry"]?["id"]);
+
+        var atExact = await CheckAsync(host, "/a/old/x/page");
+        Assert.Equal(exact, (string?)atExact["steps"]![0]!["waiting"]?["entry"]?["id"]);
+        Assert.Equal("gone", (string?)atExact["outcome"]);
+    }
+
+    [Fact]
     public async Task A_path_of_many_segments_is_looked_up_too()
     {
         await using var host = await Routes.StartAsync();
@@ -524,7 +572,7 @@ public sealed class RedirectReadTests
 
         // The only site it reads, so it needn't be named.
         var own = Assert.Single((await ListedAsync(null, limited)).Items);
-        Assert.Equal(("/en/old", "/en"), (own.From, own.To.Url));
+        Assert.Equal(("/en/old", "/en"), (own.From, own.To?.Url));
         // What it may do with the entry is said, as entries.get says it.
         Assert.NotNull(own.Rights);
         Assert.Null((await ListedAsync("docs", Actor.LocalDeveloper("test"))).Items[0].Rights);

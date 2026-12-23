@@ -150,10 +150,9 @@ public sealed class SiteReader
     }
 
     /// <summary>
-    /// What is at a path: a page with the includes its template declares, a redirect, or nothing. Later reads are in the
-    /// path's locale (also when nothing is there, so a not-found page reads its menus in the right one), unless the request
-    /// named one. A type the code no longer has (a schema plan removing it is pending)
-    /// is nothing.
+    /// What is at a path: a page with the includes its template declares, a redirect, gone for good (410), or nothing. Later
+    /// reads are in the path's locale (also when nothing is there, so a not-found page reads its menus in the right one),
+    /// unless the request named one. A type the code no longer has (a schema plan removing it is pending) is nothing.
     /// </summary>
     public Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default) => ResolveAsync(RequestedPath.AsGiven(path), cancellationToken);
 
@@ -176,6 +175,10 @@ public sealed class SiteReader
         if ((string?)body["kind"] == "redirect")
         {
             return new ResolvedRedirect((string)body["location"]!, (int)body["status"]!, (string?)body["locale"]);
+        }
+        if ((string?)body["kind"] == "gone")
+        {
+            return new ResolvedGone((string)body["locale"]!);
         }
         var route = body["route"]!;
         var locale = (string)route["locale"]!;

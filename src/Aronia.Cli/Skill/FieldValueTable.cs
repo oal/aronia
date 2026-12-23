@@ -30,7 +30,7 @@ internal static class FieldValueTable
         new("text, slug, enum", ["text", "slug", "enum"], """`"…"` (an enum's camelCase key)""",
             [
                 new("text", "text", "\"Hello\""),
-                new("slug", "slug", "\"about\""),
+                new("slug", "slug", "\"about_us--2\""),
                 new("enum", "enum", "\"inReview\""),
             ],
             []),

@@ -19,6 +19,13 @@ public sealed class RedirectTests
 
     private static JsonObject Href(string href) => new() { ["kind"] = "external", ["href"] = href };
 
+    private static JsonObject Gone(string from, string site = "main") => new()
+    {
+        ["type"] = "redirect",
+        ["site"] = site,
+        ["fields"] = new JsonObject { ["from"] = from, ["status"] = 410 },
+    };
+
     [Fact]
     public async Task A_slug_change_keeps_the_old_url_as_a_redirect_and_an_unpublished_page_is_gone()
     {
@@ -649,6 +656,157 @@ public sealed class RedirectTests
         await SchemaPlanTests.ApplyAsync(host);
 
         Assert.Equal(("https://example.com/archive", 301), await Routes.RedirectAsync(host, "/archive"));
+    }
+
+    [Fact]
+    public async Task A_gone_redirect_answers_410_and_a_page_published_later_is_served_there()
+    {
+        await using var host = await Routes.StartAsync();
+        var home = await Routes.PageAsync(host, "home");
+        var exact = await Entries.CreateAndPublishAsync(host, Gone("/legacy"));
+        var prefix = await Entries.CreateAndPublishAsync(host, Gone("/old/*"));
+        var plain = await Entries.CreateAndPublishAsync(host, Gone("/removed"));
+
+        // Every resolve surface answers a 200 with kind gone and the locale, not a 404 problem and not a redirect.
+        foreach (var path in new[] { "/legacy", "/old/a/b" })
+        {
+            var reply = (await Routes.ResolveAsync(host, path)).Expect(HttpStatusCode.OK);
+            Assert.Equal(("gone", "en", false), ((string?)reply.Json["kind"], (string?)reply.Json["locale"], reply.Json.ContainsKey("location")));
+            var tags = reply.Header("Cache-Tag")!.Split(',');
+            Assert.Contains("r:main:en", tags);
+            if (path == "/legacy")
+            {
+                Assert.Contains($"e:{exact}", tags);
+                Assert.DoesNotContain($"e:{prefix}", tags);
+            }
+            else
+            {
+                Assert.Contains($"e:{prefix}", tags);
+            }
+            var batch = (await host.Query.PostJson("batch", new JsonObject { ["gone"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = path } } }))
+                .Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(("gone", "en"), ((string?)batch["gone"]!["kind"], (string?)batch["gone"]!["locale"]));
+        }
+        var graph = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = "query($path: String!) { resolve(site: \"main\", path: $path) { __typename ... on Gone { locale } ... on Redirect { location } } }",
+            ["variables"] = new JsonObject { ["path"] = "/legacy" },
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(("Gone", "en"), ((string?)graph["data"]!["resolve"]!["__typename"], (string?)graph["data"]!["resolve"]!["locale"]));
+        var site = await host.Services.GetRequiredService<Aronia.Reading.SiteReaders>().OpenAsync(new ReadRequest { Site = "main" }, null, TestContext.Current.CancellationToken);
+        Assert.Equal(new ResolvedGone("en"), await site.ResolveAsync("/legacy", TestContext.Current.CancellationToken));
+
+        // A page published at the path is served there; when it leaves, the gone route waits and answers again.
+        var page = await Routes.PageAsync(host, "legacy", home);
+        Assert.Equal(page, await Routes.EntryAtAsync(host, "/legacy"));
+        (await host.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("gone", (string?)(await Routes.ResolveAsync(host, "/legacy")).Expect(HttpStatusCode.OK).Json["kind"]);
+
+        // Unpublishing the redirect removes its route; the page's route history is still a 404 with reason gone.
+        (await host.Authoring.PostJson($"entries/{exact}/unpublish")).Expect(HttpStatusCode.OK);
+        (await Routes.ResolveAsync(host, "/legacy")).Problem(HttpStatusCode.NotFound, "not_found", "gone");
+        (await host.Authoring.PostJson($"entries/{plain}/unpublish")).Expect(HttpStatusCode.OK);
+        (await Routes.ResolveAsync(host, "/removed")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        var history = await Routes.PageAsync(host, "temporary", home);
+        (await Routes.SlugAsync(host, history, "moved")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, history);
+        (await host.Authoring.PostJson($"entries/{history}/unpublish")).Expect(HttpStatusCode.OK);
+        (await Routes.ResolveAsync(host, "/temporary")).Problem(HttpStatusCode.NotFound, "not_found", "gone");
+        // Gone routes are not pages in the routes listing (or a sitemap).
+        Assert.DoesNotContain("/legacy", (await host.Query.GetJson("sites/main/routes")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(r => (string?)r!["path"]));
+    }
+
+    [Theory]
+    [InlineData(302)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task A_redirect_warns_on_a_draft_and_refuses_publishing_without_a_target_unless_it_is_410(int status)
+    {
+        await using var host = await Routes.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = $"/old-{status}", ["status"] = status },
+        })).Expect(HttpStatusCode.Created);
+        var redirect = (string)created.Json["entry"]!["id"]!;
+        var warning = Assert.Single(created.Json["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)warning["code"]);
+        Assert.Equal("/fields/to", (string?)warning["path"]);
+        var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredMissing");
+        Assert.Equal("/fields/to", (string?)refused["errors"]![0]!["pointer"]);
+        Assert.Equal("requiredMissing", (string?)refused["errors"]![0]!["code"]);
+        Assert.Equal((string?)refused["errors"]![0]!["message"], (string?)warning["message"]);
+
+        // 410 needs no target and publishes.
+        var cleared = (await host.Authoring.PatchJson($"entries/{redirect}", new JsonObject { ["set"] = new JsonObject { ["status"] = 410 } })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(cleared["warnings"]!.AsArray());
+        await Routes.PublishAsync(host, redirect);
+        Assert.Equal("gone", (string?)(await Routes.ResolveAsync(host, $"/old-{status}")).Expect(HttpStatusCode.OK).Json["kind"]);
+    }
+
+    [Fact]
+    public async Task A_410_redirect_with_a_target_warns_on_a_draft_and_is_refused_when_published()
+    {
+        await using var host = await Routes.StartAsync();
+        var page = await Routes.PageAsync(host, "target");
+        var created = (await host.Authoring.PostJson("entries", Redirect("/old", To(page), 410))).Expect(HttpStatusCode.Created);
+        var redirect = (string)created.Json["entry"]!["id"]!;
+        var warning = Assert.Single(created.Json["warnings"]!.AsArray())!;
+        Assert.Equal("fieldInvalid", (string?)warning["code"]);
+        Assert.Equal("/fields/to", (string?)warning["path"]);
+        Assert.EndsWith("(enforced when publishing)", (string?)warning["message"], StringComparison.Ordinal);
+        var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/to")!;
+        Assert.Equal("fieldInvalid", (string?)error["code"]);
+        Assert.Equal((string?)error["message"]! + " (enforced when publishing)", (string?)warning["message"]);
+
+        // A plan says the same, and a gone redirect in a plan publishes and resolves.
+        var plan = (JsonObject)JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "9b0c6a6c-8f16-4d2f-8c43-7e58b0e1c3a2", "changeset": { "title": "Redirect" },
+              "steps": [ { "create": "redirect", "key": "old", "site": "main", "fields": { "from": "/plan-old", "status": 410, "to": { "kind": "external", "href": "https://example.com" } } } ],
+              "publish": false
+            }
+            """)!;
+        var planned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        var planWarning = Assert.Single(planned["warnings"]!.AsArray())!;
+        Assert.Equal("/steps/0/fields/to", (string?)planWarning["path"]);
+
+        var gonePlan = (JsonObject)JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "9b0c6a6c-8f16-4d2f-8c43-7e58b0e1c3a3", "changeset": { "title": "Gone" },
+              "steps": [ { "create": "redirect", "key": "gone", "site": "main", "fields": { "from": "/plan-gone", "status": 410 } } ],
+              "publish": false
+            }
+            """)!;
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = gonePlan })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(applied["warnings"]!.AsArray());
+        var planChangeset = (string)applied["changeset"]!;
+        (await host.Authoring.PostJson($"changesets/{planChangeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(("gone", "en"), ((string?)(await Routes.ResolveAsync(host, "/plan-gone")).Expect(HttpStatusCode.OK).Json["kind"],
+            (string?)(await Routes.ResolveAsync(host, "/plan-gone")).Expect(HttpStatusCode.OK).Json["locale"]));
+    }
+
+    [Fact]
+    public async Task A_gone_redirect_holds_no_target_and_is_no_step_in_a_redirect_chain()
+    {
+        await using var host = await Routes.StartAsync();
+        var page = await Routes.PageAsync(host, "target");
+        var redirect = await Entries.CreateAndPublishAsync(host, Redirect("/old", To(page), 302));
+        // Its target is held live while it isn't gone.
+        (await host.Authoring.PostJson($"entries/{page}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+
+        // A chain through a gone path doesn't loop: another redirect may point at a gone one.
+        await Entries.CreateAndPublishAsync(host, Gone("/retired/*"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/before", Href("/retired/page"), 301));
+        Assert.Equal(("/retired/page", 301), await Routes.RedirectAsync(host, "/before"));
+        Assert.Equal("gone", (string?)(await Routes.ResolveAsync(host, "/retired/page")).Expect(HttpStatusCode.OK).Json["kind"]);
+
+        // Turning the redirect into 410 drops its hold on the page.
+        var updated = (await host.Authoring.PatchJson($"entries/{redirect}", new JsonObject { ["set"] = new JsonObject { ["status"] = 410 }, ["unset"] = new JsonArray("to") })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(updated["warnings"]!.AsArray());
+        await Routes.PublishAsync(host, redirect);
+        Assert.Equal("gone", (string?)(await Routes.ResolveAsync(host, "/old")).Expect(HttpStatusCode.OK).Json["kind"]);
+        (await host.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
     }
 }
 

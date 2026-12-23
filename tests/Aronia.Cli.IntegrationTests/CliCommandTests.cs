@@ -27,6 +27,19 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task A_slug_with_an_underscore_and_repeated_hyphens_is_created_and_published()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", home, "--confirm", await ConfirmTokenAsync(cli, "publish", home))).Ok();
+        var id = (string)(await cli.RunAsync("create", "landingPage", "slug=reports_2023--q4", "heading=Reports", "--parent", "/", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", id, "--confirm", await ConfirmTokenAsync(cli, "publish", id))).Ok();
+        Assert.Equal(id, (string?)(await cli.RunAsync("get", "/reports_2023--q4")).Ok().Data!["id"]);
+    }
+
+    [Fact]
     public async Task Login_stores_a_token_readable_by_the_user_only_and_logout_revokes_it()
     {
         await using var host = await SampleHost.StartAsync();
@@ -77,6 +90,18 @@ public sealed class CliCommandTests
         Assert.Contains("/about-us  301 (manual, ", text, StringComparison.Ordinal);
         Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
         Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
+
+        // A 410 (gone) has no target: listed without one, and followed to a gone answer.
+        var goneId = (string)(await cli.RunAsync("create", "redirect", "from=/gone-forever", "status=410", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", goneId, "--confirm", await ConfirmTokenAsync(cli, "publish", goneId))).Ok();
+        var goneList = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "/gone-forever", "--text")).Ok();
+        Assert.Contains($"/gone-forever → gone (410), no target  410  published  {goneId}", goneList.Out, StringComparison.Ordinal);
+        var goneCheck = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main")).Ok();
+        Assert.Equal("gone", (string?)goneCheck.Data!["outcome"]);
+        Assert.Null(goneCheck.Data!["steps"]![0]!["redirect"]!["location"]);
+        var goneText = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main", "--text")).Out;
+        Assert.Contains($"/gone-forever  410 (manual, {goneId})", goneText, StringComparison.Ordinal);
+        Assert.EndsWith("Gone for good: it answers 410 Gone, and nothing is served there.", goneText.TrimEnd(), StringComparison.Ordinal);
     }
 
     [Fact]

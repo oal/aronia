@@ -3,11 +3,11 @@
 import AroniaStatistics from "../../../../../components/AroniaStatistics.astro";
 import SearchStatistics from "../../../../../components/SearchStatistics.astro";
 
-export const getStaticPaths = () => ["page", "none", "preview"].map((mode) => ({ params: { mode } }));
+export const getStaticPaths = () => ["page", "none", "preview", "gone"].map((mode) => ({ params: { mode } }));
 
 const { mode } = Astro.params;
-const page = mode === "none" ? null : { entry: { id: "0195-home", locale: "en" } };
-Object.assign(Astro.locals, { aronia: { page, preview: mode === "preview" ? {} : null } });
+const page = mode === "none" || mode === "gone" ? null : { entry: { id: "0195-home", locale: "en" } };
+Object.assign(Astro.locals, { aronia: { page, preview: mode === "preview" ? {} : null, gone: mode === "gone" } });
 ---
 <html lang="en">
   <body>

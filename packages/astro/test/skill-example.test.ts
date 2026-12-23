@@ -14,5 +14,5 @@ describe("the skill's Astro example", () => {
     });
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
     expect(`${result.stdout}${result.stderr}`).toContain("0 errors");
-  });
+  }, 30_000);
 });

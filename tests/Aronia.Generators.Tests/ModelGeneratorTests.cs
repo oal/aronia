@@ -472,6 +472,7 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "user@example.invalid"), Unique] public required string Email { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "user-{hash}@example.invalid"), MaxLength(10)] public string? Email { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "Not A Slug")] public required Slug Handle { get; init; } }""")]
+    [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "v1.2")] public required Slug Handle { get; init; } }""")]
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "0")] public int? Age { get; init; } }""")]
     // A $ is the end of the text here too, as publishing has it: not before a final newline.
     [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [PersonalData(Placeholder = "nobody\n"), Pattern("^[a-z]+$")] public required string Handle { get; init; } }""")]
@@ -745,6 +746,22 @@ public sealed class CompleteModelGeneratorTests
     {
         var run = Run(declarations);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
+    }
+
+    [Fact]
+    public void A_slug_placeholder_and_a_route_literal_accept_underscores_and_repeated_hyphens()
+    {
+        var run = Run("""
+            [Page("p")] public sealed partial record P : IPage<P>
+            {
+                public static RoutePattern<P> Route { get; } = RoutePattern.For<P>().Literal("x_y--z").Slug();
+                [PersonalData(Placeholder = "a_b--c")] public required Slug Handle { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        var manifest = run.Source("aronia.schema.g.cs");
+        Assert.Contains("\"literal:x_y--z\"", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"personalDataPlaceholder\": \"a_b--c\"", manifest, StringComparison.Ordinal);
     }
 
     [Fact]

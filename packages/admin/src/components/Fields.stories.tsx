@@ -20,7 +20,7 @@ export const Overview: Story = {
     return (
       <form className="story-form" onSubmit={(e) => e.preventDefault()}>
         <TextInputField label="Title" value={title} onChange={setTitle} />
-        <TextInputField label="Slug" value={slug} onChange={setSlug} description="The last part of the page's address." errorMessage="Use lowercase letters, digits and hyphens." />
+        <TextInputField label="Slug" value={slug} onChange={setSlug} description="The last part of the page's address." errorMessage="Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit." />
         <TextAreaField label="Summary" value={summary} onChange={setSummary} description="One or two sentences for lists and search results." />
         <SelectField
           label="Language"

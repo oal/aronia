@@ -1062,7 +1062,7 @@ type, and what route history keeps when a page moves. Two operations read them t
 them, by address, each with `entry`, its summary as `entries.find` gives it; then the published history, by locale and path, each
 with `movedAt` and `expiresAt`. An expired one is left out. One from history stays listed while a manual redirect
 at its address wins over it, and answers again without that one. `origin` says which kind an item is: `manual` or `moved`. `from` is as it was written, and a prefix redirect's ends in `/*`. `to` is
-the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone).
+the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone); it is `null` for a redirect with status 410 (gone).
 Only the asked site's are given, and each entry's `rights` for an actor with a limited grant.
 
 - `q` looks, case-insensitively, in the address (as it was written, and as a request for it is read, so `/blå` finds `/bl%C3%A5`) and in the target's title and URL, which is what the answer shows. No index holds
@@ -1075,14 +1075,14 @@ Only the asked site's are given, and each entry's `rights` for an actor with a l
 locale, the locale, which a path there needs as `locale`). Each step is the query engine's own answer, the one `resolve` gives, so the
 two can't disagree; a query string and a fragment aren't looked at. `steps` has every address on the way, the end included, each with the
 `redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, or `alias` for another host name) or the
-`page`, with its `visibility` when only some may read it. `outcome` is how it ends:
+`page`, with its `visibility` when only some may read it. A manual redirect with status 410 is a `redirect` step with status 410 and no `location`. `outcome` is how it ends:
 
 | `outcome` | |
 |---|---|
 | `page` | A page answers at the last step. |
 | `elsewhere` | Another site, whose answer isn't checked: nothing is fetched. |
 | `loop` | Back at an address already passed, or more than 20 redirects, about where browsers give up. |
-| `gone` | What was at the last step isn't published any more. |
+| `gone` | What was at the last step isn't published any more, or a manual redirect there answers 410 (gone). |
 | `nothing` | Nothing answers there. |
 
 What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
@@ -1128,7 +1128,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Endpoint | Purpose |
 |---|---|
 | `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
-| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
+| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }`, `{ kind: "redirect", location, status }` or `{ kind: "gone", locale }` for a path gone for good (410); a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
 | `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
 | `GET /entries/counts?site=&type=&by=&locale=&where=&limit=` | How many entries have each value of one field ([below](#counts)) |
@@ -1183,14 +1183,17 @@ beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stay
 Resolve as built (M2-D) matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
-with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
+with `Cache-Tag` naming the target entry and `r:{site}:{locale}`; a manual redirect's response also names its own
+entry, `e:{id}`, so removing it purges the answer). A manual redirect with status 410 is `{ "kind": "gone", "locale": "en" }`
+(HTTP 200, tagged `e:{id}` and `r:{site}:{locale}`), not a 404 problem and not a redirect; a page published at its path
+is served there, as for any manual redirect. A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
 backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
 and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
 `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. `%2F` stays (so `/a%2Fb` is never the
 page at `/a/b`), and so do bytes that aren't UTF-8, so `/a%252Fb` is matched as `/a%2Fb` is. `%3F` and `%23` are characters of the path, and
-nothing is at one with a dot segment or `%00`. A manual redirect's `from` is read the same way
+nothing is at one with a dot segment or `%00`. A manual redirect's `from` accepts any path, dots and upper case included (`/v1.2/Old-Page`), and is read the same way
 ([03](03-content-model.md#as-built-m2-d)).
 `resolve?path=` takes the rest below a prefix as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
 encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
@@ -1766,7 +1769,7 @@ query ArticlePage($path: String!) {
   - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields;
   - a computed value is an output field beside the type's fields, read from its stored published value.
 - **The root fields mirror the REST endpoints:** `resolve`, `entry`, one listing field per type and its counts, `tree`, `singleton`
-  and `search`. `resolve` returns a union, `EntryRoute | Redirect`.
+  and `search`. `resolve` returns a union, `EntryRoute | Redirect | Gone`.
 - **Read-only.** There are no mutations. Changes go through operations on the Authoring API.
 - **Persisted operations.**
   - In production the endpoint accepts **trusted documents** by default: operations registered at build time by the
@@ -1794,7 +1797,7 @@ and M9-B's plan), and since M9-B1 served:
   as `@deprecated` aliases while `[RenamedFrom]` stays, and a retired field is `@deprecated`. Types and root fields
   carry descriptions.
 - **Naming rule.** Names are taken in a fixed order: the schema's own (`Query`, `Entry`, `Sys`, `Route`, `EntryRoute`,
-  `Redirect`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `EntryWhere`,
+  `Redirect`, `Gone`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `EntryWhere`,
   `EntrySort`, `EntryType`, `SearchHit`, `SearchSnippet`, `SnippetMatch`, `ImagePresets`, the scalars and the filter inputs), then content types (`Pascal(key)`; one
   whose name is taken gets `Entry`, or `Component` for a component type: the built-in `redirect` type is
   `RedirectEntry`), enums (`…Enum` when taken), plain objects (`…Object`), interfaces (the C# name without its `I`, or
@@ -1806,7 +1809,7 @@ and M9-B's plan), and since M9-B1 served:
   `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
   model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
   `true`, `false` or `null`, which no GraphQL enum can have.
-- **Roots:** `resolve(site, path)` → `EntryRoute | Redirect`; `entry(id, site, locale)` → `Entry`; `entries(site,
+- **Roots:** `resolve(site, path)` → `EntryRoute | Redirect | Gone`; `entry(id, site, locale)` → `Entry`; `entries(site,
   locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
   only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
   fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
@@ -1931,7 +1934,7 @@ from that entry's root, so a click opens the shared entry.
   - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
     or was in (its site's lists, every site's for a shared entry, in each locale whose reading chain reaches one it is
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
-  - `r:{site}:{locale}` for route sets (resolve misses, trees, sitemaps and the routes listing); a publish emits it when a
+  - `r:{site}:{locale}` for route sets (resolve misses, redirects and gone answers, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
   - `a:{anchorRouteId}` (as built, M2-E) for a page whose route hangs off an anchor (a mount or a reference prefix), and
     for a response showing such a page's URL in a stub or link: moving the anchor changes those URLs in one row, so the

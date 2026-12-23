@@ -55,6 +55,32 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task A_plan_publishes_a_slug_with_an_underscore_and_repeated_hyphens()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var plan = Path.Combine(cli.Home, "slugs.json");
+        File.WriteAllText(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = "6f1d2c3b-4a5e-4f70-8a9b-0c1d2e3f4a5c",
+            ["changeset"] = new JsonObject { ["title"] = "Slugs" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "home", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home" } },
+                new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "reports", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "home" },
+                    ["fields"] = new JsonObject { ["slug"] = "reports_2023--q4", ["heading"] = "Reports" },
+                }),
+        }.ToJsonString());
+        (await cli.RunAsync("apply", plan)).Ok();
+        var resolved = JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/resolve?path={Uri.EscapeDataString("/reports_2023--q4")}", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Reports", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
     public async Task On_a_terminal_a_seed_that_changes_nothing_asks_nothing_and_runs_once()
     {
         await using var host = await SampleHost.StartAsync();

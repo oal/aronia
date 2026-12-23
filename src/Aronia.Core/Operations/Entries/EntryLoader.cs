@@ -721,10 +721,17 @@ internal static partial class EntryLoader
         var warnings = FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
             .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))
             .ToList();
-        if (type.IsRedirect && fields["from"] is JsonValue value && value.GetValueKind() == JsonValueKind.String &&
-            Routing.RedirectFromQueryOrFragment(value.GetValue<string>().Trim()) is { } fromProblem)
+        if (type.IsRedirect)
         {
-            warnings.Add(new WriteWarning("fieldInvalid", "/fields/from", fromProblem + " (enforced when publishing)"));
+            if (fields["from"] is JsonValue value && value.GetValueKind() == JsonValueKind.String &&
+                Routing.RedirectFromQueryOrFragment(value.GetValue<string>().Trim()) is { } fromProblem)
+            {
+                warnings.Add(new WriteWarning("fieldInvalid", "/fields/from", fromProblem + " (enforced when publishing)"));
+            }
+            if (RedirectRules.Problem(fields) is { } problem)
+            {
+                warnings.Add(new WriteWarning(problem.Code, problem.Pointer, problem.Message + (problem.Code == "requiredMissing" ? "" : " (enforced when publishing)")));
+            }
         }
         return warnings;
     }

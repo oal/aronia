@@ -36,8 +36,8 @@ const pages: readonly Page[] = [
 interface Made {
   id: string;
   from: string;
-  /** A page's id, or an address. */
-  to: string;
+  /** A page's id, or an address; null for 410 (gone). */
+  to: string | null;
   status: number;
   state: "unpublished" | "published" | "changed";
   by: Json;
@@ -60,6 +60,9 @@ export const redirectIds = {
   talks: "0195f3b0-0000-7000-8000-00000000d005",
   whenOpen: "0195f3b0-0000-7000-8000-00000000d006",
   exhibition: "0195f3b0-0000-7000-8000-00000000d007",
+  gone: "0195f3b0-0000-7000-8000-00000000d008",
+  draftGone: "0195f3b0-0000-7000-8000-00000000d009",
+  chainGone: "0195f3b0-0000-7000-8000-00000000d00a",
 } as const;
 
 const seed = (): Made[] => [
@@ -70,6 +73,9 @@ const seed = (): Made[] => [
   { id: redirectIds.talks, from: "/talks/*", to: ids.gardenTalk, status: 302, state: "changed", by: people.ola, at: ago(5 * 60) },
   { id: redirectIds.whenOpen, from: "/when-open", to: "/visit/opening-hours", status: 301, state: "published", by: people.nora, at: ago(200 * DAY) },
   { id: redirectIds.exhibition, from: "/winter-exhibition", to: ids.news, status: 301, state: "published", by: people.kari, at: ago(30 * DAY), deleted: true },
+  { id: redirectIds.gone, from: "/old-promo", to: null, status: 410, state: "published", by: people.ola, at: ago(8 * DAY) },
+  { id: redirectIds.draftGone, from: "/draft-gone", to: null, status: 410, state: "unpublished", by: people.ola, at: ago(2 * DAY) },
+  { id: redirectIds.chainGone, from: "/a-gone", to: "/old-promo", status: 301, state: "published", by: people.kari, at: ago(6 * DAY) },
 ];
 
 const left = (): Left[] => [
@@ -97,7 +103,8 @@ export function createRedirectStore(options: { site?: string; empty?: boolean; t
   // A page of the picker's own fixtures isn't among the addresses above; any will do.
   const pageOf = (id: string): Page | null =>
     pages.find((p) => p.id === id) ?? (/^[0-9a-f-]{36}$/.test(id) ? { id, type: "eventPage", title: options.titleOf?.(id) ?? "Garden talk in April", url: "/garden-talk-in-april", live: true } : null);
-  const target = (to: string): RedirectItem["to"] => {
+  const target = (to: string | null): RedirectItem["to"] => {
+    if (to === null) return null;
     const page = pageOf(to);
     return page ? { entry: page.id, type: page.type, title: page.title, url: page.live ? page.url : null, live: page.live } : { entry: null, type: null, title: null, url: to, live: null };
   };
@@ -137,7 +144,7 @@ export function createRedirectStore(options: { site?: string; empty?: boolean; t
       .map(ofMade);
     const history = status !== null || mine ? [] : moved.map(ofLeft);
     const all = q.get("origin") === "manual" ? people_ : q.get("origin") === "moved" ? history : [...people_, ...history];
-    return all.filter((r) => text === "" || [r.from, r.to.title, r.to.url].some((v) => v?.toLowerCase().includes(text)));
+    return all.filter((r) => text === "" || [r.from, r.to?.title, r.to?.url].some((v) => v?.toLowerCase().includes(text)));
   };
 
   const check = (address: string): AddressCheck => {
@@ -170,26 +177,28 @@ export function createRedirectStore(options: { site?: string; empty?: boolean; t
         return done("nothing");
       }
       const item = manual ? ofMade(manual) : ofLeft(old!);
+      const location = item.to?.url ?? null;
       const step: AddressStep = {
         address: at,
         locale: "en",
-        redirect: { origin: item.origin, from: item.from!, status: item.status, location: item.to.url, ...(item.entry ? { entry: item.entry } : {}), ...(item.movedAt ? { movedAt: item.movedAt } : {}), ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}) },
+        redirect: { origin: item.origin, from: item.from!, status: item.status, location, ...(item.entry ? { entry: item.entry } : {}), ...(item.movedAt ? { movedAt: item.movedAt } : {}), ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}) },
       };
       steps.push(step);
-      if (item.to.url === null) return done("gone");
-      at = item.to.url;
+      if (location === null) return done("gone");
+      at = location;
     }
   };
 
   const store: RedirectStore = {
     put(id, fields, state = "unpublished") {
-      const to = fields["to"] as { kind?: string; href?: string; ref?: { id?: string } } | null;
+      const to = fields["to"] as { kind?: string; href?: string; ref?: { id?: string } } | null | undefined;
+      const status = typeof fields["status"] === "number" ? fields["status"] : 301;
       const known = made.find((m) => m.id === id);
       const next: Made = {
         id,
         from: typeof fields["from"] === "string" ? fields["from"] : "",
-        to: to?.ref?.id ?? to?.href ?? "/",
-        status: typeof fields["status"] === "number" ? fields["status"] : 301,
+        to: status === 410 ? null : to?.ref?.id ?? to?.href ?? "/",
+        status,
         state: known && known.state !== "unpublished" ? "changed" : state,
         by: people.ola,
         at: new Date().toISOString(),
@@ -212,7 +221,7 @@ export function createRedirectStore(options: { site?: string; empty?: boolean; t
         deleted: m.deleted === true,
         fields: {
           from: m.from,
-          to: pageOf(m.to) ? { kind: "internal", ref: { id: m.to, type: pageOf(m.to)!.type }, anchor: null, query: null } : { kind: "external", href: m.to },
+          ...(m.to === null ? {} : { to: pageOf(m.to) ? { kind: "internal", ref: { id: m.to, type: pageOf(m.to)!.type }, anchor: null, query: null } : { kind: "external", href: m.to } }),
           status: m.status,
           fromLocale: null,
         },

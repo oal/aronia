@@ -136,7 +136,7 @@ public sealed class EntryValue<TResult>
             System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) ? at : null;
 }
 
-/// <summary>What a path is: a page, a redirect, or nothing.</summary>
+/// <summary>What a path is: a page, a redirect, gone for good, or nothing.</summary>
 public abstract record ResolvedPath;
 
 /// <summary>A path that shows a page.</summary>
@@ -158,6 +158,10 @@ public sealed record ResolvedPage(EntryRead<IPage> Page, string Path, string Loc
 /// <param name="Status">301, 302, 307 or 308.</param>
 /// <param name="Locale">The locale a path is in (which host it is on, where each locale has its own); null for a URL.</param>
 public sealed record ResolvedRedirect(string Location, int Status, string? Locale) : ResolvedPath;
+
+/// <summary>A path a manual redirect declares gone for good (410), with no target.</summary>
+/// <param name="Locale">The locale of the path.</param>
+public sealed record ResolvedGone(string Locale) : ResolvedPath;
 
 /// <summary>A path with nothing the reader can see.</summary>
 /// <param name="Problem">The Query API's answer: <c>not_found</c>, with the reason <c>route</c>, or <c>gone</c> for a page that was there once.</param>

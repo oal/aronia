@@ -5333,7 +5333,7 @@ export interface RedirectsCheckResult {
         title: string | null;
         url: string | null;
         live: boolean | null;
-      };
+      } | null;
       entry?: {
         id: string;
         type: string;
@@ -5425,7 +5425,7 @@ export interface RedirectsListResult {
       title: string | null;
       url: string | null;
       live: boolean | null;
-    };
+    } | null;
     entry?: {
       id: string;
       type: string;

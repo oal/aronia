@@ -43,6 +43,7 @@ const cms: typeof fetch = async (input, init) => {
     );
   }
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
+  if (path === "/gone") return Response.json({ kind: "gone", locale: "en", meta: { cacheTags: ["r:main:en", "e:0195-gone"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   const heading = preview ? "Draft home" : "Home";
   return Response.json(
@@ -335,6 +336,77 @@ describe("aroniaMiddleware and resolvePage", () => {
     const gone = (await middleware(missing, () => page(missing))) as Response;
     expect(gone.status).toBe(404);
     expect(gone.headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+
+  it("answers a gone path with 410 and the site's not-found page, tagged and cacheable", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://www.example.com/gone"));
+    const response = (await middleware(context, async (payload) => {
+      if (payload !== undefined) return new Response("<h1>Not found</h1>", { status: 200, headers: { "content-type": "text/html" } });
+      const resolved = await resolvePage(context);
+      expect(resolved.kind).toBe("notFound");
+      if (resolved.kind !== "notFound") throw new Error("expected notFound");
+      expect(resolved.response.status).toBe(410);
+      return resolved.response;
+    })) as Response;
+    expect(response.status).toBe(410);
+    expect(await response.text()).toBe("<h1>Not found</h1>");
+    expect(response.headers.get("Cache-Tag")).toBe("r:main:en,e:0195-gone");
+    expect(response.headers.get("Cache-Control")).toContain("s-maxage");
+    expect((context.locals as { aronia?: AroniaLocals<Schema> }).aronia?.gone).toBe(true);
+    // The page cache keeps only 200s.
+    const cache = createTagCache();
+    const cached = aroniaMiddleware(client, { ...options, cache });
+    const cachedContext = contextFor(new Request("https://www.example.com/gone"));
+    const first = (await cached(cachedContext, async (payload) => {
+      if (payload !== undefined) return new Response("<h1>Not found</h1>", { status: 200 });
+      const resolved = await resolvePage(cachedContext);
+      if (resolved.kind !== "notFound") throw new Error("expected notFound");
+      return resolved.response;
+    })) as Response;
+    expect(first.status).toBe(410);
+    expect(cache.size).toBe(0);
+  });
+
+  it("answers a short page when Astro refuses the rewrite to a prerendered 404, and never hides a 404 page that fails", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const ask = async (notFoundPage: () => Response) => {
+      const context = contextFor(new Request("https://www.example.com/gone"));
+      return (await middleware(context, async (payload) => {
+        if (payload !== undefined) return notFoundPage();
+        const resolved = await resolvePage(context);
+        if (resolved.kind !== "notFound") throw new Error("expected notFound");
+        return resolved.response;
+      })) as Response;
+    };
+    const refused = await ask(() => {
+      throw Object.assign(new Error("Can't rewrite to a prerendered route."), { name: "ForbiddenRewrite" });
+    });
+    expect(refused.status).toBe(410);
+    expect(await refused.text()).toContain("410 Gone");
+    expect(refused.headers.get("Cache-Control")).toContain("s-maxage");
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const broken = await ask(() => { throw new Error("the page is broken"); });
+      expect(broken.status).toBe(410);
+      expect(broken.headers.get("Cache-Control")).toBe("no-store");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+    const failed = await ask(() => new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html" } }));
+    expect(failed.status).toBe(500);
+    expect(failed.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("leaves an empty 410 that resolvePage didn't mark alone", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://www.example.com/endpoint-gone"));
+    const response = (await middleware(context, async () => new Response(null, { status: 410 }))) as Response;
+    expect(response.status).toBe(410);
+    expect(response.body).toBeNull();
+    expect((context.locals as { aronia?: AroniaLocals<Schema> }).aronia?.gone).not.toBe(true);
   });
 
   it("never caches an error page for a year: a 500 after reading the CMS gets no-store, a 404 stays cacheable", async () => {

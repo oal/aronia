@@ -1349,7 +1349,8 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   fixed short example for that front end with made-up types — `ComponentViews`, page context, edit addresses and
   singleton menus/settings in the layout; a headless project, one with more than one front end or a malformed
   package.json gets the short pointer only. Links to the website share `SkillGenerator.DocsBase` and point at the
-  Markdown form of each page (`…/topics/content-model.md`). A test applies every shape in the Values table to the test
+  Markdown form of each page (`…/topics/content-model.md`). The reference's notes give what a slug is (lowercase letters
+  and digits with `-` and `_` inside) and what a list item's key may be. A test applies every shape in the Values table to the test
   model without a refusal, expects the shapes marked "Not" (and a null list item) to be refused, checks that every
   `FieldKind` has a row, and compiles the field types table's accepted rows and refused shapes against the generator
   (`SkillGeneratorTests`); `SkillGeneratorTests` also checks the generated examples equal their committed fixtures,

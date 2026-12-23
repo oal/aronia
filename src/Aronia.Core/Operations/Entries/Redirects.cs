@@ -103,13 +103,14 @@ public sealed record RedirectList(string Site, Guid? Changeset, IReadOnlyList<Re
 /// <param name="Origin"><c>manual</c> (a redirect entry) or <c>moved</c> (a moved page left it: read-only).</param>
 /// <param name="From">The address it is from: a path, or everything below one with <c>/*</c> at its end. An entry's is as it was written.</param>
 /// <param name="Locale">The locale whose addresses it is among; null while a draft doesn't say it.</param>
-/// <param name="Status">The status visitors get: 301, 302, 307 or 308.</param>
+/// <param name="Status">The status visitors get: 301, 302, 307, 308, or 410 (gone, with no target).</param>
+/// <param name="To">Where it leads, or null for a redirect with status 410 (gone).</param>
 public sealed record RedirectItem(
     [property: System.ComponentModel.DataAnnotations.AllowedValues(RedirectOrigins.Manual, RedirectOrigins.Moved)] string Origin,
     string? From,
     string? Locale,
     int Status,
-    RedirectDestination To)
+    RedirectDestination? To)
 {
     /// <summary>The redirect entry's summary in the layer read, as <c>entries.find</c> has it; null for one a moved page left.</summary>
     public EntrySummary? Entry { get; init; }
@@ -219,7 +220,7 @@ public sealed record AddressStep(string Address, string? Locale)
 /// sends visitors to one where it is) or <c>alias</c> (another host name of the site's, which leads to its origin).
 /// </param>
 /// <param name="From">The address the redirect is from: with <c>/*</c> at its end, everything below it.</param>
-/// <param name="Location">Where it sends the visitor from this address; null when what it led to is gone.</param>
+/// <param name="Location">Where it sends the visitor from this address; null for a redirect with status 410, and when what it led to is gone.</param>
 public sealed record AddressRedirect(
     [property: System.ComponentModel.DataAnnotations.AllowedValues(RedirectOrigins.Manual, RedirectOrigins.Moved, RedirectOrigins.Fallback, RedirectOrigins.Alias)] string Origin,
     string From,
@@ -367,9 +368,11 @@ internal static class RedirectReads
             return new RedirectDestination(entry, type, title, manual || live is not null ? url : null, live is not null);
         }
 
-        public RedirectDestination Of(Written redirect) => redirect.Target is { } page
-            ? Page(page, redirect.Source.Locale, manual: true)
-            : new RedirectDestination(null, null, null, redirect.Href, null);
+        public RedirectDestination? Of(Written redirect) => redirect.Status == RedirectRules.Gone
+            ? null
+            : redirect.Target is { } page
+                ? Page(page, redirect.Source.Locale, manual: true)
+                : new RedirectDestination(null, null, null, redirect.Href, null);
 
         public RedirectDestination Of(RouteRow history)
         {
@@ -456,8 +459,8 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
         var (found, scanned) = (0, 0);
         string? next = null;
         // An entry's address is looked in as it was written and as a request for it is read.
-        bool Matches(string? from, string? read, RedirectDestination to) => texts.Count == 0
-            || texts.Any(t => new[] { from, read, to.Title, to.Url }.Any(v => v?.Contains(t, StringComparison.OrdinalIgnoreCase) == true));
+        bool Matches(string? from, string? read, RedirectDestination? to) => texts.Count == 0
+            || texts.Any(t => new[] { from, read, to?.Title, to?.Url }.Any(v => v?.Contains(t, StringComparison.OrdinalIgnoreCase) == true));
 
         while (next is null && (manual || history))
         {

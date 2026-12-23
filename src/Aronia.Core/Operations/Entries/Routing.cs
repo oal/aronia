@@ -468,13 +468,37 @@ internal static class Routing
             return null;
         }
         var value = await state.PublishedValueAsync(target, site, locale, reference.TargetField!, ct).ConfigureAwait(false);
-        if (Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null) is not { } segment)
+        var targetType = state.Entries.TryGetValue(target, out var after) ? after.Type
+            : state.TargetType(target) is { } targetKey ? ctx.Schema.FindType(targetKey) : null;
+        if (ReferenceSegment(ReferenceField(ctx, type, reference, targetType), value) is not { } segment)
         {
             return null;
         }
         var parts = type.Route.BeforeAnchor.Select(t => t.Text!).Append(segment);
         return site.PathPrefix(locale) + "/" + string.Join('/', parts);
     }
+
+    /// <summary>The referenced entry's field a reference segment takes its path segment from (a slug or text field).</summary>
+    internal static FieldSchema? ReferenceField(OperationContext ctx, ContentTypeSchema type, RouteToken reference, ContentTypeSchema? targetType = null)
+    {
+        if (targetType?.FindField(reference.TargetField!) is { } known)
+        {
+            return known;
+        }
+        foreach (var key in type.FindField(reference.Field!)?.Targets ?? [])
+        {
+            if (ctx.Schema.FindType(key)?.FindField(reference.TargetField!) is { } field)
+            {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A referenced entry's segment in a prefix: its slug as it is, a text field made into one.</summary>
+    internal static string? ReferenceSegment(FieldSchema? field, JsonNode? value) => field is null
+        ? Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null)
+        : Segment(field, value, null);
 
     /// <summary>A field value as path segments: a date in its format, a number, an enum member, a slug, or text made into a slug.</summary>
     public static string? Segment(FieldSchema? field, JsonNode? value, string? format)
@@ -938,11 +962,15 @@ internal static class Routing
         {
             throw Invalid("/fields/from", queryOrFragment);
         }
-        var status = values["status"] is JsonValue s ? (int)FieldValues.AsDouble(s) : 301;
-        if (status is not (301 or 302 or 307 or 308))
+        if (RedirectRules.StatusProblem(values) is { } statusProblem)
         {
-            throw Invalid("/fields/status", $"'status' is {status}; a redirect is 301, 302, 307 or 308.");
+            throw RedirectRuleProblem(statusProblem);
         }
+        if (publishing && RedirectRules.TargetProblem(values) is { } targetProblem)
+        {
+            throw RedirectRuleProblem(targetProblem);
+        }
+        var status = RedirectRules.Status(values);
         if (source.Problem is { } localeProblem)
         {
             throw localeProblem;
@@ -958,8 +986,12 @@ internal static class Routing
             throw reserved;
         }
 
-        string? target;
-        if (values["to"] is JsonObject link && (string?)link["kind"] == "internal" && RefId(link["ref"]) is { } targetId)
+        string? target = null;
+        if (status == RedirectRules.Gone)
+        {
+            // 410 Gone: the route answers that the path is gone for good, with no target and no chain to follow.
+        }
+        else if (values["to"] is JsonObject link && (string?)link["kind"] == "internal" && RefId(link["ref"]) is { } targetId)
         {
             target = (await state.CanonicalRouteAsync(site.Id, locale, targetId, ct).ConfigureAwait(false)
                 ?? await FirstLiveRouteAsync(state, site, locale, targetId, ct).ConfigureAwait(false))?.Path;
@@ -995,7 +1027,10 @@ internal static class Routing
         // A loop: the redirect leads to the redirected path (or below a redirected prefix), directly or through other manual redirects, which
         // are followed as they are served. One from a prefix is followed from a path below it that nothing else is from.
         // Checked when the redirect is published: one that is live already keeps its route. Browsers give up after about 20.
-        var at = Led(row, row.Location ?? Written(target), RequestedPath.OfServer(prefix ? RouteRow.Join(path, "*") : path, null));
+        // A 410 is where the chain ends, not a step in it.
+        var at = status == RedirectRules.Gone
+            ? null
+            : Led(row, row.Location ?? Written(target), RequestedPath.OfServer(prefix ? RouteRow.Join(path, "*") : path, null));
         for (var hops = 0; publishing && hops < 20 && at?.Normalized is { } next; hops++)
         {
             if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
@@ -1018,6 +1053,10 @@ internal static class Routing
                 {
                     break;
                 }
+            }
+            if (hop.Status == RedirectRules.Gone)
+            {
+                break;
             }
             at = Led(hop, RouteRow.CleanLocation(hop.Location) ?? Written((await FirstLiveRouteAsync(state, site, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path), at);
         }
@@ -1156,6 +1195,12 @@ internal static class Routing
 
     private static ProblemException Invalid(string pointer, string message) =>
         Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid", message, null, [new ProblemError(pointer, "fieldInvalid", message)]);
+
+    private static ProblemException RedirectRuleProblem(RedirectProblem problem) =>
+        problem.Code == "requiredMissing"
+            ? Fail.Validation(ValidationReason.RequiredMissing, "The entry can't be published", problem.Message,
+                "Set the fields listed in 'errors' on the draft, then publish again.", [new ProblemError(problem.Pointer, problem.Code, problem.Message)])
+            : Invalid(problem.Pointer, problem.Message);
 
     // Writing
 

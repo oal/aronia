@@ -16,11 +16,8 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 /// never holds a string); required fields and constraints are enforced when a publish is validated, and a draft
 /// write only warns about them.
 /// </summary>
-public static partial class FieldValues
+public static class FieldValues
 {
-    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex SlugPattern();
-
     private const double MaxSafeInteger = 9007199254740991d;
 
     /// <summary>
@@ -282,9 +279,9 @@ public static partial class FieldValues
                 issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {problem}"));
             }
         }
-        if (field.Kind == FieldKind.Slug && value is not null && !SlugPattern().IsMatch(value.GetValue<string>()))
+        if (field.Kind == FieldKind.Slug && value is not null && !SlugRule.IsValid(value.GetValue<string>()))
         {
-            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be lowercase letters and digits separated by single hyphens, such as 'hello-world'"));
+            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be {SlugRule.Message}"));
         }
         if (field.Kind == FieldKind.Decimal && value is not null &&
             decimal.TryParse(value.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
