@@ -386,8 +386,7 @@ public sealed class RetiredFieldRulesTests
     /// A field being retired, made writable again, made required or renamed counts for the references published before it, without their entries being
     /// published again: what a retired field holds may stop being live, and what a live required one holds may not. An entry's own field, one
     /// in a plain object or a list of them, and one in a component, in a list or rich text, where another component's field of the same key is optional. A new field may take the renamed
-    /// one's earlier key (<c>reused</c>), after the rename or in the same deploy: what was published under that key is the renamed field's, and
-    /// in the same deploy the new one's too, as no revision tells them apart.
+    /// one's earlier key (<c>reused</c>) after the rename: what was published under that key is the renamed field's.
     /// </summary>
     [Theory]
     [InlineData("own", "retired")]
@@ -395,34 +394,26 @@ public sealed class RetiredFieldRulesTests
     [InlineData("own", "required")]
     [InlineData("own", "renamed")]
     [InlineData("own", "reused")]
-    [InlineData("own", "reusedAtOnce")]
     [InlineData("own", "reusedRequired")]
-    [InlineData("own", "reusedRequiredAtOnce")]
     [InlineData("object", "retired")]
     [InlineData("object", "writable")]
     [InlineData("object", "required")]
     [InlineData("object", "renamed")]
     [InlineData("object", "reused")]
-    [InlineData("object", "reusedAtOnce")]
     [InlineData("object", "reusedRequired")]
-    [InlineData("object", "reusedRequiredAtOnce")]
     [InlineData("component", "retired")]
     [InlineData("component", "writable")]
     [InlineData("component", "required")]
     [InlineData("component", "renamed")]
     [InlineData("component", "reused")]
-    [InlineData("component", "reusedAtOnce")]
     [InlineData("component", "reusedRequired")]
-    [InlineData("component", "reusedRequiredAtOnce")]
     [InlineData("list", "retired")]
     [InlineData("list", "required")]
     [InlineData("list", "reused")]
-    [InlineData("list", "reusedAtOnce")]
     [InlineData("list", "reusedRequired")]
     [InlineData("richText", "retired")]
     [InlineData("richText", "required")]
     [InlineData("richText", "reused")]
-    [InlineData("richText", "reusedAtOnce")]
     [InlineData("richText", "reusedRequired")]
     public async Task What_a_reference_requires_follows_the_model_without_publishing_again(string where, string change)
     {
@@ -523,12 +514,11 @@ public sealed class RetiredFieldRulesTests
                 },
             };
         }
-        // What entries.whereUsed says of the one published reference to an entry, or of the two fields that both have it.
-        static async Task<bool> RequiredAsync(AroniaTestHost host, string author, int fields = 1)
+        // What entries.whereUsed says of the one published reference to an entry.
+        static async Task<bool> RequiredAsync(AroniaTestHost host, string author)
         {
             var items = (await host.Authoring.GetJson($"entries/{author}/references?published=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
-            Assert.Equal(fields, items.Count);
-            return items.Any(i => (bool)i!["required"]!);
+            return (bool)Assert.Single(items)!["required"]!;
         }
 
         ((bool Required, bool Retired) before, (bool Required, bool Retired) after) = change switch
@@ -536,10 +526,10 @@ public sealed class RetiredFieldRulesTests
             "retired" => ((true, false), (true, true)),
             "writable" => ((true, true), (true, false)),
             "required" => ((false, false), (true, false)),
-            "reusedRequired" or "reusedRequiredAtOnce" => ((false, false), (false, false)),
+            "reusedRequired" => ((false, false), (false, false)),
             _ => ((true, false), (true, false)),
         };
-        var (reuses, atOnce) = (change.StartsWith("reused", StringComparison.Ordinal), change.EndsWith("AtOnce", StringComparison.Ordinal));
+        var reuses = change.StartsWith("reused", StringComparison.Ordinal);
         // Published while the field is still written: a retired one takes no value.
         EditedModel.Use(m => Model(m, before.Required, retired: false));
         await using var first = await EditedModel.StartAsync();
@@ -563,7 +553,7 @@ public sealed class RetiredFieldRulesTests
 
         EditedModel.Use(m =>
         {
-            Model(m, after.Required, after.Retired, renamed: change == "renamed" || reuses, reused: atOnce ? !after.Required : null);
+            Model(m, after.Required, after.Retired, renamed: change == "renamed" || reuses);
             // Never a model the database had before, which would be an older one.
             EditedModel.Field(m, "note", "tagline")["constraints"] = new JsonObject { ["maxLength"] = 500 };
         });
@@ -574,7 +564,7 @@ public sealed class RetiredFieldRulesTests
             var step = (await AppliedStepsAsync(third)).Single(s => (string?)s!["kind"] == "require")!;
             Assert.Contains("can't be unpublished or deleted from then on", (string?)step["description"], StringComparison.Ordinal);
         }
-        if (reuses && !atOnce)
+        if (reuses)
         {
             EditedModel.Use(m => Model(m, after.Required, retired: false, renamed: true, reused: !after.Required));
         }
@@ -589,7 +579,7 @@ public sealed class RetiredFieldRulesTests
             (await host.Authoring.PostConfirmed($"entries/{optional}/unpublish")).Expect(HttpStatusCode.OK);
             (await host.Authoring.PostConfirmed($"entries/{demanded}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
         }
-        // Reused after the rename, the key's new field never had the value published before; at once, nothing tells, so both have it.
+        // Reused after the rename, the key's new field never had the value published before.
         var free = change == "reusedRequired" || after.Retired;
         if (embedded)
         {
@@ -605,7 +595,7 @@ public sealed class RetiredFieldRulesTests
             var refused = (await host.Authoring.PostConfirmed($"entries/{authors[0]}/{verb}")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
             Assert.Contains(note, (string?)refused["errors"]![0]!["message"], StringComparison.Ordinal);
         }
-        Assert.Equal(!free, await RequiredAsync(host, authors[0], fields: atOnce ? 2 : 1));
+        Assert.Equal(!free, await RequiredAsync(host, authors[0]));
     }
 
     /// <summary>

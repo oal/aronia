@@ -146,15 +146,12 @@ public sealed class ReusedEnumMemberTests
     }
 
     /// <summary>
-    /// A field moves from one enum to another after the key was used again: what it held is of the enum it had then, whether it comes to the one that used the key again or leaves it, and
-    /// also where a version of Aronia before #345 applied it all.
+    /// A field moves from one enum to another after the key was used again: what it held is of the enum it had then, whether it comes to the one that used the key again or leaves it.
     /// </summary>
     [Theory]
-    [InlineData("Pace", "Mood", "calm", false)]
-    [InlineData("Pace", "Mood", "calm", true)]
-    [InlineData("Mood", "Pace", "quiet", false)]
-    [InlineData("Mood", "Pace", "quiet", true)]
-    public async Task What_a_field_held_before_it_moved_to_another_enum_is_of_the_one_it_had(string from, string to, string mood, bool upgraded)
+    [InlineData("Pace", "Mood", "calm")]
+    [InlineData("Mood", "Pace", "quiet")]
+    public async Task What_a_field_held_before_it_moved_to_another_enum_is_of_the_one_it_had(string from, string to, string mood)
     {
         EditedModel.Use(Model(1, ["calm", "loud"], places: from));
         await using var first = await EditedModel.StartAsync();
@@ -168,10 +165,6 @@ public sealed class ReusedEnumMemberTests
         EditedModel.Use(Model(4, ["quiet", "loud", "calm"], "calm", places: to));
         await using var moved = await reused.RestartAsync();
         await CheckAsync(moved);
-        if (upgraded)
-        {
-            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
-        }
         await using var host = await moved.RestartAsync();
         await CheckAsync(host);
 
@@ -190,12 +183,10 @@ public sealed class ReusedEnumMemberTests
 
     /// <summary>
     /// A field moves to an enum that once renamed a member whose key the field still holds, with the attribute gone (#402): the key is a removed member's, in what is served, drafted,
-    /// found and refused when it is published again, also where a version of Aronia before #345 applied it all.
+    /// found and refused when it is published again.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task What_a_field_held_before_it_moved_is_not_read_by_the_other_enums_earlier_renames(bool upgraded)
+    [Fact]
+    public async Task What_a_field_held_before_it_moved_is_not_read_by_the_other_enums_earlier_renames()
     {
         EditedModel.Use(Model(1, ["calm", "loud"], places: "Pace"));
         await using var first = await EditedModel.StartAsync();
@@ -208,18 +199,7 @@ public sealed class ReusedEnumMemberTests
         await using var third = await second.RestartAsync();
         EditedModel.Use(Model(4, ["quiet", "loud"], places: "Mood"));
         await using var moved = await third.RestartAsync();
-        if (upgraded)
-        {
-            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
-            // A document the older version projected again after the move.
-            var document = (await Database.ScalarTextAsync(moved, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note))!;
-            await Database.ExecuteAsync(moved, "UPDATE aronia.published_documents SET doc = $2::jsonb WHERE entry_id = $1::uuid AND locale = 'en'", note, document.Replace("\"calm\"", "\"quiet\"", StringComparison.Ordinal));
-            await AssertServedAsync(moved, note, "quiet");
-        }
-        else
-        {
-            await CheckAsync(moved);
-        }
+        await CheckAsync(moved);
         await using var host = await moved.RestartAsync();
         await CheckAsync(host);
 
@@ -241,56 +221,11 @@ public sealed class ReusedEnumMemberTests
         }
     }
 
-    /// <summary>
-    /// A database where a version of Aronia before #345 has used the key again: the first start reads published versions as what they were written as, and leaves drafts
-    /// alone, which don't say.
-    /// </summary>
-    [Fact]
-    public async Task What_an_earlier_version_misread_is_put_right_where_it_is_published_and_left_in_drafts()
-    {
-        EditedModel.Use(Model(1, ["calm", "loud"]));
-        await using var first = await EditedModel.StartAsync();
-        var note = await NoteAsync(first, "calm");
-        var drafted = await NoteAsync(first, "loud");
-        (await Cs.PatchAsync(first, drafted, null, Holding("calm"))).Expect(HttpStatusCode.OK);
-        var stored = await Database.ScalarTextAsync(first, "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = ''", drafted);
-        EditedModel.Use(Model(2, ["quiet", "loud"], "calm"));
-        await using var second = await first.RestartAsync();
-        EditedModel.Use(Model(3, ["quiet", "loud", "calm"], "calm"));
-        await using var third = await second.RestartAsync();
-        var since = await NoteAsync(third, "calm");
-        // As the older version left it: its history, the draft, and a document it projected again.
-        await ReusedFieldKeyTests.RecordAsEarlierAsync(third);
-        await Database.ExecuteAsync(third, "UPDATE aronia.drafts SET data = $2::jsonb WHERE entry_id = $1::uuid AND locale = ''", drafted, stored!);
-        var document = (await Database.ScalarTextAsync(third, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'", note))!;
-        await Database.ExecuteAsync(third, "UPDATE aronia.published_documents SET doc = $2::jsonb WHERE entry_id = $1::uuid AND locale = 'en'", note, document.Replace("\"quiet\"", "\"calm\"", StringComparison.Ordinal));
-        await AssertServedAsync(third, note, "calm");
-
-        await using var healed = await third.RestartAsync();
-        await CheckAsync(healed);
-        var events = await Database.ScalarAsync(healed, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied'");
-        await using var host = await healed.RestartAsync();
-        Assert.Equal(events, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied'"));
-        await CheckAsync(host);
-        await EditAsync(host, note);
-        await AssertServedAsync(host, note, "quiet");
-
-        async Task CheckAsync(AroniaTestHost now)
-        {
-            await AssertServedAsync(now, note, "quiet");
-            await AssertServedAsync(now, since, "calm");
-            await AssertDraftedAsync(now, drafted, null, "calm");
-        }
-    }
-
-    /// <summary>
-    /// Two plain object classes that become one, where only one's member key has been used again: refused while the other has values stored that would be read by it, also when
-    /// they are under an earlier key of the field.
-    /// </summary>
+    /// <summary>Two plain object classes that become one, where only one's member key has been used again: refused, also when the other has it under an earlier key of the field.</summary>
     [Theory]
     [InlineData("mood")]
     [InlineData("tone")]
-    public async Task Classes_that_become_one_are_refused_while_a_stored_value_would_be_misread(string key)
+    public async Task Classes_whose_member_keys_differ_do_not_become_one(string key)
     {
         EditedModel.Use(Two(1, ["calm", "loud"], renamed: false, key));
         await using var first = await EditedModel.StartAsync();
@@ -312,7 +247,7 @@ public sealed class ReusedEnumMemberTests
             Holders(m, 4, "Nav", "Nav");
         });
         var error = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
-        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("the member key 'calm' in 'mood' isn't the same in each of them", error.ToString(), StringComparison.Ordinal);
 
         static Action<JsonObject> Two(int version, string[] members, bool renamed, string cardKey, string? from = null) => m =>
         {
@@ -322,13 +257,11 @@ public sealed class ReusedEnumMemberTests
     }
 
     /// <summary>
-    /// A field that came to an enum after it had renamed a member is in a class that becomes one with another, whose field was always of the enum (#402): the renamed member's values stay
-    /// that one's, and the plan is refused only while the other class has the key itself stored, also as an item of a list, until the model says that it is the same member.
+    /// A field that came to an enum after it had renamed a member is in a class that becomes one with another, whose field was always of the enum (#402): refused, also as an item of a
+    /// list, until the model says with the attribute that it is the same member.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Classes_become_one_where_a_member_key_only_one_of_them_knows_is_stored_in_that_one(bool inBoth)
+    [Fact]
+    public async Task Classes_become_one_where_the_attribute_says_that_a_member_is_the_same()
     {
         static JsonNode List(string key, string name)
         {
@@ -355,7 +288,7 @@ public sealed class ReusedEnumMemberTests
             {
                 ["heading"] = "Note",
                 ["link"] = new JsonObject { ["mood"] = "calm", ["moods"] = new JsonArray("loud", "calm") },
-                ["card"] = new JsonObject { ["mood"] = "quiet", ["moods"] = inBoth ? new JsonArray("quiet", "calm") : new JsonArray("quiet") },
+                ["card"] = new JsonObject { ["mood"] = "quiet", ["moods"] = new JsonArray("quiet", "calm") },
             },
         });
         EditedModel.Use(Two(2, ["quiet", "loud"], renamed: true, "Pace"));
@@ -364,21 +297,16 @@ public sealed class ReusedEnumMemberTests
         await using var third = await second.RestartAsync();
         EditedModel.Use(Two(4, ["quiet", "loud"], renamed: false, "Mood"));
         await using var moved = await third.RestartAsync();
-        await AssertHeldAsync(moved, inBoth ? "quiet calm" : "quiet");
+        await AssertHeldAsync(moved, "quiet calm");
 
         EditedModel.Use(One(renamed: false));
-        if (inBoth)
-        {
-            var error = (await Assert.ThrowsAnyAsync<Exception>(() => moved.RestartAsync())).ToString();
-            Assert.Contains("would read values stored under it in 'Card.moods' as 'quiet'", error, StringComparison.Ordinal);
-            Assert.Contains("put [RenamedFrom(\"calm\")] back on 'quiet'", error, StringComparison.Ordinal);
-            Assert.DoesNotContain("'Card.mood'", error, StringComparison.Ordinal);
-            EditedModel.Use(One(renamed: true));
-        }
+        var error = (await Assert.ThrowsAnyAsync<Exception>(() => moved.RestartAsync())).ToString();
+        Assert.Contains("the member key 'calm' in 'mood', the member key 'calm' in 'moods' isn't the same in each of them", error, StringComparison.Ordinal);
+        EditedModel.Use(One(renamed: true));
         await using var host = await moved.RestartAsync();
-        await AssertHeldAsync(host, inBoth ? "quiet quiet" : "quiet");
+        await AssertHeldAsync(host, "quiet quiet");
         await EditAsync(host, note);
-        await AssertHeldAsync(host, inBoth ? "quiet quiet" : "quiet");
+        await AssertHeldAsync(host, "quiet quiet");
 
         async Task AssertHeldAsync(AroniaTestHost now, string card)
         {
@@ -391,12 +319,10 @@ public sealed class ReusedEnumMemberTests
 
     /// <summary>
     /// A plan projects a type with computed values again while an entry holds a member that is gone (#407): it is no value where they are computed from it, and served as it is stored until
-    /// the entry is published again, which asks for a member the enum has. Also at the first start on a database that a version of Aronia before #345 applied it all to (#402).
+    /// the entry is published again, which asks for a member the enum has.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Computed_values_are_projected_again_where_an_entry_holds_a_member_that_is_gone(bool upgraded)
+    [Fact]
+    public async Task Computed_values_are_projected_again_where_an_entry_holds_a_member_that_is_gone()
     {
         // The page's fields are of an enum of their own; the other one has had its key and renamed it.
         static Action<JsonObject> Page(int version, string[] members, bool renamed, string of) => m =>
@@ -423,20 +349,13 @@ public sealed class ReusedEnumMemberTests
         await using var third = await second.RestartAsync();
         EditedModel.Use(Page(4, now, renamed: false, "PageStatus"));
         await using var moved = await third.RestartAsync();
-        if (upgraded)
+        EditedModel.Use(m =>
         {
-            await ReusedFieldKeyTests.RecordAsEarlierAsync(moved);
-        }
-        else
-        {
-            EditedModel.Use(m =>
-            {
-                Page(5, now, renamed: false, "PageStatus")(m);
-                // One value less, so the type's documents are projected again.
-                var computed = SchemaPlanTests.Type(m, "landingPage")["computed"]!.AsArray();
-                computed.Remove(computed.Single(c => (string?)c!["key"] == "words"));
-            });
-        }
+            Page(5, now, renamed: false, "PageStatus")(m);
+            // One value less, so the type's documents are projected again.
+            var computed = SchemaPlanTests.Type(m, "landingPage")["computed"]!.AsArray();
+            computed.Remove(computed.Single(c => (string?)c!["key"] == "words"));
+        });
         await using var host = await moved.RestartAsync();
         var fields = (await host.Query.GetJson($"entries/{page}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Equal(("HOME", "calm", "calm draft"), ((string?)fields["headingUpper"], (string?)fields["status"], string.Join(' ', fields["history"]!.AsArray())));

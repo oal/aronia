@@ -36,7 +36,5 @@
     <Compile Include="../Aronia.PropertyTests/PropertyFailure.cs" Link="PropertyTests/PropertyFailure.cs" />
     <!-- The scan for JsonArray.Add<T>, which a native AOT publish refuses. -->
     <Compile Include="../Aronia.Cli.Tests/JsonArrayAdds.cs" Link="JsonArrayAdds.cs" />
-    <!-- How versions before #345 recorded the key history: for the databases they left. -->
-    <Compile Include="../Aronia.Core.Tests/HistoryBefore345.cs" Link="HistoryBefore345.cs" />
   </ItemGroup>
 </Project>

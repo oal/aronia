@@ -649,8 +649,8 @@ public sealed class SchemaRenameTests
     }
 
     /// <summary>
-    /// A field that takes another plain object class, where one of its own class's earlier keys is a field of the other: refused while a
-    /// value is stored under it, applied without one, and what the refusal says to do instead works.
+    /// A field that takes another plain object class, where one of its own class's earlier keys is a field of the other: refused, and
+    /// what the refusal says to do instead works.
     /// </summary>
     [Fact]
     public async Task A_field_does_not_take_a_class_that_reads_its_stored_values_as_other_fields()
@@ -680,7 +680,7 @@ public sealed class SchemaRenameTests
             m["objects"]!.AsArray().Remove(Object(m, "Button"));
             EditedModel.Field(m, "hero", "link")["object"] = "LinkItem";
         }
-        static JsonObject Page(string slug, string key) => Entries.LandingPage(slug, slug, "main", null, new JsonObject
+        static JsonObject Page() => Entries.LandingPage("stored", "stored", "main", null, new JsonObject
         {
             ["content"] = new JsonObject
             {
@@ -688,7 +688,7 @@ public sealed class SchemaRenameTests
                 ["content"] = new JsonArray(new JsonObject
                 {
                     ["type"] = "component",
-                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["link"] = new JsonObject { [key] = "In rich text" } } },
+                    ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = new JsonObject { ["headline"] = "Ride", ["link"] = new JsonObject { ["label"] = "In rich text" } } },
                 }),
             },
         });
@@ -697,25 +697,16 @@ public sealed class SchemaRenameTests
 
         EditedModel.Use(Model(_ => { }));
         await using var first = await EditedModel.StartAsync();
-        await using var empty = await EditedModel.StartAsync();
-        var page = await Entries.CreateAndPublishAsync(first, Page("stored", "label"));
+        var page = await Entries.CreateAndPublishAsync(first, Page());
         EditedModel.Use(Model(Renamed));
         await using var second = await first.RestartAsync();
-        await using var emptySecond = await empty.RestartAsync();
         EditedModel.Use(Model(Contracted));
         await using var third = await second.RestartAsync();
-        await using var emptyThird = await emptySecond.RestartAsync();
         Assert.Equal("""{"text":"In rich text"}""", await LinkAsync(third, page));
 
         EditedModel.Use(Model(Merged));
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => third.RestartAsync());
-        Assert.Contains("the stored key 'label' is the field 'LinkItem.label' and an earlier key of 'Button.text'", refused.ToString(), StringComparison.Ordinal);
-
-        // Nothing is stored under the key: the values there are read as they were.
-        var late = await Entries.CreateAndPublishAsync(emptyThird, Page("late", "text"));
-        await using var merged = await emptyThird.RestartAsync();
-        Assert.Equal("In rich text", (string?)JsonNode.Parse(await LinkAsync(merged, late))!["text"]);
-        Assert.Null((string?)JsonNode.Parse(await LinkAsync(merged, late))!["label"]);
+        Assert.Contains("one, 'LinkItem': the stored key 'label' isn't the same in each of them", refused.ToString(), StringComparison.Ordinal);
 
         // The class stays where it is, and a new field has the other.
         EditedModel.Use(Model(m =>

@@ -88,14 +88,6 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> GetEntriesWithDraftsAsync(string type, Guid? after, int limit, CancellationToken ct) =>
-        await ListAsync(
-            """
-            SELECT e.id FROM entries e WHERE e.type = $1 AND ($2::uuid IS NULL OR e.id > $2) AND EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id)
-            ORDER BY e.id LIMIT $3
-            """,
-            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
-
     public async ValueTask<IReadOnlyList<(Guid Entry, string? Locale, string? SchemaHash, string? ValuesJson)>> GetPublishedValuesAsync(
         string type, IReadOnlyCollection<string> keys, bool variants, Guid? after, int limit, CancellationToken ct) =>
         // The empty object is there to read a large version out of its TOAST table once, and not for each key.

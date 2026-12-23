@@ -31,7 +31,9 @@ public sealed class WebhookFieldRuleTests
         (JsonObject)manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == name)!["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
 
     /// <summary>Renames fields at every depth and asks a permission for them.</summary>
-    private static void Edit(JsonObject manifest)
+    private static void Edit(JsonObject manifest) => Edit(manifest, reuses: true);
+
+    private static void Edit(JsonObject manifest, bool reuses)
     {
         foreach (var (type, from, to) in new[] { ("article", "summary", "lead"), ("author", "handle", "nick"), ("hero", "headline", "line"), ("category", "name", "caption") })
         {
@@ -41,10 +43,13 @@ public sealed class WebhookFieldRuleTests
         SchemaPlanTests.Type(manifest, "hero")["titleField"] = "line";
         SchemaPlanTests.Type(manifest, "category")["titleField"] = "caption";
         Rule(Field(manifest, "category", "slug"));
-        // A key that was another field's, and is one's own.
-        var own = (JsonObject)Field(manifest, "author", "internalNote").DeepClone();
-        own["key"] = "handle";
-        Fields(manifest, "author").Add((JsonNode)own);
+        if (reuses)
+        {
+            // A key that was another field's, and is one's own.
+            var own = (JsonObject)Field(manifest, "author", "internalNote").DeepClone();
+            own["key"] = "handle";
+            Fields(manifest, "author").Add((JsonNode)own);
+        }
         Rule(ObjectField(manifest, "SeoMeta", "title"));
         var target = ObjectField(manifest, "LinkItem", "target");
         target["key"] = "aim";
@@ -139,6 +144,10 @@ public sealed class WebhookFieldRuleTests
         await BodiesAsync(first, first.Authoring, before, 1);
         await BodiesAsync(first, first.Authoring, beforePages, 1);
 
+        // The renames first: their keys are free in the deploy after.
+        await using (await Versioned.StartAsync(first, "sha256:renamed", m => Edit(m, reuses: false)))
+        {
+        }
         await using var host = await Versioned.StartAsync(first, "sha256:newer", Edit);
         using var viewer = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], Ct));
         var (after, afterPages) = (await WebhookAsync(viewer, "article", "*,author{*}"), await WebhookAsync(viewer, "landingPage"));
