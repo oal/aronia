@@ -230,6 +230,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     /// wait for a transaction that holds one and waits for the covering lock.
     /// </summary>
     [Fact]
+    [Trait("Timing", "true")]
     public async Task A_writer_in_its_turn_waits_for_the_covering_lock_holding_no_entry()
     {
         SkipOnSqlite();
@@ -509,6 +510,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     [Theory]
     [InlineData(24)]
     [InlineData(3)]
+    [Trait("Timing", "true")]
     public async Task Saves_waiting_for_every_entry_leave_the_connections_to_reads(int count)
     {
         SkipOnSqlite();
@@ -654,6 +656,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     [InlineData(1, false)]
     [InlineData(4, false)] // More would fill this server's lock table with their relations' locks.
     [InlineData(4, true)]
+    [Trait("Timing", "true")]
     public async Task Saves_get_in_between_large_operations_that_follow_each_other(int editors, bool samePage)
     {
         SkipOnSqlite();

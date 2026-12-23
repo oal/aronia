@@ -203,7 +203,7 @@ describe("pasted text read as Markdown", () => {
     ["blank lines", (n) => "\n".repeat(n)],
     ["lines of a dash and blanks", (n) => "-  \n".repeat(n / 4)],
   ];
-  it.each(hostile)("decides %s in linear time", (_, build) => {
+  it.each(hostile)("[timing] decides %s in linear time", (_, build) => {
     const size = 400_000;
     const full = build(size);
     const quarter = build(size / 4);

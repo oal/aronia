@@ -114,7 +114,7 @@ const depth = (node: { content?: readonly unknown[] }): number => {
 };
 
 describe("adversarial Markdown", () => {
-  it.each(adversarial.cases.map((c) => [c.name, c] as const))("%s parses in bounded time, like the server", (_, fixture) => {
+  it.each(adversarial.cases.map((c) => [c.name, c] as const))("[timing] %s parses in bounded time, like the server", (_, fixture) => {
     const build = (divisor: number) =>
       fixture.parts.map(([text, times]) => text.repeat(Math.max(1, Math.trunc(times / divisor)))).join("");
     const input = build(1);

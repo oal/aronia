@@ -53,6 +53,7 @@ public sealed class PreV1FixTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task The_default_node_limit_refuses_the_large_content_harness_table_cheaply()
     {
         await using var host = await Hosts.StartAsync();

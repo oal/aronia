@@ -75,6 +75,7 @@ public sealed class GraphQLLimitTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Adversarial))]
+    [Trait("Timing", "true")]
     public async Task Adversarial_documents_are_refused_quickly_before_anything_runs(string name, string document)
     {
         await using var host = await SampleContent.StartAsync();

@@ -353,11 +353,26 @@ its route still works, and editing it to leave those characters out and publishi
 
 ### The local gate
 
+There are two gates, because a full one takes long and many at once take longer than all of them in turn:
+
+| | Quick check (`scripts/gate.sh`) | Full gate (`--full`, `--all`, `--nightly`) |
+|---|---|---|
+| For | one branch, before its review | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
+| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts |
+| At once | as the slots allow | one in the clone; the next waits and is told who has it |
+
+The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge, vector search), the property suite for changes to
+content or storage, and no .NET suite for a change to the npm projects alone (`QUICK_ROWS`). A full gate is refused on any other branch.
+When a batch fails, the branch at fault is fixed or taken out, and the quick check, the failed steps and those the fix can have changed run again (`--only`).
+
+Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
+of their own (`timing-*`), which take every slot and run one test at a time.
+
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
 as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
 on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference checks, Storybook, the admin demo's
-screenshots, codegen, and every `scripts/e2e-*.sh`. A branch gate runs the base steps (build, pnpm install/build/test,
+screenshots, codegen, and every `scripts/e2e-*.sh`. A full gate runs the base steps (build, pnpm install/build/test,
 all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) plus the union of matching path rows:
 admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
 `cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything but the stress scripts, and docs prose
@@ -386,9 +401,7 @@ locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Doc
 caches and test container settings; the ones that can change results are part of the key. Everything else
 (`Aronia__*`, `ConnectionStrings__*`, `ASPNETCORE_ENVIRONMENT`, `NoWarn`, `Configuration`, `BuildEmbeddedUi`, test
 switches) is dropped. E2E runs get probed free ports below 32768 through their own `ARONIA_E2E_*` variables, reserved
-by lock; the template's fixed container names take a named lock. Implementers use targeted tests while working and
-then `scripts/gate.sh` once on the committed branch; reviewers read that result (`scripts/gate.sh --plan` shows it
-for the same content) and run only probing tests; approved branches may be gated together before merge; nightly on
+by lock; the template's fixed container names take a named lock. Nightly on
 `main` is `scripts/gate.sh --nightly`, while a release needs `--all` and benchy. A flaky test gets an issue; no agent
 makes its own gate script or lock.
 
