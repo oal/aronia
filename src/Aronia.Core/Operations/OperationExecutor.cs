@@ -177,12 +177,18 @@ public sealed partial class OperationExecutor(
 
     /// <summary>
     /// Binds JSON input as <see cref="BindInput"/> does, after replacing the paths and URLs it names entries by with their
-    /// ids (<see cref="Content.EntryAliases"/>): what the HTTP and MCP surfaces call.
+    /// ids (<see cref="Content.EntryAliases"/>): what the HTTP and MCP surfaces call. An actor who may not run the operation at
+    /// all is refused (and audited) before anything is looked up, and paths are looked up in the sites the actor reads.
     /// </summary>
-    public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, CancellationToken cancellationToken)
+    public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, Actor actor, CancellationToken cancellationToken)
     {
+        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            await RecordRefusalAsync(operation, actor, refusal, cancellationToken).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
         RefuseNul(operation, input); // before the aliases, which look paths up
-        await Content.EntryAliases.ResolveAsync(storage, registry, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
+        await Content.EntryAliases.ResolveAsync(storage, registry, actor, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
             catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
         return BindInput(operation, input);
     }
@@ -238,13 +244,13 @@ public sealed partial class OperationExecutor(
         {
             var ran = await RunCheckedAsync(operation, input, options, cancellationToken).ConfigureAwait(false);
             // Here too, for an answer that was kept: a replay of a result stored for the same actor.
-            return options.Actor.WithholdsPersonalData ? ran with { Result = Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ran.Result) } : ran;
+            return Entries.EntryLoader.Withholds(options.Actor) ? ran with { Result = Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ran.Result) } : ran;
         }
         catch (ProblemException ex)
         {
             outcome = ex.Problem.Code.WireName();
             activity?.SetTag("aronia.reason", ex.Problem.Reason);
-            if (options.Actor.WithholdsPersonalData)
+            if (Entries.EntryLoader.Withholds(options.Actor))
             {
                 throw new ProblemException(Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ex.Problem)) { Entry = ex.Entry };
             }
@@ -528,7 +534,9 @@ public sealed partial class OperationExecutor(
                 $"The idempotency key '{key}' was used for a different request ({row.Operation}) in the last 24 hours.",
                 "Use a new key for a new request; reuse a key only to retry the same request.");
         }
-        return new OperationOutcome(Deserialize(call.Operation, row.ResultJson), false) { Replayed = true };
+        // A row an earlier version stored can still have the secret in it.
+        var result = Deserialize(call.Operation, row.ResultJson);
+        return new OperationOutcome(result is IShownOnceResult once ? once.WithoutSecret() : result, false) { Replayed = true };
     }
 
     private static void ValidateKey(string key)

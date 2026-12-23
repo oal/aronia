@@ -291,6 +291,43 @@ public sealed class DraftMountTests
         Assert.Equal(drafted, await PreviewAddressTests.AtAsync(host, shared, "/again/2027/new"));
     }
 
+    /// <summary>
+    /// The same where no mount is published: there is none to hide, so the layer records no mount (#471), until one is published
+    /// that the layer's settings don't point to.
+    /// </summary>
+    [Fact]
+    public async Task A_mount_at_a_page_without_a_slug_is_recorded_only_over_a_published_one()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("drafted", "Drafted", site: "main", parent: root));
+        var settings = await Entries.CreateAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = page } });
+        var drafted = await StoryAsync(host, "new", null);
+        Assert.Equal("/drafted/2027/new", await DraftedAtAsync(host, drafted, null));
+
+        await DiscardAsync(host, page, null);
+
+        Assert.Equal("", await DraftedAtAsync(host, page, null));
+        Assert.Null(await DraftedAtAsync(host, drafted, null));
+        Assert.Equal(0, await MountsAsync(host));
+        var shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Null(await PreviewAddressTests.AtAsync(host, shared, "/drafted/2027/new"));
+        Assert.Null(await PreviewAddressTests.AtAsync(host, shared, "/2027/new"));
+
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, settings, changeset, new JsonObject { ["newsPage"] = news })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(1, await MountsAsync(host));
+        shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Null(await PreviewAddressTests.AtAsync(host, shared, "/news/2027/new"));
+
+        (await Routes.SlugAsync(host, page, "again")).Expect(HttpStatusCode.OK);
+        shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Equal(drafted, await PreviewAddressTests.AtAsync(host, shared, "/again/2027/new"));
+    }
+
     [Fact]
     public async Task Abandoning_a_changeset_removes_its_mount()
     {

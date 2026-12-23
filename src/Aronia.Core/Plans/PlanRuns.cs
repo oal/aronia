@@ -146,7 +146,7 @@ internal static class PlanRuns
     }
 
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
-        new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run), Migration = migration };
+        new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run.Actor, run), Migration = migration };
 
     /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
@@ -173,6 +173,7 @@ internal static class PlanRuns
             while ((int)current.Checkpoint["next"]! < plan.Steps.Count)
             {
                 var stop = false;
+                List<Content.WriteWarning> chunkWarnings = [];
                 await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>
                 {
                     if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
@@ -188,8 +189,8 @@ internal static class PlanRuns
                         return;
                     }
                     var next = (int)row.Checkpoint["next"]!;
-                    var (results, chunkWarnings) = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
-                    warnings.AddRange(chunkWarnings);
+                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    chunkWarnings = [.. warned];   // set, not added: the transaction can start over
                     var progress = (JsonObject)row.Progress.DeepClone();
                     progress["done"] = next + results.Count;
                     foreach (var outcome in results.GroupBy(r => r.Outcome))
@@ -211,6 +212,7 @@ internal static class PlanRuns
                 {
                     return;
                 }
+                warnings.AddRange(chunkWarnings);
             }
 
             await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>

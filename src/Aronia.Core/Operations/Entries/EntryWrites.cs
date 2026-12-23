@@ -522,6 +522,9 @@ internal static class EntryWrites
         return end < 0 ? path : path[..end];
     }
 
+    /// <summary>The top-level field of a change's path, which for a list's order is <c>sections#order</c> (a patch path never is).</summary>
+    public static string ChangedField(string path) => TopField(path.Split('#')[0]);
+
     public static void EmitDraftSaved(OperationContext ctx, Guid entryId, PartState part, long revision, IReadOnlyList<string> changedFields, IEnumerable<string> fields) =>
         ctx.Emit(EventTypes.EntryDraftSaved, entryId, part.Layer,
             new DraftSavedPayload(part.IsInvariant ? null : part.Locale, revision, changedFields, [.. fields]),

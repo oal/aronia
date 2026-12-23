@@ -185,7 +185,7 @@ public sealed class M18CFixTests
 
             var stepped = await SessionAsync(host, steppedUp: true);
             var created = await host.Executor.ExecuteAsync(create, new ExecutionOptions(Actor.LocalDeveloper("aronia-admin") with { SessionId = stepped }), Ct);
-            Assert.NotEmpty(created.Secret);
+            Assert.NotEmpty(created.Secret!);
         }
 
         // A service client's secret is such a credential too: registering one, or giving it a new secret.

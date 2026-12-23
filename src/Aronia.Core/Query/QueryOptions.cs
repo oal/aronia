@@ -109,16 +109,23 @@ public sealed class QueryOptions
     /// Applies the tag budget: tags beyond <see cref="MaxTags"/> are replaced by the site's catch-all tag
     /// <c>s:{site}</c> and its budget tag <c>x:{site}</c>, because CDN header limits (about 16 KB) would otherwise
     /// truncate them. Every publish that can change a site's published content emits <c>x:{site}</c>.
+    /// Each tag comes once, in ordinal order: what reads collect comes in the order of the rows and of the reads that ended
+    /// first, and the tags are in the body that an ETag is made from. The tags of every answer go through here (a file's one tag aside).
     /// </summary>
     public IReadOnlyList<string> Budget(IEnumerable<string> tags, string siteId) => Budget(tags, [siteId]);
 
     /// <summary>The budget for a response over several sites (a batch): over it, each site's catch-all and budget tags.</summary>
     public IReadOnlyList<string> Budget(IEnumerable<string> tags, IReadOnlyCollection<string> siteIds)
     {
-        var distinct = tags.Distinct(StringComparer.Ordinal).ToList();
-        return distinct.Count > MaxTags
-            ? [.. siteIds.Distinct(StringComparer.Ordinal).SelectMany(s => new[] { $"s:{s}", $"x:{s}" })]
-            : distinct;
+        var distinct = new HashSet<string>(tags, StringComparer.Ordinal);
+        if (distinct.Count > MaxTags)
+        {
+            distinct = new HashSet<string>(siteIds.SelectMany(s => new[] { $"s:{s}", $"x:{s}" }), StringComparer.Ordinal);
+        }
+        var ordered = new string[distinct.Count];
+        distinct.CopyTo(ordered);
+        Array.Sort(ordered, StringComparer.Ordinal);
+        return ordered;
     }
 }
 

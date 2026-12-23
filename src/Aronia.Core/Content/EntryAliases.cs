@@ -102,7 +102,7 @@ public sealed record LocaleAddress(string? Origin, IReadOnlyList<string> Aliases
 /// <summary>
 /// Paths and URLs where operation input names an entry (docs/spec/06-api.md): <c>/docs/routes</c>,
 /// <c>docs:/en/routes</c> or <c>https://example.com/docs/routes</c> become the id of the page published there, before
-/// the input is bound, so every surface (HTTP, MCP, the CLI) takes them. A bare path is looked up in each served site
+/// the input is bound, so every surface (HTTP, MCP, the CLI) takes them. A bare path is looked up in each served site the actor reads
 /// (it must match in exactly one); a site's path in that site; a URL in the site whose origin or aliases name its host. On
 /// a site with a host per locale a path names no locale: a URL's host gives it (its locale's origin or alias), so does
 /// <c>site:locale:/path</c>, and a bare or site path is looked up in every locale (it must name one page). Only
@@ -136,29 +136,31 @@ public static class EntryAliases
         };
     }
 
-    public static async ValueTask ResolveAsync(IStorage storage, SchemaRegistry registry, IUrlSites? hosts, JsonElement schema, JsonObject input, CancellationToken ct)
+    public static async ValueTask ResolveAsync(IStorage storage, SchemaRegistry registry, Actor actor, IUrlSites? hosts, JsonElement schema, JsonObject input, CancellationToken ct)
     {
         var aliases = InputBinding.EntryRefs(schema, input).Where(r => IsAlias(r.Text)).ToList();
         if (aliases.Count == 0)
         {
             return;
         }
+        // A site the actor doesn't read isn't there (docs/spec/09-security.md#grant-limits-m21).
+        var sites = registry.ServedSites.Where(s => actor.ReadsSite(s.Id)).ToList();
         await using var session = await storage.BeginReadAsync(ct).ConfigureAwait(false);
         foreach (var (text, replace) in aliases)
         {
-            replace((await ResolveAsync(session.Content, registry, hosts, text, ct).ConfigureAwait(false)).ToString());
+            replace((await ResolveAsync(session.Content, sites, registry.ServedSites.Count == 1, hosts, text, ct).ConfigureAwait(false)).ToString());
         }
     }
 
-    private static async ValueTask<Guid> ResolveAsync(IContentStore content, SchemaRegistry registry, IUrlSites? hosts, string text, CancellationToken ct)
+    private static async ValueTask<Guid> ResolveAsync(IContentStore content, IReadOnlyList<SiteDefinition> readable, bool only, IUrlSites? hosts, string text, CancellationToken ct)
     {
-        IReadOnlyList<SiteDefinition> sites = registry.ServedSites;
+        var sites = readable;
         string? locale = null;
         var path = text;
         if (SitePath(text) is var (siteId, siteLocale, sitePath))
         {
-            var site = registry.FindServedSite(siteId) ?? throw Fail.Usage(UsageReason.BadRef, $"This host serves no site '{siteId}', so '{text}' names no entry.",
-                $"The sites are: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.");
+            var site = readable.FirstOrDefault(s => s.Id == siteId) ?? throw Fail.Usage(UsageReason.BadRef, $"This host serves no site '{siteId}', so '{text}' names no entry.",
+                $"The sites are: {string.Join(", ", readable.Select(s => s.Id))}.");
             if (siteLocale is not null && !site.Locales.Contains(siteLocale))
             {
                 throw Fail.Usage(UsageReason.BadRef, $"'{siteLocale}' isn't a locale of '{siteId}', so '{text}' names no entry.", $"Its locales are: {string.Join(", ", site.Locales)}.");
@@ -173,8 +175,10 @@ public static class EntryAliases
             {
                 throw Fail.Usage(UsageReason.BadRef, $"'{text}' isn't a URL.", "Name the entry by its id, its path (/docs/routes) or its full URL.");
             }
-            var match = hosts?.Match(url) ?? (sites.Count == 1 ? new SiteMatch(sites[0], false) : null)
-                ?? throw Fail.Usage(UsageReason.BadRef, $"No site of this host answers on '{url.Authority}', so '{text}' names no entry.",
+            // A host that serves one site takes any host name for it.
+            var named = hosts?.Match(url) ?? (only && sites.Count == 1 ? new SiteMatch(sites[0], false) : null);
+            var match = named is not null && readable.Any(s => s.Id == named.Site.Id) ? named
+                : throw Fail.Usage(UsageReason.BadRef, $"No site of this host answers on '{url.Authority}', so '{text}' names no entry.",
                     "Use the entry's id or path, or configure the site's origin (Aronia:Sites:{site}:Origin) or aliases.");
             if (!match.Site.PathsNameLocale && match.Locale is null)
             {

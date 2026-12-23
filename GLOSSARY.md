@@ -585,7 +585,8 @@ the real call carries it to confirm exactly what was shown. A confirmation, neve
 _Avoid_: Approval (that needs a person), seal
 
 **Idempotency key**:
-A client-chosen key on a write: a retry with the same key and input gets the stored result instead of running again.
+A client-chosen key on a write: a retry with the same key and input gets the stored result (without a
+secret shown once) instead of running again.
 _Avoid_: Request id, nonce
 
 **Run**:

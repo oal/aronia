@@ -174,7 +174,9 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
     lists the variants the entry has. A write routes each field to the part that holds it, so one patch can change
     both parts.
   - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
-    locale with `from`). The locale must be one of the entry's site locales.
+    locale with `from`). The locale must be one of the entry's site locales. Copying sets the fields: a field the actor
+    doesn't have the permission to set, and one nobody can (computed, retired), isn't copied, at any depth, and stays as a
+    new variant has it. A `fieldNotCopied` warning names each field that lost a value for want of a permission.
   - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
     parts) and field revisions compare across parts. A changeset's view has its own: its draft's, or the published view's
     for a part it doesn't draft ([06](06-api.md#concurrency-and-idempotency)).
@@ -1159,7 +1161,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
   (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings, or one that changes a
   tree page's path in the layer, holds the layer's draft-routes lock, as a publish of a page below the
-  mount holds every layer's, so neither misses what the other writes (ADR 0022). A layer that clears the reference records a `mount` row without a path: the
+  mount holds every layer's, so neither misses what the other writes (ADR 0022). A layer that clears the reference, or
+  whose mount page has no address there, records a `mount` row without a path where a mount is published (else there is none to hide): the
   pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
   layer moves or clears the mount: once the settings, or the
   page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,

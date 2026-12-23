@@ -145,8 +145,8 @@ public sealed record TokenView(
         t.ExpiresAt, t.LastUsedAt, t.RevokedAt);
 }
 
-/// <summary>A new token: its view and its secret, shown this once.</summary>
-public sealed record CreatedToken(TokenView Token, string Secret)
+/// <summary>A new token: its view and its secret, shown this once (a retry with the same idempotency key answers without it).</summary>
+public sealed record CreatedToken(TokenView Token, string? Secret) : IShownOnceResult
 {
     /// <summary>
     /// A preview token's link: the site's preview address with the token in it (<c>sites.list</c>'s <c>preview</c>; with a host
@@ -155,6 +155,8 @@ public sealed record CreatedToken(TokenView Token, string Secret)
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Url { get; init; }
+
+    public object WithoutSecret() => this with { Secret = null, Url = null };
 }
 
 public sealed record TokenList(IReadOnlyList<TokenView> Items, string? Next);
@@ -326,9 +328,10 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
                 $"A service token's roles can't grant '{beyond}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
                 "Give the token roles within your own permissions, or ask an administrator.");
         }
-        if (op.Site is { } site && !await TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false))
+        // A site a grant's site limit leaves out isn't there for the actor, as for a preview token.
+        if (op.Site is { } site && (!await TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false) || !actor.ReadsSite(site)))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
         }
         // Personal tokens default to 90 days; service and read tokens are long-lived by design (no default expiry) and
         // outlive a creator that merely expires, though revoking or disabling the creator revokes them too.

@@ -29,7 +29,7 @@ public interface ICreatedResult
 }
 
 /// <summary>
-/// A result carrying a secret shown once (an invitation or recovery link handed to the caller): the executor keeps it
+/// A result carrying a secret shown once (a new token, a client or webhook secret, a sign-in link handed to the caller): the executor keeps it
 /// without the secret wherever it stores results to answer a retry (idempotency keys, confirm tokens), so a replay
 /// answers without it and the secret is never at rest.
 /// </summary>
