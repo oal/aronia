@@ -161,7 +161,7 @@ public sealed class SeoPermission : IPermission;  // permissions are types, not 
 | C# | Kind | Returned as (TS) | Notes |
 |---|---|---|---|
 | `string` | `text` | `string` | `[MultiLine]` and `[Format("email")]` etc. are editing hints (v2, [Editor and query metadata](#editor-and-query-metadata)) |
-| `int`, `long`, `double` | `number` | `number` | `long` beyond 2^53 is returned as a string, flagged by the analyzer |
+| `int`, `long`, `double` | `number` | `number` | `long` is accepted within ±2^53; use `decimal` or `string` beyond |
 | `decimal` | `decimal` | `string` | Precision-safe |
 | `bool` | `boolean` | `boolean` | |
 | `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | `string` (branded `IsoDate` etc.) | Instants are UTC (`…Z`) |

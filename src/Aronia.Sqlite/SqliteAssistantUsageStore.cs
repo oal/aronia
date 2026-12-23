@@ -68,6 +68,10 @@ internal sealed class SqliteAssistantUsageStore(SqliteConnections connections) :
         }
     }
 
+    public async Task DeleteUserAsync(string userId, CancellationToken ct) =>
+        await connections.WriteAsync(db => db.Execute("DELETE FROM assistant_turns WHERE user_id = $1", Sql.Text(userId))
+            + db.Execute("DELETE FROM assistant_usage WHERE user_id = $1", Sql.Text(userId)), ct).ConfigureAwait(false);
+
     public async Task<int> PruneAsync(DateOnly before, CancellationToken ct) =>
         await connections.WriteAsync(db => db.Execute("DELETE FROM assistant_usage WHERE day < $1", Day(before)), ct).ConfigureAwait(false);
 

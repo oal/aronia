@@ -4,6 +4,7 @@ using Azure.Storage;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Aronia.Hosting;
 using Aronia.Media;
@@ -192,6 +193,28 @@ public static class AzureBlobsBuilderExtensions
             options.Configure(configure);
         }
         builder.Services.AddSingleton<IBlobStore>(sp => new AzureBlobStore(sp.GetRequiredService<IOptions<AzureBlobStoreOptions>>().Value));
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, AzureConnections>());
         return builder;
+    }
+}
+
+/// <summary>A storage account whose connection string gives an http endpoint (the SDK refuses a <c>ServiceUri</c> that is one).</summary>
+internal sealed class AzureConnections(IOptions<AzureBlobStoreOptions> options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find()
+    {
+        if (options.Value.ConnectionString is not { Length: > 0 } connectionString)
+        {
+            return [];
+        }
+        try
+        {
+            return UnencryptedConnection.OfUrl($"{AzureBlobStoreOptions.Section}:ConnectionString", new BlobServiceClient(connectionString).Uri.AbsoluteUri, siteOnly: true);
+        }
+        catch (FormatException)
+        {
+            // The store says what is wrong with it.
+            return [];
+        }
     }
 }

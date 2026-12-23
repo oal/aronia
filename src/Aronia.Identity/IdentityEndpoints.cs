@@ -773,6 +773,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
     internal static async Task WriteJsonAsync(HttpContext context, JsonObject body, string cacheControl)
     {
         context.Response.Headers.CacheControl = cacheControl;
+        context.Response.Headers.XContentTypeOptions = "nosniff";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }

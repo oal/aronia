@@ -130,6 +130,14 @@ public sealed class AssistantUsageStore : IAssistantUsageStore, IAsyncDisposable
         return usage;
     }
 
+    /// <summary>Removes all that is kept about a person, whose user was deleted.</summary>
+    public async Task DeleteUserAsync(string userId, CancellationToken ct)
+    {
+        await using var command = _dataSource.CreateCommand("WITH turns AS (DELETE FROM assistant_turns WHERE user_id = $1) DELETE FROM assistant_usage WHERE user_id = $1");
+        command.Parameters.Add(new NpgsqlParameter { Value = userId });
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>Removes the days before <paramref name="before"/>; returns how many rows went.</summary>
     public async Task<int> PruneAsync(DateOnly before, CancellationToken ct)
     {

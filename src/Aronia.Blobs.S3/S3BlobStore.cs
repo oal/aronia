@@ -5,6 +5,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Aronia.Hosting;
 using Aronia.Media;
@@ -350,6 +351,13 @@ public static class S3BlobsBuilderExtensions
             options.Configure(configure);
         }
         builder.Services.AddSingleton<IBlobStore>(sp => new S3BlobStore(sp.GetRequiredService<IOptions<S3BlobStoreOptions>>().Value));
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, S3Connections>());
         return builder;
     }
+}
+
+/// <summary>An S3-compatible store reached over http.</summary>
+internal sealed class S3Connections(IOptions<S3BlobStoreOptions> options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => UnencryptedConnection.OfUrl($"{S3BlobStoreOptions.Section}:ServiceUrl", options.Value.ServiceUrl, siteOnly: true);
 }

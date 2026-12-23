@@ -69,6 +69,25 @@ internal static class ModelCompiler
     /// <summary>The manifest of a model with additional files (its <c>Labels.{language}.resx</c>), each a path and its text.</summary>
     public static string Manifest(IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
     {
+        var (manifest, diagnostics) = Compile(additionalFiles, requireManifest: true, sources);
+        Assert.Empty(diagnostics);
+        return manifest;
+    }
+
+    /// <summary>The generator diagnostics of a model that is expected to be refused.</summary>
+    public static IReadOnlyList<string> DiagnosticIds(params string[] sources)
+    {
+        var (_, diagnostics) = Compile([], requireManifest: false, sources);
+        return diagnostics;
+    }
+
+    private static (string Manifest, IReadOnlyList<string> Diagnostics) Compile(IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
+    {
+        return Compile(additionalFiles, requireManifest: true, sources);
+    }
+
+    private static (string Manifest, IReadOnlyList<string> Diagnostics) Compile(IReadOnlyList<(string Path, string Text)> additionalFiles, bool requireManifest, params string[] sources)
+    {
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "Sample.Model",
@@ -79,10 +98,13 @@ internal static class ModelCompiler
             additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: parse);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         var result = driver.GetRunResult();
-        Assert.Empty(result.Diagnostics);
         Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
-        var generated = result.Results.SelectMany(r => r.GeneratedSources).Single(s => s.HintName == "aronia.schema.g.cs").SourceText.ToString();
-        return ExtractManifest(generated);
+        var generated = result.Results.SelectMany(r => r.GeneratedSources).Where(s => s.HintName == "aronia.schema.g.cs").Select(s => s.SourceText.ToString()).FirstOrDefault();
+        if (requireManifest && generated is null)
+        {
+            throw new InvalidOperationException("The generator emitted no manifest.");
+        }
+        return (generated is null ? "" : ExtractManifest(generated), [.. result.Diagnostics.Select(d => d.Id)]);
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText

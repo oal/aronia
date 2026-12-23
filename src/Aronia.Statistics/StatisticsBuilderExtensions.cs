@@ -50,6 +50,7 @@ public static class StatisticsBuilderExtensions
             null => null!,
         });
         services.AddHostedService<StatisticsService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, ForwardConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, StatisticsStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, StatisticsEndpoints>());
         builder.AddJob<StatisticsPruneJob>();
@@ -82,4 +83,10 @@ public static class StatisticsBuilderExtensions
 
         public void Dispose() => _loop?.Dispose();
     }
+}
+
+/// <summary>Where a host that serves the site alone sends its counts, with a service token.</summary>
+internal sealed class ForwardConnections(StatisticsOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => UnencryptedConnection.OfUrl($"{StatisticsOptions.Section}:Forward:Url", options.Forward.Url, siteOnly: true);
 }
