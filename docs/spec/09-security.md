@@ -46,7 +46,8 @@ below). The principles below hold in both.
     (`unauthenticated`/`tokenRevoked`). **A change of what someone may do excludes their writes the same way**: setting their
     roles, inviting them again with others, a provider's sign-in that changes their mapped roles, and a recovery that replaces
     their ways in. What they were writing finishes first, and what comes after goes by the rights left, so nobody gives
-    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. **A request goes by its token as it is once its body has arrived**, however long that took:
+    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. So on
+    Postgres a role change waits for the person's running write, as disabling them does. **A request goes by its token as it is once its body has arrived**, however long that took:
     its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
     Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
     (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes

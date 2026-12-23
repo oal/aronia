@@ -503,6 +503,31 @@ internal static class UserViews
         [.. Effective(access, await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Where(g => g.Source == UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits))];
 
     /// <summary>
+    /// Refuses a grant limited to a site or a page that was removed meanwhile, right before the grants are stored: a schema plan that
+    /// removes a site takes the token lock before it deletes the grants limited to it (docs/adr/0022-event-consumers-read-in-transaction-order.md),
+    /// so either it deletes these too, or it has committed and the site is gone from the applied model here.
+    /// </summary>
+    public static async ValueTask HoldLimitsAsync(OperationContext ctx, IReadOnlyList<GrantedRole> grants, CancellationToken ct)
+    {
+        if (grants.All(g => g.Limits.Site is null && g.Limits.Subtree is null))
+        {
+            return;
+        }
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
+        foreach (var grant in grants)
+        {
+            if (grant.Limits.Site is { } site && !await Tokens.TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' names the site '{site}', which was removed.", "List the sites with sites.list.");
+            }
+            if (grant.Limits.Subtree is { } page && await ctx.Content.GetEntryAsync(page, ct).ConfigureAwait(false) is null)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' names the page '{page}', which was removed.", "Name a page that exists.");
+            }
+        }
+    }
+
+    /// <summary>
     /// The grants an input gives: its roles everywhere and its limited grants, each limit checked against the model (a served
     /// site, content types and locales it has, a page of the site for a subtree, as the shared draft has it).
     /// </summary>
@@ -819,6 +844,7 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         {
             var before = await UserViews.AssignedAsync(store, access, email, ct).ConfigureAwait(false);
             await UserViews.CheckGrantableAsync(ctx, access, before.Except(grants), ct).ConfigureAwait(false);
+            await UserViews.HoldLimitsAsync(ctx, grants, ct).ConfigureAwait(false);
             await store.SetGrantsAsync(email, UserAccounts.AssignedSource, grants, ctx.Now, ct, ctx.Actor.ToRef(),
                 await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
             UserViews.EmitRolesChanged(ctx, email, UserAccounts.AssignedSource, before, grants);
@@ -964,6 +990,7 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
         }
         await UserViews.GuardRoleManagersAsync(ctx, access, user, RoleManagerChange.SetRoles, roles, ct).ConfigureAwait(false);
         await StepUps.RequireForAccessAsync(ctx, "Changing someone's roles", ct).ConfigureAwait(false);
+        await UserViews.HoldLimitsAsync(ctx, roles, ct).ConfigureAwait(false);
         await store.SetGrantsAsync(user.Id, UserAccounts.AssignedSource, roles, ctx.Now, ct, ctx.Actor.ToRef(),
             await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
         UserViews.EmitRolesChanged(ctx, user.Id, UserAccounts.AssignedSource, before, roles);
