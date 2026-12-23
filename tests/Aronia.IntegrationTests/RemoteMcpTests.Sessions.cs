@@ -1,0 +1,245 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using ModelContextProtocol.AspNetCore;
+using Aronia.Mcp;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>MCP sessions (docs/spec/08-agents.md#sessions): how large a message may be, and how many sessions a person has and for how long.</summary>
+public sealed partial class RemoteMcpTests
+{
+    private const int Envelope = 64 * 1024;
+
+    /// <summary>One answer from <c>/mcp</c>: its status, session and text.</summary>
+    private sealed record McpAnswer(HttpStatusCode Status, string? Session, string Text)
+    {
+        public JsonObject Message => JsonNode.Parse(Text.Split('\n').Last(l => l.StartsWith("data: {", StringComparison.Ordinal))["data: ".Length..])!.AsObject();
+    }
+
+    private static async Task<McpAnswer> McpAsync(Setup setup, string token, string? json, string? session = null, HttpMethod? method = null, bool chunked = false)
+    {
+        using var http = new HttpClient();
+        using var response = await http.SendAsync(McpRequest(setup, token, json, session, method, chunked), Ct);
+        return new McpAnswer(response.StatusCode, response.Headers.TryGetValues("Mcp-Session-Id", out var ids) ? ids.First() : null, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    private static HttpRequestMessage McpRequest(Setup setup, string token, string? json, string? session, HttpMethod? method = null, bool chunked = false)
+    {
+        var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri(setup.Host.Address!, "/mcp"));
+        if (json is not null)
+        {
+            var bytes = Encoding.UTF8.GetBytes(json);
+            request.Content = new ByteArrayContent(bytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            if (chunked)
+            {
+                request.Headers.TransferEncodingChunked = true;
+            }
+        }
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        if (session is not null)
+        {
+            request.Headers.Add("Mcp-Session-Id", session);
+        }
+        return request;
+    }
+
+    private static string Initialize(string name = "t", string version = "1", string capabilities = "{}", string protocol = "2025-11-25", string more = "") =>
+        $$$$$"""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"{{{{{protocol}}}}}","capabilities":{{{{{capabilities}}}}},"clientInfo":{"name":"{{{{{name}}}}}","version":"{{{{{version}}}}}"}{{{{{more}}}}}}}""";
+
+    private const string Ping = """{"jsonrpc":"2.0","id":2,"method":"ping"}""";
+
+    private static async Task<string> TokenOfAsync(Setup setup)
+    {
+        using var browser = new Browser();
+        return (string)(await SignInAsync(setup, browser)).Tokens["access_token"]!;
+    }
+
+    private static async Task<string> SessionAsync(Setup setup, string token)
+    {
+        var started = await McpAsync(setup, token, Initialize());
+        Assert.True(started.Status == HttpStatusCode.OK && started.Session is not null, started.Text);
+        return started.Session!;
+    }
+
+    private static async Task<HttpStatusCode> PingAsync(Setup setup, string token, string session) => (await McpAsync(setup, token, Ping, session)).Status;
+
+    private static async Task UntilAsync(Func<Task<bool>> done)
+    {
+        for (var tries = 0; !await done(); tries++)
+        {
+            Assert.True(tries < 200, "It didn't happen in time.");
+            await Task.Delay(50, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task What_a_session_keeps_of_its_client_is_small_and_a_tool_calls_arguments_may_be_large()
+    {
+        await using var setup = await StartAsync(configure: cms => cms.AddMcp(mcp => mcp.WithTools<GreetingTools>()));
+        var token = await TokenOfAsync(setup);
+        var large = new string('x', Envelope);
+
+        // Whichever part it is in, and with or without a length up front: refused, and no session starts.
+        foreach (var message in new[]
+        {
+            Initialize(name: large), Initialize(capabilities: $$$$$"""{"experimental":{"a":{"b":"{{{{{large}}}}}"}}}"""), Initialize(protocol: large), Initialize(more: $$$$$""","_meta":{"a":"{{{{{large}}}}}"}"""),
+        })
+        {
+            foreach (var chunked in new[] { false, true })
+            {
+                var refused = await McpAsync(setup, token, message, chunked: chunked);
+                Assert.Equal((HttpStatusCode.BadRequest, null), (refused.Status, refused.Session));
+                Assert.Equal("tooComplex", (string?)JsonNode.Parse(refused.Text)!["reason"]);
+            }
+        }
+
+        // A client with an icon or two in it starts a session; one with a name nobody gives a client doesn't get on.
+        var session = (await McpAsync(setup, token, Initialize(capabilities: $$$$$"""{"experimental":{"a":{"b":"{{{{{new string('x', 40_000)}}}}}"}}}"""))).Session!;
+        Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, Initialize(name: new string('n', 201)))).Message["error"]!["message"]);
+        Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, Initialize(version: new string('n', 201)))).Message["error"]!["message"]);
+
+        // The name is the one the SDK goes by, where a client gives two.
+        var twice = Initialize(name: new string('n', 201)).Replace("\"clientInfo\":{", "\"clientInfo\":{\"name\":\"a\",", StringComparison.Ordinal);
+        Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, twice)).Message["error"]!["message"]);
+
+        // In the session too: a client may introduce itself again, and only the arguments of a call may be large.
+        string Call(string arguments, string more = "", string after = "") =>
+            $$$$$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"greet","arguments":{{{{{arguments}}}}}{{{{{more}}}}}}{{{{{after}}}}}}""";
+        foreach (var message in new[]
+        {
+            Initialize(name: large), Initialize(more: $$$$$""","arguments":{"a":"{{{{{large}}}}}"}"""), Call("{\"name\":\"a\"}", $$$$$""","_meta":{"a":"{{{{{large}}}}}"}"""),
+            Call($$$$$"""{"name":"{{{{{large}}}}}"}""", after: ""","method":"initialize" """), $$$$$"""{"jsonrpc":"2.0","method":"notifications/{{{{{large}}}}}"}""",
+        })
+        {
+            foreach (var chunked in new[] { false, true })
+            {
+                var refused = await McpAsync(setup, token, message, session, chunked: chunked);
+                Assert.Equal((HttpStatusCode.BadRequest, "tooComplex"), (refused.Status, (string?)JsonNode.Parse(refused.Text)!["reason"]));
+            }
+        }
+
+        // An entry's content may have 16 MiB; the text comes back whole.
+        var most = new string('y', (16 * 1024 * 1024) - 20);
+        foreach (var chunked in new[] { false, true })
+        {
+            var greeted = await McpAsync(setup, token, Call($$$$$"""{"name":"{{{{{most}}}}}"}"""), session, chunked: chunked);
+            Assert.Equal($"Hello, {most}".Length, ((string)greeted.Message["result"]!["content"]![0]!["text"]!).Length);
+            Assert.Equal(HttpStatusCode.BadRequest, (await McpAsync(setup, token, Call($$$$$"""{"name":"{{{{{most}}}}}{{{{{large}}}}}{{{{{large}}}}}"}"""), session, chunked: chunked)).Status);
+        }
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, session));
+    }
+
+    [Fact]
+    public async Task A_large_document_is_written_through_a_tool()
+    {
+        await using var setup = await StartAsync();
+        var token = await TokenOfAsync(setup);
+        var session = await SessionAsync(setup, token);
+        var markdown = string.Join("\\n\\n", Enumerable.Range(0, 190).Select(i => $"Paragraph {i} {new string('t', 1_000)}"));
+        var created = await McpAsync(setup, token,
+            $$$$$$$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_entry","arguments":{"type":"landingPage","locale":"en","dryRun":true,"fields":{"heading":"Long","body":{"$markdown":"{{{{{{{markdown}}}}}}}"}}}}}""", session);
+        Assert.False((bool?)created.Message["result"]!["isError"] ?? false, created.Text[..Math.Min(created.Text.Length, 2_000)]);
+    }
+
+    [Fact]
+    public async Task One_session_too_many_ends_the_persons_own_that_was_idle_longest()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "2", ["Aronia:Access:Grants:ola@example.com:Roles:0"] = "viewer" });
+        var kari = await TokenOfAsync(setup);
+        setup.Oidc.User = new FakeOidcUser("ola-0001", "ola@example.com", "Ola Nordmann");
+        var ola = await TokenOfAsync(setup);
+        var olas = await SessionAsync(setup, ola);
+
+        var first = await SessionAsync(setup, kari);
+        var second = await SessionAsync(setup, kari);
+        // Used since, so the second is the one idle longest. Another person's use of an id, or a message that starts nothing, changes nothing.
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, first));
+        Assert.Equal(HttpStatusCode.Forbidden, await PingAsync(setup, ola, second));
+        Assert.Equal(HttpStatusCode.BadRequest, (await McpAsync(setup, kari, Ping)).Status);
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, second));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, first));
+
+        var third = await SessionAsync(setup, kari);
+        // The protocol's answer for a session that is gone: the client starts a new one.
+        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, kari, second));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, first));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, third));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, ola, olas));
+
+        // One the client ends itself makes room, so nothing else ends.
+        Assert.Equal(HttpStatusCode.OK, (await McpAsync(setup, kari, null, first, HttpMethod.Delete)).Status);
+        var fourth = await SessionAsync(setup, kari);
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, third));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, fourth));
+
+        // Many at once: never more than two go on, and every one is either there or gone.
+        var many = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => McpAsync(setup, kari, Initialize())));
+        Assert.All(many, m => Assert.True(m.Status is HttpStatusCode.OK or HttpStatusCode.TooManyRequests, m.Text));
+        var alive = 0;
+        foreach (var session in many.Select(m => m.Session).OfType<string>())
+        {
+            var status = await PingAsync(setup, kari, session);
+            Assert.True(status is HttpStatusCode.OK or HttpStatusCode.NotFound, status.ToString());
+            alive += status == HttpStatusCode.OK ? 1 : 0;
+        }
+        Assert.InRange(alive, 1, 2);
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, ola, olas));
+    }
+
+    [Fact]
+    public async Task A_session_with_a_request_running_is_never_ended_for_another()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "2" });
+        var token = await TokenOfAsync(setup);
+        var (first, second) = (await SessionAsync(setup, token), await SessionAsync(setup, token));
+        using var http = new HttpClient();
+
+        // Each client listens on its session's event stream.
+        var listening = new List<HttpResponseMessage>();
+        foreach (var session in new[] { first, second })
+        {
+            listening.Add(await http.SendAsync(McpRequest(setup, token, null, session, HttpMethod.Get), HttpCompletionOption.ResponseHeadersRead, Ct));
+            Assert.Equal(HttpStatusCode.OK, listening[^1].StatusCode);
+        }
+        var refused = await McpAsync(setup, token, Initialize());
+        Assert.Equal((HttpStatusCode.TooManyRequests, null), (refused.Status, refused.Session));
+        Assert.Equal("tooManySessions", (string?)JsonNode.Parse(refused.Text)!["reason"]);
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, first));
+
+        // The first client goes away without a word: its session is idle once the host sees that, and makes room.
+        listening[0].Dispose();
+        await UntilAsync(async () => (await McpAsync(setup, token, Initialize())).Status == HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, token, first));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, second));
+        listening[1].Dispose();
+    }
+
+    [Fact]
+    public async Task An_idle_session_ends_after_its_timeout()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:SessionIdleTimeout"] = "00:10:00", ["Aronia:Mcp:MaxSessionsPerPerson"] = "1" }, configure: cms =>
+        {
+            cms.AddMcp();
+            cms.Services.Configure<HttpServerTransportOptions>(transport => transport.TimeProvider = clock);
+        });
+        var token = await TokenOfAsync(setup);
+        var session = await SessionAsync(setup, token);
+        clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, session));
+        clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, session));
+        clock.Advance(TimeSpan.FromMinutes(11));
+        await UntilAsync(async () => await PingAsync(setup, token, session) == HttpStatusCode.NotFound);
+        await SessionAsync(setup, token);
+        Assert.Equal((TimeSpan.FromMinutes(30), 50), (new AroniaMcpOptions().SessionIdleTimeout, new AroniaMcpOptions().MaxSessionsPerPerson));
+    }
+}

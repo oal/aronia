@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Aronia.AspNetCore;
@@ -54,8 +55,11 @@ public static class McpBuilderExtensions
         var services = builder.Services;
         builder.AddIdentity();
         services.AddOptions<AroniaMcpOptions>()
-            .BindResumable(AroniaMcpOptions.Section, static (configuration, options) => configuration.Bind(options));
+            .BindResumable(AroniaMcpOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaMcpOptions>, AroniaMcpOptionsValidator>());
         services.AddHttpContextAccessor();
+        services.TryAddSingleton<McpSessions>();
         services.TryAddSingleton<McpToolset>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, McpEndpoints>());
         var server = services.AddMcpServer(options =>
@@ -67,20 +71,29 @@ public static class McpBuilderExtensions
                 // Sessions: asking the user (form elicitation) during a tool call needs the session's stream. v0 runs one
                 // replica (or session affinity); the stateless round-trip form of elicitation comes later.
                 transport.SessionMode = ModelContextProtocol.AspNetCore.HttpServerSessionMode.Stateful;
-                transport.ConfigureSessionOptions = (context, options, _) =>
+                transport.ConfigureSessionOptions = async (context, options, _) =>
                 {
                     if (context.Items[ActorItem] is Actor actor)
                     {
+                        // Only an initialize the SDK took gets here, so nothing else ends a session to make room.
+                        await context.RequestServices.GetRequiredService<McpSessions>().StartAsync(context, $"{actor.Kind}:{actor.Id}", McpEndpoints.UserOf(actor)).ConfigureAwait(false);
                         options.ServerInstructions = context.RequestServices.GetRequiredService<McpToolset>().Instructions(actor);
                     }
-                    return Task.CompletedTask;
                 };
+#pragma warning disable MCPEXP002 // The one place the SDK says when a session starts and when it has ended.
+                transport.RunSessionHandler = static (context, server, closed) =>
+                    context.RequestServices.GetRequiredService<McpSessions>().RunAsync(context, server, closed);
+#pragma warning restore MCPEXP002
             })
             // The SDK reads a call's arguments before any call filter and answers half a surrogate pair with an internal error, so
             // they are checked on the message. The call goes on without them, and the call filter answers for every tool,
             // the SDK's own (WithTools) included.
             .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, cancellationToken) =>
             {
+                if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.Initialize, Params: JsonObject hello } && HasLongName(hello))
+                {
+                    throw new ModelContextProtocol.McpProtocolException($"clientInfo's name and version may have {MaxClientName} characters each.", ModelContextProtocol.McpErrorCode.InvalidParams);
+                }
                 if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall, Params: JsonObject parameters } && TakeMalformed(parameters) is { } problem)
                 {
                     context.Items[MalformedItem] = problem;
@@ -102,8 +115,32 @@ public static class McpBuilderExtensions
                 return await services.GetRequiredService<McpToolset>()
                     .CallAsync(actor, request.Server, request.Params!.Name, request.Params.Arguments, cancellationToken, IdentityUrls.IssuerOf(http!)).ConfigureAwait(false);
             });
+        services.AddOptions<ModelContextProtocol.AspNetCore.HttpServerTransportOptions>().Configure<IOptions<AroniaMcpOptions>>(static (transport, options) =>
+        {
+#pragma warning disable MCP9006 // Only for sessions, which this server has.
+            transport.IdleTimeout = options.Value.SessionIdleTimeout;
+#pragma warning restore MCP9006
+        });
         configure?.Invoke(new AroniaMcpBuilder(server));
         return builder;
+    }
+
+    /// <summary>The longest name and version a client may give itself: every line the SDK logs about its session has them.</summary>
+    private const int MaxClientName = 200;
+
+    /// <summary>Whether the client's name or version is too long, read as the SDK reads them (letter case and a property given twice included).</summary>
+    private static bool HasLongName(JsonObject parameters)
+    {
+        try
+        {
+            var client = ((InitializeRequestParams?)parameters.Deserialize(ModelContextProtocol.McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(InitializeRequestParams))))?.ClientInfo;
+            return client?.Name?.Length > MaxClientName || client?.Version?.Length > MaxClientName;
+        }
+        catch (JsonException)
+        {
+            // The SDK's to answer: it can't read them either.
+            return false;
+        }
     }
 
     /// <summary>What is wrong with a call's arguments, which are then emptied; null when they can be read.</summary>
@@ -162,6 +199,10 @@ internal sealed class McpEndpoints : IAroniaEndpoints
             var inner = endpoint.RequestDelegate;
             if (inner is not null)
             {
+                if (endpoint.Metadata.OfType<IHttpMethodMetadata>().Any(m => m.HttpMethods.Contains(HttpMethods.Delete)))
+                {
+                    endpoints.ServiceProvider.GetRequiredService<McpSessions>().Delete = inner;
+                }
                 endpoint.RequestDelegate = context => AuthenticateThenAsync(context, inner);
             }
         });
@@ -186,6 +227,9 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         });
         return mapped;
     }
+
+    /// <summary>The user and client a session is bound to.</summary>
+    public static string UserOf(Actor actor) => $"{actor.Kind}:{actor.Id}|{actor.Client}";
 
     private static async Task AuthenticateThenAsync(HttpContext context, RequestDelegate inner)
     {
@@ -216,8 +260,24 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         actor = actor with { Agent = true };
         context.Items[McpBuilderExtensions.ActorItem] = actor;
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, $"{actor.Kind}:{actor.Id}|{actor.Client}"), new Claim(ClaimTypes.Name, actor.Name ?? actor.Id)], "aronia"));
-        await inner(context).ConfigureAwait(false);
+            [new Claim(ClaimTypes.NameIdentifier, UserOf(actor)), new Claim(ClaimTypes.Name, actor.Name ?? actor.Id)], "aronia"));
+        var sessions = context.RequestServices.GetRequiredService<McpSessions>();
+        try
+        {
+            await McpMessages.CheckAsync(context, context.RequestServices.GetRequiredService<McpToolset>().MaxMessageBytes).ConfigureAwait(false);
+            await sessions.EnterAsync(context, UserOf(actor)).ConfigureAwait(false);
+            await inner(context).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (!context.Response.HasStarted)
+        {
+            // Of a session that never started, too: its id is no use to the client.
+            context.Response.Headers.Remove("Mcp-Session-Id");
+            await ProblemWriter.WriteAsync(context, ex.Problem).ConfigureAwait(false);
+        }
+        finally
+        {
+            sessions.Leave(context);
+        }
     }
 
     /// <summary>401 with the RFC 9728 challenge: where the protected resource metadata is, and the scopes to ask for.</summary>

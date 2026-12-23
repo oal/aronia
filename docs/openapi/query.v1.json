@@ -3076,6 +3076,7 @@
               "tooComplex",
               "tooManyEmails",
               "tooManyRequests",
+              "tooManySessions",
               "tooManyStreams",
               "treeCycle",
               "trustedDocument",
@@ -4007,6 +4008,12 @@
             "reason": "budgetSpent",
             "description": "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).",
             "hint": "Wait for the next day (UTC), or ask an administrator to raise the budget."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManySessions",
+            "description": "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.",
+            "hint": "Close an assistant that isn't used, then connect again."
           },
           {
             "code": "rate_limited",

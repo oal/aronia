@@ -21,6 +21,26 @@ public sealed class AroniaMcpOptions
 
     /// <summary>The site's own additions to the server instructions.</summary>
     public string? Instructions { get; set; }
+
+    /// <summary>
+    /// How long a session without a request or an open event stream is kept. A client that comes back later is answered 404 and
+    /// starts a new one.
+    /// </summary>
+    public TimeSpan SessionIdleTimeout { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// How many sessions one person may have, over all their clients. One more ends their own that was idle longest; where none is
+    /// idle, it is refused (429, <c>tooManySessions</c>).
+    /// </summary>
+    public int MaxSessionsPerPerson { get; set; } = 50;
+}
+
+internal sealed class AroniaMcpOptionsValidator : IValidateOptions<AroniaMcpOptions>
+{
+    public ValidateOptionsResult Validate(string? name, AroniaMcpOptions options) =>
+        options.SessionIdleTimeout <= TimeSpan.Zero ? ValidateOptionsResult.Fail("Aronia:Mcp:SessionIdleTimeout must be positive.")
+        : options.MaxSessionsPerPerson < 1 ? ValidateOptionsResult.Fail("Aronia:Mcp:MaxSessionsPerPerson must be at least 1.")
+        : ValidateOptionsResult.Success;
 }
 
 /// <summary>
@@ -60,6 +80,9 @@ public sealed partial class McpToolset
         _schema = schema;
         Build();
     }
+
+    /// <summary>The largest message a client may send: what an entry's content may have (16 MiB), and room for what is around the arguments.</summary>
+    internal int MaxMessageBytes { get; } = (16 * 1024 * 1024) + McpMessages.MaxEnvelopeBytes;
 
     /// <summary>The tool definitions, in order.</summary>
     public IReadOnlyList<Tool> Tools => [.. _tools.Select(t => t.Tool)];
