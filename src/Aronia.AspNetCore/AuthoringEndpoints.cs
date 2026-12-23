@@ -394,6 +394,13 @@ internal static partial class AuthoringEndpoints
         var registry = services.GetRequiredService<SchemaRegistry>();
         var options = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value;
         var catalog = services.GetRequiredService<OperationCatalog>();
+        var environment = services.GetService<Aronia.Hosting.EnvironmentState>();
+        if (environment is { Restored: true })
+        {
+            // Another replica may have adopted the database meanwhile (on a production host too, where AllowsOutboundAsync doesn't read it).
+            await using var read = await services.GetRequiredService<Aronia.Storage.IStorage>().BeginReadAsync(context.RequestAborted).ConfigureAwait(false);
+            await environment.RefreshAsync(read, context.RequestAborted).ConfigureAwait(false);
+        }
         var meta = new MetaResponse(
             Version,
             options.EnvironmentKind.ToString().ToLowerInvariant(),
@@ -406,7 +413,7 @@ internal static partial class AuthoringEndpoints
         {
             Permissions = actor.Permissions,
             SchemaPending = registry.IsPending,
-            Restored = services.GetService<Aronia.Hosting.EnvironmentState>()?.Restored ?? false,
+            Restored = environment?.Restored ?? false,
         };
         context.Response.Headers.CacheControl = "no-store";
         await context.Response.WriteAsJsonAsync(meta, AroniaHttpJsonContext.Wire.MetaResponse, cancellationToken: context.RequestAborted).ConfigureAwait(false);

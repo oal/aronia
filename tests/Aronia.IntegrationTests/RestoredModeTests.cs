@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Jobs;
 using Aronia.Operations;
@@ -274,6 +275,32 @@ public sealed class RestoredModeTests
             Assert.False((bool)(await host.Authoring.GetJson("jobs")).Expect(HttpStatusCode.OK).Json["restored"]!);
             // So does what sends an email, on a host without a worker to notice it: all that is missing is a sender, which this host has none of.
             (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "emailUnavailable");
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("staging")]
+    [InlineData("production")] // Restored too, with outbound work on.
+    public async Task Meta_says_that_another_replica_adopted_the_database(string environment)
+    {
+        var host = await StartAsync();
+        try
+        {
+            await using var web = await host.StartReplicaAsync(new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = environment,
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+                ["Aronia:Access:Grants:operator@example.com:Roles:0"] = "admin",
+            });
+            using var client = web.CreateAuthoringClient(await web.Services.IssueUserTokenAsync("operator@example.com", "Operator", ["admin"], Ct));
+            Assert.True((bool)(await client.GetJson("meta")).Expect(HttpStatusCode.OK).Json["restored"]!);
+
+            await Database.ExecuteAsync(host, "UPDATE aronia.environment SET name = $1, kind = $1", environment);
+            Assert.False((bool)(await client.GetJson("meta")).Expect(HttpStatusCode.OK).Json["restored"]!);
         }
         finally
         {

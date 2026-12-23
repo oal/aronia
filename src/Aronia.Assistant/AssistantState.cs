@@ -50,26 +50,18 @@ public sealed class AssistantState : IAdminAssistantInfo, IDisposable
         }
     }
 
-    /// <summary>Why the assistant is off now, or null when it is on.</summary>
-    public async ValueTask<AssistantOff?> OffBecauseAsync(CancellationToken cancellationToken)
-    {
-        if (OffBecause() is { } why)
-        {
-            return why;
-        }
-        // Restored mode is decided when the host starts (an adoption on another replica turns it off again, which this
-        // reads), so a turn that started with the assistant on can't meet it later.
-        return _environment is not null && !await _environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false) ? Restored : null;
-    }
-
-    /// <summary>Why the assistant is off, as far as is known without reading the database (the restored check is <see cref="OffBecauseAsync"/>'s).</summary>
-    public AssistantOff? OffBecause() =>
+    /// <summary>
+    /// Why the assistant is off now, or null when it is on. Only while the database is restored is it read, every few seconds
+    /// at most, so an adoption on another replica turns the assistant on here too.
+    /// </summary>
+    public async ValueTask<AssistantOff?> OffBecauseAsync(CancellationToken cancellationToken) =>
         _host?.SiteOnly == true ? SiteOnly
         : Options.Models.Count == 0 ? NoModel
-        : _environment is { OutboundAllowed: false } ? Restored
+        : _environment is not null && !await _environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false) ? Restored
         : null;
 
-    public AdminAssistantConfig? ForAdmin() => OffBecause() is null ? new AdminAssistantConfig(Options.ModelNames, Options.DailyBudget is not null) : null;
+    public async ValueTask<AdminAssistantConfig?> ForAdminAsync(CancellationToken cancellationToken) =>
+        await OffBecauseAsync(cancellationToken).ConfigureAwait(false) is null ? new AdminAssistantConfig(Options.ModelNames, Options.DailyBudget is not null) : null;
 
     /// <summary>The client for a configured model.</summary>
     public IChatClient Client(string name) => _clients.GetOrAdd(name, key =>

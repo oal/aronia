@@ -289,7 +289,7 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             return;
         }
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
-        var assistant = context.RequestServices.GetService<IAdminAssistantInfo>()?.ForAdmin();
+        var assistant = context.RequestServices.GetService<IAdminAssistantInfo>() is { } info ? await info.ForAdminAsync(context.RequestAborted).ConfigureAwait(false) : null;
         var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
         Harden(context);

@@ -100,7 +100,7 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
     public async ValueTask<bool> AllowsOutboundAsync(IStorageSession session, CancellationToken cancellationToken) =>
         OutboundAllowed || (await session.Platform.GetEnvironmentAsync(cancellationToken).ConfigureAwait(false) is { } stored && !IsAnother(stored));
 
-    /// <summary>Reads the database's identity again (what <c>system.status</c> reports: another replica may have adopted it).</summary>
+    /// <summary>Reads the database's identity again (what <c>system.status</c> and <c>GET /meta</c> report: another replica may have adopted it).</summary>
     public async ValueTask RefreshAsync(IStorageSession read, CancellationToken cancellationToken)
     {
         if (host is null)

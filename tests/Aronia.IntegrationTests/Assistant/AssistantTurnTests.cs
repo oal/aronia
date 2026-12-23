@@ -568,6 +568,40 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    public async Task Another_replicas_adoption_turns_the_assistant_on()
+    {
+        var model = new ScriptedChatClient();
+        var host = await StartAsync(model, admin: true);
+        try
+        {
+            await Database.ExecuteAsync(host, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            host = await host.RestartAsync();
+            Assert.Equal("restored", (string?)(await host.Authoring.GetJson("assistant")).Expect(HttpStatusCode.OK).Json["offCause"]);
+            await using (var replica = await host.StartReplicaAsync())
+            {
+                var dry = (await replica.Authoring.PostJson("environment/adopt?dryRun=true")).Expect(HttpStatusCode.OK);
+                (await replica.Authoring.PostJson("environment/adopt", null, r => r.Headers.Add("Aronia-Confirm-Token", dry.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.OK);
+            }
+
+            // This host has the web role alone: no worker reads the database's identity again, so what asks does (every few seconds at most).
+            host.Clock.Advance(TimeSpan.FromSeconds(5));
+            var config = await AdminConfigAsync(host);
+            var state = (await host.Authoring.GetJson("assistant")).Expect(HttpStatusCode.OK).Json;
+            var (kari, _) = await SignInAsync(host, Kari);
+            model.Enqueue(ScriptedReply.Say("Hi."));
+            var turn = await TurnAsync(kari, "Hello");
+            Assert.Multiple(
+                () => Assert.Contains("assistant", config, StringComparison.Ordinal),
+                () => Assert.Null((string?)state["offCause"]),
+                () => Assert.Equal(HttpStatusCode.OK, turn.Status));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_site_only_host_has_the_assistant_off_as_a_cms_surface()
     {
         // A site-only host needs a rendered site (Aronia.Razor's tests start those); its assistant state is what decides.
@@ -577,7 +611,7 @@ public sealed partial class AssistantTurnTests
         using var state = new AssistantState(options, services);
         var off = await state.OffBecauseAsync(Ct);
         Assert.Equal("siteOnly", off?.Cause);
-        Assert.Null(state.ForAdmin());
+        Assert.Null(await state.ForAdminAsync(Ct));
         using var web = new ServiceCollection().AddSingleton(new HostInfo("production", ["web"])).BuildServiceProvider();
         using var cms = new AssistantState(options, web);
         Assert.Null(await cms.OffBecauseAsync(Ct));
