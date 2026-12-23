@@ -132,6 +132,42 @@ public sealed class BatchAndSearchTests
         Assert.Contains(child, Ids(reply.Json["found"]!));
     }
 
+    /// <summary>
+    /// Sub-queries share what they load of references, so one finds some of its own there and reads the rest, in an order that
+    /// depends on which ended first (#467). One at a time, that order is the batch's own.
+    /// </summary>
+    [Fact]
+    public async Task A_sub_querys_answer_is_the_same_bytes_whichever_sub_query_ends_first()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:BatchConcurrency"] = "1" });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var heroes = new List<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            heroes.Add(await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = $"Shared {i}" } }));
+        }
+        async Task<string> PageAsync(string slug, params string[] shared) => await Entries.CreateAndPublishAsync(host, Entries.Article(slug, slug, author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = new JsonArray([.. shared.Select(id => (JsonNode)new JsonObject { ["type"] = "hero", ["sys"] = new JsonObject { ["ref"] = id } })]),
+        }));
+        var all = await PageAsync("all", heroes[2], heroes[0], heroes[3], heroes[1]);
+        var last = await PageAsync("last", heroes[1]);
+
+        JsonObject Entry(string id) => new() { ["entry"] = new JsonObject { ["site"] = "docs", ["id"] = id } };
+        async Task<JsonObject> BatchAsync(params (string Name, string Id)[] queries) =>
+            (await host.Query.PostJson("batch", new JsonObject(queries.Select(q => KeyValuePair.Create(q.Name, (JsonNode?)Entry(q.Id)))))).Expect(HttpStatusCode.OK).Json;
+        var first = await BatchAsync(("all", all), ("last", last));
+        var second = await BatchAsync(("last", last), ("all", all));
+
+        Assert.Equal(first["all"]!.ToJsonString(), second["all"]!.ToJsonString());
+        Assert.Equal(first["last"]!.ToJsonString(), second["last"]!.ToJsonString());
+        Assert.Equal(first["meta"]!.ToJsonString(), second["meta"]!.ToJsonString());
+        var alone = (await host.Query.GetJson($"entries/{all}?site=docs")).Expect(HttpStatusCode.OK);
+        Assert.Equal(alone.Json.ToJsonString(), first["all"]!.ToJsonString());
+        var tags = alone.Header("Cache-Tag")!.Split(',');
+        Assert.Equal(new[] { all }.Concat(heroes).Select(id => $"e:{id}").Order(StringComparer.Ordinal), tags);
+    }
+
     [Fact]
     public async Task Batch_limits_and_bad_sub_queries_are_typed_problems()
     {
