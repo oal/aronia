@@ -331,7 +331,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         // A site a grant's site limit leaves out isn't there for the actor, as for a preview token.
         if (op.Site is { } site && (!await TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false) || !actor.ReadsSite(site)))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {ctx.SiteIds}.");
         }
         // Personal tokens default to 90 days; service and read tokens are long-lived by design (no default expiry) and
         // outlive a creator that merely expires, though revoking or disabling the creator revokes them too.
@@ -472,7 +472,7 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
         // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
         if (!await TokenSites.DeclaredAsync(ctx, op.Site, ct).ConfigureAwait(false) || !ctx.Actor.ReadsSite(op.Site))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {ctx.SiteIds}.");
         }
         // A preview token reads drafts, so its creator must be able to read them: the site's content and every changeset
         // in the stack (content.read; a site limit narrows the site, above).

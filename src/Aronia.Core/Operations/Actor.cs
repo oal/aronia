@@ -152,6 +152,12 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
         Grants is null || site is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && (g.Limits.Site is null || g.Limits.Site == site));
 
     /// <summary>
+    /// Whether the actor is told of a site at all (its addresses in <c>sites.list</c>, its id where a hint lists the sites): one it
+    /// reads, or one a grant of it names. Without a site limit, every site.
+    /// </summary>
+    public bool SeesSite(string site) => ReadsSite(site) || Grants!.Any(g => g.Limits.Site == site);
+
+    /// <summary>
     /// Whether the actor reads content anywhere (<c>content.read</c>). One that doesn't may still write: what its writes answer
     /// with leaves out the values and titles of the entries they are about (<see cref="Entries.EntryLoader"/>'s <c>Withhold</c>).
     /// </summary>

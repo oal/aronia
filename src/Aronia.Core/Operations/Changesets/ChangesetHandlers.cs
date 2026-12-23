@@ -142,7 +142,7 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         var byPublishAt = op.Sort == "publishAt";
         if (op.Site is { } site && ctx.Schema.FindSite(site.Trim()) is null)
         {
-            throw Fail.Usage(UsageReason.BadInput, $"There is no site '{site}'.", $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.",
+            throw Fail.Usage(UsageReason.BadInput, $"There is no site '{site}'.", $"The sites are: {ctx.SiteIds}.",
                 [new ProblemError("/site", "badInput", $"There is no site '{site}'")]);
         }
         var filter = new ChangesetListFilter(Who(op.Owner), Who(op.Author), awaiting ? ctx.Actor.ToRef() : null)

@@ -419,10 +419,11 @@ public sealed partial class McpToolset
     private async Task<JsonObject> PreviewLinkAsync(Actor actor, McpServer server, JsonObject args, CancellationToken ct)
     {
         var operation = _executor.Catalog.Find("preview.createToken")!;
-        // The sites this host serves, not the model's: a host may serve one of several declared sites.
-        var site = AgentTools.Words(args["site"], "site") ?? (_schema.ServedSites is [var only] ? only.Id : null)
+        // The sites this host serves (that the user's grants reach), not the model's: a host may serve one of several declared sites.
+        var served = _schema.ServedSites.Where(s => actor.SeesSite(s.Id)).Select(s => s.Id).ToList();
+        var site = AgentTools.Words(args["site"], "site") ?? (served is [var only] ? only : null)
             ?? throw Fail.Usage(UsageReason.BadInput, "Name the site: this host serves more than one.",
-                $"Pass site: {string.Join(", ", _schema.ServedSites.Select(s => s.Id))}.");
+                $"Pass site: {string.Join(", ", served)}.");
         var input = new JsonObject { ["site"] = site, ["shared"] = args["shared"] is not { } shared || AgentTools.Flag(shared, "shared"), ["changesets"] = args["changesets"]?.DeepClone() ?? new JsonArray() };
         var created = Serialize(operation, (await RunAsync(actor, operation, input, false, null, ct).ConfigureAwait(false)).Result);
         var secret = (string?)created["secret"];

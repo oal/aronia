@@ -679,7 +679,10 @@ As built (M21-A):
   limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
-  sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  sites the actor may read. `sites.list` lists only those too, with their origins, aliases and preview addresses (`limited: true` says
+  the host serves others), and what names the sites one can choose from (a hint, a problem, an MCP tool) names only those. Two things still name every site's
+  id: the content model (`schema.get`), whose types say where they are allowed, and a changeset's entries, below. And the admin's page
+  lists every site's origin in its Content-Security-Policy, which is made before anyone signs in: an address isn't a secret this limit keeps. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
   id and type).

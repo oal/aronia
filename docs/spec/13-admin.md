@@ -135,7 +135,8 @@ With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the
 and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
 else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
 chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
-site they read.
+site they read. Someone whose grants reach one site of several gets only that one from `sites.list` (`limited`): there is nothing to switch, and
+their lists follow it.
 
 Each site has a **mark** (`components/SiteMark.tsx`), in the switcher (its button and the open list), on Content's site
 cards and in the changeset site chips: the site's favicon, else its letters on its tint. All sites has a neutral mark.

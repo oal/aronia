@@ -157,13 +157,19 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
 }
 
 [Operation("sites.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.")]
+    Summary = "List the sites this host serves (with a grant limited to some sites, only those: limited is then true): each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.")]
 [HttpEndpoint("GET", "sites")]
 [OperationExample("Every site", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ListSites : IOperation<SiteList>;
 
-public sealed record SiteList(IReadOnlyList<SiteView> Items);
+/// <summary>The sites this host serves that the actor's grants reach.</summary>
+public sealed record SiteList(IReadOnlyList<SiteView> Items)
+{
+    /// <summary>Whether the host serves sites the actor's grants don't reach, which are left out; left out itself when it doesn't.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Limited { get; init; }
+}
 
 /// <summary>
 /// A served site: its locales (the default first), how its URLs carry the locale, and, from this environment's
@@ -195,7 +201,7 @@ public sealed record SiteView(string Id, IReadOnlyList<string> Locales, string D
 internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts = null) : IOperationHandler<ListSites, SiteList>
 {
     public ValueTask<SiteList> Handle(ListSites op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(new SiteList([..
-        registry.ServedSites.Select(s =>
+        registry.ServedSites.Where(s => ctx.Actor.SeesSite(s.Id)).Select(s =>
         {
             var address = hosts?.AddressOf(s.Id) ?? new SiteAddress(null, [], false);
             return new SiteView(s.Id, s.Locales, s.DefaultLocale, JsonNamingPolicy.CamelCase.ConvertName(s.UrlStrategy.ToString()), address.Origin, address.Aliases, address.Indexable,
@@ -206,5 +212,8 @@ internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts
                 Preview = address.Preview,
                 Previews = address.Previews(s.Locales),
             };
-        })]));
+        })])
+    {
+        Limited = registry.ServedSites.Any(s => !ctx.Actor.SeesSite(s.Id)),
+    });
 }

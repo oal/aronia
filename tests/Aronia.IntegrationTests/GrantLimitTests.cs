@@ -7,6 +7,7 @@ using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Tokens;
 using Aronia.TestStorage;
+using Aronia.Storage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -45,8 +46,10 @@ public sealed class GrantLimitTests
     private static async Task<string> TokenForAsync(AroniaTestHost host, string user)
     {
         var access = host.Services.GetRequiredService<AccessOptions>();
+        await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
+        var grants = (await AccessGrants.LoadAsync(read.Identity, access, user, Ct)).Grants;
         var created = await host.Executor.ExecuteAsync(new CreateToken { Name = user + "'s laptop", Scopes = ["admin"] },
-            new ExecutionOptions(Actor.ForUser(user, access, ["*"])), Ct);
+            new ExecutionOptions(Actor.ForUser(user, access, ["*"]).WithGrants(grants, access)), Ct);
         return created.Secret!;
     }
 
@@ -98,6 +101,50 @@ public sealed class GrantLimitTests
         {
             Assert.Contains(entry, named);
         }
+    }
+
+    [Fact]
+    public async Task Someone_limited_to_a_site_is_told_of_no_other()
+    {
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+            ["Aronia:Sites:docs:Origin"] = "https://docs.example.org",
+            ["Aronia:Sites:docs:Aliases:0"] = "help.example.org",
+            ["Aronia:Sites:docs:PreviewUrl"] = "https://preview.example.org/{token}",
+        });
+        const string Only = "only@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Only, ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        using var person = host.CreateAuthoringClient(await TokenForAsync(host, Only));
+        (await host.Authoring.PutJson($"users/{Only}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", site: "main")) })).Expect(HttpStatusCode.OK);
+
+        var seen = (await person.GetJson("sites")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["main"], seen.Json["items"]!.AsArray().Select(s => (string)s!["id"]!));
+        Assert.True((bool)seen.Json["limited"]!);
+        Assert.DoesNotContain("example.org", seen.Json.ToJsonString(), StringComparison.Ordinal);
+
+        // Hints that list the sites, whichever operation gives them.
+        foreach (var reply in new[]
+        {
+            await person.GetJson("sites/nowhere/tree"),
+            await person.GetJson("entries?site=nowhere"),
+            await person.GetJson("changesets?site=nowhere"),
+            await person.PostJson("preview-tokens", new JsonObject { ["site"] = "nowhere" }),
+            await person.PostJson("entries", new JsonObject { ["type"] = "landingPage", ["site"] = "nowhere", ["fields"] = new JsonObject { ["slug"] = "x" } }),
+            await person.PostJson("entries", new JsonObject { ["type"] = "landingPage", ["fields"] = new JsonObject { ["slug"] = "x" } }),
+            await person.GetJson("singletons/settings"),
+        })
+        {
+            var hint = (string?)reply.Json["hint"];
+            Assert.True(hint is not null && hint.Contains("main", StringComparison.Ordinal), reply.Json.ToJsonString());
+            Assert.DoesNotContain("docs", hint, StringComparison.Ordinal);
+        }
+
+        // Without a limit, as before: every site, and nothing said of a limit.
+        var all = (await host.Authoring.GetJson("sites")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["docs", "main"], all["items"]!.AsArray().Select(s => (string)s!["id"]!).Order(StringComparer.Ordinal));
+        Assert.Null(all["limited"]);
+        Assert.Contains("docs", (string?)(await host.Authoring.GetJson("sites/nowhere/tree")).Json["hint"], StringComparison.Ordinal);
     }
 
     [Fact]

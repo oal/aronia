@@ -17,7 +17,7 @@ internal sealed class GetSingletonHandler : IOperationHandler<GetSingleton, Entr
                 $"The singleton types are: {string.Join(", ", ctx.Schema.Types.Where(t => t.IsSingleton).Select(t => t.Key))}.");
         }
         var site = op.Site ?? (ctx.Registry.ServedSites.Count == 1 ? ctx.Registry.ServedSites[0].Id
-            : throw Fail.Usage(UsageReason.BadInput, "This host serves more than one site.", $"Name the site: {string.Join(", ", ctx.Registry.ServedSites.Select(s => s.Id))}."));
+            : throw Fail.Usage(UsageReason.BadInput, "This host serves more than one site.", $"Name the site: {ctx.ServedSiteIds}."));
         if (type.SingletonKey is not null && string.IsNullOrWhiteSpace(op.Key))
         {
             throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{type.SingletonKey}'; send it as 'key'.");
