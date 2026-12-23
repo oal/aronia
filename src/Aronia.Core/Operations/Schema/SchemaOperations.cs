@@ -217,6 +217,9 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         }
         // The plan's renames and prunes are read through while it is analysed and applied.
         code.AttachHistory(history);
+        // Draft writes don't take the publish lock, so the entries are locked before the analysis too: a draft a host on the
+        // older model writes while the plan waits for them is part of what it is judged by.
+        await SchemaApplication.LockAsync(ctx, plan, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
         var blocked = plan.Steps.Where(s => !s.Supported).ToList();

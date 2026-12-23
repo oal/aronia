@@ -765,12 +765,8 @@ internal static class SchemaApplication
         {
             return tags;
         }
-        var touchesContent = actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex));
-        if (touchesContent)
+        if (await LockAsync(ctx, actions, ct).ConfigureAwait(false) is { } locks)
         {
-            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
-            var locks = await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false);
-            await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
             ctx.EntriesLocked = true;
             // Schema actions rewrite shared publishing state of the entries they lock (types, visibilities, drafts,
             // routes, anchors): approved changesets holding them or their tree descendants can go stale.
@@ -844,6 +840,26 @@ internal static class SchemaApplication
             ctx.EntriesLocked = false;
         }
         return tags.Count == 0 ? [] : Publishing.WithBudgetTag(ctx.Schema, tags, allSites: true);
+    }
+
+    /// <summary>
+    /// Takes the publish lock and locks every entry the plan's actions touch, as <see cref="ApplyAsync"/> does. A caller that
+    /// decides by what is stored whether the plan may apply takes them first, so no draft is written between the two.
+    /// </summary>
+    public static async ValueTask LockAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct) =>
+        await LockAsync(ctx, InOrder(plan), ct).ConfigureAwait(false);
+
+    /// <summary>The entries locked, or null when the actions touch no content.</summary>
+    private static async ValueTask<SortedSet<Guid>?> LockAsync(OperationContext ctx, List<SchemaAction> actions, CancellationToken ct)
+    {
+        if (actions.All(a => a.Kind is SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex))
+        {
+            return null;
+        }
+        await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        var locks = await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false);
+        await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
+        return locks;
     }
 
     /// <summary>

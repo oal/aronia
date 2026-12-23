@@ -771,6 +771,10 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
 - **Startup never guesses.** If the code needs a step it isn't allowed to apply, the host refuses to start. The
   message names the step and the command to run; in development it also says that `aronia dev --reset` starts over
   with an empty database (never outside development).
+- **Judged by what is stored when it writes.** Whether a step removes anything, or is refused for what is stored, is asked
+  while the plan holds the publish lock and the locks of every entry it touches. A draft that a replica with older code
+  writes before that counts, so a removal that began as "no stored values" is destructive by then, and waits to be
+  allowed.
 - **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. (This is about the content model; for a new version of Aronia itself, see
   [02](02-architecture.md#rolling-back-aronia).) A replica
   whose code manifest is an **ancestor** of the applied manifest (an older replica restarting mid-deploy) starts

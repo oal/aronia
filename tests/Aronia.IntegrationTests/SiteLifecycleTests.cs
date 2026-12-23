@@ -395,7 +395,7 @@ public sealed class SiteLifecycleTests
     /// <summary>
     /// The analysis finds nothing outside the site referring to its entries, under the publish lock; a draft write takes
     /// neither that nor the entry it refers to. One that commits after the analysis (here: on a host still on the older model,
-    /// while the removal waits for an entry's lock) stops the removal with the analysis' own refusal, and nothing is lost.
+    /// while the removal waits for an entry's row) stops the removal with the analysis' own refusal, and nothing is lost.
     /// </summary>
     [Fact]
     public async Task A_reference_made_after_the_analysis_stops_the_removal_where_it_writes()
@@ -414,21 +414,21 @@ public sealed class SiteLifecycleTests
             older = await host.StartReplicaAsync();
             WithoutDocs(true);
 
-            // The article's lock, held: the removal analyses, finds nothing referring to the site, and waits for it.
+            // The article's row, held as a reference to it holds it: the removal analyses, finds nothing referring to the site,
+            // and waits where it deletes, with every entry of the site locked.
             await using var connection = new NpgsqlConnection(host.ConnectionString);
             await connection.OpenAsync(Ct);
             await using var transaction = await connection.BeginTransactionAsync(Ct);
-            var schema = new NpgsqlConnectionStringBuilder(host.ConnectionString).SearchPath?.Split(',')[0] ?? "aronia";
-            await using (var command = new NpgsqlCommand($"SELECT pg_advisory_xact_lock({PostgresContentStore.EntryLockKey($"aronia:{schema}:", Guid.Parse(article))})", connection, transaction))
+            await using (var command = new NpgsqlCommand("SELECT id FROM aronia.entries WHERE id = $1 FOR KEY SHARE", connection, transaction) { Parameters = { new() { Value = Guid.Parse(article) } } })
             {
                 await command.ExecuteNonQueryAsync(Ct);
             }
             var apply = host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true });
-            for (var i = 0; i < 200 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted") == 0; i++)
+            for (var i = 0; i < 200 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0; i++)
             {
                 await Task.Delay(25, Ct);
             }
-            Assert.False(apply.IsCompleted, "the removal didn't wait for the article's lock");
+            Assert.False(apply.IsCompleted, "the removal didn't wait for the article's row");
 
             // Meanwhile the older host's editor points the shared hero at the article, and that commits.
             (await older.Authoring.PatchJson($"entries/{referrer}", new JsonObject
