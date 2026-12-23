@@ -44,7 +44,7 @@ function parseArgs(argv) {
 }
 const usage = `Usage: scripts/gate.sh [options]
 Runs the branch gate for files changed against origin/main (the merge base): the base steps plus the union of matching
-path rows (docs prose keeps its own rule; unknown paths run everything). What is left out is named in --plan, the
+path rows (docs prose keeps its own rule; unknown paths run everything but the stress scripts). What is left out is named in --plan, the
 summary and the last line.
   --all             run every step but the stress scripts
   --nightly         run every step and the load, upgrade and crash scripts, with longer property runs
