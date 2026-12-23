@@ -304,6 +304,7 @@ internal sealed partial class AssistantTurn(
                     ModelProviderException { Kind: ModelProviderFailure.Auth } => "The model's provider refused the host's key. An administrator needs to check it.",
                     ModelProviderException { Kind: ModelProviderFailure.RateLimit } => "The model's provider is limiting this host's requests. Try again in a minute.",
                     ModelProviderException { Kind: ModelProviderFailure.Overloaded } => "The model's provider is busy or not answering. Try again in a moment.",
+                    ModelProviderException { Kind: ModelProviderFailure.TooSlow } => "The model took too long to finish its answer.",
                     _ => "The model's provider failed to answer. The details are in the host's log.",
                 },
             };
@@ -772,10 +773,11 @@ internal sealed partial class AssistantTurn(
 
     private static AssistantTokens Tokens(UsageDetails usage)
     {
-        var input = usage.InputTokenCount ?? 0;
-        var read = usage.CachedInputTokenCount ?? 0;
-        var write = usage.AdditionalCounts?.TryGetValue(Conversation.CacheWriteCount, out var w) == true ? w : 0;
-        return new AssistantTokens(Math.Max(0, input - read - write), write, read, usage.OutputTokenCount ?? 0);
+        // A count below none is none, whatever client reported it: a call never gives budget back.
+        var input = Math.Max(0, usage.InputTokenCount ?? 0);
+        var read = Math.Max(0, usage.CachedInputTokenCount ?? 0);
+        var write = Math.Max(0, usage.AdditionalCounts?.TryGetValue(Conversation.CacheWriteCount, out var w) == true ? w : 0);
+        return new AssistantTokens(Math.Max(0, input - read - write), write, read, Math.Max(0, usage.OutputTokenCount ?? 0));
     }
 
     /// <summary>

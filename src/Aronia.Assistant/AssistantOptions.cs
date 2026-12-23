@@ -60,6 +60,12 @@ public sealed class AssistantOptions
     /// </summary>
     public TimeSpan StreamIdleTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>
+    /// How long one answer of a model may take in all, from when it starts (default an hour; the built-in clients): long, since
+    /// a model on the host's own hardware can write a few tokens a second.
+    /// </summary>
+    public TimeSpan StreamTimeout { get; set; } = TimeSpan.FromHours(1);
+
     /// <summary>How long the browser's stream may be silent before a keep-alive comment goes out (as the preview stream's).</summary>
     internal TimeSpan KeepAlive { get; set; } = TimeSpan.FromSeconds(15);
 
@@ -129,6 +135,10 @@ public sealed class AssistantOptions
         if (StreamIdleTimeout < TimeSpan.FromSeconds(1) || RequestTimeout < TimeSpan.FromSeconds(1))
         {
             yield return $"{Section}:StreamIdleTimeout and RequestTimeout are at least a second.";
+        }
+        if (StreamTimeout < TimeSpan.FromSeconds(1) || StreamTimeout > TimeSpan.FromDays(1))
+        {
+            yield return $"{Section}:StreamTimeout is a second to a day.";
         }
         if (DailyBudget is < 0)
         {

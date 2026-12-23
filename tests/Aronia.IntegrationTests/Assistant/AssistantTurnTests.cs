@@ -742,6 +742,19 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    public async Task A_client_that_reports_less_than_nothing_gives_no_budget_back()
+    {
+        var model = new ScriptedChatClient(new ScriptedReply { Text = "One.", Input = 400, Output = 10 }, new ScriptedReply { Text = "Two.", Input = -5000, CacheRead = -10, CacheWrite = -10, Output = -1000 });
+        await using var host = await StartAsync(model, new Dictionary<string, string?> { ["Aronia:Assistant:DailyBudget"] = "100000" });
+        var (kari, _) = await SignInAsync(host, Kari);
+        await TurnAsync(kari, "Hello");
+        var used = await UsedAsync(kari);
+        Assert.Equal(450, used);
+        Assert.Equal("answered", (await TurnAsync(kari, "Again")).Stop);
+        Assert.True(await UsedAsync(kari) >= used);
+    }
+
+    [Fact]
     public async Task After_a_confirmation_only_the_calls_the_host_left_waiting_run()
     {
         var model = new ScriptedChatClient();
