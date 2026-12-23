@@ -30,6 +30,12 @@ public sealed class PlanOptions
     /// to hold the plan and its problems in memory. Default 50,000.
     /// </summary>
     public int CheckStepLimit { get; set; } = 50_000;
+
+    /// <summary>
+    /// The most JSON nodes <c>plans.check</c> copies while snapshotting fields it checks (default 1,000,000): a plan
+    /// that keeps copying large stored values is refused with <c>usage</c>/<c>tooComplex</c>.
+    /// </summary>
+    public int CheckCopyLimit { get; set; } = 1_000_000;
 }
 
 /// <summary>

@@ -136,6 +136,10 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         {
             failures.Add("Aronia:Plans:CheckStepLimit must be at least 1.");
         }
+        if (options.Plans.CheckCopyLimit < 1)
+        {
+            failures.Add("Aronia:Plans:CheckCopyLimit must be at least 1.");
+        }
         if (configuration is not null)
         {
             failures.AddRange(GrantConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Access:Grants")));

@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.AspNetCore;
+using Aronia.Identity;
 using Aronia.Plans;
+using Aronia.TestModel;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Problems;
 using Aronia.Testing;
 
@@ -243,6 +247,37 @@ public sealed class PlanCheckTests
             new("publishedAt differing from first publish on an existing entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "publishedatfirst", "publishedAt": "2020-01-01T00:00:00Z", "fields": { "name": "Pub First" } }"""); return PlanJson(false, """{ "create": "author", "key": "publishedatfirst", "publishedAt": "2021-01-01T00:00:00Z", "fields": { "bio": "b" } }"""); }, AllowedNotChecked: "publishedAt on an existing entry"),
             new("after on an existing entry that is not a tree page", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "afternontree", "fields": { "name": "After One" } }"""); await ApplySetupAsync(_, true, """{ "create": "author", "key": "afternontreeother", "fields": { "name": "After Two" } }"""); return PlanJson(false, $$"""{ "create": "author", "key": "afternontree", "after": "{{EntryId("afternontreeother")}}", "fields": { "bio": "b" } }"""); }),
             new("delete then unpublish of a never-published entry", async _ => { await Entries.CreateAsync(_, new JsonObject { ["id"] = Guid.Parse(EntryId("deleteunpubdraft")), ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Draft" } }); var id = EntryId("deleteunpubdraft"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", $$"""{ "unpublish": "{{id}}" }"""); }),
+
+            // Fourth-review parity: the failing plans found across seeds, each as a named case.
+            new("set then create update of one stored entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "note", "key": "warnattribution", "fields": { "heading": "W" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("warnattribution")}}", "fields": { "heading": null } }""", $$"""{ "create": "note", "key": "warnattribution", "mode": "update", "locale": "en", "fields": { "heading": null } }"""); }),
+            new("two sets on one stored entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "note", "key": "twosets", "fields": { "heading": "W" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("twosets")}}", "fields": { "summary": "s" } }""", $$"""{ "set": "{{EntryId("twosets")}}", "fields": { "heading": null } }"""); }),
+            new("duplicate create with a locale on a variant-less type", _ => Task.FromResult(PlanJson(false,
+                $$"""{ "create": "author", "key": "duplicatecreate", "locale": "nb", "fields": { "internalNote": "i" } }""",
+                """{ "create": "author", "key": "duplicatecreate" }"""))),
+            new("set before a create of the same entry", _ => Task.FromResult(PlanJson(false,
+                $$"""{ "set": "{{EntryId("setbeforecreate")}}", "fields": { "summary": "s" } }""",
+                """{ "create": "article", "key": "setbeforecreate", "site": "main", "parent": { "$key": "parityroot" } }"""))),
+            new("set then create on a stored entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "landingPage", "key": "setcreate", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "set-create", "heading": "S", "publishedOn": "2027-03-01" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("setcreate")}}", "fields": { "body": { "$markdown": "[x](aronia:$parityroot)" } } }""", $$"""{ "create": "landingPage", "key": "setcreate", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "heading": null } }"""); }),
+            new("create on an abandoned entry then unpublish it", async _ => { var cs = await OpenChangesetAsync(_, "abandonedcreateunpub", "author", """{ "name": "A" }"""); await Database.ExecuteAsync(_, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "abandoned", cs); var id = EntryId("abandonedcreateunpub"); return PlanJson(false, $$"""{ "unpublish": "{{id}}" }""", """{ "create": "author", "key": "abandonedcreateunpub" }"""); }),
+            new("create on an abandoned entry then delete it", async _ => { var cs = await OpenChangesetAsync(_, "abandonedcreatedel", "author", """{ "name": "A" }"""); await Database.ExecuteAsync(_, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "abandoned", cs); var id = EntryId("abandonedcreatedel"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", """{ "create": "author", "key": "abandonedcreatedel" }"""); }),
+            new("upsert without fields on a deleted entry with visibility", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletednfvis", "fields": { "name": "V" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletednfvis"))) }); return PlanJson(false, """{ "create": "author", "key": "deletednfvis", "visibility": [ "public" ] }"""); }),
+            new("upsert without fields on a deleted entry with after", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletednfafter", "fields": { "name": "A" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletednfafter"))) }); return PlanJson(false, $$"""{ "create": "author", "key": "deletednfafter", "after": "{{EntryId("parityroot")}}" }"""); }),
+            new("upsert without fields on a deleted entry with before", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletednfbefore", "fields": { "name": "B" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletednfbefore"))) }); return PlanJson(false, $$"""{ "create": "author", "key": "deletednfbefore", "before": "{{EntryId("parityroot")}}" }"""); }),
+            new("upsert without fields on a deleted entry with publishedAt", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletednfpubat", "fields": { "name": "P" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletednfpubat"))) }); return PlanJson(false, """{ "create": "author", "key": "deletednfpubat", "publishedAt": "2021-01-01T00:00:00Z" }"""); }, AllowedNotChecked: "publishedAt on an existing entry"),
+            new("locale on an existing entry without fields", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "localenoexisting", "fields": { "name": "L" } }"""); return PlanJson(false, """{ "create": "author", "key": "localenoexisting", "locale": "zz", "visibility": [ "public" ] }"""); }),
+            new("mode update before the upsert that creates the entry", _ => Task.FromResult(PlanJson(false, """{ "create": "legalPage", "key": "updatebeforecreate", "mode": "update", "fields": { "heading": "Updated" } }""", """{ "create": "legalPage", "key": "updatebeforecreate", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "update-before-create", "heading": "Created" } }"""))),
+            new("move a non-tree page", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "movenontree", "fields": { "name": "M" } }"""); return PlanJson(false, $$"""{ "move": "{{EntryId("movenontree")}}", "parent": "{{EntryId("parityroot")}}" }"""); }),
+            new("unpublish a drafted part in a named changeset", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "draftedunpub", "fields": { "name": "Drafted" } }"""); var id = EntryId("draftedunpub"); var cs = (await _.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(PlanJson(false, $$"""{ "set": "{{id}}", "fields": { "bio": "edited" } }""").ToJsonString(), Aronia.Json.AroniaJson.Options)!)).Changeset!.Value; return PlanIn(cs, false, $$"""{ "unpublish": "{{id}}" }"""); }),
+            new("delete a stored entry with untouched required fields", async _ => { await ApplySetupAsync(_, true, """{ "create": "article", "key": "storeduntouchedwarn", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "stored-untouched-warn", "heading": "S", "publishedOn": "2027-03-01", "author": { "$key": "storeduntouchedauthor" } } }""", """{ "create": "author", "key": "storeduntouchedauthor", "fields": { "name": "Author" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("storeduntouchedwarn")}}", "fields": { "summary": "s" } }"""); }),
+
+            // The longer parity runs' failing plans, each as a named case.
+            new("set a variant to its default then unpublish the entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "note", "key": "variantunpubwrite", "fields": { "heading": "H" } }"""); return PlanJson(true, $$"""{ "set": "{{EntryId("variantunpubwrite")}}", "locale": "nb", "fields": { "heading": null } }""", $$"""{ "unpublish": "{{EntryId("variantunpubwrite")}}" }"""); }, AllowedNotChecked: "whether a write changes anything"),
+            new("two sets write an invariant field in two locales", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "warnlocales", "fields": { "name": "Locale A" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("warnlocales")}}", "fields": { "email": "not an email", "name": "" } }""", $$"""{ "set": "{{EntryId("warnlocales")}}", "locale": "nb", "fields": { "name": "" } }"""); }),
+            new("create an existing page then clear its heading", async _ => { await ApplySetupAsync(_, true, """{ "create": "landingPage", "key": "warnlanding", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "warn-landing", "heading": "H", "publishedOn": "2027-03-01" } }"""); return PlanJson(false, $$"""{ "create": "landingPage", "key": "warnlanding", "fields": { "slug": "warn-landing", "heading": "H", "publishedOn": "2027-03-01" }, "parent": { "$key": "parityroot" } }""", $$"""{ "set": "{{EntryId("warnlanding")}}", "locale": "en", "fields": { "heading": null } }"""); }),
+            new("duplicate create of a fresh tag with a later empty update", _ => Task.FromResult(PlanJson(false, """{ "create": "tag", "key": "duplicateemptytag" }""", """{ "create": "tag", "key": "duplicateemptytag", "mode": "update", "locale": "nb" }"""))),
+            new("create a note then set invariant sections in another locale", _ => Task.FromResult(PlanJson(false, """{ "create": "note", "key": "variantnote", "locale": "en", "fields": { "heading": "H" } }""", """{ "set": { "$key": "variantnote" }, "locale": "nb", "fields": { "sections": [ { "type": "hero", "key": "k2", "fields": { "headline": "v" } } ] } }"""))),
+            new("create a deleted entry without fields and with a locale", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletedlocaleempty", "fields": { "name": "Deleted Empty" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletedlocaleempty"))) }); return PlanJson(false, """{ "create": "author", "key": "deletedlocaleempty", "locale": "nb" }"""); }),
+            new("invalid mode and locale on a fresh entry", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "modezapentry", "fields": { "name": "Mode Zap" }, "locale": "nb" }""", """{ "create": "author", "key": "modezapentry", "mode": "zap", "publishedAt": "2099-01-01T00:00:00Z", "locale": "xx" }""", """{ "create": "author", "key": "modezapentry", "mode": "create" }"""))),
         };
 
         var host = await EditedModel.StartAsync();
@@ -592,5 +627,114 @@ public sealed class PlanCheckTests
         var ratio = (double)large / small;
         Assert.InRange(ratio, 3.0, 5.5);
     }
+
+
+    [Fact]
+    public async Task Hidden_entries_in_a_named_changeset_answer_as_missing_ones()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Access:Roles:mainReader:0"] = "content.read",
+                ["Aronia:Access:Grants:main-reader@example.com:Roles:0"] = "mainReader",
+                ["Aronia:Access:Grants:main-reader@example.com:Site"] = "main",
+            });
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("root", "Root", author));
+        async Task<string> Doc(string slug) => await Entries.CreateAndPublishAsync(host, Entries.Article(slug, slug, author, parent: root));
+        var edited = await Doc("hidden-edit");
+        var deleted = await Doc("hidden-del");
+        var unpublished = await Doc("hidden-unpub");
+        var csEdit = await ApplySetupAsync(host, false, $$"""{ "set": "{{edited}}", "fields": { "heading": "Edited" } }""");
+        var csDel = await ApplySetupAsync(host, false, $$"""{ "delete": "{{deleted}}" }""");
+        var csUnpub = await ApplySetupAsync(host, false, $$"""{ "unpublish": "{{unpublished}}" }""");
+        const string hiddenCreatedKey = "hidden-created";
+        var csCreate = (await host.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(
+            PlanJson(false, $$"""{ "create": "article", "key": "{{hiddenCreatedKey}}", "site": "docs", "parent": "{{root}}", "fields": { "slug": "hidden-created", "heading": "H", "publishedOn": "2027-03-01", "author": { "id": "{{author}}" } } }""").ToJsonString(),
+            Aronia.Json.AroniaJson.Options)!)).Changeset!.Value;
+        var created = EntryId(hiddenCreatedKey);
+
+        var token = await host.Services.IssueUserTokenAsync("main-reader@example.com", "Main reader", ["admin"], TestContext.Current.CancellationToken);
+
+        async Task<JsonObject> CheckAsReader(JsonNode plan)
+        {
+            using var client = host.CreateAuthoringClient(token);
+            return (await client.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        }
+
+        var cases = new[]
+        {
+            (csEdit, edited), (csDel, deleted), (csUnpub, unpublished), (csCreate, created),
+        };
+        foreach (var (cs, hiddenId) in cases)
+        {
+            foreach (var step in new[]
+            {
+                $$"""{ "delete": "{{hiddenId}}" }""",
+                $$"""{ "unpublish": "{{hiddenId}}" }""",
+                $$"""{ "set": "{{hiddenId}}", "fields": { "summary": "s" } }""",
+                $$"""{ "create": "article", "id": "{{hiddenId}}", "site": "docs", "parent": "{{root}}", "fields": { "slug": "hidden-upsert", "heading": "H", "publishedOn": "2027-03-01", "author": { "id": "{{author}}" } } }""",
+            })
+            {
+                var missing = Guid.NewGuid().ToString();
+                var hiddenPlan = PlanIn(cs, false, step);
+                var missingPlan = PlanIn(cs, false, step.Replace(hiddenId, missing, StringComparison.Ordinal));
+                var hiddenAnswer = (await CheckAsReader(hiddenPlan)).ToJsonString().Replace(hiddenId, "<target>", StringComparison.Ordinal);
+                var missingAnswer = (await CheckAsReader(missingPlan)).ToJsonString().Replace(missing, "<target>", StringComparison.Ordinal);
+                Assert.Equal(missingAnswer, hiddenAnswer);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Unpublishing_one_locale_allows_invariant_writes_like_apply()
+    {
+        await using var host = await StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("root-locale", "Root", author));
+        var doc = await Entries.CreateAndPublishAsync(host, Entries.Article("doc-locale", "Doc", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["slug"] = "root-locale", ["heading"] = "Rot" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{doc}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["slug"] = "dok-locale", ["heading"] = "Dok" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{doc}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        async Task Agree(JsonNode plan, bool valid)
+        {
+            var check = await CheckAsync(host, plan);
+            Assert.Equal(valid, (bool)check["valid"]!);
+            var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() });
+            Assert.Equal(valid, apply.Status is HttpStatusCode.OK or HttpStatusCode.Created);
+            if (!valid)
+            {
+                var checkProblem = check["problems"]!.AsArray().Any(p => (string?)p!["code"] == "usage" && (string?)p!["reason"] == "badInput");
+                Assert.True(checkProblem, check.ToJsonString());
+                Assert.Equal("usage/badInput", (string?)apply.Json["code"] + "/" + (string?)apply.Json["reason"]);
+            }
+        }
+
+        // In one plan: take one variant down, then write only invariant fields.
+        await Agree(PlanJson(false,
+            $$"""{ "unpublish": "{{doc}}", "locale": "nb" }""",
+            $$"""{ "set": "{{doc}}", "fields": { "publishedOn": "2028-01-01" } }"""), true);
+        // A localized write to the locale taken down is refused by both.
+        await Agree(PlanJson(false,
+            $$"""{ "unpublish": "{{doc}}", "locale": "nb" }""",
+            $$"""{ "set": "{{doc}}", "locale": "nb", "fields": { "heading": "No" } }"""), false);
+
+        // In a named changeset that already unpublishes the locale: set and upsert of invariant fields are accepted.
+        var cs = await ApplySetupAsync(host, false, $$"""{ "unpublish": "{{doc}}", "locale": "nb" }""");
+        await Agree(PlanIn(cs, false, $$"""{ "set": "{{doc}}", "fields": { "publishedOn": "2028-01-01" } }"""), true);
+        await Agree(PlanIn(cs, false, $$"""{ "create": "article", "id": "{{doc}}", "site": "docs", "fields": { "publishedOn": "2028-01-01" } }"""), true);
+        await Agree(PlanIn(cs, false, $$"""{ "create": "article", "id": "{{doc}}", "site": "docs", "locale": "nb", "fields": { "heading": "No" } }"""), false);
+    }
+
 
 }

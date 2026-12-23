@@ -421,18 +421,21 @@ publish: true
   or `$asset` shape is a typed `usage` problem (`badRef` or `badInput`), never a crash.
   - **What each step kind checks, in order and against what exists.** `create` resolves the target id/key and reads
     the stored head in bulk. When the entry exists in the layer the plan applies into (shared or the named changeset),
-    or when an earlier create step of the same plan made it, create-only rules don't run: the type and site come from
-    the stored head, so an existing page may omit `site` or a required `parent`, a page type may be retired, and a
-    mode-update step may name an unknown parent. A different create type is `conflict`/`entryExists`; `mode: create` on
-    an existing entry is `conflict`/`entryExists`; `mode: update` on a missing one (including one with neither key nor
-    id) is `not_found`/`entry`. An entry that exists only in another changeset is read in bulk with that changeset's
-    state: if it is unfinished, any create step is `conflict`/`entryInAnotherChangeset` and a set or delete is
-    `not_found`/`entry`; if it was left in an abandoned or published changeset, apply removes it and creates it afresh,
-    so `upsert`/`create` are checked as a new entry and `update` is `not_found`. An upsert of a deleted entry with
-    fields is `not_found`/`entry` (after the same stored-type check); a create/update step with no fields writes
-    nothing, so applying accepts it without loading the entry, and the check skips the deleted, taken-down and locale
-    rules for it (unless the entry was created in the plan's changeset, where applying resolves the locale for its
-    warnings). A step with `after`/`before` on an existing entry that isn't a tree page is refused. Otherwise a fresh
+    or when any create step of the same plan makes it (applying creates all fresh create steps before its steps run, so
+    a `mode: update` step before the upsert that creates the entry still finds it), create-only rules don't run: the
+    type and site come from the stored head, so an existing page may omit `site` or a required `parent`, a page type
+    may be retired, and a mode-update step may name an unknown parent. A different create type is
+    `conflict`/`entryExists`; `mode: create` on an existing entry is `conflict`/`entryExists`; `mode: update` on a
+    missing one (including one with neither key nor id) is `not_found`/`entry`. An entry that exists only in another
+    changeset is read in bulk with that changeset's state: if it is unfinished, any create step is
+    `conflict`/`entryInAnotherChangeset` and a set or delete is `not_found`/`entry`; if it was left in an abandoned or
+    published changeset, apply removes it and creates it afresh, so `upsert`/`create` are checked as a new entry and
+    `update` is `not_found`. An upsert of a deleted entry with fields is `not_found`/`entry` (after the same
+    stored-type check). Only a create/update step with neither fields nor `visibility`, `after`, `before` or
+    `publishedAt` writes nothing and is accepted without loading the entry (and the check skips the deleted,
+    taken-down and locale rules for it); any of those acts on the entry, so a deleted entry is `not_found`/`entry` (or
+    its `publishedAt` is refused as applying does) and an existing entry without fields doesn't check its locale. A
+    step with `after`/`before` on an existing entry that isn't a tree page is refused. Otherwise a fresh
     entry checks the type exists, is an entry
     type and isn't retired; the site is served and allowed; the key and namespace; duplicate keys (`key` with two ids);
     the placement rules (tree page, parent and siblings, locale); `publishedAt` not later than now; `visibility` names;
@@ -457,9 +460,13 @@ publish: true
     entry this plan creates (where it didn't exist before), or one created in the named changeset, is refused as
     applying does; deleting an entry the plan already deleted is accepted (applying answers unchanged); deleting and
     then unpublishing is accepted as applying records both. A named `changeset.id` is checked against what that
-    changeset already holds: its changes and drafts for the plan's entries are read in two bulk reads; a drafted part
-    blocks delete (any part) and unpublish (whole entry or that locale), a delete blocks a write and an unpublish
-    blocks a write of that entry or locale, and the created-in-the-changeset rule uses the stored head's `CreatedIn`.
+    changeset already holds: its changes and the entry and locale of its drafts for the plan's readable entries are
+    read in two bulk reads (drafts without their fields); the parts are compared as applying's `EnsureNotTakenDown`
+    compares them: a drafted part blocks delete (any part) and unpublish (whole entry or that locale), a delete blocks
+    a write of any part and an unpublish blocks a write of that part (unpublishing one locale leaves invariant fields
+    and other locales writable), and the created-in-the-changeset rule uses the stored head's `CreatedIn`. A hidden
+    entry (outside the actor's sites) is never used from those reads, so it answers exactly as an id that doesn't
+    exist does.
     `publish` (`publish: true`) is not run: publishing's own validation (routes, uniqueness, published content staying
     whole, stored fields, approvals, publish permission) is in `notChecked`. Content migrations (`migrations.run`) build their steps from stored entries inside the host and have
     no plan document to check; their generated steps pass the same rules as they apply, and a migration's plan can be
@@ -467,14 +474,21 @@ publish: true
   - **Where it reads storage, and cost.** It never reads an entry one at a time: the ids the plan's steps name (targets,
     creates, parents, neighbours) are read in one `GetEntryHeadsAsync`, and the ids references point at in a second one;
     the changesets of entries created in another changeset are read in one `GetChangesetsAsync`; a named
-    `changeset.id`'s changes and drafts are each read once in bulk (not per step); only heads the actor may read
-    (`Actor.ReadsSite`) are used, so an entry outside the actor's grants answers as missing, never revealing it exists.
-    Nothing is read from blobs, and drafts are read only for the named changeset. The check is linear in the plan:
-    link keys are collected per value, ids are described in messages only for the listed problems (by looking up the
-    ids in the text, not every plan key), unresolved keys are filtered through a set of problem paths and their
-    ancestors (not by scanning every problem), unpublished locales are indexed by entry, and the cancellation token
-    is checked in every step, problem and unresolved-key loop; cost tests count the work for four times the steps with
-    many problems, many links, undefined set targets, and mixed unknown fields/types with undefined keys.
+    `changeset.id`'s changes are read once in bulk and its drafts as entry/locale pairs for only the plan's readable
+    entries (not fields, not per step); only heads the actor may read (`Actor.ReadsSite`) are used, so an entry outside
+    the actor's grants answers as missing, never revealing it exists. Nothing is read from blobs, and drafts aren't
+    read for other changesets. The check is linear in the plan: link keys are collected per value, ids are described in
+    messages only for the listed problems (by looking up the ids in the text, not every plan key), unresolved keys are
+    filtered through a set of problem paths and their ancestors (not by scanning every problem), unpublished locales
+    are indexed by entry, and the cancellation token is checked in every step, problem and unresolved-key loop.
+    Snapshots of a plan's entries start from defaults and copy only the top-level fields each step changes (a simple
+    field's value only, never the whole entry), invariant changes propagate to each tracked locale without sorting all
+    locales for a draft message; a locale `CheckLocale` refuses creates no snapshot or draft. A plan whose value copies
+    exceed `Aronia:Plans:CheckCopyLimit` (default 1,000,000 JSON nodes) is refused with `usage`/`tooComplex`, so a plan
+    that repeatedly changes a huge component list on one entry stops after bounded work. Cost tests count the work for
+    four times the steps with many problems, many links, undefined set targets, and mixed unknown fields/types with
+    undefined keys, and measure the bytes allocated for 8,000 sets with made-up locales and for 2,000 sets on a 2,000
+    component entry.
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
     prints the problems, publishing warnings, unresolved keys and the `notChecked` list (or in `--json`, the usual

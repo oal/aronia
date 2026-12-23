@@ -540,7 +540,7 @@ internal static class PlanExecutor
                     throw Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' is a '{existing.Type}', not a '{step.Create}'.", "Give the step another key.");
                 }
                 var outcome = await UpdateAsync(ctx, id, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false);
-                if (tracking is not null && mode != "update" && existing.CreatedIn == changeset)
+                if (tracking is not null && mode != "update" && existing.CreatedIn == changeset && outcome != "unchanged")
                 {
                     // An entry this plan created in an earlier chunk: its create step still owns its final state's warnings.
                     var locale = ctx.Schema.FindType(existing.Type) is { } madeType ? EntryLoader.ResolveLocale(ctx, existing, madeType, step.Locale) : step.Locale;

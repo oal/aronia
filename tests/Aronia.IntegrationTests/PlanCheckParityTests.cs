@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Aronia.Operations.Entries;
 using Aronia.Plans;
+using Aronia.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -63,33 +66,162 @@ public sealed class PlanCheckParityTests
         return plan;
     }
 
+    private static JsonObject PlanIn(Guid changeset, bool publish, params JsonNode[] steps)
+    {
+        var plan = Plan(steps, publish);
+        plan["changeset"] = new JsonObject { ["id"] = changeset.ToString(), ["title"] = "T" };
+        return plan;
+    }
+
     private static async Task<Guid> ApplySetupAsync(AroniaTestHost host, JsonObject plan) =>
         (await host.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(plan.ToJsonString(), Aronia.Json.AroniaJson.Options)!)).Changeset!.Value;
 
-    private static string? AllowedDifference(JsonObject plan, bool checkValid, bool applyOk, string? applyCode, string applyText, JsonArray problems, JsonArray notChecked)
+    private static string? AllowedDifference(JsonObject plan, bool checkValid, bool applyOk, string? applyCode, JsonObject? applyBody, JsonArray problems, JsonArray notChecked,
+        Func<Guid, bool> isStored)
     {
         string? Entry(string prefix) => notChecked.Select(n => (string?)n).FirstOrDefault(n => n is not null && n.StartsWith(prefix, StringComparison.Ordinal));
         bool Named(string prefix) => Entry(prefix) is not null;
-        bool HasApply(string text) => applyText.Contains(text, StringComparison.Ordinal);
-
+        var applyErrors = applyBody?["errors"] as JsonArray ?? [];
+        var applyMessage = (string?)applyBody?["detail"] ?? applyBody?.ToJsonString() ?? "";
+        bool HasApply(string text) => applyMessage.Contains(text, StringComparison.Ordinal);
+        var steps = plan["steps"] as JsonArray ?? [];
+        bool FieldInPlan(string key) => steps.OfType<JsonObject>().Any(s => s["fields"] is JsonObject fields &&
+            fields.Any(p => EntryWrites.TopField(p.Key) == key));
+        static string TopField(string pointer)
+        {
+            var rest = pointer.StartsWith("/fields/", StringComparison.Ordinal) ? pointer["/fields/".Length..] : pointer;
+            var slash = rest.IndexOf('/');
+            return slash < 0 ? rest : rest[..slash];
+        }
+        // The ids the plan's steps name, keyed or explicit; a create with neither is a fresh id applying made.
+        var namedIds = new HashSet<string>(StringComparer.Ordinal);
+        var createdIds = new HashSet<string>(StringComparer.Ordinal);
+        var hasKeylessCreate = false;
+        foreach (var step in steps.OfType<JsonObject>())
+        {
+            string? id = null;
+            if (step["id"] is JsonValue idValue && idValue.TryGetValue<string>(out var explicitId))
+            {
+                id = explicitId;
+            }
+            else if (step["key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var key) && plan["namespace"] is JsonValue nsValue && nsValue.TryGetValue<string>(out var ns) && Guid.TryParse(ns, out var nsId))
+            {
+                id = DeterministicId.Create(nsId, key).ToString();
+            }
+            if (step.ContainsKey("create"))
+            {
+                if (id is null)
+                {
+                    hasKeylessCreate = true;
+                }
+                else
+                {
+                    namedIds.Add(id);
+                    createdIds.Add(id);
+                }
+            }
+            foreach (var verb in new[] { "set", "move", "delete", "unpublish" })
+            {
+                if (step[verb] is JsonNode target)
+                {
+                    var targetId = TargetId(target, plan);
+                    if (targetId is not null)
+                    {
+                        namedIds.Add(targetId);
+                    }
+                }
+            }
+        }
+        bool StoredFieldLeftAlone()
+        {
+            if (applyCode is not ("validation/requiredMissing" or "validation/fieldInvalid") || applyErrors.Count == 0)
+            {
+                return false;
+            }
+            foreach (var error in applyErrors.OfType<JsonObject>())
+            {
+                var pointer = (string?)error["pointer"] ?? "";
+                if (!pointer.StartsWith("/fields/", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                var field = TopField(pointer);
+                if (FieldInPlan(field))
+                {
+                    return false;
+                }
+                var entry = (string?)error["entry"];
+                // Only a stored entry's untouched field is left alone; a fresh create is checked for every field.
+                if (entry is null || !Guid.TryParse(entry, out var entryId) || createdIds.Contains(entry) || hasKeylessCreate || !isStored(entryId))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        static string? TargetId(JsonNode target, JsonObject plan)
+        {
+            if (target is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var given))
+            {
+                return given.ToString();
+            }
+            if (target is not JsonObject obj)
+            {
+                return null;
+            }
+            if (obj["id"] is JsonValue idValue && idValue.TryGetValue<string>(out var explicitId) && Guid.TryParse(explicitId, out var parsed))
+            {
+                return parsed.ToString();
+            }
+            if (obj["$key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var key) && plan["namespace"] is JsonValue nsValue && nsValue.TryGetValue<string>(out var ns) && Guid.TryParse(ns, out var nsId))
+            {
+                return DeterministicId.Create(nsId, key).ToString();
+            }
+            return null;
+        }
         // Check accepts a publishedAt on an existing entry that applying refuses because it differs from the first
         // publish (or because the entry is a shared draft that was never published).
         if (applyCode == "usage/badInput" && !applyOk && Named("publishedAt on an existing entry:") && (HasApply("first published at") || HasApply("original publish time")))
         {
             return "publishedAt on an existing entry";
         }
-        // Check refuses a delete/unpublish after a write because it can't see that the write changed nothing;
-        // applying drafted nothing and accepts the take-down.
-        if (!checkValid && applyOk && Named("whether a write changes anything:") &&
-            (problems.Any(p => (string?)p!["reason"] == "badInput" && ((string?)p["message"] ?? "").StartsWith("The changeset drafts ", StringComparison.Ordinal))
-             || problems.All(p => (bool?)p!["publishOnly"] == true)))
+        // Check refuses a write-then-take-down (or a field issue on the value it sets) because it can't see the write
+        // changes nothing; applying drafted nothing and accepts it. Only take-down refusals and publish-only field
+        // issues on a field the plan's step gives count.
+        if (!checkValid && applyOk && Named("whether a write changes anything:") && problems.Count > 0 && problems.All(p =>
+            {
+                if ((string?)p!["code"] == "usage" && (string?)p["reason"] == "badInput" &&
+                    (((string?)p["message"] ?? "").StartsWith("The changeset drafts ", StringComparison.Ordinal)
+                     || ((string?)p["message"] ?? "").StartsWith("The changeset takes ", StringComparison.Ordinal)))
+                {
+                    return true;
+                }
+                if ((bool?)p!["publishOnly"] != true || (string?)p["code"] != "validation" ||
+                    (string?)p["reason"] is not ("requiredMissing" or "fieldInvalid"))
+                {
+                    return false;
+                }
+                var parts = ((string?)p["path"] ?? "").Split('/');
+                if (parts.Length < 5 || parts[1] != "steps" || !int.TryParse(parts[2], out var stepIndex) ||
+                    stepIndex < 0 || stepIndex >= steps.Count || parts[3] != "fields")
+                {
+                    return false;
+                }
+                return steps[stepIndex] is JsonObject step && step["fields"] is JsonObject fields &&
+                    fields.Any(g => EntryWrites.TopField(g.Key) == parts[4]);
+            }))
         {
             return "whether a write changes anything";
         }
         // A parent's page type, site and child rules are tree placement, which is in notChecked (applying checks them
         // on create and move).
         if (!applyOk && applyCode == "validation/notAllowedChild" && Named("routes and tree placement:") &&
-            (HasApply("parent") || HasApply("child") || HasApply("tree")))
+            applyErrors.OfType<JsonObject>().All(e => ((string?)e["pointer"] ?? "").StartsWith("/parent", StringComparison.Ordinal) || ((string?)e["pointer"] ?? "").StartsWith("/fields", StringComparison.Ordinal)))
+        {
+            return "tree placement";
+        }
+        if (!applyOk && applyCode == "validation/treeCycle" && Named("routes and tree placement:") &&
+            applyErrors.OfType<JsonObject>().All(e => ((string?)e["pointer"] ?? "").StartsWith("/parent", StringComparison.Ordinal) || (string?)e["pointer"] == "/move"))
         {
             return "tree placement";
         }
@@ -98,8 +230,8 @@ public sealed class PlanCheckParityTests
             return "route parent";
         }
         if (!applyOk && Named("routes and tree placement:") &&
-            ((applyCode == "usage/badInput" && (HasApply("sibling") || HasApply("tree") || HasApply("parent") || HasApply("after") || HasApply("before"))) ||
-             (applyCode == "not_found/entry" && HasApply("parent"))))
+            ((applyCode == "usage/badInput" && (HasApply("sibling") || HasApply("after") || HasApply("before")) && !HasApply("aren't placed in a site's tree"))
+             || (applyCode == "not_found/entry" && applyErrors.OfType<JsonObject>().All(e => (string?)e["pointer"] == "/parent" || ((string?)e["pointer"] ?? "").StartsWith("/parent/", StringComparison.Ordinal)))))
         {
             return "tree placement";
         }
@@ -130,8 +262,7 @@ public sealed class PlanCheckParityTests
             {
                 return "uniqueness";
             }
-            if (Named("stored fields the plan leaves alone:") &&
-                (HasApply("required to publish") || HasApply("is required") || HasApply("must be") || HasApply("can't be published") || HasApply("fieldInvalid") || HasApply("field")))
+            if (Named("stored fields the plan leaves alone:") && StoredFieldLeftAlone())
             {
                 return "stored fields the plan leaves alone";
             }
@@ -143,13 +274,193 @@ public sealed class PlanCheckParityTests
         return null;
     }
 
+    private static string? AllowedWarningDifference(JsonObject plan, List<string> checkWarnings, List<string> applyWarnings, JsonArray notChecked,
+        Func<Guid, bool> isStored)
+    {
+        bool Named(string prefix) => notChecked.Select(n => (string?)n).Any(n => n is not null && n.StartsWith(prefix, StringComparison.Ordinal));
+        var steps = plan["steps"] as JsonArray ?? [];
+        static bool FieldGivenAtLastStep(JsonObject plan, JsonArray steps, string entryId, string field)
+        {
+            JsonObject? last = null;
+            for (var i = 0; i < steps.Count; i++)
+            {
+                if (EntryIdOfStep(plan, i) == entryId && steps[i] is JsonObject step)
+                {
+                    last = step;
+                }
+            }
+            return last?["fields"] is JsonObject fields && fields.Any(p => EntryWrites.TopField(p.Key) == field);
+        }
+        static bool FieldGivenAnywhere(JsonObject plan, JsonArray steps, string entryId, string field)
+        {
+            for (var i = 0; i < steps.Count; i++)
+            {
+                if (steps[i] is JsonObject step && step["fields"] is JsonObject fields &&
+                    fields.Any(p => EntryWrites.TopField(p.Key) == field) && EntryIdOfStep(plan, i) == entryId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        static bool TryWarningEntry(string signature, out string entryId, out string field)
+        {
+            entryId = "";
+            field = "";
+            var space = signature.IndexOf(' ');
+            var path = space < 0 ? "" : signature[(space + 1)..];
+            var parts = path.Split('/');
+            if (parts.Length < 5 || parts[1] != "entries" || parts[3] != "fields")
+            {
+                return false;
+            }
+            entryId = parts[2];
+            field = parts[4];
+            return true;
+        }
+        var checkSet = checkWarnings.ToHashSet(StringComparer.Ordinal);
+        var applySet = applyWarnings.ToHashSet(StringComparer.Ordinal);
+        var checkExtra = checkWarnings.Where(w => !applySet.Contains(w)).ToList();
+        var applyExtra = applyWarnings.Where(w => !checkSet.Contains(w)).ToList();
+        // A warning only the check gives for a field a step sets that applying finds already has that value: applying
+        // drafted nothing, so it neither warns nor records the entry. Only a field the plan itself gives counts.
+        if (checkExtra.Count > 0)
+        {
+            if (!Named("whether a write changes anything:") || applyExtra.Count > 0)
+            {
+                return null;
+            }
+            foreach (var signature in checkExtra)
+            {
+                if (!TryWarningEntry(signature, out var entryId, out var field) || !FieldGivenAnywhere(plan, steps, entryId, field))
+                {
+                    return null;
+                }
+            }
+            return "whether a write changes anything";
+        }
+        // A warning only applying gives for a stored field the plan leaves alone: the check reads only what the plan
+        // gives, while applying warns on the entry's final stored state. Only fields the plan does not give on a stored
+        // entry count, never a fresh create's missing fields.
+        if (applyExtra.Count > 0)
+        {
+            if (!Named("stored fields the plan leaves alone:"))
+            {
+                return null;
+            }
+            foreach (var signature in applyExtra)
+            {
+                if (!TryWarningEntry(signature, out var entryId, out var field) || field.Length == 0 ||
+                    !Guid.TryParse(entryId, out var entryGuid) || !isStored(entryGuid) ||
+                    FieldGivenAtLastStep(plan, steps, entryId, field))
+                {
+                    return null;
+                }
+            }
+            return "stored fields the plan leaves alone";
+        }
+        return null;
+    }
+
+    private static string? EntryIdOfStep(JsonObject plan, int index)
+    {
+        if (plan["steps"] is not JsonArray steps || index < 0 || index >= steps.Count || steps[index] is not JsonObject step)
+        {
+            return null;
+        }
+        foreach (var verb in new[] { "set", "move", "delete", "unpublish" })
+        {
+            if (step[verb] is not JsonNode target)
+            {
+                continue;
+            }
+            if (target is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var given))
+            {
+                return given.ToString();
+            }
+            if (target is JsonObject obj)
+            {
+                if (obj["id"] is JsonValue idValue && idValue.TryGetValue<string>(out var explicitId) && Guid.TryParse(explicitId, out var parsed))
+                {
+                    return parsed.ToString();
+                }
+                if (obj["$key"] is JsonValue keyValue && keyValue.TryGetValue<string>(out var key) && plan["namespace"] is JsonValue nsValue && nsValue.TryGetValue<string>(out var ns) && Guid.TryParse(ns, out var nsId))
+                {
+                    return DeterministicId.Create(nsId, key).ToString();
+                }
+            }
+        }
+        if (step["id"] is JsonValue stepId && stepId.TryGetValue<string>(out var explicitStepId) && Guid.TryParse(explicitStepId, out var stepParsed))
+        {
+            return stepParsed.ToString();
+        }
+        if (step["key"] is JsonValue stepKey && stepKey.TryGetValue<string>(out var stepKeyText) && plan["namespace"] is JsonValue nsv && nsv.TryGetValue<string>(out var nss) && Guid.TryParse(nss, out var nsGuid))
+        {
+            return DeterministicId.Create(nsGuid, stepKeyText).ToString();
+        }
+        return null;
+    }
+
+    private static List<string> WarningSignatures(JsonObject plan, JsonObject result, bool fromCheck)
+    {
+        var list = new List<string>();
+        if (result["warnings"] is not JsonArray warnings)
+        {
+            return list;
+        }
+        foreach (var warning in warnings.OfType<JsonObject>())
+        {
+            var code = (string?)(fromCheck ? warning["reason"] : warning["code"]);
+            var path = (string?)warning["path"] ?? "";
+            // Only field warnings (requiredMissing/fieldInvalid) are what the check reports; applying also warns
+            // about the plan's authoring details (unnamed entries, invariant-only locales, dry runs).
+            if (code is not ("requiredMissing" or "fieldInvalid"))
+            {
+                continue;
+            }
+            // A stored entry's last writer step can differ between check (which does not read stored values) and apply;
+            // compare the warning by the entry and field it is about, not the step index that reports it.
+            var parts = path.Split('/');
+            if (parts.Length >= 5 && parts[1] == "steps" && int.TryParse(parts[2], out var stepIndex) && parts[3] == "fields")
+            {
+                var entry = EntryIdOfStep(plan, stepIndex) ?? $"step:{stepIndex}";
+                path = $"/entries/{entry}/fields/{string.Join('/', parts[4..])}";
+            }
+            list.Add($"{code} {path}");
+        }
+        list.Sort(StringComparer.Ordinal);
+        return [.. list.Distinct(StringComparer.Ordinal)];
+    }
+
     private static async Task<(bool Ok, string? Signature, string Why)> CompareAsync(AroniaTestHost host, JsonObject plan)
     {
         var check = await host.Authoring.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone() });
         var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() });
         var applyOk = apply.Status is HttpStatusCode.OK or HttpStatusCode.Created;
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var layerId = plan["changeset"] is JsonObject cs && cs["id"] is JsonValue cid && cid.TryGetValue<string>(out var cidText) && Guid.TryParse(cidText, out var layerGuid) ? layerGuid : (Guid?)null;
+        var storedCache = new Dictionary<Guid, bool>();
+        bool IsStored(Guid id)
+        {
+            if (!storedCache.TryGetValue(id, out var stored))
+            {
+                var session = storage.BeginAsync(default).AsTask().GetAwaiter().GetResult();
+                try
+                {
+                    var row = session.Content.GetEntryAsync(id, default).AsTask().GetAwaiter().GetResult();
+                    stored = row is not null && (row.CreatedIn is null || row.CreatedIn == layerId);
+                }
+                finally
+                {
+                    session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+                storedCache[id] = stored;
+            }
+            return stored;
+        }
         var applyCode = applyOk ? "ok" : (string?)apply.Body?["code"] + "/" + (string?)apply.Body?["reason"];
-        var applyText = applyOk ? "" : ((string?)apply.Body?["detail"] ?? apply.Body?.ToJsonString() ?? "");
+        var applyBody = apply.Body as JsonObject;
+        var applyText = applyOk ? "" : ((string?)applyBody?["detail"] ?? applyBody?.ToJsonString() ?? "");
         var detail = applyOk ? "" : Regex.Replace(applyText, "[0-9a-f]{8}-[0-9a-f-]{27}|'[^']*'|\\d+", "_");
         if (check.Status != HttpStatusCode.OK)
         {
@@ -163,11 +474,25 @@ public sealed class PlanCheckParityTests
             return (false, $"apply 500 {detail}", apply.Body!.ToJsonString());
         }
         var agrees = valid == applyOk && (applyOk || problems.Any(p => (string?)p!["code"] + "/" + (string?)p!["reason"] == applyCode));
+        if (agrees && applyOk)
+        {
+            var checkWarnings = WarningSignatures(plan, check.Json, fromCheck: true);
+            var applyWarnings = WarningSignatures(plan, apply.Json, fromCheck: false);
+            if (!checkWarnings.SequenceEqual(applyWarnings, StringComparer.Ordinal))
+            {
+                if (AllowedWarningDifference(plan, checkWarnings, applyWarnings, notChecked, IsStored) is { } warningRule)
+                {
+                    return (true, null, $"allowed by {warningRule}");
+                }
+                return (false, $"check warnings [{string.Join("; ", checkWarnings)}] / apply warnings [{string.Join("; ", applyWarnings)}]", check.Json.ToJsonString() + "\n   apply: " + apply.Body?.ToJsonString());
+            }
+            return (true, null, "");
+        }
         if (agrees)
         {
             return (true, null, "");
         }
-        if (AllowedDifference(plan, valid, applyOk, applyCode, applyText, problems, notChecked) is { } rule)
+        if (AllowedDifference(plan, valid, applyOk, applyCode, applyBody, problems, notChecked, IsStored) is { } rule)
         {
             return (true, null, $"allowed by {rule}");
         }
@@ -215,6 +540,27 @@ public sealed class PlanCheckParityTests
         await ApplySetupAsync(host, Plan([.. Types.Select(t => Create(t, t + "-other")), .. Types.Select(t => TargetFor("delete", t + "-otherdel"))], false));
         var abandoned = await ApplySetupAsync(host, Plan(Types.Select(t => Create(t, t + "-abandoned")), false));
         await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "abandoned", abandoned);
+
+        // Fixed coverage plans, always compared: the four rules a review broke to prove this test catches them
+        // (required issues not reported, required reported for a stored field the plan leaves alone, a move of a
+        // non-tree page, and taking down a part the named changeset drafts).
+        var setPub = (JsonObject)TargetFor("set", "author-pub");
+        setPub["fields"] = new JsonObject { ["bio"] = "b" };
+        var moveTag = new JsonObject { ["move"] = new JsonObject { ["id"] = Id("tag-pub") }, ["parent"] = new JsonObject { ["$key"] = "root" } };
+        foreach (var coverage in new[]
+        {
+            Plan([Create("author", "coverage-missing")], false),
+            Plan([setPub], false),
+            Plan([moveTag], false),
+            PlanIn(changeset, false, TargetFor("delete", "author-thisedit")),
+        })
+        {
+            var fixedResult = await CompareAsync(host, coverage);
+            if (!fixedResult.Ok)
+            {
+                Assert.Fail($"seed {seed}, fixed coverage: {fixedResult.Signature}\n{coverage.ToJsonString()}\n{fixedResult.Why}");
+            }
+        }
 
         var random = new Random(seed);
         T Pick<T>(params T[] values) => values[random.Next(values.Length)];
