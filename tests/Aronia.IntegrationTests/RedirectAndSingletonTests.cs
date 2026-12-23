@@ -255,7 +255,7 @@ public sealed class RedirectTests
         }
         await Entries.CreateAndPublishAsync(host, Redirect("/d", Href("/e\n")));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE path = '/d' AND location = '/e'"));
-        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = '/e\n' WHERE path = '/d'");
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = ' /e\n ' WHERE path = '/d'");
         var stored = await Entries.CreateAsync(host, Redirect("/e", Href("/d")));
         (await host.Authoring.PostJson($"entries/{stored}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
@@ -326,6 +326,30 @@ public sealed class RedirectTests
     [InlineData("/v%25FF", "/v%FF")]
     [InlineData("/rød", "/other%20page", "/other page", "/r%C3%B8d")]
     [InlineData("/r%C3%B8d", "/other page#x", "/other%20page", "/rød?x")]
+    [InlineData("/n", "/x/../n")]
+    [InlineData("/n", "/x/%2e%2E/n?q=1")]
+    [InlineData("/n", "/%2e/n")]
+    [InlineData("/n", "/n/x/.\t.#top")]
+    [InlineData("/n", "\\n")]
+    [InlineData("/n", "/x\\..\\n")]
+    [InlineData("/n", "?a=1")]
+    [InlineData("/n", "?a=..")]
+    [InlineData("/n", "#top")]
+    [InlineData("/n", "n")]
+    [InlineData("/n", "./n")]
+    [InlineData("/n", " /n")]
+    [InlineData("/n", "/n ")]
+    [InlineData("/n", "https:/n")]
+    [InlineData("/n/*", "x")]
+    [InlineData("/n/*", "?a=1")]
+    [InlineData("/n/*", "/n\\a")]
+    [InlineData("/n/m", "m")]
+    [InlineData("/n/m", "../n/m")]
+    [InlineData("/r%C3%B8d", "rød")]
+    [InlineData("/a%3Fb", "?q")]
+    [InlineData("/v%25FF", "#top")]
+    [InlineData("/100%25", "100%")]
+    [InlineData("/p/a", "b", "/p/b", "a")]
     public async Task A_redirect_that_leads_to_its_own_path_written_another_way_is_a_loop(string from, string to, string? through = null, string? back = null)
     {
         await using var host = await Routes.StartAsync();
@@ -430,32 +454,6 @@ public sealed class RedirectTests
         var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/from")!;
         Assert.Equal("fieldInvalid", (string?)error["code"]);
         Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_redirect_that_a_browser_reads_as_leading_to_its_own_path_is_a_loop()
-    {
-        await using var host = await Routes.StartAsync();
-        (string From, string To)[] loops =
-        [
-            ("/n", "/x/../n"), ("/n", "/x/%2e%2E/n?q=1"), ("/n", "/%2e/n"), ("/n", "/n/x/.\t.#top"), ("/n", "\\n"), ("/n", "/x\\..\\n"),
-            ("/n", "?a=1"), ("/n", "?a=.."), ("/n", "#top"), ("/n", "n"), ("/n", "./n"), ("/n", " /n"), ("/n", "/n "), ("/n", "https:/n"),
-            ("/n/*", "x"), ("/n/*", "?a=1"), ("/n/*", "/n\\a"), ("/n/m", "m"), ("/n/m", "../n/m"),
-            ("/r%C3%B8d", "rød"), ("/a%3Fb", "?q"), ("/v%25FF", "#top"), ("/100%25", "100%"),
-        ];
-        foreach (var (from, to) in loops)
-        {
-            var redirect = await Entries.CreateAsync(host, Redirect(from, Href(to)));
-            var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
-            Assert.Equal("/fields/to", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
-        }
-
-        // One of several is read against its own path, also when it was stored before the spaces around it were left out.
-        await Entries.CreateAndPublishAsync(host, Redirect("/p/b", Href("a")));
-        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = ' a ' WHERE path = '/p/b'");
-        var back = await Entries.CreateAsync(host, Redirect("/p/a", Href("b")));
-        (await host.Authoring.PostJson($"entries/{back}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
-        Assert.Equal(("a", 301), await Routes.RedirectAsync(host, "/p/b"));
     }
 
     [Fact]
