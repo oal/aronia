@@ -87,6 +87,15 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
         return false;
     }
 
+    /// <summary>The requests and tool calls of a session that run now (for tests); null when there is no such session.</summary>
+    public int? RunningOf(string id)
+    {
+        lock (_gate)
+        {
+            return _byId.GetValueOrDefault(id)?.Running;
+        }
+    }
+
     /// <summary>Counts a tool call of a session as running until it is done, whatever becomes of its request.</summary>
     public async ValueTask<T> CallAsync<T>(string? id, Func<ValueTask<T>> call)
     {

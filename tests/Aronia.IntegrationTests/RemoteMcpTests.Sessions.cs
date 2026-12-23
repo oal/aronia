@@ -236,7 +236,7 @@ public sealed partial class RemoteMcpTests
         await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "1" }, configure: cms => cms.AddMcp(mcp => mcp.WithTools<AskingTools>()));
         var token = await TokenOfAsync(setup);
         var session = (await McpAsync(setup, token, Initialize(capabilities: """{"elicitation":{"form":{}}}"""))).Session!;
-        using var http = new HttpClient();
+        using var http = new HttpClient(new SocketsHttpHandler { ResponseDrainTimeout = TimeSpan.Zero });
         using var listening = await http.SendAsync(McpRequest(setup, token, null, session, HttpMethod.Get), HttpCompletionOption.ResponseHeadersRead, Ct);
         using var asking = await http.SendAsync(McpRequest(setup, token, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{}}}""", session), HttpCompletionOption.ResponseHeadersRead, Ct);
         using var reader = new StreamReader(await asking.Content.ReadAsStreamAsync(Ct));
@@ -250,8 +250,10 @@ public sealed partial class RemoteMcpTests
         if (dropped)
         {
             // The call's connection is lost; the call still waits for the answer, which comes in a message of its own.
+            var sessions = setup.Host.Services.GetRequiredService<McpSessions>();
+            Assert.Equal(2, sessions.RunningOf(session));
             asking.Dispose();
-            await Task.Delay(300, Ct);
+            await UntilAsync(() => Task.FromResult(sessions.RunningOf(session) == 1));
         }
 
         var refused = await McpAsync(setup, token, Initialize());
