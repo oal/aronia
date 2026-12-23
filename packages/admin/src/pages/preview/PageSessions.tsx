@@ -212,12 +212,16 @@ export function PageSessions({ channel, children, onEditor, onClosed }: { channe
   );
 }
 
-/** Whether the editor can open an entry's form in this layer now: the entry is read there, and its changeset isn't finished. */
+/**
+ * Whether the editor can open an entry's form in this layer now: its script loads (it may be gone since an upgrade, and what is handed over is only
+ * in this page's memory), the entry is read there, and its changeset isn't finished.
+ */
 async function formOpens(api: ReturnType<typeof useApp>["api"], target: EditorTarget): Promise<boolean> {
   try {
     const [changeset] = await Promise.all([
       target.changeset === null ? null : api.call("changesets.get", { changeset: target.changeset }),
       api.call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset }),
+      import("../../editor/EntryEditor.js"),
     ]);
     return changeset === null || !FINISHED_STATES.includes(changeset.state);
   } catch {

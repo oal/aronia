@@ -2604,6 +2604,10 @@ table.list tbody tr:hover td {
   max-width: 60ch;
   padding-top: var(--space-7);
 }
+/* On a route without the frame (the full-screen preview, comparing), whose main has the page's own padding. */
+.not-found:not(main *) {
+  padding-inline: var(--space-5);
+}
 
 /* ---------- Narrower screens ---------- */
 /* The frame on a phone: the sections as a tab bar at the bottom (People and Settings, the site and the person under
