@@ -62,14 +62,14 @@ public interface IStorage
     /// <summary>Whether an exception is a statement cancelled by the Query API's <c>statement_timeout</c>.</summary>
     bool IsStatementTimeout(Exception exception) => false;
 
-    /// <summary>The most connections this process opens beside what the server takes (null where storage keeps no pools).</summary>
-    ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(CancellationToken cancellationToken) => ValueTask.FromResult<ConnectionBudget?>(null);
+    /// <summary>The most connections this process opens beside what the server takes, read by <paramref name="session"/> (null where storage keeps no pools).</summary>
+    ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(IStorageSession session, CancellationToken cancellationToken) => ValueTask.FromResult<ConnectionBudget?>(null);
 
     /// <summary>
     /// What the provider has to say about the health of its own database, for <c>system.status</c> and <c>aronia doctor</c>:
-    /// null where the operator watches the database server itself.
+    /// null where the operator watches the database server itself. What it reads in the database it reads with <paramref name="session"/>.
     /// </summary>
-    ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
+    ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
 
     /// <summary>The read model for the Query API, read outside the executor.</summary>
     IQueryStore Query { get; }
@@ -1220,6 +1220,15 @@ public interface IEventStore
 
     /// <summary>Up to <paramref name="limit"/> events after <paramref name="after"/>, as consumers read them (finished transactions below the horizon).</summary>
     ValueTask<IReadOnlyList<LoggedEvent>> ReadEventsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
+
+    /// <summary><see cref="IEventLog.KnowsAsync"/>, for an operation, which waits for no other connection than its own.</summary>
+    ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every consumer with how far behind it is: the events it can't have read yet (counted up to
+    /// <paramref name="countLimit"/>) and when the oldest of them happened.
+    /// </summary>
+    ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken cancellationToken);
 
     /// <summary>An event by id (null once retention removed it).</summary>
     ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken cancellationToken);

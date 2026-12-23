@@ -106,9 +106,8 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
     }
 
     /// <summary>What <c>aronia doctor</c> says when the database has migrations this build doesn't know.</summary>
-    public async Task<StorageFinding?> FindNewerAsync(CancellationToken cancellationToken)
+    public async Task<StorageFinding?> FindNewerAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var unknown = Unknown(await AppliedAsync(connection, cancellationToken).ConfigureAwait(false));
         return unknown.Count > 0 ? NewerDatabase.Finding(unknown, Migrations[^1].Name) : null;
     }

@@ -132,7 +132,8 @@ public sealed class MigrationTests : IDisposable
         await using var host = await SqliteHost.StartAsync(path: Database, settings: [new("Aronia:Storage:AllowNewerDatabase", "true")]);
         await host.RunAsync(new CreateEntry { Type = "landingPage", Site = "main", Fields = new JsonObject { ["slug"] = "one", ["heading"] = "One" } });
         Assert.True(await host.Storage.IsMigratedAsync(Ct));
-        var finding = Assert.Single((await host.Storage.GetStatusAsync(Ct))!.Findings, f => f.Check == "systemSchema");
+        await using var read = await host.Storage.BeginReadAsync(Ct);
+        var finding = Assert.Single((await host.Storage.GetStatusAsync(read, Ct))!.Findings, f => f.Check == "systemSchema");
         Assert.Equal("warning", finding.Status);
         Assert.Contains($"version {schema + 2}", finding.Message, StringComparison.Ordinal);
         Assert.Equal(schema + 2L, Tool(Database, "PRAGMA user_version"));

@@ -62,22 +62,15 @@ internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
             Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
     /// <summary>This log has no transaction ids, so it gives out cursors without one; Postgres' always have it.</summary>
-    public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct) => ValueTask.FromResult(cursor.TxId == 0);
+    public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct) => ValueTask.FromResult(Knows(cursor));
+
+    internal static bool Knows(EventCursor cursor) => cursor.TxId == 0;
 
     public async ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken ct)
     {
         var rows = await ListAsync("SELECT position FROM consumers WHERE name = $1", r => new EventCursor(0, r.GetInt64(0)), ct, Sql.Text(consumer)).ConfigureAwait(false);
         return rows.Count > 0 ? rows[0] : null;
     }
-
-    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct) =>
-        await ListAsync("""
-            SELECT c.name, c.position, c.updated_at,
-                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE e.position > c.position LIMIT $1)),
-                   (SELECT e.at FROM events e WHERE e.position > c.position ORDER BY e.position LIMIT 1)
-            FROM consumers c ORDER BY c.name
-            """, r => new ConsumerLag(r.GetString(0), new EventCursor(0, r.GetInt64(1)), r.GetTime(2), r.GetInt64(3), r.GetTimeOrNull(4)), ct, Sql.Int(countLimit))
-            .ConfigureAwait(false);
 
     public async ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken ct)
     {

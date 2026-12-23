@@ -240,12 +240,12 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
 
     public async ValueTask<SystemStatus> Handle(GetSystemStatus op, OperationContext ctx, CancellationToken ct)
     {
-        var consumers = await storage.EventLog.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
+        var consumers = await ctx.Session.Events.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
         var roles = host?.Roles ?? ["web", "worker"];
         if (environment is not null)
         {
             // Read the identity again: another replica may have adopted it.
-            await environment.RefreshAsync(ct).ConfigureAwait(false);
+            await environment.RefreshAsync(ctx.Session, ct).ConfigureAwait(false);
         }
         return new SystemStatus(
             host?.Environment ?? "production",
@@ -259,8 +259,8 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
                 ? EnvironmentViews.Of(stored, environment.ConfiguredName!, environment.ConfiguredKind!, environment.Restored, environment.OutboundAllowed)
                 : null,
             Addresses = await Entries.ReservedAddresses.StatusAsync(ctx, ct).ConfigureAwait(false),
-            Connections = await storage.GetConnectionBudgetAsync(ct).ConfigureAwait(false),
-            Storage = await storage.GetStatusAsync(ct).ConfigureAwait(false),
+            Connections = await storage.GetConnectionBudgetAsync(ctx.Session, ct).ConfigureAwait(false),
+            Storage = await storage.GetStatusAsync(ctx.Session, ct).ConfigureAwait(false),
         };
     }
 }

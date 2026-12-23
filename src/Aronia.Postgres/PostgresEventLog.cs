@@ -68,26 +68,6 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSo
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? new EventCursor(reader.GetFieldValue<ulong>(0), reader.GetInt64(1)) : null;
     }
 
-    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand("""
-            SELECT c.name, c.tx_id, c.position, c.updated_at,
-                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) LIMIT $1) pending),
-                   (SELECT min(e.at) FROM (SELECT e.at FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) ORDER BY e.tx_id, e.position LIMIT 1) e)
-            FROM consumers c ORDER BY c.name
-            """, connection);
-        command.Parameters.Add(Sql.Int(countLimit));
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var list = new List<ConsumerLag>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            list.Add(new ConsumerLag(reader.GetString(0), new EventCursor(reader.GetFieldValue<ulong>(1), reader.GetInt64(2)), reader.GetFieldValue<DateTimeOffset>(3),
-                reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
-        }
-        return list;
-    }
-
     public async ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(consumer);

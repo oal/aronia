@@ -94,7 +94,8 @@ public sealed class ConnectionBudgetTests
 
         // A budget the server can't take is reported, and startup logs a warning.
         await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = max * 2 });
-        var budget = await storage.GetConnectionBudgetAsync(TestContext.Current.CancellationToken);
+        await using var read = await storage.BeginReadAsync(TestContext.Current.CancellationToken);
+        var budget = await storage.GetConnectionBudgetAsync(read, TestContext.Current.CancellationToken);
         Assert.True(budget is { Exceeds: true });
         var logs = new ListLogger();
         var initializer = new AroniaInitializer(storage, host.Services.GetRequiredService<Aronia.Operations.OperationExecutor>(), logs);
@@ -195,4 +196,24 @@ public sealed class ConnectionBudgetTests
             }
         }
     }
+}
+
+/// <summary>
+/// A host whose operations have one connection each to work with, on Postgres: an operation that waits for a second one while it
+/// holds its own gets "The connection pool has been exhausted" (#427). For the tests that run every operation, so a new one is held to it.
+/// </summary>
+internal static class OneOperationsConnection
+{
+    /// <summary>The smallest budget there is: two connections for operations, of which <see cref="HoldAsync"/> takes one.</summary>
+    public static AroniaBuilder WithSmallestBudget(this AroniaBuilder cms)
+    {
+        if (cms.Services.LastOrDefault(d => d.ServiceType == typeof(PostgresStorageOptions))?.ImplementationInstance is PostgresStorageOptions options)
+        {
+            options.MaxConnections = 3;
+        }
+        return cms;
+    }
+
+    public static async Task<IAsyncDisposable?> HoldAsync(AroniaTestHost host) =>
+        SqliteTestStorage.Selected ? null : await host.Services.GetRequiredService<IStorage>().BeginAsync(TestContext.Current.CancellationToken);
 }
