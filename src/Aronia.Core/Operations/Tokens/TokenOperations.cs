@@ -635,6 +635,12 @@ internal static class TokenConnections
 }
 
 /// <summary>
+/// How long a sign-in is good for without being asked about again: as long as the authenticator keeps what it read, and only
+/// while no token or user's access changed in this process since (<paramref name="Changes"/>, its count of those).
+/// </summary>
+internal sealed record SignInLook(DateTimeOffset Until, long Changes);
+
+/// <summary>
 /// A user's token is that user's, not a later user's with the same id (docs/spec/09-security.md#identity): made while the
 /// user's row existed, it names the row's creation time (<c>details.userSince</c>), and <see cref="TokenAuthenticator"/>
 /// refuses it once the row is gone or was made again (the user deleted, then invited again).
@@ -711,6 +717,12 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
 
     /// <summary>How many validated tokens are held (a test's view of the cache).</summary>
     internal int Held => _cache.Count;
+
+    /// <summary>
+    /// How often a token or a user's access was let go here. Counted after the cache dropped it, and read before the cache or
+    /// storage is: whoever read something older than a change holds an older count.
+    /// </summary>
+    private long _changes;
 
     private void Keep<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, TKey key, TValue value) where TKey : notnull
     {
@@ -816,6 +828,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     {
         var now = clock.GetUtcNow();
         var key = Convert.ToHexString(OperationExecutor.HashToken(token));
+        var changes = Volatile.Read(ref _changes);
         if (_cache.TryGetValue(key, out var cached) && cached.Until > now)
         {
             return cached.Row;
@@ -827,7 +840,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-        if (row is not null)
+        if (row is not null && changes == Volatile.Read(ref _changes))
         {
             Keep(_cache, key, new Validated(row, now + CacheLifetime));
         }
@@ -847,10 +860,12 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         var key = Convert.ToHexString(OperationExecutor.HashToken(token));
         TokenRow? row;
         UserAccess? userAccess;
+        var look = new SignInLook(now + CacheLifetime, Volatile.Read(ref _changes));
         if (_cache.TryGetValue(key, out var cached) && cached.Until > now && cached.HasAccess)
         {
             row = cached.Row;
             userAccess = cached.Access;
+            look = look with { Until = cached.Until };
         }
         else
         {
@@ -864,9 +879,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)
                 : null;
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            if (row is not null)
+            if (row is not null && look.Changes == Volatile.Read(ref _changes))
             {
-                Keep(_cache, key, new Validated(row, now + CacheLifetime, true, userAccess));
+                Keep(_cache, key, new Validated(row, look.Until, true, userAccess));
             }
         }
         if (row is null || !TokenKinds.IsAuthoring(row.Kind))
@@ -874,14 +889,43 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Authoring API.",
                 row is null ? "Check the token." : "Read and preview tokens work only on the Query API; use a personal access token.");
         }
-        if (row.RevokedAt is not null)
+        Check(row);
+        CheckUser(row, userAccess);
+        if (row.Kind == TokenKinds.OAuth ? (string?)row.Details["audience"] != audience : audience != TokenAudiences.Authoring)
         {
-            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked.", "Create a new token.");
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken,
+                row.Kind == TokenKinds.OAuth ? "This access token was issued for another resource." : "Only OAuth access tokens issued for this server work here.",
+                audience == TokenAudiences.Mcp ? "Sign in through the MCP server's OAuth flow (its protected resource metadata names the authorization server)." : "Request a token with this resource as its resource indicator.");
         }
-        if (row.ExpiresAt is { } expires && expires <= now)
-        {
-            throw Fail.Unauthenticated(UnauthenticatedReason.TokenExpired, "The token has expired.", "Create a new token.");
-        }
+        var service = IsService(row);
+        var (permissions, grants) = RightsOf(row, userAccess, row.Scopes);
+        var serviceId = row.Kind == TokenKinds.OAuth && (string?)row.Details["clientId"] is { } clientId ? OAuthClients.ActorId(clientId) : "service:" + row.Id;
+        return service
+            ? new Actor(ActorKind.Service, serviceId, row.Name, row.Client, row.Scopes)
+            {
+                Agent = row.Agent, Permissions = permissions, TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, Look = look,
+            }
+            : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
+            {
+                Agent = row.Agent, Permissions = permissions, TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look,
+                Grants = grants,
+                SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
+                RegisteredClient = row.Kind == TokenKinds.OAuth,
+            };
+    }
+
+    /// <summary>A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.</summary>
+    private static bool IsService(TokenRow row) => row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
+
+    /// <summary>What a token gives with these scopes: its roles', or its user's grants with their limits (docs/spec/09-security.md#grant-limits-m21; the local developer's are everything).</summary>
+    private (IReadOnlyList<string> Permissions, IReadOnlyList<ActorGrant>? Grants) RightsOf(TokenRow row, UserAccess? userAccess, IReadOnlyList<string> scopes) => IsService(row)
+        ? (AccessRules.Effective(AccessRules.Granted(row.Roles, access.AllRoles), scopes), null)
+        : (AccessRules.Effective(userAccess?.Permissions ?? access.GrantedTo(row.UserId!), scopes),
+            AccessRules.EffectiveGrants(userAccess?.Grants ?? access.GrantsOf(row.UserId!), access.AllRoles, scopes));
+
+    /// <summary>Refuses a token of the local developer outside development, a disabled user's, and one whose user was deleted.</summary>
+    private void CheckUser(TokenRow row, UserAccess? userAccess)
+    {
         if (!LocalDeveloperAllowed && LocalDeveloperCredentials.Made(row))
         {
             throw LocalDeveloperRefused();
@@ -894,30 +938,58 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user was deleted.", "Sign in again.");
         }
-        if (row.Kind == TokenKinds.OAuth ? (string?)row.Details["audience"] != audience : audience != TokenAudiences.Authoring)
+    }
+
+    /// <summary>
+    /// The actor as a request that arrived now would sign in: a request's body can arrive long after its token was looked at.
+    /// Nothing is read while the first look still counts, which is as long as it would for a new request with the same token
+    /// here: within <see cref="CacheLifetime"/> of being read, its token not expired, and no token or access changed by this
+    /// process since. An actor without a token (the host's own code) is as it was made.
+    /// </summary>
+    public async ValueTask<Actor> CurrentAsync(Actor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        var now = clock.GetUtcNow();
+        if (actor.TokenId is null ||
+            (actor.Look is { } look && look.Until > now && look.Changes == Volatile.Read(ref _changes) && !(actor.TokenExpiresAt <= now)))
         {
-            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken,
-                row.Kind == TokenKinds.OAuth ? "This access token was issued for another resource." : "Only OAuth access tokens issued for this server work here.",
-                audience == TokenAudiences.Mcp ? "Sign in through the MCP server's OAuth flow (its protected resource metadata names the authorization server)." : "Request a token with this resource as its resource indicator.");
+            return actor;
         }
-        // A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.
-        var service = row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
-        var granted = service ? AccessRules.Granted(row.Roles, access.AllRoles) : userAccess?.Permissions ?? access.GrantedTo(row.UserId!);
-        // A user's grants with their limits (docs/spec/09-security.md#grant-limits-m21): the local developer's are everything.
-        var grants = service ? null : userAccess?.Grants ?? access.GrantsOf(row.UserId!);
-        var serviceId = row.Kind == TokenKinds.OAuth && (string?)row.Details["clientId"] is { } clientId ? OAuthClients.ActorId(clientId) : "service:" + row.Id;
-        return service
-            ? new Actor(ActorKind.Service, serviceId, row.Name, row.Client, row.Scopes)
-            {
-                Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt,
-            }
-            : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
-            {
-                Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since,
-                Grants = grants is null ? null : AccessRules.EffectiveGrants(grants, access.AllRoles, row.Scopes),
-                SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
-                RegisteredClient = row.Kind == TokenKinds.OAuth,
-            };
+        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        return await CurrentAsync(session, actor, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="CurrentAsync(Actor, CancellationToken)"/> read in a transaction, whatever was read before it: what a write goes
+    /// by, on every host. Only the rights are new (its roles' or grants', narrowed by the scopes the actor has): who acts, through which client and
+    /// session, and what narrows it (<see cref="Actor.Assistant"/>, <see cref="Actor.ConfinedTo"/>, <see cref="Actor.WithholdsPersonalData"/>) stay.
+    /// </summary>
+    internal async ValueTask<Actor> CurrentAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
+    {
+        if (actor.TokenId is not { } tokenId)
+        {
+            return actor;
+        }
+        var now = clock.GetUtcNow();
+        var look = new SignInLook(now + CacheLifetime, Volatile.Read(ref _changes));
+        var rows = await session.Operations.GetSignInAsync(tokenId, cancellationToken).ConfigureAwait(false)
+            ?? throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked (or its user deleted).", "Sign in again.");
+        var row = rows.Token;
+        // The assistant's turn goes by the person's session, which it checks before each step and which outlasts the session's
+        // short tokens: one that expired under the turn is no end of it while the session is live (signing out ends both).
+        if (!(row.RevokedAt is null && row.ExpiresAt <= now && actor is { IsAssistant: true, SessionId: { } sessionId } &&
+              await session.Identity.GetSessionAsync(sessionId, cancellationToken).ConfigureAwait(false) is { RevokedAt: null } live && live.UserId == actor.Id && live.ExpiresAt > now))
+        {
+            Check(row);
+        }
+        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants);
+        CheckUser(row, userAccess);
+        if (actor.UserSince is { } since && userAccess?.Since != since)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user was deleted.", "Sign in again.");
+        }
+        var (permissions, grants) = RightsOf(row, userAccess, actor.Scopes);
+        return actor with { Permissions = permissions, Grants = grants, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look };
     }
 
     /// <summary>
@@ -940,6 +1012,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 _byId.TryRemove(id, out _);
             }
         }
+        Interlocked.Increment(ref _changes);
     }
 
     /// <summary>Drops a revoked token from the cache at once (on this replica; others within <see cref="CacheLifetime"/>).</summary>
@@ -954,5 +1027,6 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 _byId.TryRemove(id, out _);
             }
         }
+        Interlocked.Increment(ref _changes);
     }
 }

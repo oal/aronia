@@ -23,6 +23,9 @@ public sealed record TokenRow(
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt);
 
+/// <summary>A token with its user's row (null for a service's, or a user without one) and their stored grants.</summary>
+public sealed record SignInRows(TokenRow Token, UserRow? User, IReadOnlyList<UserGrantRow> Grants);
+
 /// <summary>A stored result under an idempotency key.</summary>
 public sealed record IdempotencyRow(string Actor, string Key, string Operation, string RequestHash, string ResultJson, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 
@@ -76,6 +79,12 @@ public interface IOperationStore
     ValueTask<TokenRow?> FindTokenAsync(byte[] tokenHash, CancellationToken cancellationToken);
 
     ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What a sign-in with a token stands on now, in one statement: the token, its user's row and the user's stored grants
+    /// (in <see cref="IIdentityStore.GetGrantsAsync"/>'s order). Null when the token's row is gone.
+    /// </summary>
+    ValueTask<SignInRows?> GetSignInAsync(Guid tokenId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The token, as <see cref="GetTokenAsync"/> reads it, for a transaction that acts because it isn't revoked: when it is

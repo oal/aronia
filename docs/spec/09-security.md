@@ -43,9 +43,15 @@ below). The principles below hold in both.
     started, holds a shared advisory lock on the user (taken before its first write); `users.delete` and `users.disable`
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
-    (`unauthenticated`/`tokenRevoked`). **A write asks about its token again as its transaction begins**, a service's as well as a
-    user's: the request was authenticated before its body arrived, and from a cache another host's revoke doesn't reach
-    ([02](02-architecture.md#processes-and-roles)). A read asks nothing more. Both cancel the user's runs that haven't ended (queued ones at once, running
+    (`unauthenticated`/`tokenRevoked`). **A request goes by its token as it is once its body has arrived**, however long that took:
+    its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
+    Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
+    (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes
+    the request came with, and what else narrows the actor (its client, session, changeset, withheld personal data) stays.
+    A write reads them from the database as its transaction begins, so what another host changed counts at once. A read
+    goes by the first look for as long as a new request with the same token would there: up to 10 seconds from when it was read, never past the
+    token's expiry, and not after this process changed a token or a user's access
+    ([02](02-architecture.md#processes-and-roles)). The Query API looks at its tokens after the body. Deleting and disabling both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
@@ -529,8 +535,8 @@ the first change, lacks the permission). Roles mapped from an identity provider 
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
-changing a user's roles or state drops that cache at once on the replica that changed it, and another replica goes by the
-old ones for those 10 seconds at most (the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
+changing a user's roles or state drops that cache at once on the replica that changed it, and another replica's reads go by the
+old ones for those 10 seconds at most (a write reads them again; the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a

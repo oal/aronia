@@ -186,6 +186,7 @@ public sealed partial class OperationExecutor(
     /// </summary>
     public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, Actor actor, CancellationToken cancellationToken)
     {
+        actor = await CurrentAsync(actor, cancellationToken).ConfigureAwait(false);
         if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
             await RecordRefusalAsync(operation, actor, refusal, null, () => input).ConfigureAwait(false);
@@ -244,11 +245,12 @@ public sealed partial class OperationExecutor(
         activity?.SetTag("aronia.actor", options.Actor.Id);
         var started = Stopwatch.GetTimestamp();
         var outcome = "ok";
+        var caller = new Caller(options.Actor);
         try
         {
-            var ran = await RunCheckedAsync(operation, input, options, cancellationToken).ConfigureAwait(false);
+            var ran = await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
             // Here too, for an answer that was kept: a replay of a result stored for the same actor.
-            return Entries.EntryLoader.Withholds(options.Actor) ? ran with { Result = Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ran.Result) } : ran;
+            return Entries.EntryLoader.Withholds(caller.Actor) ? ran with { Result = Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, ran.Result) } : ran;
         }
         catch (ProblemException ex)
         {
@@ -257,11 +259,11 @@ public sealed partial class OperationExecutor(
             if (ex.Problem.Code == ProblemCode.Refused)
             {
                 // The policy's and a rule's in a handler alike, once the operation's transaction has ended.
-                await RecordRefusalAsync(operation, options.Actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
+                await RecordRefusalAsync(operation, caller.Actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
             }
-            if (Entries.EntryLoader.Withholds(options.Actor))
+            if (Entries.EntryLoader.Withholds(caller.Actor))
             {
-                throw new ProblemException(Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ex.Problem)) { Entry = ex.Entry };
+                throw new ProblemException(Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, ex.Problem)) { Entry = ex.Entry };
             }
             throw;
         }
@@ -279,12 +281,31 @@ public sealed partial class OperationExecutor(
         }
     }
 
+    /// <summary>Who runs an operation, with the rights read last: what everything about the call goes by.</summary>
+    private sealed class Caller(Actor actor)
+    {
+        public Actor Actor { get; set; } = actor;
+    }
+
+    private Tokens.TokenAuthenticator? _authenticator;
+
+    private Tokens.TokenAuthenticator Authenticator =>
+        _authenticator ??= (Tokens.TokenAuthenticator)(services.GetService(typeof(Tokens.TokenAuthenticator)) ?? throw new InvalidOperationException("No TokenAuthenticator is registered."));
+
+    /// <summary>
+    /// The actor as a request that arrived now would sign in, or an <c>unauthenticated</c> problem (docs/spec/09-security.md#identity).
+    /// Every operation goes through it, so a surface needn't: one that waited after signing its caller in (for a body, for a person)
+    /// and then does something other than run operations asks here itself.
+    /// </summary>
+    public ValueTask<Actor> CurrentAsync(Actor actor, CancellationToken cancellationToken = default) => Authenticator.CurrentAsync(actor, cancellationToken);
+
     /// <summary>
     /// The policy's check alone, for an endpoint that does expensive work before it can call <see cref="RunAsync"/> (an
     /// upload streams its file first): a caller the operation would refuse is refused (and audited) before any of it.
     /// </summary>
     public async Task AuthorizeAsync(OperationDescriptor operation, object input, Actor actor, CancellationToken cancellationToken = default)
     {
+        actor = await CurrentAsync(actor, cancellationToken).ConfigureAwait(false);
         var refusal = await policy.AuthorizeAsync(actor, operation, input, cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
@@ -294,9 +315,10 @@ public sealed partial class OperationExecutor(
         EnsureSchema(operation, registry.View);
     }
 
-    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken)
+    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, CancellationToken cancellationToken)
     {
-        var refusal = await policy.AuthorizeAsync(options.Actor, operation, input, cancellationToken).ConfigureAwait(false);
+        caller.Actor = await CurrentAsync(caller.Actor, cancellationToken).ConfigureAwait(false);
+        var refusal = await policy.AuthorizeAsync(caller.Actor, operation, input, cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
             throw new ProblemException(refusal);
@@ -310,7 +332,7 @@ public sealed partial class OperationExecutor(
         var isRead = operation.Metadata.Effect == Effect.Read;
         EnsureSchema(operation, registry.View);
 
-        var call = new Call(operation, input, options, isRead ? null : InputHash(operation, input));
+        var call = new Call(operation, input, options, caller, isRead ? null : InputHash(operation, input));
         if (!isRead && !options.DryRun && options.IdempotencyKey is { } key)
         {
             ValidateKey(key);
@@ -378,26 +400,33 @@ public sealed partial class OperationExecutor(
         async ValueTask PrepareAsync(IOperationPreparer by)
         {
             preparations++;
-            call.Prepared = await by.PrepareAsync(input, new PreparationContext(options.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
+            call.Prepared = await by.PrepareAsync(input, new PreparationContext(caller.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// A write's credential is asked about again as its transaction begins (docs/spec/09-security.md#identity): the request was
-    /// authenticated before its body arrived, and by a cache that another host's revoke doesn't reach. A user's write excludes the
+    /// authenticated before its body arrived, and by a cache that another host's revoke doesn't reach. The write then goes by the
+    /// expiry and the rights read here, and is refused where they don't allow it any more. A user's write excludes the
     /// user's deletion too: it takes the user's access lock shared before anything is written (<c>users.delete</c> takes it
     /// exclusive, so it waits for writes in flight and then removes what they made), and a write that got the lock after a deletion
     /// committed finds the token it came with gone and is refused, so nothing is made for (or names) a deleted user.
     /// </summary>
-    private static async ValueTask EnsureStillSignedInAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
+    private async ValueTask EnsureStillSignedInAsync(IStorageSession session, Call call, CancellationToken cancellationToken)
     {
+        var actor = call.Actor;
         if (actor.Kind == ActorKind.User)
         {
             await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
         }
-        if (actor.TokenId is { } tokenId && await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null })
+        var current = await Authenticator.CurrentAsync(session, actor, cancellationToken).ConfigureAwait(false);
+        call.Actor = current;
+        // The policy has said yes to the rights it was asked about: it is asked again only about others.
+        var same = current.Permissions.SequenceEqual(actor.Permissions, StringComparer.Ordinal) &&
+            (current.Grants is null ? actor.Grants is null : actor.Grants is not null && current.Grants.SequenceEqual(actor.Grants));
+        if (!same && await policy.AuthorizeAsync(current, call.Operation, call.Input, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
-            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked (or its user deleted).", "Sign in again.");
+            throw new ProblemException(refusal);
         }
     }
 
@@ -406,13 +435,20 @@ public sealed partial class OperationExecutor(
 
     private bool RunsAgain(Exception ex) => ex is ProblemException problem ? problem.RunAgain : storage.IsTransient(ex);
 
-    private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, string? inputHash)
+    private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, string? inputHash)
     {
         public OperationDescriptor Operation { get; } = operation;
 
         public object Input { get; } = input;
 
         public ExecutionOptions Options { get; } = options;
+
+        /// <summary>Who runs it, as last read; <see cref="ExecutionOptions.Actor"/> is who the surface signed in.</summary>
+        public Actor Actor
+        {
+            get => caller.Actor;
+            set => caller.Actor = value;
+        }
 
         public string? InputHash { get; } = inputHash;
 
@@ -443,24 +479,24 @@ public sealed partial class OperationExecutor(
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);
-        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, services, call.Confirm is not null, view)
-        {
-            Policy = policy,
-            LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
-            ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
-            Approvals = Approvals,
-            Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
-            Prepared = call.Prepared,
-        };
         try
         {
             if (!isRead)
             {
-                await EnsureStillSignedInAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
+                await EnsureStillSignedInAsync(session, call, cancellationToken).ConfigureAwait(false);
             }
+            var context = new OperationContext(operation, call.Actor, options.DryRun, clock, session, registry, changesetPolicy, services, call.Confirm is not null, view)
+            {
+                Policy = policy,
+                LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
+                ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(call.Actor, operation),
+                Approvals = Approvals,
+                Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
+                Prepared = call.Prepared,
+            };
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);
-            result = Entries.EntryLoader.Withhold(options.Actor, context.Schema, result);
+            result = Entries.EntryLoader.Withhold(call.Actor, context.Schema, result);
             await Changesets.ChangesetReviews.FlushWritesAsync(context, cancellationToken).ConfigureAwait(false);
             if (context.ConfirmsPublishedChanges && operation.Metadata.Destructive && !context.ChangedPublishedState)
             {
@@ -486,7 +522,7 @@ public sealed partial class OperationExecutor(
             if (options.DryRun || isRead)
             {
                 await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                LogExecuted(logger, operation.Name, options.Actor.Id, options.DryRun);
+                LogExecuted(logger, operation.Name, call.Actor.Id, options.DryRun);
                 // A publishing operation's dry run issues a token only when it changed published state (or will, for a
                 // schedule): a move or unpublish recorded in a changeset publishes nothing, so there is nothing to confirm.
                 if (options.DryRun && (context.ConfirmationRequested || operation.Metadata.Effect is Effect.Destructive or Effect.External ||
@@ -539,7 +575,7 @@ public sealed partial class OperationExecutor(
                 callback();
             }
             await RunCommittedAsync(operation.Name, context, cancellationToken).ConfigureAwait(false);
-            LogExecuted(logger, operation.Name, options.Actor.Id, false);
+            LogExecuted(logger, operation.Name, call.Actor.Id, false);
             return new OperationOutcome(result, false);
         }
         catch

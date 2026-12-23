@@ -755,6 +755,25 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    public async Task A_turn_outlives_the_token_it_began_with_but_not_the_session()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var (kari, _) = await SignInAsync(host, Kari);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        ScriptedReply Edit(string id, Func<CancellationToken, Task> before) => ScriptedReply.Call(id, "update_entry", new JsonObject { ["entry"] = page, ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = id } }.ToJsonString()) with { Before = before };
+        // A page's token lasts fifteen minutes; a slow model's turn can take longer.
+        model.Enqueue(Edit("later", _ => { host.Clock.Advance(TimeSpan.FromMinutes(20)); return Task.CompletedTask; }), ScriptedReply.Say("Done."));
+        var turn = await TurnAsync(kari, "Change the heading");
+        Assert.Equal("answered", turn.Stop);
+        Assert.Equal(["ok"], turn.Of("tool").Where(t => t["outcome"] is not null).Select(t => (string?)t["outcome"]));
+
+        (kari, _) = await SignInAsync(host, Kari);
+        model.Enqueue(Edit("gone", _ => Database.ExecuteAsync(host, "UPDATE aronia.user_sessions SET revoked_at = $1", host.Clock.GetUtcNow())));
+        Assert.Equal("sessionEnded", (await TurnAsync(kari, "And again")).Stop);
+    }
+
+    [Fact]
     public async Task After_a_confirmation_only_the_calls_the_host_left_waiting_run()
     {
         var model = new ScriptedChatClient();

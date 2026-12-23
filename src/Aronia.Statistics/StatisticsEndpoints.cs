@@ -58,6 +58,8 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
             throw Bad("The body is application/json.", StatusCodes.Status415UnsupportedMediaType);
         }
         var events = Parse(await ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false));
+        // The body can take its time: it counts by what its token allows now that it is here.
+        await AuthorizeAsync(context, services).ConfigureAwait(false);
         var collector = services.GetRequiredService<StatisticsBuffer>();
         foreach (var e in events)
         {
