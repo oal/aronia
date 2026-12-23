@@ -904,9 +904,9 @@ components or successive patches carry the nodes. Publishing checks the merged r
 together fields two drafts each kept within the limit; `fieldInvalid` at the value where the count passes it). A part
 that already has more (the limit was lowered) can still be written and published, but not grow: its limit is then
 what it had. Conversion is linear in the
-input whatever its shape (both parsers, timing-checked on adversarial inputs in the shared fixtures; random HTML inputs
-check that all text outside the excluded elements is kept, blocks never run together, and results pass the validator and
-a field's allow-list). Every rich-text
+input whatever its shape (each parser, timing-checked on its adversarial fixtures; random HTML inputs check that all
+text outside the excluded elements is kept, blocks never run together, and results pass the validator and a field's
+allow-list). Every rich-text
 document, Markdown or not, nests at most 20 levels deep (the document is level 1, a text node the deepest;
 `fieldInvalid` with a pointer to the first node too deep), which keeps every document's JSON well inside
 System.Text.Json's default depth with any envelope around it.
