@@ -164,6 +164,7 @@ public sealed class AroniaBuilder
         AddJob<Jobs.ExpiredKeysJob>();
         AddJob<Jobs.RetentionJob>();
         AddJob<Jobs.VersionPruneJob>();
+        AddJob<Jobs.RunPruneJob>();
         AddJob<Jobs.VersionOverlayPruneJob>();
         AddJob<Media.BlobCollectJob>();
         AddJob<Media.TransformCleanupJob>();
@@ -216,12 +217,16 @@ public sealed class AroniaBuilder
         // Environment sync (M10-B): the sources this environment pulls from, and blob fall-through when it has a blob store.
         Services.TryAddSingleton(new Sync.SyncOptions());
         Services.TryAddSingleton<Sync.ISyncSourceClient, Sync.HttpSyncSourceClient>();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, SyncConnections>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, WebhookConnections>());
         Services.TryAddSingleton<Media.IBlobFallthrough>(sp => sp.GetService<Media.IBlobStore>() is { } store
             ? new Sync.SyncBlobFallthrough(sp.GetRequiredService<Sync.ISyncSourceClient>(), store, sp.GetRequiredService<Media.MediaOptions>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
             : NoBlobFallthrough.Instance);
         Services.TryAddSingleton<Sync.FetchSyncFilesPreparer>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.FetchSyncFilesPreparer>(sp => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.SyncPullPreparer>(sp =>
+            new Sync.SyncPullPreparer(sp.GetRequiredService<Sync.ISyncSourceClient>(), sp.GetRequiredService<Sync.SyncOptions>())));
         Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
         Services.TryAddSingleton<Webhooks.WebhookSender>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Media.UploadPreparer>(sp => new Media.UploadPreparer(sp.GetRequiredService<Media.BlobUploads>())));

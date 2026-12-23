@@ -373,8 +373,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
     {
         await Task.Yield();
         using var timeout = new CancellationTokenSource(options?.Timeout ?? TimeSpan.FromSeconds(30));
-        Directory.CreateDirectory(media.Staging);
-        var temp = Path.Combine(media.Staging, Guid.NewGuid().ToString("N") + ".fallthrough");
+        var temp = Path.Combine(media.ReadyStaging(), Guid.NewGuid().ToString("N") + ".fallthrough");
         try
         {
             string sha;
@@ -385,9 +384,10 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                     LogMissing(logger, blob.Sha256, source);
                     return BlobFetch.Missing;
                 }
-                await using var file = File.Create(temp);
+                await using var file = PrivateFiles.Create(temp);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 var buffer = new byte[81920];
+                var head = new MemoryStream(MediaTypes.SniffLength);
                 long size = 0;
                 int read;
                 while ((read = await remote.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
@@ -399,9 +399,16 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                         return BlobFetch.Mismatch;
                     }
                     hash.AppendData(buffer, 0, read);
+                    head.Write(buffer, 0, (int)Math.Min(read, MediaTypes.SniffLength - head.Length));
                     await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
                 }
                 sha = Convert.ToHexStringLower(hash.GetHashAndReset());
+                if (size != blob.Size || !MediaTypes.Agrees(blob.MediaType, head.ToArray()))
+                {
+                    // The feed says what the file is; the file is served by that, so its bytes must agree, as an upload's do.
+                    LogMismatch(logger, blob.Sha256, source);
+                    return BlobFetch.Mismatch;
+                }
             }
             if (sha != blob.Sha256)
             {

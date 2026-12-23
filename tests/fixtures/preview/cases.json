@@ -428,6 +428,7 @@
   "exit": [
     {
       "query": "",
+      "fetchSite": null,
       "secure": true,
       "location": "/",
       "setCookies": [
@@ -437,6 +438,7 @@
     },
     {
       "query": "?path=/en/news&slot=AAAAbbbb1111",
+      "fetchSite": null,
       "secure": true,
       "location": "/en/news",
       "setCookies": [
@@ -447,12 +449,50 @@
     },
     {
       "query": "?path=https://evil.example.net/",
+      "fetchSite": null,
       "secure": false,
       "location": "/",
       "setCookies": [
         "aronia_preview=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
         "aronia_preview_admin=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
       ]
+    },
+    {
+      "query": "?path=/en",
+      "fetchSite": "same-origin",
+      "secure": true,
+      "location": "/en",
+      "setCookies": [
+        "aronia_preview=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "query": "?path=/en",
+      "fetchSite": "same-site",
+      "secure": true,
+      "location": "/en",
+      "setCookies": [
+        "aronia_preview=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "query": "?path=/en",
+      "fetchSite": "none",
+      "secure": true,
+      "location": "/en",
+      "setCookies": [
+        "aronia_preview=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "query": "?path=/en",
+      "fetchSite": "cross-site",
+      "secure": true,
+      "location": null,
+      "setCookies": []
     }
   ],
   "redirects": [

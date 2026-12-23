@@ -188,16 +188,29 @@ Then the loop is:
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
   [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
-  change that removes or renames them is refused at startup. In development the error says that `aronia dev --reset`
-  starts over with an empty database (staging and production are never told to reset). `--reset` empties the database
+  change that removes or renames them is refused at startup. In development the error says that if `aronia dev` runs
+  this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (staging and
+  production are never told to reset). `--reset` empties the database
   before the host starts: Postgres drops and recreates the project container's `aronia` database, leaving the
   container and volume; SQLite deletes the file the host's configuration names (`ConnectionStrings:aronia` in its
   `appsettings.Development.json`, then `appsettings.json`, or the starter's `Data:Root`/`data/aronia.db`), with its
   `-wal` and `-shm` logs (a missing file is already empty), and refuses a file outside the project (resolving symlinks),
-  naming it. It loses local users, passkeys and tokens, which `aronia reset` keeps, and says so first; on a terminal it
-  asks (before anything is changed, including starting Postgres), and in a pipe or for an agent the flag is the
-  confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
-  watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
+  naming it. It loses all content, local users, passkeys and API tokens, which `aronia reset` keeps, and says so first.
+  When Postgres's container is running it counts entries, drafts, users and API tokens in one short `psql` query;
+  otherwise (SQLite, or a Postgres container that isn't running, is missing or can't be read) it says which kinds are
+  lost without counts, and for SQLite gives the file's path and size. On a terminal it asks `y/N` with those facts,
+  before anything is changed or started (including Postgres's container); in a pipe or for an agent, or with `--json`,
+  it stops before changing or starting anything with `needs_confirmation`/`confirmTokenRequired` (exit code 6), whose
+  details carry the facts and the confirm token and whose `fix` is the same command line with `--confirm <token>`;
+  `--dry-run` returns the token in `meta.confirmToken` with `meta.dryRun` without failing. The token is stateless
+  (`arc_<unix seconds>_<target hash>_<hash>`, hashing the database, its observed state and issue time) and lasts ten
+  minutes; it is a confirmation, not a security boundary, so it needn't be unforgeable. It is refused for another
+  database (`usage`/`badConfirmToken`), after expiry, or after the database changed (`conflict`/`approvalStale`);
+  single use follows from the reset changing that state (Postgres's database id, counts and event log position, or
+  its container identity and start time while it isn't running, when its volume may still hold content; SQLite's
+  database file size and last-write time with its `-wal`, which closing a host may change, asking again).
+  Uploaded files stay (`blobs.collect` removes those nothing refers to later).
+  `aronia dev` also watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
   process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
   mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
@@ -220,8 +233,8 @@ Then the loop is:
   identity, the per-entry bases and conflicts, the hashes recorded for review), so the next `sync pull` (or a push into
   this environment) is a first one and brings everything the source publishes again; the sources' configuration
   (`Aronia:Sync:Sources`) stays. The real call takes every sync source's lock (configured or stored, in name order)
-  before its table locks, so a pull in flight (which holds its source's lock while it reads the source) commits first
-  and is cleared, or waits and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
+  before its table locks, so a pull that is writing commits first and is cleared, and one that is still reading its source
+  (holding nothing) finds its cursor gone and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
   a dry run, and a call that stops for its confirm token, lock nothing. **Webhook deliveries not yet sent** are dropped,
   for every event type (dead, `content reset by …`, as `environment.adopt` drops a restored copy's): the audit events'
   (`user.*`, `token.*` and the rest) too, not only content's; the webhooks stay. **Content migrations' records** go with the
@@ -274,10 +287,7 @@ As built (M6-B):
   the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
   address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
-  front end) wired as Aspire does. `--reset` empties the database before the
-  host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
-  `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
-  touching the container or files; in a pipe or for an agent the flag confirms.
+  front end) wired as Aspire does.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
   while it waits for the first start. Before each start of the host it removes
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
@@ -754,7 +764,10 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     addresses are fetched from, through `SafeHttp`); `Aronia:Sync:PageSize`, `Timeout` (a request to a source, reading
     its answer included) and `MaxResponseBytes` (the largest page a target reads, 64 MiB; a larger one fails the step).
     `aronia sync pull --from <name>` names one; give it the name the environment has in `aronia.json`.
-  - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction: while the source's feed has
+  - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction. The source is read before the
+    transaction opens (`IOperationPreparer`), so no connection, lock or SQLite writer waits for it; the transaction takes the
+    source's lock, and when another pull or a reset moved things on meanwhile, the step reads again from there (a few times at
+    most, then `conflict`/`concurrentChange`). While the source's feed has
     more, read the next page from the cursor the target keeps (`sync_sources`: the source environment, the cursor, the
     pending sync changeset, whether the feed was read to its end) and write it into the source's sync changeset (kind
     `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
@@ -803,7 +816,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     (`conflict`/`syncSourceChanged`; `--reset` reads its feed from the start).
   - **Blob fall-through.** A pulled asset's blob is recorded with `metadata.fallthrough` (the source, the asset, the
     file name), not copied. The first time its bytes are needed (the asset or a transform is served, a background
-    render), `AssetServer` fetches them from that source's Query API, checks their SHA-256 (and size) against the
+    render), `AssetServer` fetches them from that source's Query API, checks their SHA-256, size and media type (sniffed as an upload's is; `video/mp4` also fits a HEIF image, as earlier versions stored some) against the
     blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same missing blob share
     one fetch; the fetch has a total timeout (`Aronia:Sync:Timeout`, the bytes included), and one that fails, is cut off
     or times out keeps nothing, is logged, and the asset answers 404 (never a 500). Nothing is fetched on a restored
@@ -866,7 +879,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   and, outside production, quiets what came with the copy: webhooks made through the API are disabled
   (`disabledReason` names the source; their URLs were the other environment's; enable them again with
   `webhooks.update` once checked), deliveries not sent are dropped, the webhook consumer moves to the end of the log
-  (nothing from before the adoption goes out), queued and running job runs fail, and pending recovery requests are
+  (nothing from before the adoption goes out), queued and running job runs fail, the input of job runs and of finished runs (a plan's content) is cleared, and pending recovery requests are
   removed. The credentials that came with the copy are revoked too (before v1): every API token (personal, service,
   read, preview, agent and OAuth), every OAuth connection with its unused codes and refresh tokens, every session, and
   every service client's secret (rotate one, `clients.rotateSecret`, to use it here), and every invitation and recovery

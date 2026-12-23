@@ -60,7 +60,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             return _key;
         }
         return _key = options.SigningKey is { Length: > 0 } configured
-            ? Convert.FromBase64String(configured)
+            ? options.SigningKeyProblem is { } problem ? throw new InvalidOperationException(problem) : Convert.FromBase64String(configured)
             : await storage.Query.GetSystemKeyAsync(SystemKeys.MediaSigning, cancellationToken).ConfigureAwait(false);
     }
 
@@ -615,22 +615,26 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         }
         else
         {
-            Directory.CreateDirectory(options.Staging);
-            temp = path = Path.Combine(options.Staging, Guid.NewGuid().ToString("N") + ".source");
+            temp = path = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
             await using var source = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
-                ?? throw Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
-            await using var file = File.Create(temp);
+                ?? throw Missing();
+            await using var file = PrivateFiles.Create(temp);
             await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
         }
         try
         {
             // The decompression-bomb checks hold for every decode, not only at upload (a blob may predate a lower limit):
-            // its header is read again and checked before anything is decoded.
+            // its parts are counted before anything opens it, and its header is read again and checked before anything is decoded.
             return await Task.Run(() =>
             {
+                ImageParts.Check(path, row.MediaType, cancellationToken);
                 ImageLimits.Check(images!.Probe(path), options);
                 return images.Render(path, render);
             }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw Missing();
         }
         catch (InvalidImageException ex)
         {
@@ -643,6 +647,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                 File.Delete(temp);
             }
         }
+
+        static ProblemException Missing() => Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
     }
 }
 

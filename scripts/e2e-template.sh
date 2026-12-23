@@ -71,6 +71,8 @@ BLOG_CONTAINER="aronia-dev-acme-blog" # one for each front end, after the other
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
+STANDARD_SKILLS_CHECKED=""
+BLOG_SKILLS_CHECKED=""
 export ASTRO_TELEMETRY_DISABLED=1
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -313,6 +315,7 @@ razor_pass() {
   file="$(grep -oE '[^"]*site[^"]*\.css' "$WORK/razor.html" | head -1)"
   curl -fsS -o /dev/null "$CMS/${file#/}" || fail "the page's stylesheet ($file) isn't served"
   ok "the page is plain HTML with its stylesheet, and asks not to be indexed (development)"
+  check_standard_skills
   curl -fsS -o "$WORK/razor-about.html" "$CMS/about"
   expect_contains "$WORK/razor-about.html" "<h1>About</h1>" "a page under the front page renders through the same template"
   status="$(curl -sS -o "$WORK/razor-missing.html" -w '%{http_code}' "$CMS/no-such-page")"
@@ -409,7 +412,9 @@ razor_pass() {
   sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$project/Acme.Web.Model/StarterModel.cs"
   sed -i 's/site: main/site: shop/g' "$project/seed/plan.yaml"
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
-  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --text) >"$WORK/dev-razor-reset.log" 2>&1 &
+  reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
+  [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
+  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --confirm "$reset_token" --text) >"$WORK/dev-razor-reset.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
     curl -fsS -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
@@ -448,27 +453,112 @@ for (const k of Object.keys(p.dependencies)) if (map[k]) p.dependencies[k] = map
 p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$WORK/npm")
 }
 
-# check_skill PROJECT NAME STARTER_SKILL: the project's skill is what aronia skill writes for its model; STARTER_SKILL is
-# where the template has it.
-check_skill() {
-  local project="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" file key
-  (cd "$project" && dotnet aronia skill print) >"$WORK/skill.json" || fail "aronia skill print failed"
-  for file in SKILL.md reference.md; do
-    key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
-    # Compared with the template's own file: aronia dev has written the project's again by now.
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" \
-      | sed "s/${name//./\\.}/AroniaStarter/g; s/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/" >"$WORK/$file"
-    if ! diff -q "$target/$file" "$WORK/$file" >/dev/null; then
-      if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
-        cp "$WORK/$file" "$target/$file"
-        ok "wrote $3/$file into the template (it was stale)"
-      else
-        diff "$target/$file" "$WORK/$file" | head -20 >&2
-        fail "the template's $3/$file is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
+# update_skill_template FILE FRONTEND GENERATED: refresh the common skill text and this frontend's branch from GENERATED.
+update_skill_template() {
+  node - "$1" "$2" "$3" <<'NODE'
+const fs = require("fs");
+const [file, frontend, generatedFile] = process.argv.slice(2);
+const template = fs.readFileSync(file, "utf8");
+const generated = fs.readFileSync(generatedFile, "utf8");
+const hashBlock = /^<!--#if \(tanstack\) -->\n([\s\S]*?)<!--#elseif \(astro\) -->\n([\s\S]*?)<!--#elseif \(razor\) -->\n([\s\S]*?)<!--#else -->\n([\s\S]*?)<!--#endif -->\n/;
+const exampleBlock = /^<!--#if \(tanstack\) -->\n([\s\S]*?)<!--#elseif \(astro\) -->\n([\s\S]*?)<!--#elseif \(razor\) -->\n([\s\S]*?)<!--#endif -->\n/;
+const hashAt = template.indexOf("<!--#if (tanstack) -->");
+const exampleAt = template.indexOf("<!--#if (tanstack) -->", hashAt + 1);
+if (hashAt < 0 || exampleAt < 0) throw new Error(`${file} has no template skill branches`);
+const hashMatch = hashBlock.exec(template.slice(hashAt, exampleAt));
+if (!hashMatch) throw new Error(`${file} has no template skill hash branches`);
+const exampleMatch = exampleBlock.exec(template.slice(exampleAt));
+if (!exampleMatch) throw new Error(`${file} has no template skill example branches`);
+const hashLine = /^aronia-skill-hash: .*\n/m.exec(generated);
+if (!hashLine) throw new Error("the generated skill has no hash");
+const head = generated.slice(0, hashLine.index);
+const rest = generated.slice(hashLine.index + hashLine[0].length);
+const anchor = "selecting its fields.\n\n";
+const afterAnchor = rest.indexOf(anchor);
+const suffixAt = rest.indexOf("See [Front ends]");
+if (afterAnchor < 0 || suffixAt < afterAnchor) throw new Error("the generated skill has no front-end section");
+const tailhead = rest.slice(0, afterAnchor + anchor.length);
+const example = rest.slice(afterAnchor + anchor.length, suffixAt);
+const suffix = rest.slice(suffixAt);
+const hashes = { tanstack: hashMatch[1], astro: hashMatch[2], razor: hashMatch[3], none: hashMatch[4] };
+const examples = { tanstack: exampleMatch[1], astro: exampleMatch[2], razor: exampleMatch[3] };
+if (frontend === "none") hashes.none = hashLine[0];
+else {
+  hashes[frontend] = hashLine[0];
+  examples[frontend] = example;
+}
+const out = head
+  + "<!--#if (tanstack) -->\n" + hashes.tanstack
+  + "<!--#elseif (astro) -->\n" + hashes.astro
+  + "<!--#elseif (razor) -->\n" + hashes.razor
+  + "<!--#else -->\n" + hashes.none
+  + "<!--#endif -->\n"
+  + tailhead
+  + "<!--#if (tanstack) -->\n" + examples.tanstack
+  + "<!--#elseif (astro) -->\n" + examples.astro
+  + "<!--#elseif (razor) -->\n" + examples.razor
+  + "<!--#endif -->\n"
+  + suffix;
+fs.writeFileSync(file, out);
+NODE
+}
+
+# check_skills STARTER PROJECT_NAME TEMPLATE_DIR HOST: for all four front ends, generate a project with --skill,
+# copy its SKILL.md and reference.md right after dotnet new, and compare those whole files with aronia skill print
+# against HOST. ARONIA_E2E_UPDATE=1 refreshes all four branches (and both reference.md files, which are shared).
+check_skills() {
+  local starter="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" host="$4" frontend dir copy file key
+  for frontend in tanstack astro razor none; do
+    dir="$WORK/skill-$starter-$frontend"
+    copy="$WORK/skill-$starter-$frontend-copied"
+    rm -rf "$dir" "$copy"
+    mkdir -p "$copy"
+    local -a args=(-n "$name" --frontend "$frontend" --skill --cms-port "$CMS_PORT" -o "$dir" --debug:custom-hive "$WORK/hive")
+    [[ "$frontend" != razor && "$frontend" != none ]] && args+=(--web-port "$WEB_PORT")
+    [[ "$starter" == blog ]] && args+=(--starter blog)
+    dotnet new aronia "${args[@]}" >"$WORK/new-skill.log" 2>&1 || { cat "$WORK/new-skill.log" >&2; fail "dotnet new aronia --frontend $frontend --skill failed"; }
+    cp "$dir/.claude/skills/aronia/SKILL.md" "$dir/.claude/skills/aronia/reference.md" "$copy/"
+    cp "$WORK/nuget.config" "$dir/nuget.config"
+    (cd "$dir" && dotnet tool restore) >"$WORK/tool-skill.log" 2>&1 || { cat "$WORK/tool-skill.log" >&2; fail "dotnet tool restore failed ($starter, $frontend)"; }
+    (cd "$dir" && dotnet aronia skill print --env "$host") >"$WORK/skill.json" || fail "aronia skill print failed ($starter, $frontend)"
+    for file in SKILL.md reference.md; do
+      key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
+      node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" \
+        | sed 's/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' >"$WORK/$file"
+      sed 's/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' "$copy/$file" >"$copy/$file.expected"
+      if ! diff -q "$copy/$file.expected" "$WORK/$file" >/dev/null; then
+        if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
+          if [[ "$file" == SKILL.md ]]; then
+            update_skill_template "$target/$file" "$frontend" "$WORK/$file"
+          else
+            cp "$WORK/$file" "$target/$file"
+          fi
+          ok "wrote $3/$file ($frontend) into the template (it was stale)"
+        else
+          diff "$copy/$file.expected" "$WORK/$file" | head -20 >&2
+          fail "the template's $3/$file for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
+        fi
       fi
-    fi
+    done
+    ok "the template's skill for $frontend is current"
   done
-  ok "the template's skill is current"
+}
+
+# check_standard_skills / check_blog_skills: check all four front ends once, while a host of that starter is running.
+check_standard_skills() {
+  if [[ "$STANDARD_SKILLS_CHECKED" != "1" ]]; then
+    step "The skill (--skill) for all four front ends of the standard starter"
+    check_skills standard AroniaStarter .claude/skills/aronia "$CMS"
+    STANDARD_SKILLS_CHECKED=1
+  fi
+}
+
+check_blog_skills() {
+  if [[ "$BLOG_SKILLS_CHECKED" != "1" ]]; then
+    step "The skill (--skill) for all four front ends of the blog starter"
+    check_skills blog AroniaStarter starters/blog/.claude/skills/aronia "$CMS"
+    BLOG_SKILLS_CHECKED=1
+  fi
 }
 
 # expect_status STATUS URL FILE: the page at URL, saved to FILE.
@@ -585,7 +675,7 @@ blog_pass() {
   curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$site/posts/a-bench-from-one-plank"
   grep -qE "<h2 [^>]*data-aronia=[^>]*>What you need" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
   ok "in preview a list shows the draft, and a post's box can be edited on the page"
-  check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
+  check_blog_skills
   if [[ "$frontend" != razor ]]; then
     # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
     local prod="http://localhost:$ASTRO_PROD_PORT" secret server stub
@@ -734,8 +824,7 @@ expect_contains "$WORK/page.html" '<meta name="robots" content="noindex"/>' "the
 curl -fsS -o "$WORK/about.html" "$WEB/about"
 expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
 
-step "The skill (--skill) is the one aronia skill writes for this project"
-check_skill "$PROJECT" Example .claude/skills/aronia
+check_standard_skills
 
 step "Preview: a draft in a changeset, seen only through the front end's preview"
 CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset.id')"
@@ -828,7 +917,9 @@ sed -i 's/Types = \["page"\]/Types = ["article"]/' "$PROJECT/Example.Cms/Reactio
 sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
 sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
 for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
-(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --text) >"$WORK/dev-reset.log" 2>&1 &
+reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --dry-run --json) | json '$.meta.confirmToken')"
+[[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token"
+(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
   curl -fsS -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
@@ -884,6 +975,7 @@ for _ in $(seq 1 300); do
 done
 grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" || { tail -30 "$WORK/dev-astro.log" >&2; head -c 2000 "$WORK/astro.html" >&2; fail "the Astro front end doesn't render the seeded front page"; }
 ok "the Astro front end renders the seeded front page (the catch-all page over resolve)"
+check_standard_skills
 # aronia dev makes the front end the only site's origin, so SeoHead's links are absolute, and noindex in development.
 expect_contains "$WORK/astro.html" "<link rel=\"canonical\" href=\"$WEB/\">" "the page head has its canonical link, absolute on the site's origin (SeoHead)"
 expect_contains "$WORK/astro.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data (SeoHead)"
