@@ -273,6 +273,21 @@ public sealed class TokenLifetimeTests
     }
 
     [Fact]
+    public async Task A_secret_an_earlier_version_kept_is_not_answered()
+    {
+        await using var host = await Hosts.StartAsync();
+        Task<Reply> CreateAsync() => host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Script" }, r => r.Headers.Add("Idempotency-Key", "k-earlier"));
+        await CreateAsync();
+        await Database.ExecuteAsync(host, "UPDATE aronia.idempotency_keys SET result = jsonb_set(result, '{secret}', '\"kept\"') WHERE key = $1", "k-earlier");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.idempotency_keys WHERE result::text LIKE '%kept%'"));
+
+        var again = await CreateAsync();
+
+        Assert.Equal("true", again.Header("Aronia-Idempotent-Replay"));
+        Assert.Null(again.Json["secret"]);
+    }
+
+    [Fact]
     public async Task Every_result_with_a_secret_says_so()
     {
         await using var host = await Hosts.StartAsync();
