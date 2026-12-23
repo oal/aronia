@@ -852,13 +852,22 @@ public sealed partial class UserAccounts(
         }
         var now = clock.GetUtcNow();
         var address = UserEmails.Normalize(email);
+        if (ip is not null)
+        {
+            // Counted and committed first: attempts from one network wait for each other to be counted, not for the hashing.
+            int attempts;
+            await using (var counting = await storage.BeginAsync(ct).ConfigureAwait(false))
+            {
+                attempts = await counting.Identity.HitThrottleAsync("password-ip:" + Aronia.RateLimits.ClientNetwork.Of(ip), now, TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+                await counting.CommitAsync(ct).ConfigureAwait(false);
+            }
+            if (attempts > options.PasswordAttemptsPerIp)
+            {
+                throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
+            }
+        }
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
-        if (ip is not null && await store.HitThrottleAsync("password-ip:" + Aronia.RateLimits.ClientNetwork.Of(ip), now, TimeSpan.FromMinutes(15), ct).ConfigureAwait(false) > options.PasswordAttemptsPerIp)
-        {
-            await session.CommitAsync(ct).ConfigureAwait(false);
-            throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
-        }
         var user = address is null ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
         var secret = user is null ? null : await store.GetSecretAsync(user.Id, ct).ConfigureAwait(false);
         if (user is null || secret?.PasswordHash is null)

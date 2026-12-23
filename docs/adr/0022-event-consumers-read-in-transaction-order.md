@@ -132,7 +132,15 @@ Every transaction takes its locks in one order, so two can't each hold what the 
 
    Queued account emails (`recovery_requests`) follow the user's row: `users.recovery` reads the oldest without locking it,
    locks its user's row, then claims the row by id, and user operations lock the user's row before deleting their queued
-   emails (`users.invite`, `users.recover`, `users.disable`, `users.revokeInvitation`, `users.delete`).
+   emails (`users.invite`, `users.recover`, `users.disable`, `users.revokeInvitation`, `users.delete`). Invitation and
+   recovery links (`user_links`) follow it the same way: completing one locks the user's row, then claims the link.
+
+   The per-flow throttles (`HitThrottleAsync`) count under a transaction-scoped advisory lock of their key
+   (`aronia:{schema}:throttle:{key}`), and a client's registration takes one per schema (`aronia:{schema}:registrations`) before
+   it counts the unused ones; both in a statement of their own, so the count after it sees what the holder before stored
+   (SQLite's single writer is the same lock). They come after the user's row where a user operation
+   takes both (`users.invite`, `users.recover`) and first everywhere else, and a password attempt's is committed before the user's
+   row is locked and the hashing starts.
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
    publish, a rebase, a schema action or a shared-state write) and a revoke that leaves an approved changeset without an
    approval (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above

@@ -92,6 +92,10 @@ below). The principles below hold in both.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
     and an unknown address costs the same hashing work. TOTP stays after v1.
+  - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery
+    requests, device codes, registrations) wait for each other to be counted, on both storages, so a limit is the number it
+    says however the attempts arrive. The cap on unused registered clients is held the same way
+    ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)).
   - **Invitations** (`users.invite`, `users.manage`; granting roles with it needs `roles.manage`) create the user and
     queue a link emailed by the `users.recovery` job (`/auth/invitation?token=`, 32 random bytes, only the SHA-256
     stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
