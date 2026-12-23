@@ -120,7 +120,7 @@ public sealed class SiteReader
     public bool Searched { get; private set; }
 
     /// <summary>
-    /// Whether a read threw something other than the engine's <c>usage</c> refusal of the request as wrong. What was read may be
+    /// Whether a read threw something other than the engine's <c>badCursor</c> refusal. What was read may be
     /// incomplete, with no tag that a later publish would purge, so no cache should keep it.
     /// </summary>
     public bool Failed
@@ -410,7 +410,7 @@ public sealed class SiteReader
         {
             result = await read.ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not ProblemException { Problem.Code: ProblemCode.Usage })
+        catch (Exception exception) when (exception is not ProblemException { Problem: { Code: ProblemCode.Usage, Reason: "badCursor" } })
         {
             lock (_lock)
             {
