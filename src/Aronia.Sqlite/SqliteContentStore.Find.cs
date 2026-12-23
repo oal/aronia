@@ -47,16 +47,17 @@ internal sealed partial class SqliteContentStore
         }
         string Titled(string id, string? unprojected)
         {
-            if (query.TitlePattern is not { } pattern)
+            if (query.TitlePatterns is not { } patterns)
             {
                 return "true";
             }
-            var like = $"LIKE fold({Param(Sql.Text(pattern))}) ESCAPE '\\'";
+            var numbers = patterns.Select(pattern => Param(Sql.Text(pattern))).ToList();
+            string Like(string text) => numbers.Count == 0 ? "false" : "(" + string.Join(" OR ", numbers.Select(n => $"fold({text}) LIKE fold({n}) ESCAPE '\\'")) + ")";
             var layers = $"d.layer_id IN ({Param(Sql.Uuid(SharedLayer))}, {changeset ?? "''"})";
             return $"""
-                (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND fold(d.head -> 'sys' ->> 'title') {like})
-                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND {layers} AND fold(d.head -> 'sys' ->> 'title') {like})
-                 {(unprojected is null ? "" : $"OR EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = {id} AND ud.changeset_id = {changeset} AND fold({unprojected}) {like})")})
+                (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND {Like("d.head -> 'sys' ->> 'title'")})
+                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND {layers} AND {Like("d.head -> 'sys' ->> 'title'")})
+                 {(unprojected is null ? "" : $"OR EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = {id} AND ud.changeset_id = {changeset} AND {Like(unprojected)})")})
                 """;
         }
         // In a changeset's view, whether an entry reads from its shared draft: the changeset holds no draft of it, records neither

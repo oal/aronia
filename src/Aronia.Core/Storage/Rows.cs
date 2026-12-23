@@ -148,6 +148,9 @@ public sealed record PlacementRow(Guid EntryId, Guid? ParentId, string SortKey, 
     public IReadOnlyList<Guid> Ancestors => [.. TreePath.Split('/').SkipLast(1).Select(Guid.Parse)];
 }
 
+/// <summary>A position in a site's redirects from route history (<see cref="IContentStore.GetHistoryRedirectsAsync"/>).</summary>
+public sealed record HistoryRedirectPosition(string Locale, string Path, Guid Id);
+
 /// <summary>
 /// A route: a path in a site and locale. <see cref="Path"/> is always the full path; a route stored relative to an
 /// anchor (<see cref="AnchorKey"/>, and <see cref="AnchorEntryId"/> for a reference prefix) also carries the anchor's
@@ -191,6 +194,9 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
 
     /// <summary>The visibility of the route's document, when the Query API reads canonical routes (alternates follow it).</summary>
     public string? Visibility { get; init; }
+
+    /// <summary>Whether route history left it: a page moved (or was taken down) and this answers at its old path.</summary>
+    public bool FromHistory => Kind is Redirect or PrefixRedirect && SourceEntryId is null;
 
     /// <summary>
     /// A redirect's address as a browser reads a URL: without the line breaks, tabs and other control characters in it and the spaces
@@ -415,8 +421,8 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
 
     public bool Deleted { get; init; }
 
-    /// <summary>An <c>ILIKE</c> pattern over the title of a published document, or a draft document of the shared or the changeset's layer.</summary>
-    public string? TitlePattern { get; init; }
+    /// <summary><c>ILIKE</c> patterns, one of which the title of a published document, or a draft document of the shared or the changeset's layer, must match. Null for any title.</summary>
+    public IReadOnlyCollection<string>? TitlePatterns { get; init; }
 
     /// <summary><c>draft</c>, <c>published</c>, <c>changed</c> or <c>scheduled</c> (in <see cref="Locale"/> when given, else in any locale).</summary>
     public string? Status { get; init; }
