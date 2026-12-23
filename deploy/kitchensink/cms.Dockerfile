@@ -19,8 +19,9 @@ ARG BUILD_PROPS="-p:BuildEmbeddedUi=false -p:ContinuousIntegrationBuild=true -p:
 COPY Directory.Build.props Directory.Build.targets Directory.Packages.props ./
 COPY packaging/nuget/ packaging/nuget/
 COPY src/ src/
-# The host's own pages embed the admin's fonts.
+# The host's own pages embed the admin's fonts and its mark.
 COPY packages/admin/src/fonts/ packages/admin/src/fonts/
+COPY packages/admin/src/brand/ packages/admin/src/brand/
 COPY --from=admin /src/packages/admin/dist/ packages/admin/dist/
 COPY samples/Example.Model/ samples/Example.Model/
 COPY samples/Example.Cms/ samples/Example.Cms/
