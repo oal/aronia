@@ -98,6 +98,7 @@ public sealed record UpdateWebhook : IOperation<WebhookView>
 
     public IReadOnlyList<string>? Locales { get; init; }
 
+    /// <summary>Replaces the webhook's headers; <c>{}</c> removes them. Needed when a webhook with headers gets a URL on another server (scheme, host or port).</summary>
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
 
     public string? Secret { get; init; }
@@ -404,6 +405,14 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
             DisabledReason = enabling ? null : op.Enabled == false ? "Disabled through the API." : row.DisabledReason,
             UpdatedAt = ctx.Now,
         };
+        if (op.Headers is null && row.Headers.Count > 0
+            && Uri.Compare(new Uri(row.Url), new Uri(updated.Url), UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
+        {
+            // Their values are write-only and may be secrets of the receiver they were given for.
+            throw Fail.Usage(UsageReason.BadInput,
+                $"The webhook's headers ({string.Join(", ", row.Headers.Select(h => h.Key))}) were given for {new Uri(row.Url).GetLeftPart(UriPartial.Authority)}, and the new URL is on another server.",
+                "Send headers again with the values the new receiver takes, or headers: {} for none.", [new ProblemError("/headers", "badInput", "needed with the new URL")]);
+        }
         var include = op.Include switch
         {
             null => row.Include,
@@ -539,9 +548,18 @@ internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, 
         await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
         var rows = await ctx.Platform.ListDeliveriesAsync(op.Webhook, Math.Clamp(op.Limit ?? 50, 1, 200), ct).ConfigureAwait(false);
         // A stored document was read with its webhook's reader's rights: the list shows it only as the caller may read it.
+        var ids = new HashSet<Guid>();
+        if (op.Payloads && ctx.Actor.ReadableSites is not null)
+        {
+            foreach (var row in rows)
+            {
+                WebhookDocuments.EntriesOf(row.Payload, row.Type, ids);
+            }
+        }
+        var heads = ids.Count > 0 ? await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false) : new Dictionary<Guid, EntryHead>();
         return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads) with
         {
-            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor) : null,
+            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor, d.Type, heads) : null,
         })]);
     }
 }

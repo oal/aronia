@@ -293,7 +293,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 AND changeset_id IS NULL ORDER BY locale", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct) =>
+    // One writer at a time: a transaction that writes has nothing to wait for.
+    public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct, bool forUpdate = false) =>
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
     /// <summary>A changeset's drafts are read with only the fields they change, for its content hash; the entry inputs have them whole.</summary>

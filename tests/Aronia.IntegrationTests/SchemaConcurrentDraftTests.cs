@@ -314,6 +314,65 @@ public sealed class SchemaConcurrentDraftTests
         }
     }
 
+    /// <summary>
+    /// An edit being saved in an entry made after the plan was judged, which the plan can't lock any more, is kept: the plan waits for it at the draft's row,
+    /// where it used to read the draft as it was before and write that back.
+    /// </summary>
+    [Fact]
+    public async Task An_edit_of_an_entry_made_after_the_plan_was_judged_is_kept()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, OneWriter);
+        await using var host = await StartAsync();
+        await SchemaPlanTests.PretendAppliedAsync(host, m => SpotForHero(m, unusedField: false));
+        await using var older = await RunningHostTests.Versioned.StartAsync(host, "sha256:older", m => SpotForHero(m, unusedField: false));
+        Task<string> NoteAsync(string heading) => Entries.CreateAsync(older, new JsonObject
+        {
+            ["type"] = "note", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = heading, ["sections"] = new JsonArray(new JsonObject { ["type"] = "spot", ["fields"] = new JsonObject { ["headline"] = heading } }) },
+        });
+        await using var one = new NpgsqlConnection(host.ConnectionString);
+        await using var two = new NpgsqlConnection(host.ConnectionString);
+        await using var three = new NpgsqlConnection(host.ConnectionString);
+        await one.OpenAsync(Ct);
+        await two.OpenAsync(Ct);
+        await three.OpenAsync(Ct);
+        await using var judging = await one.BeginTransactionAsync(Ct);
+        await using var writing = await two.BeginTransactionAsync(Ct);
+        await using var editing = await three.BeginTransactionAsync(Ct);
+
+        var first = await NoteAsync("One");
+        await HoldAsync(host, judging, first);
+        var starting = RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m => SchemaPlanTests.Type(m, "hero")["renamedFrom"] = new JsonArray("spot"));
+        await WaitsForAsync(host, starting, first);
+        var second = await NoteAsync("Two");
+        await HoldAsync(host, writing, second);
+        await judging.CommitAsync(Ct);
+        await WaitsForAsync(host, starting, second);
+        var last = await NoteAsync("Three");
+        await using (var edit = new NpgsqlCommand(
+            "UPDATE aronia.drafts SET data = jsonb_set(data, '{sections,0,fields,headline}', '\"Edited\"'), revision = revision + 1 WHERE entry_id = $1", three, editing))
+        {
+            edit.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(last) });
+            Assert.True(await edit.ExecuteNonQueryAsync(Ct) > 0);
+        }
+        var revision = await Database.ScalarAsync(host, "SELECT max(revision) FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(last));
+        await writing.CommitAsync(Ct);
+        // Until the plan waits for the row the edit holds.
+        for (var i = 0; i < 1200 && await Database.ScalarAsync(host,
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')") == 0; i++)
+        {
+            Assert.False(starting.IsCompleted, "the plan didn't wait for the edit");
+            await Task.Delay(25, Ct);
+        }
+        await editing.CommitAsync(Ct);
+
+        await using var newer = await starting.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        const string item = "SELECT data #>> '{sections,0,type}' || ' ' || (data #>> '{sections,0,fields,headline}') FROM aronia.drafts WHERE entry_id = $1 AND data ? 'sections'";
+        Assert.Equal("hero One", await Database.ScalarTextAsync(host, item, Guid.Parse(first)));
+        Assert.Equal("hero Edited", await Database.ScalarTextAsync(host, item, Guid.Parse(last)));
+        Assert.Equal(revision + 1, await Database.ScalarAsync(host, "SELECT max(revision) FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(last)));
+    }
+
     /// <summary>The plan asks one entry for a removed value as it asks them all.</summary>
     [Fact]
     public async Task Stored_values_are_found_in_one_entry()

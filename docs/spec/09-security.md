@@ -43,7 +43,9 @@ below). The principles below hold in both.
     started, holds a shared advisory lock on the user (taken before its first write); `users.delete` and `users.disable`
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
-    (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
+    (`unauthenticated`/`tokenRevoked`). **A write asks about its token again as its transaction begins**, a service's as well as a
+    user's: the request was authenticated before its body arrived, and from a cache another host's revoke doesn't reach
+    ([02](02-architecture.md#processes-and-roles)). A read asks nothing more. Both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
@@ -55,7 +57,7 @@ below). The principles below hold in both.
     (M8-B2, `StoredActors`): a run's chunk, a scheduled changeset when it comes due and an approval when a publish counts
     it re-read the actor in the transaction that acts: the user's row must be the one they acted with (not deleted, nor
     deleted and invited again), not disabled, the token they acted with not revoked (one that merely expired still
-    counts: scheduling outlives a sign-in), and their rights are read again (grants narrowed by the stored scopes) and
+    counts: scheduling outlives a sign-in; revoked after it expired, it doesn't), and their rights are read again (grants narrowed by the stored scopes) and
     enforced: a run authorizes its operation's input again in every chunk and before its publish (the policy, as for a
     call, `IRequiresPermissions` included; M8-C), so a user demoted mid-run (an editor made a viewer, or an author when
     the plan publishes) writes no further chunk and publishes nothing, the run failing with the refusal (audited as
@@ -649,8 +651,13 @@ As built (M21-A):
   page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
   check; the second is still checked.
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
-  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
-  limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A write
+  that names an entry of a site the actor doesn't read (a reference, a new page's parent) and is refused for what it is (its type, its
+  site, deleted) is refused as for one that doesn't exist, in the same words. `sync.changes` is every
+  site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it
+  (`refused`/`missingPermission`): a source's token reads without one. A webhook's documents go by its reader's site limit
+  ([10](10-platform.md#documents-in-deliveries-m18-b)). A site
+  limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
   sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
@@ -723,7 +730,8 @@ Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed befor
   `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
   now asks what its own operation asks where the entry is, and is authorized for its scope and permissions as a call of
   its own operation is (`OperationContext.StepAsync`).
-- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
+- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too,
+  from an actor without limited grants as well, and so does scheduling one.
 - **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
 - **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
   (`content.publish` and `changesets.approve`, and `content.delete` where the publish deletes).
@@ -777,7 +785,7 @@ its operator makes ([11](11-dx-testing.md#environment-sync)).
 
 As built (M10-B): "restored" means the database's stored environment identity (name and kind) isn't the host's;
 "enabled" is `aronia env adopt` (`environment.adopt`), which re-stamps it. Restored mode turns off webhooks and outbound
-integrations (email, the embedding provider, sync's blob fall-through) with the scheduler; `test` follows development
+integrations (email, the embedding provider, sync's pulls and blob fall-through) with the scheduler; `test` follows development
 and staging. A production host keeps them on and reports the database as restored until it is adopted
 ([11](11-dx-testing.md#environment-sync)). As built (M10-B2): adopting outside production disables the restored API
 webhooks, drops unsent deliveries, fails queued job runs and clears recovery requests only with the confirm token from
@@ -881,9 +889,11 @@ so production can't be mistaken for anything else.
     expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
     (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
     next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
-    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. A revoked token's row also stays while a queued or running
-    run, a scheduled changeset or a schema approval names it, so they fail (`tokenRevoked`) rather than act once it is
-    gone: a missing token row only ever means one that expired. A schema approval goes once another schema is applied
+    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. An expired token's row stays, revoked or not, while a queued or running
+    run, a scheduled changeset, a schema approval, an approval that counts or a webhook with documents names it, so that a revoke that
+    comes later (a service client's rotated secret, a connection's end) stops them (`tokenRevoked`). It goes once nothing names it, so
+    there are never more of them than pieces of waiting work. A run resumed after it failed or was cancelled goes on as the
+    sign-in that resumed it. A row that is missing was removed by a version that kept only revoked ones: its work goes on. A schema approval goes once another schema is applied
     (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's
     access lock exclusively and don't wait for a changeset row (ADR 0022's lock order): they void the approvals and
     leave the stored state to the next sweep. The review view (`changesets.get`, `changesets.diff`) and the list
