@@ -319,20 +319,16 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     return railPages[0] ?? null;
   }, [railPages, search.path, search.site, search.locale, own]);
   // The page both frames show, and the entry it was chosen for. While a newly picked entry's pages are read, the frames keep
-  // the page they show (only the rail says it is loading), or go where the person went inside one of them meanwhile.
-  const kept = useRef<{ page: ComparedPage; entry: string | null; site: string | null; locale: string | null } | null>(null);
-  if (chosen !== null) {
-    kept.current = { page: chosen, entry: selectedId, site: chosen.site ?? search.site ?? own?.site ?? sites[0]?.id ?? null, locale: chosen.locale ?? search.locale ?? placeLocale };
-  } else if (railPages !== null) {
-    kept.current = null;
+  // the page they show (only the rail says it is loading), or go where the person goes inside one of them meanwhile.
+  const kept = useRef<(ComparedPage & { entry: string | null }) | null>(null);
+  if (railPages !== null) {
+    kept.current = chosen && { ...chosen, entry: selectedId, site: chosen.site ?? search.site ?? own?.site ?? sites[0]?.id ?? null, locale: chosen.locale ?? search.locale ?? placeLocale };
+  } else if (kept.current !== null && search.path !== undefined && !isAt(kept.current, search.path)) {
+    kept.current = { ...kept.current, ...pageAt(search.path, search.site ?? kept.current.site, kept.current.locale) };
   }
-  const last = kept.current;
-  const went = chosen === null && last !== null && search.path !== undefined && !isAt(last.page, search.path) ? search.path : null;
-  const wentSite = search.site ?? last?.site ?? null;
-  const wentPage = useMemo(() => (went === null ? null : pageAt(went, wentSite, null)), [went, wentSite]);
-  const shown = wentPage ?? last?.page ?? null;
-  const site = wentPage ? wentSite : last ? last.site : (search.site ?? own?.site ?? sites[0]?.id ?? null);
-  const locale = last ? last.locale : (search.locale ?? placeLocale);
+  const shown = kept.current;
+  const site = shown ? shown.site : (search.site ?? own?.site ?? sites[0]?.id ?? null);
+  const locale = shown ? shown.locale : (search.locale ?? placeLocale);
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
   // The page's site's preview address (a host per locale: the locale's), or null when that site has none here.
   const template = site === null ? null : templateOf(site, linkLocale);
@@ -409,9 +405,9 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     (focus: FocusRequest) => {
       // A region of another of the changeset's entries clicked in a frame selects it, on the same page.
       if (focus.entry === selectedId || !rows.some((e) => e.id === focus.entry)) return;
-      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? shown?.after ?? shown?.before ?? undefined });
+      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? shown?.after ?? shown?.before ?? undefined, ...(site ? { site } : {}) });
     },
-    [selectedId, rows, replace, shown],
+    [selectedId, rows, replace, shown, site],
   );
 
   // Each side labels an entry with its own title: After with the changeset's, Before with the one it has outside the
@@ -474,7 +470,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const title = changesetTitle(changeset, i18n);
   const none = { title: t("compare.placeholder.none"), text: t("compare.placeholder.noneText") };
   // Why a side has no page is said of the entry the page shown is of, which a new pick isn't yet.
-  const ownShown = shown?.key === "own" ? (rows.find((e) => e.id === last?.entry) ?? null) : null;
+  const ownShown = shown?.key === "own" ? (rows.find((e) => e.id === shown.entry) ?? null) : null;
   const placeholderBefore =
     ownShown?.created ? (published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") }) : none;
   const placeholderAfter =

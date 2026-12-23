@@ -67,8 +67,8 @@ async function frameOf(side: "before" | "after"): Promise<HTMLIFrameElement> {
 const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 const sent = (iframe: HTMLIFrameElement, type: string) => siteOf(iframe).postMessage.mock.calls.map((c) => c[0] as { type: string; [key: string]: unknown }).filter((m) => m.type === type);
 
-function fromSite(iframe: HTMLIFrameElement, data: Json) {
-  act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin: SITE_ORIGIN, source: siteOf(iframe) as unknown as Window })));
+function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN) {
+  act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin, source: siteOf(iframe) as unknown as Window })));
 }
 const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare"]): Json => ({ type: "aronia:ready", version: 2, path, features });
 const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 40, height: 100 };
@@ -395,6 +395,17 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     expect(frameNow("after")).toBe(after);
   });
 
+  it("keeps the page the person went to meanwhile when yet another entry is picked", async () => {
+    const { after } = await openHeld();
+    await pick("Board members");
+    fromSite(after, ready("/contact"));
+    await waitFor(async () => expect(await pathOfFrame("before")).toBe("/contact"));
+    await pick("Spring opening hours");
+    expect(loading()).toBeTruthy();
+    expect(await pathOfFrame("before")).toBe("/contact");
+    expect(frameNow("after")).toBe(after);
+  });
+
   it("selects another entry clicked in a frame meanwhile, on the page showing", async () => {
     const { router, after } = await openHeld();
     await pick("Board members");
@@ -415,12 +426,21 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
 
   it("opens a page of another site at that site's preview address, at the page itself", async () => {
     PREVIEW_SUPPORT.set(supportKey(EVENTS, "events"), "compares");
-    const { answer } = await openHeld("events");
+    const { router, answer } = await openHeld("events");
     await pick("Board members");
     await answer(ids.board);
     await waitFor(async () => expect(new URL((await frameOf("after")).src).origin).toBe("https://events.example.org"));
     expect(await pathOfFrame("after")).toBe("/agenda");
     expect(await pathOfFrame("before")).toBe("/agenda");
+    // Another entry clicked there stays on that site, whatever site its own page is on.
+    const after = await frameOf("after");
+    fromSite(after, ready("/agenda"), "https://events.example.org");
+    after.focus();
+    fromSite(after, { type: "aronia:focus", version: 2, entry: ids.springHours, locale: "en", path: "title" }, "https://events.example.org");
+    await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.springHours, path: "/agenda", site: "events" }));
+    await answer(ids.springHours);
+    await waitFor(() => expect(loading()).toBeNull());
+    expect(frameNow("after")).toBe(after);
   });
 });
 
