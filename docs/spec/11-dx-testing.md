@@ -351,6 +351,47 @@ its route still works, and editing it to leave those characters out and publishi
 
 ## Testing
 
+### The local gate
+
+Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
+and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
+as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
+on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference checks, Storybook, the admin demo's
+screenshots, codegen, and every `scripts/e2e-*.sh`. A branch gate runs the base steps (build, pnpm install/build/test,
+all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) plus the union of matching path rows:
+admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
+`cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything but the stress scripts, and docs prose
+keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
+`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
+upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
+the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
+looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
+rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
+worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
+only while a step runs, memory is rechecked after winning a slot (16 GB available, with a printed line while waiting),
+and queue/run times are reported separately. A supervisor per step holds a shared active lock and stops its process
+group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP included), so another gate in that
+worktree cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
+build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its
+finish time and after checking HEAD/tree/clean, keyed by tree, exact command/environment and dotnet/node versions;
+if a later check finds a change, what the run recorded is removed. Only clean passes are reused. Native AOT steps
+delete that project and RID's `native` intermediate before every attempt. A `.NET` test step passes only with a
+completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every
+named test to have run, and a rerun must execute exactly the named tests. At most three clean individual example-test
+failures retry alone three times and pass as `flaky` (named in the summary and JSON, never reused, exit 0 unless
+another step failed); property or seed-based tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
+Internal CLR error during build/AOT publish is retried at most 3 times, only when that attempt died from the crash
+itself, and the retries are noted in the summary. Caller environment is an allow-list: tools (`PATH`, `HOME`, user,
+locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Docker/container settings, Playwright
+caches and test container settings; the ones that can change results are part of the key. Everything else
+(`Aronia__*`, `ConnectionStrings__*`, `ASPNETCORE_ENVIRONMENT`, `NoWarn`, `Configuration`, `BuildEmbeddedUi`, test
+switches) is dropped. E2E runs get probed free ports below 32768 through their own `ARONIA_E2E_*` variables, reserved
+by lock; the template's fixed container names take a named lock. Implementers use targeted tests while working and
+then `scripts/gate.sh` once on the committed branch; reviewers read that result (`scripts/gate.sh --plan` shows it
+for the same content) and run only probing tests; approved branches may be gated together before merge; nightly on
+`main` is `scripts/gate.sh --nightly`, while a release needs `--all` and benchy. A flaky test gets an issue; no agent
+makes its own gate script or lock.
+
 ### .NET: `Aronia.Testing`
 
 - **Real Postgres by default.** Testcontainers starts one Postgres per test run. A template database is migrated
