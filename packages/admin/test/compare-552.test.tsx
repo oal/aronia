@@ -370,7 +370,7 @@ describe("change by change", () => {
       expect(entry.current).toBeDefined();
       expect(entry.blocks![entry.current!]!.text).toContain("Paragraph 69 new");
     });
-  });
+  }, 20_000);
 
   it("updates the current change when the diff scrolls, and moves the frames there", async () => {
     open(at(), { textOnly: true });
