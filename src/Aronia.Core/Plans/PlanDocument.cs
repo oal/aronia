@@ -123,7 +123,7 @@ public sealed record PlanApplyResult(Guid? Changeset, IReadOnlyList<PlanStepResu
     /// </summary>
     public Operations.Runs.RunView? Run { get; init; }
 
-    /// <summary>What the plan's author should look at, by step (<c>/steps/3</c>): a locale given to a step that sets only invariant fields; <c>leasedBy</c> for a part someone else holds an edit lease on; and <c>notDryRun</c> (with the step <c>count</c>) on the dry run of a publishing plan over the dry-run limit, which applied nothing. Not collected for a plan applied as a run.</summary>
+    /// <summary>What the plan's author should look at, by step (<c>/steps/3</c>): a locale given to a step that sets only invariant fields; <c>leasedBy</c> for a part someone else holds an edit lease on; <c>notDryRun</c> (with the step <c>count</c>) on the dry run of a publishing plan over the dry-run limit, which applied nothing; and <c>unnamedEntries</c> (with <c>count</c> and the first <c>entries</c>) for entries created in an open changeset that no step of the plan names (a renamed key or removed step leaves what it created behind). A plan applied as a run reports <c>unnamedEntries</c> once, at its end.</summary>
     public IReadOnlyList<Content.WriteWarning> Warnings { get; init; } = [];
 
     /// <summary>A content migration's entries it couldn't read, with the reason (it changed nothing in them).</summary>
