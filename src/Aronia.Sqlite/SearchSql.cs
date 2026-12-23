@@ -25,6 +25,8 @@ internal static class SearchSql
     {
         private readonly List<SqliteParameter> _all = [];
 
+        public List<SqliteParameter> All => _all;
+
         public string Add(SqliteParameter parameter)
         {
             _all.Add(parameter);
@@ -96,13 +98,14 @@ internal static class SearchSql
     private static List<Hit> Published(SqliteDb db, SearchQuery query, SearchTerms terms)
     {
         var p = new Parameters();
+        var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
         return db.List(
             $"""
             SELECT s.entry_id, s.site_id, s.locale, s.tsv, {(query.Prefix is null ? "NULL" : "s.words")}
             FROM {Newest(db, terms, p, $"s.locale = {p.Add(Sql.Text(query.Locale))} AND (s.site_id = {p.Add(Sql.Text(query.SiteId))} OR s.site_id IS NULL)")} m
             CROSS JOIN search_documents s ON s.id = m.id
             CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale
-            WHERE {Readable(query, p)}{(query.Source is StackSource ? " AND " + PreviewStack.Untouched : "")}
+            WHERE {Readable(query, p)}{where}{(query.Source is StackSource ? " AND " + PreviewStack.Untouched : "")}
             LIMIT {MaxCandidates}
             """,
             r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), false, terms.Rank(r.GetString(3), r.GetText(4)) ?? 0), p.ToArray());
@@ -112,10 +115,11 @@ internal static class SearchSql
     private static List<Hit> Drafted(SqliteDb db, SearchQuery query, SearchTerms terms, string config)
     {
         var p = new Parameters();
+        var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
         return [.. db.List(
             $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.doc FROM stack_own_documents d
-            WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}
+            WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}{where}
             """,
             r =>
             {
@@ -127,7 +131,8 @@ internal static class SearchSql
 
     /// <summary>That a document (<c>d</c>) is of a type asked for, and one the reader is admitted to.</summary>
     private static string Readable(SearchQuery query, Parameters p) =>
-        (query.Types is { Count: > 0 } types ? $"d.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "true")
+        "true"
+        + (query.Types is { Count: > 0 } types ? $" AND d.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "")
         + (query.Visibility is { } seen ? $" AND visibility_admits(d.visibility, {p.Add(Sql.TextArray(seen))})" : "");
 
     /// <summary>

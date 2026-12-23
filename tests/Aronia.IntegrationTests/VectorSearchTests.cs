@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Postgres;
+using Aronia.Query;
 using Aronia.Search;
 using Aronia.Search.Vector;
 using Aronia.Testing;
@@ -83,7 +86,7 @@ public sealed class VectorSearchTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<(AroniaTestHost Host, ConceptEmbeddings Provider)> StartAsync(int dimensions = 32, string model = "concepts-v1", int chunkCharacters = 1500)
+    private static async Task<(AroniaTestHost Host, ConceptEmbeddings Provider)> StartAsync(int dimensions = 32, string model = "concepts-v1", int chunkCharacters = 1500, int candidates = 200)
     {
         var provider = new ConceptEmbeddings(dimensions);
         var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
@@ -95,6 +98,7 @@ public sealed class VectorSearchTests
                 o.ChunkCharacters = chunkCharacters;
                 o.ChunkOverlap = 20;
                 o.MaxRequestsPerMinute = 0;
+                o.Candidates = candidates;
             });
             cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
         }, server: await AroniaPostgres.GetVectorAsync());
@@ -229,6 +233,168 @@ public sealed class VectorSearchTests
         Assert.Contains(cakes, Ids((await host.Query.GetJson("search?site=docs&q=sailing&mode=hybrid", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json));
         Assert.DoesNotContain(cakes, Ids((await host.Query.GetJson("search?site=docs&q=sailing&mode=semantic", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json));
         Assert.Equal(bikes, Ids((await host.Query.GetJson("search?site=docs&q=cycling&mode=semantic", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json)[0]);
+    }
+
+    [Fact]
+    public async Task A_vector_search_filters_before_candidates_are_chosen()
+    {
+        // One candidate: the nearest document is the car article, so a filter excluding it leaves only the bicycle.
+        var (host, _) = await StartAsync(candidates: 1);
+        await using var _ = host;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var bike = await Entries.CreateAndPublishAsync(host, Entries.Article("bike", "Bicycle ride", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Cycling on a bicycle every day.", ["publishedOn"] = "2027-01-01",
+        }));
+        var car = await Entries.CreateAndPublishAsync(host, Entries.Article("car", "Family car", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Picking a car for the family.", ["publishedOn"] = "2027-02-01",
+        }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id IN ($1::uuid, $2::uuid)", bike, car) == 2
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = ANY(ARRAY[$1, $2]::uuid[])", bike, car) == 2);
+
+        // Without a filter the nearest candidate is the car article (there is no full-text match for "automobile").
+        Assert.Equal([car], Ids((await host.Query.GetJson("search?site=docs&q=automobile&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        // A filter is applied in the nearest-chunk scan before that candidate is chosen.
+        var semantic = (await host.Query.GetJson("search?site=docs&type=article&q=automobile&mode=semantic&where[publishedOn][lt]=2027-02-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([bike], Ids(semantic));
+        var hybrid = (await host.Query.GetJson("search?site=docs&type=article&q=automobile&mode=hybrid&where[publishedOn][lt]=2027-02-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([bike], Ids(hybrid));
+    }
+
+    [Fact]
+    public async Task A_vector_search_finds_every_filtered_match_when_the_HNSW_scan_is_short()
+    {
+        // 2,000 far-apart chunks and an HNSW scan that stops after 100: the filter's only match is beyond the scan, so
+        // the approximate branch comes back empty and the exact branch must rank it. Both semantic and hybrid.
+        var (host, _) = await StartAsync(dimensions: 4);
+        await using var _ = host;
+        await Database.ExecuteAsync(host, """
+            WITH e AS (
+                INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                SELECT uuidv7(), 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}' FROM generate_series(1, 2000) RETURNING id)
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article',
+                   jsonb_build_object('id', id::text, 'type', 'article', 'locale', 'en',
+                       'sys', jsonb_build_object('title', 'Article ' || n),
+                       'fields', jsonb_build_object('heading', 'Article ' || n, 'summary', 'Common words', 'publishedOn', '2027-01-01')),
+                   'seed', now(), 'seed'
+            FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM e) rows;
+            """);
+        var old = (await Database.ScalarTextAsync(host, "SELECT entry_id::text FROM aronia.published_documents ORDER BY entry_id LIMIT 1"))!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,publishedOn}', '\"2020-01-01\"') WHERE entry_id = $1::uuid", Guid.Parse(old));
+        var extension = (string)(await Database.ScalarTextAsync(host, "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))!;
+        await Database.ExecuteAsync(host, $"""
+            SET search_path = aronia, {extension}, public;
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding)
+            SELECT 'docs', entry_id, 'en', 0, type, visibility, 'x'::bytea,
+                   ARRAY[CASE WHEN entry_id = '{old}'::uuid THEN -1 ELSE 1 + random() * 0.01 END, random() * 0.01, random() * 0.01, random() * 0.01]::vector
+            FROM published_documents;
+            ANALYZE vector_chunks;
+            ANALYZE published_documents;
+            """);
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        var types = schema.Types.Where(t => t.Key == "article").ToList();
+        var fields = QueryEngine.SearchFields(schema);
+        var embedding = new VectorQuery([1, 0, 0, 0], extension, 5);
+        var narrow = QueryParser.ParseWhere(new JsonObject { ["publishedOn"] = new JsonObject { ["lt"] = "2021-01-01" } }, types);
+        var broad = QueryParser.ParseWhere(new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2020-01-01" } }, types);
+
+        async Task<(List<string> Ids, string Plan)> RunAsync(SearchMode mode, Predicate? where)
+        {
+            var query = new SearchQuery(ReadSource.Published, "docs", "en", ["article"], "zz", ["public"], 10, fields)
+            {
+                Mode = mode,
+                Vector = embedding,
+                Where = where,
+            };
+            var (sql, parameters) = SearchSql.Compile(query);
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var setup = new NpgsqlCommand(
+                "SET LOCAL search_path = aronia; " + SearchSql.VectorPrelude + "; SET LOCAL hnsw.max_scan_tuples = 100; SET LOCAL hnsw.ef_search = 20; SET LOCAL enable_sort = off;", connection, transaction))
+            {
+                await setup.ExecuteNonQueryAsync(Ct);
+            }
+            string plan;
+            await using (var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, COSTS ON, TIMING OFF) " + sql, connection, transaction))
+            {
+                explain.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+                var lines = new List<string>();
+                await using var reader = await explain.ExecuteReaderAsync(Ct);
+                while (await reader.ReadAsync(Ct))
+                {
+                    lines.Add(reader.GetString(0));
+                }
+                plan = string.Join("\n", lines);
+            }
+            var ids = new List<string>();
+            await using (var command = new NpgsqlCommand(sql, connection, transaction))
+            {
+                command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+                await using var reader = await command.ExecuteReaderAsync(Ct);
+                while (await reader.ReadAsync(Ct))
+                {
+                    ids.Add(reader.GetGuid(0).ToString());
+                }
+            }
+            return (ids, plan);
+        }
+
+        foreach (var mode in new[] { SearchMode.Semantic, SearchMode.Hybrid })
+        {
+            var (filtered, plan) = await RunAsync(mode, narrow);
+            Assert.Contains("Index Scan using vector_chunks_embedding on vector_chunks", plan, StringComparison.Ordinal);
+            Assert.Equal([old], filtered);
+            var (all, fullPlan) = await RunAsync(mode, broad);
+            Assert.Equal(5, all.Count);
+            Assert.Matches(new System.Text.RegularExpressions.Regex(@"Seq Scan on vector_chunks k[^\n]*\(never executed\)"), fullPlan);
+        }
+    }
+
+    [Fact]
+    public async Task A_vector_search_where_reads_the_previews_stack()
+    {
+        var (host, _) = await StartAsync();
+        await using var _ = host;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var bike = await Entries.CreateAndPublishAsync(host, Entries.Article("bike", "Bicycle ride", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Cycling on a bicycle every day.", ["publishedOn"] = "2027-01-01",
+        }));
+        var car = await Entries.CreateAndPublishAsync(host, Entries.Article("car", "Family car", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Picking a car for the family.", ["publishedOn"] = "2027-02-01",
+        }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id IN ($1::uuid, $2::uuid)", bike, car) == 2
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = ANY(ARRAY[$1, $2]::uuid[])", bike, car) == 2);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, car, changeset, new JsonObject { ["publishedOn"] = "2026-01-01" })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: false, changeset);
+
+        async Task<List<string>> FindAsync(string mode, string query, string where, bool preview) => Ids((await host.Query.GetJson(
+            $"search?site=docs&type=article&q={query}&mode={mode}&{where}", preview ? PreviewTests.With(token) : null)).Expect(HttpStatusCode.OK).Json);
+
+        // Published, both published documents match at least one side of the range; the nearest (car) comes first.
+        static List<string> Set(params string[] ids) => [.. ids.Order(StringComparer.Ordinal)];
+        const string published = "where[publishedOn][gte]=2027-01-01&where[publishedOn][lt]=2027-03-01";
+        Assert.Equal(Set(bike, car), [.. (await FindAsync("semantic", "automobile", published, preview: false)).Order(StringComparer.Ordinal)]);
+        var page = (await host.Query.GetJson($"search?site=docs&type=article&q=automobile&mode=semantic&limit=1&{published}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Single(page["items"]!.AsArray());
+        var next = Uri.EscapeDataString((string)page["next"]!);
+        (await host.Query.GetJson($"search?site=docs&type=article&q=automobile&mode=semantic&limit=1&{published}&cursor={next}")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson($"search?site=docs&type=article&q=automobile&mode=semantic&limit=1&where[publishedOn][gte]=2027-02-01&where[publishedOn][lt]=2027-03-01&cursor={next}"))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        // In the stack car is drafted with 2026: it has no vector, and its stack field decides the full-text side too.
+        Assert.Equal([bike], await FindAsync("semantic", "automobile", published, preview: true));
+        Assert.Equal([bike], await FindAsync("hybrid", "automobile", published, preview: true));
+        Assert.Empty(await FindAsync("hybrid", "car", "where[publishedOn][lt]=2027-01-01", preview: false));
+        Assert.Equal([car], await FindAsync("hybrid", "car", "where[publishedOn][lt]=2027-01-01", preview: true));
     }
 
     [Fact]

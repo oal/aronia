@@ -991,7 +991,7 @@
     "/search": {
       "get": {
         "operationId": "search",
-        "summary": "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search).",
+        "summary": "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen.",
         "parameters": [
           {
             "name": "site",
@@ -1028,6 +1028,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "schema": {
+              "type": "object"
+            },
+            "style": "deepObject",
+            "explode": true
           },
           {
             "name": "mode",

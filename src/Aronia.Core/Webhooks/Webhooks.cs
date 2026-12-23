@@ -47,6 +47,9 @@ public sealed class WebhookOptions
     public Dictionary<string, ConfiguredWebhook> Endpoints { get; set; } = new(StringComparer.Ordinal);
 
     internal bool AllowsPrivate(string environment) => AllowPrivateTargets ?? environment == "development";
+
+    /// <summary>Whether a stored webhook is one of <see cref="Endpoints"/> that may target a private address by itself.</summary>
+    internal bool AllowsPrivate(WebhookRow webhook) => webhook.Source == "config" && Endpoints.GetValueOrDefault(webhook.Name)?.AllowPrivateTargets == true;
 }
 
 /// <summary>A webhook from configuration: where it goes, its secret (<c>whsec_…</c>), its kind and the events it gets.</summary>
@@ -55,6 +58,12 @@ public sealed class ConfiguredWebhook
     public string Url { get; set; } = "";
 
     public string Secret { get; set; } = "";
+
+    /// <summary>
+    /// Lets this webhook alone target a private address over http or https, whatever <see cref="WebhookOptions.AllowPrivateTargets"/> says: a
+    /// front end on the host's own network.
+    /// </summary>
+    public bool AllowPrivateTargets { get; set; }
 
     /// <summary><c>events</c> (the default) or <c>revalidate</c>.</summary>
     public string Kind { get; set; } = WebhookKinds.Events;
@@ -350,6 +359,10 @@ public sealed partial class WebhookSender : IDisposable
     /// <summary>Sends each request on a connection of its own, for one whose kept-alive connection the receiver had closed.</summary>
     private readonly HttpClient _newConnection;
 
+    /// <summary>The same two for the configured webhooks that may target a private address by themselves.</summary>
+    private readonly HttpClient _privateHttp;
+    private readonly HttpClient _privateNewConnection;
+
     private readonly Hosting.EnvironmentState? _environment;
     private readonly Schema.SchemaRegistry? _registry;
     private readonly WebhookDocumentReader? _documents;
@@ -365,11 +378,19 @@ public sealed partial class WebhookSender : IDisposable
         _options = options;
         _clock = clock;
         _logger = logger;
-        SocketsHttpHandler Handler() => WebhookExchange.Watch(SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout));
-        _http = Client(handler ?? Handler());
-        var newConnection = Handler();
-        newConnection.PooledConnectionLifetime = TimeSpan.Zero;
-        _newConnection = Client(newConnection);
+        var allowPrivate = options.AllowsPrivate(host?.Environment ?? "production");
+        _http = Client(handler ?? Handler(allowPrivate));
+        _newConnection = NewConnection(allowPrivate);
+        _privateHttp = Client(Handler(true));
+        _privateNewConnection = NewConnection(true);
+
+        SocketsHttpHandler Handler(bool allowPrivate) => WebhookExchange.Watch(SafeHttp.CreateHandler(allowPrivate, options.Timeout));
+        HttpClient NewConnection(bool allowPrivate)
+        {
+            var newConnection = Handler(allowPrivate);
+            newConnection.PooledConnectionLifetime = TimeSpan.Zero;
+            return Client(newConnection);
+        }
     }
 
     /// <summary>A client without a timeout of its own: an attempt has one for all it sends (<see cref="SendAsync"/>).</summary>
@@ -479,8 +500,9 @@ public sealed partial class WebhookSender : IDisposable
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(_options.Timeout);
-            using var response = await PostAsync(_http, webhook, messageId, body, limit.Token).ConfigureAwait(false)
-                ?? (await PostAsync(_newConnection, webhook, messageId, body, limit.Token, last: true).ConfigureAwait(false))!;
+            var (http, newConnection) = _options.AllowsPrivate(webhook) ? (_privateHttp, _privateNewConnection) : (_http, _newConnection);
+            using var response = await PostAsync(http, webhook, messageId, body, limit.Token).ConfigureAwait(false)
+                ?? (await PostAsync(newConnection, webhook, messageId, body, limit.Token, last: true).ConfigureAwait(false))!;
             var text = await ReadCappedAsync(response, limit.Token, cancellationToken).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             return new Attempt(response.IsSuccessStatusCode, status, StoredText.Of(text), response.IsSuccessStatusCode ? null : $"HTTP {status}");
@@ -576,6 +598,8 @@ public sealed partial class WebhookSender : IDisposable
     {
         _http.Dispose();
         _newConnection.Dispose();
+        _privateHttp.Dispose();
+        _privateNewConnection.Dispose();
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was disabled after {Threshold} or more failed attempts in a row over the failure period")]
@@ -593,7 +617,7 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
         var existing = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Source == "config").ToDictionary(w => w.Name, StringComparer.Ordinal);
         foreach (var (name, configured) in options.Endpoints)
         {
-            var url = WebhookRules.CheckUrl(configured.Url, options.AllowsPrivate(host?.Environment ?? "production"), $"Aronia:Webhooks:Endpoints:{name}:Url");
+            var url = WebhookRules.CheckUrl(configured.Url, configured.AllowPrivateTargets || options.AllowsPrivate(host?.Environment ?? "production"), $"Aronia:Webhooks:Endpoints:{name}:Url");
             if (!WebhookSignature.IsValidSecret(configured.Secret))
             {
                 throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}:Secret must be a secret like whsec_<base64 of at least 24 bytes>.");
@@ -728,7 +752,7 @@ public static partial class WebhookRules
         if (!allowPrivate && (uri.IsLoopback || (System.Net.IPAddress.TryParse(uri.IdnHost.Trim('[', ']'), out var address) && !SafeHttp.IsPublic(address))))
         {
             throw Problems.Fail.Usage(Problems.UsageReason.UnsafeUrl, $"{what} points to a private or loopback address, which webhooks may not reach here.",
-                "Use a public address, or allow private targets (Aronia:Webhooks:AllowPrivateTargets) where that is safe.");
+                "Use a public address, or allow private targets where that is safe: for one webhook in configuration (Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets) or for all (Aronia:Webhooks:AllowPrivateTargets).");
         }
         return uri.AbsoluteUri;
     }

@@ -279,6 +279,9 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')
             """, ct, Sql.Text(actorId), Sql.Time(now)).ConfigureAwait(false);
 
+    public async ValueTask<int> PruneRunsAsync(DateTimeOffset before, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM runs WHERE state IN ('succeeded', 'failed', 'cancelled') AND finished_at < $1", ct, Sql.Time(before)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken ct) =>
         await ListAsync($"SELECT {RunColumns} FROM runs WHERE ($1::text IS NULL OR actor ->> 'id' = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
             MapRun, ct, Sql.Text(actorId), Sql.Int(limit)).ConfigureAwait(false);

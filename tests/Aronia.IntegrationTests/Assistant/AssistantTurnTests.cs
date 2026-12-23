@@ -464,6 +464,25 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    public async Task Deleting_a_user_removes_their_usage_and_nobody_elses()
+    {
+        await using var host = await StartAsync(new ScriptedChatClient());
+        await SignInAsync(host, "vic@example.com");
+        var store = host.Services.GetRequiredService<IAssistantUsageStore>();
+        var today = DateOnly.FromDateTime(host.Clock.GetUtcNow().UtcDateTime);
+        foreach (var user in new[] { "vic@example.com", Ola })
+        {
+            await store.RecordAsync(user, today, "default", new AssistantTokens(1, 2, 3, 4), turn: true, Ct);
+            Assert.True(await store.HoldTurnAsync(user, Guid.NewGuid(), TimeSpan.FromMinutes(1), Ct));
+        }
+        (await host.Authoring.PostJson("users/vic@example.com/delete?dryRun=true")).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.assistant_usage"));
+        (await host.Authoring.PostJson("users/vic@example.com/delete")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Ola, await Database.ScalarTextAsync(host, "SELECT string_agg(user_id, ',') FROM aronia.assistant_usage"));
+        Assert.Equal(Ola, await Database.ScalarTextAsync(host, "SELECT string_agg(user_id, ',') FROM aronia.assistant_turns"));
+    }
+
+    [Fact]
     public async Task Signing_out_ends_the_turn_before_its_next_step()
     {
         var model = new ScriptedChatClient();
