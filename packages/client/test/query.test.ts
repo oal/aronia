@@ -63,13 +63,14 @@ type Article = Entry<
     sections: (Hero | Quote)[];
     seo: SeoMeta;
     links: Keyed<LinkItem>[];
-  }
+  },
+  "en" | "nb"
 >;
-type Author = Entry<"author", { name: string; bio: string | null; portrait: AssetStub<"image"> | null }>;
-type Tag = Entry<"tag", { label: string }>;
-type Image = Entry<"image", { alt: string | null }>;
-type LandingPage = Entry<"landingPage", { slug: string; heading: string; publishedOn: IsoDate }>;
-type Menu = Entry<"menu", { key: string; items: Link[] }>;
+type Author = Entry<"author", { name: string; bio: string | null; portrait: AssetStub<"image"> | null }, "en" | "nb">;
+type Tag = Entry<"tag", { label: string }, "en" | "nb">;
+type Image = Entry<"image", { alt: string | null }, "en" | "nb">;
+type LandingPage = Entry<"landingPage", { slug: string; heading: string; publishedOn: IsoDate }, "en" | "nb">;
+type Menu = Entry<"menu", { key: string; items: Link[] }, "en" | "nb">;
 interface Schema {
   types: { article: Article; author: Author; tag: Tag; image: Image; landingPage: LandingPage; menu: Menu };
   pageTypes: "article" | "landingPage";
@@ -144,7 +145,7 @@ describe("select narrows the result type", () => {
     type Item = NonNullable<typeof query.__result>["items"][number];
     expectTypeOf<Item["fields"]>().toEqualTypeOf<{
       heading: string;
-      author: Entry<"author", { name: string }> | null;
+      author: Entry<"author", { name: string }, "en" | "nb"> | null;
       tags: RefStub<"tag">[];
     }>();
     expectTypeOf<Item["type"]>().toEqualTypeOf<"article">();
@@ -183,20 +184,20 @@ describe("select narrows the result type", () => {
     const resolved = cms.q.resolve("/hello", { select: { heading: true } });
     type Result = NonNullable<typeof resolved.__result>;
     type Page = Extract<Result, { kind: "entry" }>["entry"];
-    expectTypeOf<Page>().toEqualTypeOf<Entry<"article", { heading: string }> | Entry<"landingPage", { heading: string }>>();
+    expectTypeOf<Page>().toEqualTypeOf<Entry<"article", { heading: string }, "en" | "nb"> | Entry<"landingPage", { heading: string }, "en" | "nb">>();
     const tree = cms.q.tree({ depth: 1, select: { heading: true } });
-    expectTypeOf<NonNullable<typeof tree.__result>>().toEqualTypeOf<TreePage<Entry<"article", { heading: string }> | Entry<"landingPage", { heading: string }>>>();
+    expectTypeOf<NonNullable<typeof tree.__result>>().toEqualTypeOf<TreePage<Entry<"article", { heading: string }, "en" | "nb"> | Entry<"landingPage", { heading: string }, "en" | "nb">>>();
     const menu = cms.q.singleton("menu", { key: "main" });
     expectTypeOf<NonNullable<typeof menu.__result>>().toEqualTypeOf<Menu>();
     // Per page type: the shared selection, and a fragment merged in for one type.
     const perType = cms.q.resolve("/hello", { select: { heading: true, "...article": { author: { name: true } } } });
     type PerType = Extract<NonNullable<typeof perType.__result>, { kind: "entry" }>["entry"];
     expectTypeOf<PerType>().toEqualTypeOf<
-      Entry<"article", { heading: string; author: Entry<"author", { name: string }> | null }> | Entry<"landingPage", { heading: string }>
+      Entry<"article", { heading: string; author: Entry<"author", { name: string }, "en" | "nb"> | null }, "en" | "nb"> | Entry<"landingPage", { heading: string }, "en" | "nb">
     >();
     expect(perType.args.select).toBe("...article{author{name}},heading");
     const found = cms.q.search("bikes", { type: "tag", select: { label: true } });
-    expectTypeOf<NonNullable<typeof found.__result>>().toEqualTypeOf<SearchList<Entry<"tag", { label: string }>>>();
+    expectTypeOf<NonNullable<typeof found.__result>>().toEqualTypeOf<SearchList<Entry<"tag", { label: string }, "en" | "nb">>>();
     const filtered = cms.q.search("bikes", { type: "tag", where: { label: { startsWith: "B" } } });
     expect(filtered.args.where).toEqual({ label: { startsWith: "B" } });
     // @ts-expect-error: article's field isn't a [Filterable] field of tag
@@ -239,7 +240,7 @@ describe("component selects", () => {
     expect(query.args.select).toBe("body{...hero{background{alt}},...quote{text}}");
     type Body = NonNullable<typeof query.__result>["items"][number]["fields"]["body"];
     expectTypeOf<Body>().toEqualTypeOf<
-      RichText<Component<"hero", { background: Entry<"image", { alt: string | null }> | null }> | Component<"quote", { text: string }>>
+      RichText<Component<"hero", { background: Entry<"image", { alt: string | null }, "en" | "nb"> | null }> | Component<"quote", { text: string }>>
     >();
     // Still rich text a renderer infers its components from (as @aronia-cms/react's and astro's do).
     const render = <C extends ComponentLike>(_value: RichText<C>, components: { [T in C["type"]]: (fields: Extract<C, { type: T }>["fields"]) => string }) => components;
@@ -302,7 +303,7 @@ describe("listings over several types", () => {
     expect(query.args).toMatchObject({ type: "article,landingPage", select: "...article{author{name}},heading", sort: ["-publishedOn"] });
     type Item = NonNullable<typeof query.__result>["items"][number];
     expectTypeOf<Item>().toEqualTypeOf<
-      Entry<"article", { heading: string; author: Entry<"author", { name: string }> | null }> | Entry<"landingPage", { heading: string }>
+      Entry<"article", { heading: string; author: Entry<"author", { name: string }, "en" | "nb"> | null }, "en" | "nb"> | Entry<"landingPage", { heading: string }, "en" | "nb">
     >();
     expect(cms.q.entries(["tag"]).args.type).toBe("tag");
     expect(() => cms.q.entries([])).toThrow(TypeError);
@@ -443,7 +444,7 @@ describe("batch", () => {
     expect(url.searchParams.get("q")).toBe(
       '{"menu":{"singleton":{"key":"primary","select":"items","site":"main","type":"menu"}},"page":{"resolve":{"path":"/hello","select":"heading","site":"main"}}}',
     );
-    expectTypeOf(result.menu).toEqualTypeOf<Entry<"menu", { items: Link[] }> | BatchProblem>();
+    expectTypeOf(result.menu).toEqualTypeOf<Entry<"menu", { items: Link[] }, "en" | "nb"> | BatchProblem>();
     expect(isProblem(result.menu)).toBe(true);
     expect(() => unwrap(result.menu)).toThrow(/No entry/);
     const resolved = unwrap(result.page);
@@ -693,7 +694,7 @@ describe("trees and navigation", () => {
     ]);
     const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
     const tree = await client.tree({ depth: 2, select: { heading: true } });
-    expectTypeOf(tree).toEqualTypeOf<Tree<Entry<"article", { heading: string }> | Entry<"landingPage", { heading: string }>>>();
+    expectTypeOf(tree).toEqualTypeOf<Tree<Entry<"article", { heading: string }, "en" | "nb"> | Entry<"landingPage", { heading: string }, "en" | "nb">>>();
     expectTypeOf(tree.root.children[0]!.hasChildren).toEqualTypeOf<boolean>();
     expect(tree.truncated).toBe(false);
     expect(shape(tree.root)).toEqual({ "0": [{ "1": ["11"] }, "2", "3"] });

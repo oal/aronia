@@ -40,66 +40,77 @@ export interface AssetBlob {
   url?: string | null;
 }
 
+/** An entry's `sys.alternates`: the paths of its other locales, keyed by locale. With a schema's locales it takes only those; without one, any string. */
+export type Alternates<TLocale extends string = string> = string extends TLocale ? Record<string, string> : { [K in TLocale]?: string };
+
 /** System fields of a published document. */
-export interface PublishedSys {
+export interface PublishedSys<TLocale extends string = string> {
   site: string | null;
   version: string;
   status: "published";
   title: string | null;
   url: string | null;
-  alternates: Record<string, string>;
+  alternates: Alternates<TLocale>;
   createdAt: IsoInstant;
   updatedAt: IsoInstant;
   publishedAt: IsoInstant;
   firstPublishedAt: IsoInstant;
   parent: string | null;
-  requestedLocale: string;
+  requestedLocale: TLocale;
   /**
    * On a site with a host per locale, the locale `url` is in (the origin to put it on: `urlOf`): a page served from its
    * fallback's content has the reading locale's URL, and its own among `alternates`. Absent on other sites, where it
    * is the entry's `locale`.
    */
-  locale?: string | null;
+  locale?: TLocale | null;
 }
 
 /**
  * A published entry: content in `fields`, system data in `sys`. `type` is the discriminant, so a union of entry
  * types narrows on it.
+ *
+ * `locale` is the locale the entry is served in, typed from the schema's locales. At run time a locale the host serves
+ * but the generated types don't know yet still arrives: it is then a string outside the union.
  */
-export interface Entry<TType extends string, TFields extends object> {
+export interface Entry<TType extends string, TFields extends object, TLocale extends string = string> {
   id: string;
   type: TType;
-  locale: string;
-  sys: PublishedSys;
+  /** The locale the entry is served in. A locale the host serves but the generated types don't know yet still arrives at run time. */
+  locale: TLocale;
+  sys: PublishedSys<TLocale>;
   fields: TFields;
 }
 
-/** An entry type in general, for constraints. */
-export type AnyEntry = Entry<string, object>;
+/** The system fields of any entry, whatever its locale type. */
+type AnyPublishedSys = Omit<PublishedSys<string>, "alternates"> & { alternates: { [K in string]?: string } };
+
+/** An entry type in general, for constraints. Its system fields take any entry's locale-typed `alternates`. */
+export type AnyEntry = Omit<Entry<string, object, string>, "locale" | "sys"> & { locale: string; sys: AnyPublishedSys };
 
 /**
  * A reference that isn't selected: enough to render a link. `sys.locale` is the locale `sys.url` is in (null without a
  * URL): with a host per locale, the origin to put it on (`urlOf`), which is the reading locale's own for a page served
- * there from its fallback's content.
+ * there from its fallback's content. A locale the host serves but the generated types don't know yet still arrives at
+ * run time.
  */
-export interface EntryStub<TType extends string = string> {
+export interface EntryStub<TType extends string = string, TLocale extends string = string> {
   id: string;
   type: TType;
-  sys: { title: string | null; url: string | null; locale?: string | null };
+  sys: { title: string | null; url: string | null; locale?: TLocale | null };
 }
 
 /**
  * A reference field's value when it isn't selected: a stub of an entry of one of the types it may point to. Selecting
  * the field (with `select`, later) returns the entry itself, typed as `Schema["types"][TType]`.
  */
-export type RefStub<TType extends string = string> = EntryStub<TType>;
+export type RefStub<TType extends string = string, TLocale extends string = string> = EntryStub<TType, TLocale>;
 
 /**
  * An asset reference's value: a stub with what rendering a file needs. The URL, media type, dimensions and focal point
  * come from the asset's published blob, so they are `null` until it has one; `placeholder` (a ThumbHash) is v1.
  * Presets requested in `select` (`hero:card`) add `presets: { card: url }`.
  */
-export interface AssetStub<TType extends string = string> extends EntryStub<TType> {
+export interface AssetStub<TType extends string = string, TLocale extends string = string> extends EntryStub<TType, TLocale> {
   url: string | null;
   mediaType: string | null;
   width: number | null;
@@ -110,14 +121,14 @@ export interface AssetStub<TType extends string = string> extends EntryStub<TTyp
 }
 
 /** An internal link: a reference to an entry, resolved to its current URL (`null` when the target has none here). */
-export interface InternalLink {
+export interface InternalLink<TLocale extends string = string> {
   kind: "internal";
-  ref: EntryStub;
+  ref: EntryStub<string, TLocale>;
   anchor: string | null;
   query: string | null;
   url: string | null;
   /** The locale `url` is in (with a host per locale, the origin to put it on: `urlOf`); null without a URL. */
-  locale?: string | null;
+  locale?: TLocale | null;
 }
 
 /** An external link: a URL with a safe scheme, or a relative path. */
@@ -128,7 +139,7 @@ export interface ExternalLink {
 }
 
 /** A `Link` field's value. Narrow on `kind`; both carry the `url` to render. */
-export type Link = InternalLink | ExternalLink;
+export type Link<TLocale extends string = string> = InternalLink<TLocale> | ExternalLink;
 
 /** An item of a list of plain objects: its fields, and a key that stays the same across reorders. */
 export interface Keyed<T> {
@@ -142,44 +153,46 @@ export interface Keyed<T> {
  * the locale of the document read in `sys.locale` (the reading locale, or one from its fallback chain), so its fields
  * can be addressed in its own entry. Component lists are discriminated unions on `type`.
  */
-export interface Component<TType extends string, TFields extends object> {
+export interface Component<TType extends string, TFields extends object, TLocale extends string = string> {
   key: string;
   type: TType;
-  sys: { ref: string | null; locale?: string };
+  sys: { ref: string | null; locale?: TLocale };
   fields: TFields;
 }
 
 /** Where a resolved path lives. */
-export interface ResolvedRoute {
+export interface ResolvedRoute<TLocale extends string = string> {
   site: string;
-  locale: string;
+  /** The path's locale. A locale the host serves but the generated types don't know yet still arrives at run time. */
+  locale: TLocale;
   path: string;
   /** With canonical fallback routing: the URL of the locale whose content is served at this path. */
   canonical?: string;
   /** The locale `canonical` is in (with a host per locale, it says which origin the canonical URL is on). */
-  canonicalLocale?: string;
+  canonicalLocale?: TLocale;
 }
 
 /** `resolve` found a page. */
-export interface ResolvedEntry<E extends AnyEntry> {
+export interface ResolvedEntry<E extends AnyEntry, TLocale extends string = E["locale"]> {
   kind: "entry";
   entry: E;
-  route: ResolvedRoute;
+  route: ResolvedRoute<TLocale>;
   /** The ancestors, root first. */
-  breadcrumbs: EntryStub[];
+  breadcrumbs: EntryStub<string, TLocale>[];
 }
 
 /** `resolve` found a redirect. Redirects are returned, not followed: the front end owns the response. */
-export interface ResolvedRedirect {
+export interface ResolvedRedirect<TLocale extends string = string> {
   kind: "redirect";
   /** A path on the site, or an absolute URL (an external target, or an alias redirected to its origin). */
   location: string;
   status: 301 | 302 | 303 | 307 | 308;
   /**
    * The locale a path `location` is in: with a host per locale it says which origin the path is on (`redirectUrl`
-   * makes it absolute when that isn't the request's). Absent for an absolute `location`.
+   * makes it absolute when that isn't the request's). Absent for an absolute `location`. A locale the host serves but
+   * the generated types don't know yet still arrives at run time.
    */
-  locale?: string;
+  locale?: TLocale;
 }
 
 /**
@@ -192,17 +205,27 @@ export interface SchemaShape {
   sites: Record<string, { locales: string }>;
 }
 
-/** The union of a schema's page types. */
-export type PageEntry<S extends SchemaShape> = S["types"][S["pageTypes"] & keyof S["types"]];
+/** The union of a schema's page types, its locale typed from the schema (or `TLocale`). */
+export type PageEntry<S extends SchemaShape, TLocale extends string = LocaleOf<S>> = WithLocale<S["types"][S["pageTypes"] & keyof S["types"]], TLocale>;
 
-/** The entry type for a type key. */
-export type EntryOf<S extends SchemaShape, K extends keyof S["types"]> = S["types"][K];
+/** The entry type for a type key, its locale typed from the schema (or `TLocale`). */
+export type EntryOf<S extends SchemaShape, K extends keyof S["types"], TLocale extends string = LocaleOf<S>> = WithLocale<S["types"][K], TLocale>;
 
 /** The schema's site ids. */
 export type SiteOf<S extends SchemaShape> = keyof S["sites"] & string;
 
+/** The locales of one of a schema's sites. */
+export type SiteLocaleOf<S extends SchemaShape, K extends SiteOf<S>> = S["sites"][K]["locales"] & string;
+
+/** The schema's locales: the union of its sites' locales (any string for a schema without sites). */
+export type LocaleOf<S extends SchemaShape> = [SiteOf<S>] extends [never] ? string : SiteLocaleOf<S, SiteOf<S>>;
+
+/** An entry type with its locale typed as `TLocale`. */
+export type WithLocale<E, TLocale extends string> =
+  E extends { type: infer TType extends string; fields: infer TFields extends object } ? Entry<TType, TFields, TLocale> : never;
+
 /** The result of `resolve`: a page of one of the schema's page types, or a redirect. A missing route throws. */
-export type ResolveResult<S extends SchemaShape> = ResolvedEntry<PageEntry<S>> | ResolvedRedirect;
+export type ResolveResult<S extends SchemaShape, TLocale extends string = LocaleOf<S>> = ResolvedEntry<PageEntry<S, TLocale>, TLocale> | ResolvedRedirect<TLocale>;
 
 /** A field in the runtime `schema`: its kind and what it points to (what compiling a typed `select` needs). */
 export interface SchemaFieldInfo {
@@ -409,7 +432,7 @@ export type DraftFields<F extends object> = { [K in keyof F]: DraftField<F[K]> }
 export interface Draft<E extends AnyEntry> {
   id: string;
   type: E["type"];
-  locale: string | null;
+  locale: E["locale"] | null;
   sys: AuthoringSys;
   fields: DraftFields<E["fields"]>;
 }
@@ -420,7 +443,7 @@ export interface Draft<E extends AnyEntry> {
  * go to.
  */
 export interface FieldPatch<E extends AnyEntry> {
-  locale?: string;
+  locale?: E["locale"];
   set?: Partial<DraftFields<E["fields"]>>;
   unset?: (keyof E["fields"] & string)[];
   baseRevision?: number;

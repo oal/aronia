@@ -133,15 +133,15 @@ describe("Image", () => {
   });
 });
 
-type Article = Entry<"article", { heading: string; sections: Component<"hero", { headline: string }>[] }>;
-type LandingPage = Entry<"landingPage", { heading: string }>;
+type Article = Entry<"article", { heading: string; sections: Component<"hero", { headline: string }>[] }, "en">;
+type LandingPage = Entry<"landingPage", { heading: string }, "en">;
 interface Schema {
   types: { article: Article; landingPage: LandingPage };
   pageTypes: "article" | "landingPage";
   sites: { main: { locales: "en" } };
 }
 
-const sys = { site: "main", version: "1", status: "published" as const, title: "Hello", url: "/hello", alternates: {}, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const sys = { site: "main", version: "1", status: "published" as const, title: "Hello", url: "/hello", alternates: {}, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" as const };
 const article: Article = { id: "0195-a", type: "article", locale: "en", sys, fields: { heading: "Hello", sections: [{ key: "7Hq2", type: "hero", sys: { ref: null }, fields: { headline: "Hi" } }] } };
 
 function ArticlePage({ entry }: TemplateProps<Schema, "article">) {

@@ -188,16 +188,29 @@ Then the loop is:
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
   [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
-  change that removes or renames them is refused at startup. In development the error says that `aronia dev --reset`
-  starts over with an empty database (staging and production are never told to reset). `--reset` empties the database
+  change that removes or renames them is refused at startup. In development the error says that if `aronia dev` runs
+  this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (staging and
+  production are never told to reset). `--reset` empties the database
   before the host starts: Postgres drops and recreates the project container's `aronia` database, leaving the
   container and volume; SQLite deletes the file the host's configuration names (`ConnectionStrings:aronia` in its
   `appsettings.Development.json`, then `appsettings.json`, or the starter's `Data:Root`/`data/aronia.db`), with its
   `-wal` and `-shm` logs (a missing file is already empty), and refuses a file outside the project (resolving symlinks),
-  naming it. It loses local users, passkeys and tokens, which `aronia reset` keeps, and says so first; on a terminal it
-  asks (before anything is changed, including starting Postgres), and in a pipe or for an agent the flag is the
-  confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
-  watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
+  naming it. It loses all content, local users, passkeys and API tokens, which `aronia reset` keeps, and says so first.
+  When Postgres's container is running it counts entries, drafts, users and API tokens in one short `psql` query;
+  otherwise (SQLite, or a Postgres container that isn't running, is missing or can't be read) it says which kinds are
+  lost without counts, and for SQLite gives the file's path and size. On a terminal it asks `y/N` with those facts,
+  before anything is changed or started (including Postgres's container); in a pipe or for an agent, or with `--json`,
+  it stops before changing or starting anything with `needs_confirmation`/`confirmTokenRequired` (exit code 6), whose
+  details carry the facts and the confirm token and whose `fix` is the same command line with `--confirm <token>`;
+  `--dry-run` returns the token in `meta.confirmToken` with `meta.dryRun` without failing. The token is stateless
+  (`arc_<unix seconds>_<target hash>_<hash>`, hashing the database, its observed state and issue time) and lasts ten
+  minutes; it is a confirmation, not a security boundary, so it needn't be unforgeable. It is refused for another
+  database (`usage`/`badConfirmToken`), after expiry, or after the database changed (`conflict`/`approvalStale`);
+  single use follows from the reset changing that state (Postgres's database id, counts and event log position, or
+  its container identity and start time while it isn't running, when its volume may still hold content; SQLite's
+  database file size and last-write time with its `-wal`, which closing a host may change, asking again).
+  Uploaded files stay (`blobs.collect` removes those nothing refers to later).
+  `aronia dev` also watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
   process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
   mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
@@ -274,10 +287,7 @@ As built (M6-B):
   the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
   address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
-  front end) wired as Aspire does. `--reset` empties the database before the
-  host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
-  `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
-  touching the container or files; in a pipe or for an agent the flag confirms.
+  front end) wired as Aspire does.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
   while it waits for the first start. Before each start of the host it removes
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
@@ -304,6 +314,7 @@ One command that says what's wrong and what to run:
 - whether the installed skill is current;
 - outbox lag per consumer;
 - whether the scheduler is on, whether the database looks restored, and whether the host's connection pools fit the database's limit;
+- published redirects whose `from` has a query or fragment;
 - the Query API configuration (public or not, CORS), whether preview URLs are configured for the front end, and
   whether each site has an origin.
 
@@ -333,7 +344,10 @@ upgraded ([02](02-architecture.md#rolling-back-aronia)).
 
 As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host
-name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). From `system.status`'s `redirects`: `redirectFrom`, a `warning` for each
+published [manual redirect](03-content-model.md#routes) whose `from` has a query or fragment, naming its entry, site and `from`;
+its route still works, and editing it to leave those characters out and publishing it succeeds. When there are more than 50, another
+`redirectFrom` warning says only the first 50 are shown.
 
 ## Testing
 

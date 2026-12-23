@@ -53,7 +53,7 @@ export type Article = Entry<"article", {
   sections: (Hero | Faq)[];             // discriminated on `type`
   seo: { title: string | null; description: string | null; noIndex: boolean };
   readingMinutes: number;               // [Computed]
-}>;
+}, Locale>;
 export type Hero = Component<"hero", { headline: string; callToAction: Link | null; background: AssetStub<"image"> | null }>;
 export type Section = Hero | Faq;
 export type AnyComponent = Hero | Faq | MenuItem;
@@ -79,7 +79,7 @@ export const schema = { /* filterable/sortable fields, selection metadata */ } a
 
 The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-this-version-supports):
 
-- Per content type, `export type Article = Aronia.Entry<"article", ArticleFields>` and an `ArticleFields`
+- Per content type, `export type Article = Aronia.Entry<"article", ArticleFields, Locale>` and an `ArticleFields`
   interface with one documented property per field (title field, required, constraints, default). The packages are
   imported as namespaces (`import type * as Aronia from "@aronia-cms/client"`, `* as AroniaRichText from
   "@aronia-cms/richtext"`), so a content type can be called anything except the module's own names (`Schema`,
@@ -99,14 +99,15 @@ The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-thi
   don't change; the runtime `schema` constant already lists each reference field's `targets`.
 - Component types are `export type Hero = Aronia.Component<"hero", HeroFields>` (`key`, `type`, `sys.ref`,
   `fields`); component fields are discriminated unions (`(Faq | Hero)[]`). A standalone component type also gets
-  `HeroEntry` (`Aronia.Entry<"hero", HeroFields>`), which is what `Schema.types.hero` and `EntryType` hold. The
+  `HeroEntry` (`Aronia.Entry<"hero", HeroFields, Locale>`), which is what `Schema.types.hero` and `EntryType` hold. The
   module also writes three unions of all its component types: `AnyComponent` (all of them, the built-in `menuItem`
   included), `AnyStandaloneComponent` and `AnyEmbeddedComponent`; a shared registry is `ComponentViews<AnyComponent>`,
   and `Exclude<AnyComponent, { type: "menuItem" }>` leaves the built-in menu item out. Retired types stay in the
   unions while they are still served. Plain objects are interfaces named after the record (`SeoMeta`). Localization
   doesn't change the published shape; field docs say `Localized.`
-- `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale`, the `Schema`
-  interface that types `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
+- `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale` (a locale the host serves
+  but the generated types don't know yet still arrives at run time), the `Schema` interface that types
+  `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
   per type its kind, title field and field kinds). `manifestHash` matches the `Aronia-Schema` header. As of M5-A the
   `Schema` interface also carries what the typed query builder needs: `filters` (per type, each `[Filterable]` field
   with its kind, which decides its operators), `sorts` (per type, the `[Sortable]` fields as a union), `singletons`
@@ -265,7 +266,7 @@ generated `Schema`, with no `any`:
 - `select` is a typed object: `{ heading: true, author: { name: true }, hero: { preset: ["card"] }, sections: { hero:
   { headline: true }, quote: true }, seo: { title: true }, "*": true, sys: true }`. The result type is inferred: only
   the selected fields (all of them with `"*"`), a reference with a sub-selection becomes the entry (`Entry<"author",
-  { name: string }> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
+  { name: string }, Locale> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
   a component field's selection names component types (unnamed ones come back with empty fields, or whole with `"*":
   true`: `sections: { "*": true, hero: { headline: true } }` is `sections{*,...hero{headline}}`), rich text that embeds
   components takes the same selection of them (`body: { factBox: { source: { name: true } } }`, the document whole and
@@ -284,6 +285,15 @@ generated `Schema`, with no `any`:
   members, ids for references), the system fields (`id` with `eq ne in nin`, `type`, `locale`, `parent`, `ancestor`, the
   timestamps) and
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
+- A result's locales come from the schema: an entry's `locale`, a resolved route's `locale`, `sys.alternates`' keys and
+  the breadcrumbs' `sys.locale` are the union of the schema's sites' locales (`LocaleOf<Sites>`), and a client bound to
+  one site with `forSite(site)` (or the site named as `createClient`'s second type argument) takes that site's locales.
+  A call that names another `site` takes that site's locales, and `resolveUrl` takes every locale of the schema since the
+  URL picks the site; locale options on calls that may name a site accept any of the schema's locales. Without the schema
+  type they are `string`; the generic parameters of `Entry`, `ResolvedEntry` and `ResolvedRoute` default to `string` so
+  hand-written ones keep working, and a schema with no sites types its locales as `string`. A locale the host serves but
+  the generated types don't know yet still arrives at run time. The adapters carry the same type through `resolvePage`,
+  `loadPage` and `pageOf`.
 - `counts` is how many entries have each value of a field ([06](06-api.md#counts)): `cms.counts("article", "tags", { where,
   limit })` is `{ items: [{ value, count }], more }`. The field is a `[Filterable]` reference, reference list, list, enum or
   boolean that every listed type has (anything else is a compile error), and `value` is typed by it: a reference's stub, with
@@ -902,7 +912,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
   locale isn't another's alternate either. If a `HiddenFromSearch` callback catches a read that failed, the sitemap is sent
-  `no-store`. It holds 50 000 URLs, the format's limit, and logs a
+  `no-store`; so is it from a host that a newer model has left behind. It holds 50 000 URLs, the format's limit, and logs a
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
   preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
