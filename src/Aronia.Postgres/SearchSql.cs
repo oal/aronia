@@ -317,9 +317,9 @@ internal static class SearchSql
         var chunks = param(Sql.Int(target.Candidates * 4));
         // Without a filter the nearest-chunk scan is the HNSW index's own. With a filter, HNSW stops after
         // hnsw.max_scan_tuples tuples, so a selective filter can come back short; when the approximate scan returns
-        // fewer rows than its limit, the exact branch ranks every matching chunk (its ORDER BY adds 0 so the planner
-        // can't use the index) and its rows alone are used. A full approximate result keeps the first branch and the
-        // exact branch is a one-time filter's never-executed subplan.
+        // fewer rows than its limit, the exact branch ranks every matching chunk and its rows alone are used. Its OFFSET 0
+        // keeps the filter before the sort: the planner can't use the index, nor sort every chunk and look up each one's
+        // document in turn. A full approximate result keeps the first branch, and the exact one is never executed.
         var scan = $"""
             SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
             FROM vector_chunks k
@@ -342,9 +342,11 @@ internal static class SearchSql
                      LIMIT {chunks}
                  ),
                  exact AS (
-                     {scan}
-                       AND (SELECT count(*) FROM approx) < {chunks}
-                     ORDER BY (k.embedding {distance} {embedding}) + 0
+                     SELECT m.* FROM (
+                         {scan}
+                           AND (SELECT count(*) FROM approx) < {chunks}
+                         OFFSET 0) m
+                     ORDER BY m.distance
                      LIMIT {chunks}
                  )
                  SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
