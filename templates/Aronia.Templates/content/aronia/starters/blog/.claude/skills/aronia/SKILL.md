@@ -2,7 +2,15 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
-aronia-skill-hash: sha256:ffb0a47c5462227e4e65ad5f0f144a8e
+<!--#if (tanstack) -->
+aronia-skill-hash: sha256:8b2cc1d34388f5063c576b81100bcb57
+<!--#elseif (astro) -->
+aronia-skill-hash: sha256:d6cd9f0de06f813b5050faea43c0f80e
+<!--#elseif (razor) -->
+aronia-skill-hash: sha256:5384b0d77a99dc5fb83751a54146531f
+<!--#else -->
+aronia-skill-hash: sha256:91b32b3b9b0f0b1b718aa3f9ed97e5e1
+<!--#endif -->
 ---
 # Aronia
 
@@ -35,18 +43,111 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 The model is C# in the project named by `model` in `aronia.json`; its build writes the committed `aronia.schema.json` manifest. Save a model file while `aronia dev` runs: it rebuilds, writes the manifest and runs `aronia codegen`, which updates the front end's types.
 
 - A **page** (`[Page]`) has a URL; an **entry** (`[Entry]`) is content others refer to; a **component** (`[Component]`) lives inside a field. `[Component(Standalone = true)]` lets the same component also be an entry of its own, shared by several pages. A **plain record** groups fields with no type of its own.
-- Lists are `Components<T>`, `Refs<T>` or `IReadOnlyList<T>` of a primitive or plain record, never `IReadOnlyList<Ref<T>>`.
 - Localization is per field on pages, entries, assets and standalone components (`[Localized]` on the type or a field; `[Invariant]` on a field opts out); an embedded component or plain object's fields follow the field that holds it (`ARN0021`).
 - Shared fields go in an abstract base record; attributes such as `[Filterable]` there apply to every type deriving from it, and each gets its own index.
-- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.
 - Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.
 - The analyzer's `ARNxxxx` messages name the fix.
+
+Field types (choose the C# type; a non-nullable field needs a default or `required`, `ARN0012`; anything else is `ARN0001`):
+
+| C# field type | Kind | Not allowed / use instead |
+|---|---|---|
+| `string`, `Slug` | `text`, `slug` |  |
+| `int`, `long`, `double`, `decimal`, `bool` | `number`, `decimal`, `boolean` | `long` is accepted within ±2^53; use `decimal` or `string` beyond; `decimal` is a string on the wire; `[Range]` compares exactly |
+| `DateOnly`, `TimeOnly`, `DateTimeOffset`, `GeoPoint` | `date`, `time`, `instant`, `geo` | never `DateTime`; instants are UTC; geo is `{ lat, lng }` |
+| enum | `enum` | no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values |
+| `RichText`, `RichText<T>`, `[AllowComponents<…>]` | `richText` |  |
+| `Link` | `link` | a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>` |
+| `Ref<T>`, `Refs<T>` | `ref`, `refs` | `T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>` |
+| `Asset<T>`, `AssetBlob` | `asset`, `blob` | one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type |
+| `Component<T>`, `Components<T>` | `component`, `components` | never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets |
+| plain record, `IReadOnlyList<PlainRecord>`, `JsonElement` | `object`, `objects`, `json` | lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record |
+| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 
 For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
 
 ## The front end
 
-Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. See [Front ends](https://getaronia.com/docs/topics/front-ends.md), [Headless front ends](https://getaronia.com/docs/topics/headless.md), the [JavaScript packages reference](https://getaronia.com/docs/ref/js.md) and [Razor sites](https://getaronia.com/docs/topics/razor-sites.md).
+Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.
+
+<!--#if (tanstack) -->
+In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):
+
+```tsx
+// Example: made-up types; yours come from ../aronia.gen.
+import type { AroniaClient } from "@aronia-cms/client";
+import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/react";
+import type { Article, Hero, Locale, Quote, Schema } from "../aronia.gen";
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
+  const page = usePage(); // the resolved page, or null
+  return <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>;
+}
+export function ArticleTemplate({ entry }: { entry: Article }) {
+  const editable = useEditable();
+  return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
+}
+export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => client.batch({
+  menu: client.q.singleton("menu", { key: "main", locale }),
+  siteSettings: client.q.singleton("siteSettings", { locale }),
+});
+```
+
+<!--#elseif (astro) -->
+In this Astro project, for example (made-up types; `ComponentList` gives each view `edit` from `componentEdit`, and `pageOf`/`editableFor` are typed):
+
+`HeroView.astro`:
+```astro
+---
+import { pageOf, type ComponentViewProps } from "@aronia-cms/astro"; import type { Hero } from "./aronia.gen";
+const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
+---
+<h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
+```
+`ArticleTemplate.astro`:
+```astro
+---
+import { editableFor, type ComponentViews } from "@aronia-cms/astro"; import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+import type { Article, Hero, Quote } from "./aronia.gen";
+const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+---
+<h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+```
+`Layout.astro`:
+```astro
+---
+const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale; const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+---
+```
+
+<!--#elseif (razor) -->
+In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):
+
+`HeroView.razor`:
+```razor
+@inherits ComponentView<Hero>
+<h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
+```
+`ArticleTemplate.razor`:
+```razor
+@inherits PageTemplate<Article>
+<h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1><ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+```
+`Layout.razor`:
+```razor
+@using Aronia.Navigation
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+<nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
+@code {
+    private Menu? _menu; private SiteSettings? _settings;
+    protected override async Task OnInitializedAsync() { _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry; _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry; }
+}
+```
+
+<!--#endif -->
+See [Front ends](https://getaronia.com/docs/topics/front-ends.md), [Headless front ends](https://getaronia.com/docs/topics/headless.md), the [JavaScript packages reference](https://getaronia.com/docs/ref/js.md) and [Razor sites](https://getaronia.com/docs/topics/razor-sites.md).
 
 ## Output
 
@@ -84,7 +185,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia delete`: Delete an entry (entries.delete): it leaves the site and can be restored.
 - `aronia dev`: Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server.
 - `aronia discard`: Throw away an entry's draft in the current write target (drafts.discard): it is kept as a checkpoint first, so aronia restore-version brings it back.
-- `aronia doctor`: Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs.
+- `aronia doctor`: Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects.
 - `aronia duplicate`: Copy an entry into a new draft entry (entries.duplicate): every locale, a page with a fresh slug ({slug}-copy, -copy-2, …), after the original in a changeset.
 - `aronia env adopt`: Make a database restored from another environment this one's (environment.adopt): a new identity and outbound work on; outside production the restored API webhooks are disabled, unsent deliveries dropped, queued job runs failed, recovery requests cleared and the copy's credentials revoked (but the token making the call), confirmed with the token from a dry run.
 - `aronia env status`: The database's environment identity beside the host's, and whether it runs in restored mode (system.status).

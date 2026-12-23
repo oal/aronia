@@ -288,7 +288,7 @@ public sealed partial class McpToolset
     {
         var input = (JsonObject)args.DeepClone();
         var dryRun = AgentTools.Flag(AgentTools.Take(input, "dryRun"), "dryRun");
-        var confirmToken = (string?)AgentTools.Take(input, "confirmToken");
+        var confirmToken = AgentTools.Words(AgentTools.Take(input, "confirmToken"), "confirmToken");
         var extras = AgentTools.TakeExtras(toolName, input);
         var isRead = operation.Metadata.Effect == Effect.Read;
         var needsConfirmation = AgentTools.AsksFirst(operation);
@@ -408,7 +408,7 @@ public sealed partial class McpToolset
         var operation = _executor.Catalog.Find("schema.get")!;
         var result = Serialize(operation, (await RunAsync(actor, operation, [], false, null, ct).ConfigureAwait(false)).Result);
         var manifest = result["manifest"] as JsonObject ?? [];
-        if ((string?)args["type"] is { } key)
+        if (AgentTools.Words(args["type"], "type") is { } key)
         {
             return manifest["types"]?.AsArray().FirstOrDefault(t => (string?)t!["key"] == key)?.DeepClone().AsObject()
                 ?? throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{key}'.", "Call describe_schema without type for the list.");
@@ -420,10 +420,10 @@ public sealed partial class McpToolset
     {
         var operation = _executor.Catalog.Find("preview.createToken")!;
         // The sites this host serves, not the model's: a host may serve one of several declared sites.
-        var site = (string?)args["site"] ?? (_schema.ServedSites is [var only] ? only.Id : null)
+        var site = AgentTools.Words(args["site"], "site") ?? (_schema.ServedSites is [var only] ? only.Id : null)
             ?? throw Fail.Usage(UsageReason.BadInput, "Name the site: this host serves more than one.",
                 $"Pass site: {string.Join(", ", _schema.ServedSites.Select(s => s.Id))}.");
-        var input = new JsonObject { ["site"] = site, ["shared"] = (bool?)args["shared"] ?? true, ["changesets"] = args["changesets"]?.DeepClone() ?? new JsonArray() };
+        var input = new JsonObject { ["site"] = site, ["shared"] = args["shared"] is not { } shared || AgentTools.Flag(shared, "shared"), ["changesets"] = args["changesets"]?.DeepClone() ?? new JsonArray() };
         var created = Serialize(operation, (await RunAsync(actor, operation, input, false, null, ct).ConfigureAwait(false)).Result);
         var secret = (string?)created["secret"];
         var result = new JsonObject

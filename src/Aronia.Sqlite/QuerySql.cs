@@ -117,9 +117,10 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var target = "";
         if (counts.IsReference)
         {
+            var chain = counts.ReferenceChain ?? query.Chain;
             target = $"""
                  WHERE (SELECT {(query.Visibility is { } seen ? $"visibility_admits(t.visibility, {Param(Sql.TextArray(seen))})" : "1")}
-                        FROM {documents} t JOIN json_each({Param(Sql.TextArray(query.Chain))}) chain ON chain.value = t.locale
+                        FROM {documents} t JOIN json_each({Param(Sql.TextArray(chain))}) chain ON chain.value = t.locale
                         WHERE t.entry_id = g.value AND (t.site_id = {Param(Sql.Text(query.SiteId))} OR t.site_id IS NULL)
                         ORDER BY chain.key, t.site_id NULLS LAST LIMIT 1)
                 """;

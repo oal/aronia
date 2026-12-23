@@ -841,6 +841,20 @@ public sealed partial class RemoteMcpTests
             Assert.Equal("The arguments must be an object.", (string?)JsonNode.Parse(text)!["error"]!["message"]);
         }
 
+        // A value of another kind than the tool takes is named, too.
+        foreach (var (tool, arguments, problem) in new[]
+        {
+            ("describe_schema", """{"type":5}""", "'type' is text."),
+            ("preview_link", """{"site":["main"]}""", "'site' is text."),
+            ("preview_link", """{"site":"main","shared":"yes"}""", "'shared' is true or false."),
+            ("create_entry", """{"type":"article","fields":{},"confirmToken":7}""", "'confirmToken' is text."),
+        })
+        {
+            var (isError, text) = await CallAsync(tool, arguments);
+            Assert.True(isError, $"{tool} {arguments}: {text}");
+            Assert.Equal(("badInput", problem), ((string?)JsonNode.Parse(text)!["error"]!["reason"], (string?)JsonNode.Parse(text)!["error"]!["message"]));
+        }
+
         // A whole pair is a character like any other, and the session goes on.
         Assert.Equal((false, "Hello, 😀"), await CallAsync("greet", """{"name":"\ud83d\ude00"}"""));
         Assert.False((await CallAsync("describe_schema", """{"type":"article"}""")).IsError);

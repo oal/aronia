@@ -246,4 +246,31 @@ public sealed class ValueTests
         Assert.Equal(["nb", "en"], site.FallbackChain("nb"));
         Assert.Equal(["en"], site.FallbackChain("en"));
     }
+
+    [Fact]
+    public void A_reading_chain_follows_every_fallback_once_in_first_seen_order()
+    {
+        var schema = ContentSchema.Parse("""
+            {
+              "formatVersion": 1, "hash": "sha256:chains",
+              "sites": [
+                { "id": "chains", "locales": ["en", "nb", "nn", "de"], "defaultLocale": "en", "urlStrategy": "localePrefix",
+                  "fallbacks": { "nn": ["nb"], "nb": ["en"], "de": ["nn", "en"] } },
+                { "id": "cycle", "locales": ["en", "nb", "nn"], "defaultLocale": "en", "urlStrategy": "localePrefix",
+                  "fallbacks": { "nn": ["nb"], "nb": ["nn", "en"] } }
+              ],
+              "types": []
+            }
+            """);
+        var chains = schema.FindSite("chains")!;
+        Assert.Equal(["nn", "nb", "en"], schema.ReadingChain(chains, "nn"));
+        Assert.Equal(["nb", "en"], schema.ReadingChain(chains, "nb"));
+        Assert.Equal(["de", "nn", "en", "nb"], schema.ReadingChain(chains, "de"));
+        Assert.Equal(["en"], schema.ReadingChain(chains, "en"));
+        var cycle = schema.FindSite("cycle")!;
+        Assert.Equal(["nn", "nb", "en"], schema.ReadingChain(cycle, "nn"));
+        Assert.Equal(["nb", "nn", "en"], schema.ReadingChain(cycle, "nb"));
+        Assert.Equal(["nb", "en"], schema.ReadingChain("chains", "nb"));
+        Assert.Equal(["nb", "en"], schema.ReadingChain((string?)null, "nb"));
+    }
 }

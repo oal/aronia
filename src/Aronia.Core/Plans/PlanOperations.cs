@@ -258,7 +258,8 @@ internal static class PlanExecutor
 
         var published = false;
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
-        var hasContent = drafts.Count > 0 || (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        var changes = await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false);
+        var hasContent = drafts.Count > 0 || changes.Count > 0;
         if (hasContent && createdHere && !plan.Publish && plan.Changeset?.Id is null && await RepeatsSharedDraftsAsync(ctx, changesetId, drafts, ct).ConfigureAwait(false))
         {
             // Each apply would leave another changeset for review that holds only what the shared drafts already have.
@@ -272,6 +273,11 @@ internal static class PlanExecutor
             await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
             ctx.DiscardEvents(changesetId);
             return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = CapWarnings(warnings) };
+        }
+        if (!createdHere && hasContent
+            && await UnnamedEntriesAsync(ctx, plan, changesetId, [.. results.Select(r => r.Entry)], changes, plan.Publish, ct).ConfigureAwait(false) is { } unnamed)
+        {
+            warnings.Add(unnamed);
         }
         if (plan.Publish && hasContent)
         {
@@ -320,6 +326,73 @@ internal static class PlanExecutor
         }
         var rest = warnings.Count - max;
         return [.. warnings.Take(max), new WriteWarning("moreWarnings", null, $"{rest} more warning(s) were not shown.") { Count = rest }];
+    }
+
+    /// <summary>The most entries an <c>unnamedEntries</c> warning names; <c>count</c> has the total.</summary>
+    internal const int MaxNamedUnnamedEntries = 10;
+
+    /// <summary>Whether a create step makes an entry with a fresh id (no key or id to name it by on another apply).</summary>
+    internal static bool IsKeylessCreate(PlanStep step) =>
+        step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null;
+
+    /// <summary>
+    /// Warns for entries the changeset created that no step of the plan names or touches; an edit of an entry that
+    /// existed before the changeset isn't a leftover. Lists type and id only (the changeset view shows titles under
+    /// the reader's rights), removes and refuses nothing.
+    /// </summary>
+    internal static async ValueTask<WriteWarning?> UnnamedEntriesAsync(OperationContext ctx, PlanDocument plan, Guid changesetId,
+        IReadOnlyCollection<Guid> touched, IReadOnlyList<ChangeRow> changes, bool published, CancellationToken ct)
+    {
+        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Distinct().ToList();
+        if (created.Count == 0)
+        {
+            return null;
+        }
+        var named = new HashSet<Guid>([.. touched, .. NamedIds(plan, new PlanNames(plan))]);
+        var unnamed = created.Where(id => !named.Contains(id)).Order().ToList();
+        if (unnamed.Count == 0)
+        {
+            return null;
+        }
+        var shown = unnamed.Take(MaxNamedUnnamedEntries).ToList();
+        var heads = await ctx.Content.GetEntryHeadsAsync(shown, ct).ConfigureAwait(false);
+        var count = unnamed.Count;
+        var listed = string.Join(", ", shown.Select(id => $"{(heads.TryGetValue(id, out var head) ? head.Type : "entry")} ({id})"));
+        if (shown.Count < count)
+        {
+            listed += $", and {count - shown.Count} more";
+        }
+        var message = $"The changeset also {(published ? "held" : "holds")} {count} {(count == 1 ? "entry" : "entries")} created in this changeset that this plan doesn't name: {listed}. " +
+            (published
+                ? $"They were published with it. To leave one out next time, apply the plan with publish: false, show the changeset with aronia cs show {changesetId}, and take it out with changesets.removeEntry before publishing."
+                : $"Show the changeset with aronia cs show {changesetId} (changesets.get); take one out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>).");
+        return new WriteWarning("unnamedEntries", null, message)
+        {
+            Count = count,
+            Entries = shown,
+        };
+    }
+
+    /// <summary>Every entry the plan names or touches: its create steps' ids, targets, parents, neighbours, assets and references.</summary>
+    private static IEnumerable<Guid> NamedIds(PlanDocument plan, PlanNames names)
+    {
+        Guid IdOf(string key) => names.IdOf(key);
+        var creates = CreateSteps(plan, names);
+        foreach (var step in plan.Steps)
+        {
+            if (step.Action == "create" && (step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
+            {
+                yield return id;
+            }
+            foreach (var asset in AssetValues(step.Fields))
+            {
+                yield return AssetId(asset.Sha256, IdOf);
+            }
+            foreach (var referenced in Referenced(step, names, creates))
+            {
+                yield return referenced;
+            }
+        }
     }
 
     /// <summary>
