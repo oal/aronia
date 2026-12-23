@@ -168,14 +168,18 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
-            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
+            if (step.Check == SchemaCheck.FormerType && !await HasFormerTypeAsync(ctx, step, applied, ct).ConfigureAwait(false))
+            {
+                continue;
+            }
+            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.MergedObjects or SchemaCheck.MergedMembers or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
     }
 
     /// <summary>The key a type's entries are stored under before the plan applies (its earlier key when the plan renames it).</summary>
     private static string StoredKey(SchemaPlan plan, string type) =>
-        plan.Steps.FirstOrDefault(s => s.Kind == SchemaStepKind.Rename && s.Type == type && s.Field is null)?.From ?? type;
+        plan.Steps.FirstOrDefault(s => s.Kind == SchemaStepKind.Rename && s.Type == type && s.Field is null && s.Check != SchemaCheck.FormerType)?.From ?? type;
 
     private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, IReadOnlyCollection<Guid>? refused, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
@@ -426,6 +430,24 @@ internal static class SchemaAnalysis
         return false;
     }
 
+    /// <summary>Whether any version or draft has a component of a step's former type, under any key that reads as it, and with a value under the step's field when it has one.</summary>
+    private static async ValueTask<bool> HasFormerTypeAsync(OperationContext ctx, SchemaStep step, ContentSchema applied, CancellationToken ct)
+    {
+        var named = string.Join(" || ", applied.History.TypeKeysReadAs(step.From!).SelectMany(k => new[] { $"@.\"type\" == \"{k}\"", $"@.\"componentType\" == \"{k}\"" }));
+        var paths = step.Field is null ? [""] : applied.History.FormerFieldKeys(step.From!, step.Field).Select(k => $" ? (exists(@.\"{k}\"))").ToArray();
+        foreach (var type in applied.Types.Where(t => t.CanBeEntry))
+        {
+            foreach (var path in paths)
+            {
+                if (await ctx.Content.HasStoredValuesAsync(type.Key, $"$.** ? ({named}).\"fields\"{path}", ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static async ValueTask<bool> HasInObjectsAsync(OperationContext ctx, ContentSchema applied, IReadOnlyList<string> objects, IEnumerable<string> keys, CancellationToken ct, string? member = null)
     {
         foreach (var obj in objects)
@@ -507,7 +529,7 @@ internal static class SchemaAnalysis
     {
         var refused = new Dictionary<SchemaStep, HashSet<Guid>>(ReferenceEqualityComparer.Instance);
         // The entries still have the keys of before the plan, which may rename their types.
-        var renamed = plan.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null }).ToDictionary(s => s.From!, s => s.Type!, StringComparer.Ordinal);
+        var renamed = plan.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Type: not null, Field: null, From: not null, Check: not SchemaCheck.FormerType }).ToDictionary(s => s.From!, s => s.Type!, StringComparer.Ordinal);
         var targetTypes = new Dictionary<Guid, string?>();
         // Values whose stored types don't say whether their references are allowed: checked once their targets are read, a page at a time.
         var doubtful = new List<(Guid Entry, FieldSite Site)>();

@@ -203,6 +203,9 @@ internal enum SchemaCheck
     /// </summary>
     FormerMember,
 
+    /// <summary>Embedded components of a removed type that a type has from this plan on (#419), with a value under <see cref="SchemaStep.Field"/> when the step has one: with none, the step isn't in the plan.</summary>
+    FormerType,
+
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
 }
@@ -612,13 +615,15 @@ public static class SchemaPlanner
                     Actions = actions,
                 });
             }
+            PlanFormerTypes(applied, previous, type, code, history, steps);
             if (previous is null)
             {
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s){RetiredNeeds.OfType(code, type)}",
-                    Actions = [.. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
+                    // Components from when the model had the type before are its own again.
+                    Actions = [.. applied?.History.RemovedType(type.Key) is null ? [] : RewriteEmbedding(code, type.Key, null), .. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
                 });
                 continue;
             }
@@ -642,6 +647,69 @@ public static class SchemaPlanner
             }
         }
         return renames;
+    }
+
+    /// <summary>
+    /// The components of removed component types that are a type's from this plan on (#419): those of one it names with <c>[RenamedFrom]</c> (by the key that one had last), of one whose key it is renamed
+    /// to, and its own when it comes back. Another type's are refused where a stored value could read as something else: nothing stored says which type wrote it once both are one.
+    /// </summary>
+    private static void PlanFormerTypes(ContentSchema? applied, ContentTypeSchema? previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, List<SchemaStep> steps)
+    {
+        if (applied is null || !type.IsComponent)
+        {
+            return;
+        }
+        var named = type.RenamedFrom.Where(k => k != previous?.Key && history.Data.Types?.GetValueOrDefault(k) == type.Key &&
+            (previous is null || applied.History.Data.Types?.GetValueOrDefault(k) != previous.Key) &&
+            (history.Data.TypesTaken?.GetValueOrDefault(k) is not [.., var last] || last.Fields.Contains(type.Key)));
+        var left = applied.History.RemovedType(type.Key);
+        foreach (var former in left is null ? named : named.Prepend(type.Key))
+        {
+            var was = applied.FindType(former) ?? applied.History.RemovedType(former);
+            if (!(former == type.Key && previous is null) && Differs(former, was) is { } why)
+            {
+                steps.Add(Unsupported(type.Key, null, $"Read the components of the removed type '{former}' as '{type.Key}': {why}, so stored values could be read as something else (" + (former == type.Key
+                    ? $"rename '{previous!.Key}' to a key no removed type had)"
+                    : $"have the component type '{former}' again with the fields it had last, leave it out of [RenamedFrom], and move its components to '{type.Key}' with a content migration)")) with { From = former, Check = SchemaCheck.FormerType });
+                continue;
+            }
+            if (former != type.Key)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Rename, Type = type.Key, From = former, ConsumerSafe = previous is not null, ExpandCompatible = previous is not null, Check = SchemaCheck.FormerType,
+                    Description = $"Rename the former component type '{former}' to '{type.Key}' (embedded components still stored as '{former}' are rewritten in drafts and documents and served under the new key)",
+                    Actions = RewriteEmbedding(code, type.Key, null),
+                });
+            }
+            steps.AddRange(type.Lacks(was!).Select(field => new SchemaStep
+            {
+                Kind = SchemaStepKind.Prune, Type = type.Key, Field = field, From = former, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.FormerType,
+                Description = $"Remove '{field}' from the components of the removed type '{former}' ('{type.Key}' has no such field; versions keep their history)",
+            }));
+        }
+
+        string? Differs(string former, ContentTypeSchema? was)
+        {
+            if (was is null)
+            {
+                return "what fields it had isn't recorded";
+            }
+            // Until now, or in this plan.
+            if (applied.History.HasFieldHistory(former) || applied.History.HasFieldHistory(previous?.Key ?? type.Key) || type.Fields.Any(f => f.RenamedFrom.Count > 0) ||
+                ((previous ?? left) is { } own && type.Lacks(own).Any()))
+            {
+                return "one of them has had a field key renamed, removed or used again";
+            }
+            if (was.Fields.FirstOrDefault(f => type.FindField(f.Key) is { } its && !(f.SameKind(its) && f.Manifest.Object == its.Manifest.Object && EnumOf(f) == EnumOf(its))) is { } other)
+            {
+                return $"their fields '{other.Key}' hold values of different kinds, classes or enums";
+            }
+            return applied.History.Data.MembersTaken?.ContainsKey(former) == true || history.Data.MembersTaken?.ContainsKey(type.Key) == true
+                ? "an enum member's key in one of them has gone to another member" : null;
+        }
+
+        static string? EnumOf(FieldSchema field) => (field.Item ?? field).Manifest.Enum;
     }
 
     private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps)
