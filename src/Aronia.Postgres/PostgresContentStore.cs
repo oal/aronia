@@ -107,10 +107,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             $"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
             MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         var last = (await ListAsync(
-            $"SELECT DISTINCT ON (v.entry_id, v.locale) {Columns(VersionColumns, "v")} FROM versions v " +
+            // Chosen first, so that only the last version's data is read and cut, however long the history is.
+            $"SELECT {Columns(VersionColumns, "v")} FROM (SELECT DISTINCT ON (v.entry_id, v.locale) v.* FROM versions v " +
             "JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale " +
             "WHERE p.entry_id = ANY($1) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published' " +
-            "ORDER BY v.entry_id, v.locale, v.number DESC",
+            "ORDER BY v.entry_id, v.locale, v.number DESC) v",
             MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         // Placements and drafted places in one read: a tree page has one or the other.
         var places = await ListAsync(
