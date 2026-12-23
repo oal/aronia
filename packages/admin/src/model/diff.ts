@@ -2,7 +2,7 @@
 // content model when the manifest names the field, else from its shape), which top-level rich-text blocks changed,
 // which components (by key) were added, removed, changed or moved, and which entries it references.
 import type { JsonValue } from "@aronia-cms/client";
-import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText } from "@aronia-cms/richtext";
+import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
 
 export type JsonObject = { [key: string]: JsonValue };
 
@@ -151,7 +151,22 @@ export type RichTextRow =
   | { kind: "same"; blocks: RichBlock[] }
   | { kind: "edited"; before: RichBlock; after: RichBlock; spans: InlineSpan[] }
   | { kind: "removed"; block: RichBlock }
-  | { kind: "added"; block: RichBlock };
+  | { kind: "added"; block: RichBlock }
+  | { kind: "table"; before: TableNode; after: TableNode; rows: TableRowDiff[] };
+
+/** A table cell of a changed table row: a changed cell's words diffed, or a removed or added cell whole. */
+export type TableCellDiff =
+  | { kind: "same"; before: TableHeaderNode | TableCellNode; after: TableHeaderNode | TableCellNode }
+  | { kind: "edited"; before: TableHeaderNode | TableCellNode; after: TableHeaderNode | TableCellNode; spans: InlineSpan[] }
+  | { kind: "removed"; cell: TableHeaderNode | TableCellNode }
+  | { kind: "added"; cell: TableHeaderNode | TableCellNode };
+
+/** One row of a paired table: unchanged, changed in place cell by cell, removed or added. */
+export type TableRowDiff =
+  | { kind: "same"; before: TableRowNode; after: TableRowNode }
+  | { kind: "edited"; before: TableRowNode; after: TableRowNode; cells: TableCellDiff[] }
+  | { kind: "removed"; row: TableRowNode }
+  | { kind: "added"; row: TableRowNode };
 
 /**
  * How much comparing a rich-text change may cost, in cells of the longest-common-subsequence table (the lengths' product,
@@ -251,33 +266,217 @@ function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token) {
   else spans.push({ op, text: token.text, marks: token.marks });
 }
 
+/** A token's step in an inline diff: kept, inserted or deleted. */
+interface Step {
+  op: "same" | "ins" | "del";
+  token: Token;
+}
+
+function isWordToken(token: Token): boolean {
+  return !token.hardBreak && !/^\s+$/.test(token.text);
+}
+
+/**
+ * Turns a token-level alignment into spans, folding an unchanged run of fewer than 3 words between two edits into
+ * the edit around it (so small gaps don't turn a sentence into confetti): a run between two deletions is deleted,
+ * one between two insertions inserted, and one between a deletion and an insertion appears on both sides.
+ */
+function spansOf(steps: readonly Step[]): InlineSpan[] {
+  interface Segment {
+    kind: "same" | "edit";
+    steps: Step[];
+    words: number;
+  }
+  const segments: Segment[] = [];
+  for (const step of steps) {
+    const kind = step.op === "same" ? "same" : "edit";
+    const last = segments[segments.length - 1];
+    if (last && last.kind === kind) {
+      last.steps.push(step);
+      if (kind === "same" && isWordToken(step.token)) last.words++;
+    } else segments.push({ kind, steps: [step], words: kind === "same" && isWordToken(step.token) ? 1 : 0 });
+  }
+  const fold = segments.map((seg, i) => seg.kind === "same" && seg.words < 3 && i > 0 && i < segments.length - 1 && segments[i - 1]!.kind === "edit" && segments[i + 1]!.kind === "edit");
+  const spans: InlineSpan[] = [];
+  let cluster: Step[] = [];
+  const flush = () => {
+    if (cluster.length === 0) return;
+    const hasDel = cluster.some((s) => s.op === "del");
+    const hasIns = cluster.some((s) => s.op === "ins");
+    const emit = (op: "del" | "ins") => {
+      for (const step of cluster) {
+        if (step.op === op || (step.op === "same" && (op === "del" ? hasDel : hasIns))) pushSpan(spans, op, step.token);
+      }
+    };
+    if (hasDel) emit("del");
+    if (hasIns) emit("ins");
+    cluster = [];
+  };
+  segments.forEach((seg, i) => {
+    if (seg.kind === "same" && !fold[i]) {
+      flush();
+      for (const step of seg.steps) pushSpan(spans, "same", step.token);
+      return;
+    }
+    for (const step of seg.steps) cluster.push(seg.kind === "same" ? { op: "same", token: step.token } : step);
+  });
+  flush();
+  return spans;
+}
+
+function stepsOf(a: readonly Token[], b: readonly Token[], pairs: readonly [number, number][]): Step[] {
+  const steps: Step[] = [];
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
+    while (i < pi) steps.push({ op: "del", token: a[i++]! });
+    while (j < pj) steps.push({ op: "ins", token: b[j++]! });
+    if (pi < a.length) {
+      steps.push({ op: "same", token: b[pj]! });
+      i++;
+      j++;
+    }
+  }
+  return steps;
+}
+
+interface WordDiff {
+  spans: InlineSpan[];
+  /** Words kept, and the most words either side has. */
+  kept: number;
+  words: number;
+}
+
+/**
+ * A word diff of two token lists, or null when comparing them would cost more than `cells` or the remaining budget.
+ * The cost is taken from `budget` when the comparison ran.
+ */
+function wordsOf(a: readonly Token[], b: readonly Token[], limits: DiffLimits, budget: { left: number }): WordDiff | null {
+  const cost = { cells: 0 };
+  const pairs = lcsWithin(a.map(tokenKey), b.map(tokenKey), Math.min(limits.cells, budget.left), cost);
+  if (pairs === null) return null;
+  budget.left -= cost.cells;
+  return {
+    spans: spansOf(stepsOf(a, b, pairs)),
+    kept: pairs.filter(([i]) => isWord(a[i]!)).length,
+    words: Math.max(a.filter(isWord).length, b.filter(isWord).length),
+  };
+}
+
 /**
  * Two text blocks diffed word by word, or null when they aren't worth pairing (fewer than a third of the words kept)
  * or comparing them would cost more than `cells` (the cost is taken from `budget`).
  */
 function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }): InlineSpan[] | null {
-  const a = tokensOf(before);
-  const b = tokensOf(after);
+  const diff = wordsOf(tokensOf(before), tokensOf(after), limits, budget);
+  if (diff === null) return null;
+  if (diff.words > 0 && diff.kept * 3 < diff.words) return null;
+  return diff.spans;
+}
+
+type Cell = TableHeaderNode | TableCellNode;
+
+function rowsOf(table: TableNode): TableRowNode[] {
+  return Array.isArray(table.content) ? table.content.filter((row): row is TableRowNode => isObject(row as unknown as JsonValue) && (row as { type?: unknown }).type === "tableRow" && Array.isArray((row as { content?: unknown }).content)) : [];
+}
+
+function cellsOf(row: TableRowNode): Cell[] {
+  return row.content.filter((cell): cell is Cell => isObject(cell as unknown as JsonValue) && ((cell as { type?: unknown }).type === "tableHeader" || (cell as { type?: unknown }).type === "tableCell"));
+}
+
+/** A cell's inline content (its text blocks' tokens, broken up between blocks), or null when it holds more than text blocks. */
+function cellTokens(cell: Cell): Token[] | null {
+  const content = (cell as unknown as { content?: JsonValue }).content;
+  if (!Array.isArray(content)) return null;
+  const tokens: Token[] = [];
+  for (const block of content as unknown as RichBlock[]) {
+    if (!block || !TEXT_BLOCKS.has(block.type)) return null;
+    if (tokens.length > 0) tokens.push({ text: "\n", marks: [], hardBreak: true });
+    tokens.push(...tokensOf(block));
+  }
+  return tokens;
+}
+
+function canonicalCell(cell: Cell): string {
+  return canonical(cell as unknown as JsonValue);
+}
+
+type RowResult = TableRowDiff | null | "limit";
+
+/** A changed row paired in place: each cell either unchanged or word-diffed; null when not similar enough, "limit" when a limit was hit. */
+function diffRow(before: TableRowNode, after: TableRowNode, limits: DiffLimits, budget: { left: number }): RowResult {
+  const a = cellsOf(before);
+  const b = cellsOf(after);
+  if (a.length !== b.length) return null;
+  let kept = 0;
+  let words = 0;
+  const cells: TableCellDiff[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (canonicalCell(x) === canonicalCell(y)) {
+      const tokens = cellTokens(y);
+      const count = tokens ? tokens.filter(isWord).length : 0;
+      kept += count;
+      words += count;
+      cells.push({ kind: "same", before: x, after: y });
+      continue;
+    }
+    // A cell that isn't plain text blocks (or changed cell type or cell attributes) is shown as a changed row whole.
+    if (x.type !== y.type || canonical(((x as unknown as { attrs?: JsonValue }).attrs ?? null) as JsonValue) !== canonical(((y as unknown as { attrs?: JsonValue }).attrs ?? null) as JsonValue)) return null;
+    const ta = cellTokens(x);
+    const tb = cellTokens(y);
+    if (ta === null || tb === null) return null;
+    const diff = wordsOf(ta, tb, limits, budget);
+    if (diff === null) return "limit";
+    kept += diff.kept;
+    words += diff.words;
+    cells.push({ kind: "edited", before: x, after: y, spans: diff.spans });
+  }
+  if (words > 0 && kept * 3 < words) return null;
+  return { kind: "edited", before, after, cells };
+}
+
+/**
+ * A removed and an added table diffed by row (LCS on rows), then unpaired rows paired in place when similar enough and
+ * diffed cell by cell word by word. Null (fall back to whole tables) when the column count differs or a limit is hit.
+ */
+function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budget: { left: number }): TableRowDiff[] | null {
+  const a = rowsOf(before);
+  const b = rowsOf(after);
+  const columns = cellsOf(a[0] ?? ({ content: [] } as unknown as TableRowNode)).length;
+  if (columns === 0 || a.some((r) => cellsOf(r).length !== columns) || b.some((r) => cellsOf(r).length !== columns)) return null;
+  // The rows' canonical forms include their cells (and attributes): equal rows are kept unchanged.
   const cost = { cells: 0 };
-  const pairs = lcsWithin(a.map(tokenKey), b.map(tokenKey), Math.min(limits.cells, budget.left), cost);
+  const pairs = lcsWithin(a.map((r) => canonical(r as unknown as JsonValue)), b.map((r) => canonical(r as unknown as JsonValue)), Math.min(limits.cells, budget.left), cost);
   if (pairs === null) return null;
   budget.left -= cost.cells;
-  const kept = pairs.filter(([i]) => isWord(a[i]!)).length;
-  const words = Math.max(a.filter(isWord).length, b.filter(isWord).length);
-  if (words > 0 && kept * 3 < words) return null;
-  const spans: InlineSpan[] = [];
+  const rows: TableRowDiff[] = [];
   let i = 0;
   let j = 0;
   for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
-    while (i < pi) pushSpan(spans, "del", a[i++]!);
-    while (j < pj) pushSpan(spans, "ins", b[j++]!);
-    if (pi < a.length) {
-      pushSpan(spans, "same", b[pj]!);
-      i++;
-      j++;
+    const removed = a.slice(i, pi);
+    const added = b.slice(j, pj);
+    const n = Math.max(removed.length, added.length);
+    for (let k = 0; k < n; k++) {
+      const r = removed[k];
+      const d = added[k];
+      if (r && d) {
+        const paired = diffRow(r, d, limits, budget);
+        if (paired === "limit") return null;
+        if (paired !== null) rows.push(paired);
+        else {
+          rows.push({ kind: "removed", row: r });
+          rows.push({ kind: "added", row: d });
+        }
+      } else if (r) rows.push({ kind: "removed", row: r });
+      else if (d) rows.push({ kind: "added", row: d });
     }
+    if (pi < a.length) rows.push({ kind: "same", before: a[pi]!, after: b[pj]! });
+    i = pi + 1;
+    j = pj + 1;
   }
-  return spans;
+  return rows;
 }
 
 /** Whether a removed and an added block can be shown as one edited in place: text blocks of one type and attributes. */
@@ -316,6 +515,13 @@ export function diffRichText(before: JsonValue, after: JsonValue, limits: DiffLi
     for (let k = 0; k < n; k++) {
       const r = removed[k];
       const d = added[k];
+      if (r && d && r.type === "table" && d.type === "table") {
+        const rowsDiff = diffTable(r as unknown as TableNode, d as unknown as TableNode, limits, budget);
+        if (rowsDiff !== null) {
+          rows.push({ kind: "table", before: r as unknown as TableNode, after: d as unknown as TableNode, rows: rowsDiff });
+          continue;
+        }
+      }
       const spans = r && d && pairable(r, d) ? diffWords(r, d, limits, budget) : null;
       if (r && d && spans) rows.push({ kind: "edited", before: r, after: d, spans });
       else {

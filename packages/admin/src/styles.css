@@ -2146,9 +2146,6 @@ table.list tbody tr:hover td {
 .block-removed {
   background: var(--removed);
   border-left-color: var(--removed-line);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  text-decoration-color: var(--removed-line);
 }
 .block p {
   margin: 2px 0;
@@ -2191,6 +2188,61 @@ table.list tbody tr:hover td {
   border-left: 3px solid var(--border-strong);
   padding-left: var(--space-2);
 }
+/* Tables in a diff: break words at need without letting columns collapse (table-layout fixed keeps them from making
+   the page scroll sideways on a phone), and fold unchanged rows into one line. */
+.rich-diff table,
+.diff-table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow-wrap: break-word;
+  font-size: var(--text-sm);
+}
+.rich-diff :where(th, td),
+.diff-table :where(th, td) {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.rich-diff :where(th, td) > :first-child,
+.diff-table :where(th, td) > :first-child {
+  margin-top: 0;
+}
+.rich-diff :where(th, td) > :last-child,
+.diff-table :where(th, td) > :last-child {
+  margin-bottom: 0;
+}
+.diff-table {
+  margin: var(--space-2) 0;
+}
+.diff-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.diff-table-row-removed > *,
+.diff-table-removed > * {
+  background: var(--removed);
+}
+.diff-table-row-removed > :first-child,
+.diff-table-removed > :first-child {
+  box-shadow: inset 3px 0 0 var(--removed-line);
+}
+.diff-table-added > * {
+  background: var(--added);
+}
+.diff-table-added > :first-child {
+  box-shadow: inset 3px 0 0 var(--added-line);
+}
+.diff-table-fold td {
+  padding: 3px 0;
+  border-bottom: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
 .block-same {
   margin: var(--space-1) 0;
   color: var(--text-2);
@@ -6048,9 +6100,10 @@ a.button:hover {
   font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
 }
-.compare-entry-meta {
+.compare-entry-type {
   color: var(--text-3);
   font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
 }
 .compare-entry-badges {
   display: flex;
@@ -6062,6 +6115,45 @@ a.button:hover {
   display: grid;
   gap: var(--space-1);
   padding: 0 var(--space-3) var(--space-3) calc(var(--space-4) + 28px);
+}
+.compare-uses {
+  display: grid;
+  gap: var(--space-1);
+}
+.compare-uses-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.compare-uses-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.compare-uses-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.compare-uses-toggle .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.compare-uses-body {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border);
 }
 .compare-page {
   display: grid;
@@ -6083,10 +6175,20 @@ a.button:hover {
   border-color: var(--border-strong);
   background: var(--surface);
 }
+.compare-page-title {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
 .compare-page-path {
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  color: var(--text-3);
   overflow-wrap: anywhere;
+}
+.compare-page-own .compare-page-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text);
 }
 .compare-page-via,
 .compare-pages-note {
@@ -6187,6 +6289,47 @@ a.button:hover {
   color: var(--text-2);
   font: var(--text-xs) / 1.5 var(--font-mono);
 }
+.compare-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.compare-step-text {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.compare-step-button {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.button.compare-next-reviewed {
+  margin-left: auto;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.button.compare-next-reviewed[data-hovered],
+.button.compare-next-reviewed[data-pressed] {
+  background: var(--accent-soft-hover, var(--hover));
+}
+/* The change being reviewed in the diff (the text column or the drawer), marked and scrolled to. */
+.compare [data-change-key] {
+  scroll-margin-top: 16px;
+}
+.compare [data-change-current] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.compare tr[data-change-current] {
+  outline: none;
+}
+.compare tr[data-change-current] > * {
+  background: var(--accent-soft);
+}
 .compare-unsynced {
   display: flex;
   flex-basis: 100%;
@@ -6201,18 +6344,55 @@ a.button:hover {
   height: 16px;
   flex: none;
 }
+.compare-workspace {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.compare-workspace[data-loading] {
+  place-items: center;
+}
+.compare-workspace[data-view="both"] {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+.compare-diff-pane {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+}
+.compare-diff-body {
+  max-width: 88ch;
+  padding: var(--space-4) var(--space-5) 120px;
+}
+.compare-workspace[data-view="both"] .compare-diff-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.compare-workspace[data-view="both"] .compare-frames {
+  padding: 0;
+}
 .compare-frames {
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   min-height: 240px;
+  height: 100%;
   padding: var(--space-3);
 }
-.compare-frames[data-flip] {
+.compare-frames[data-flip],
+.compare-frames[data-single] {
   grid-template-columns: minmax(0, 1fr);
 }
-.compare-frames[data-flip] > .compare-frame {
+.compare-frames[data-flip] > .compare-frame,
+.compare-frames[data-single] > .compare-frame {
   grid-area: 1 / 1;
 }
 .compare-frames-empty {
@@ -6456,8 +6636,14 @@ a.published-entry-title:hover {
     min-height: 70vh;
     padding: var(--space-2);
   }
+  .compare-diff-body {
+    padding: var(--space-3) var(--space-3) 90px;
+  }
   .compare-drawer[data-open] {
     height: auto;
+  }
+  .compare-workspace[data-view="both"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .fs-missing {
@@ -8486,6 +8672,18 @@ a.asset-card:focus-visible {
 }
 .published-entry-head > .entry-tick {
   margin-left: var(--space-2);
+}
+.cs-entry-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.published-entry .cs-entry-body {
+  gap: var(--space-2);
+}
+.cs-entry-fold {
+  color: var(--text-2);
+  font-size: var(--text-sm);
 }
 .cs-entry-summary {
   margin: calc(-1 * var(--space-2)) 0 0;

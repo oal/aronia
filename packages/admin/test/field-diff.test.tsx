@@ -216,3 +216,41 @@ describe("the diff's labels", () => {
     expectNoKeys((container.textContent ?? "").replace(/key \w+/g, ""));
   });
 });
+
+describe("rich-text tables in a diff", () => {
+  const cell = (type: "tableHeader" | "tableCell", text: string) => ({ type, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+  const table = (...rows: string[][]) => ({
+    type: "table",
+    content: rows.map((row, i) => ({ type: "tableRow", content: row.map((text) => cell(i === 0 ? "tableHeader" : "tableCell", text)) })),
+  });
+
+  it("shows the header row, folds unchanged rows into how many, and marks a changed cell word by word", () => {
+    const before = { type: "doc", attrs: { schemaVersion: 1 }, content: [table(["Name", "Value"], ["Alpha", "One"], ["Beta", "Two"], ["Gamma", "Three"])] };
+    const after = { type: "doc", attrs: { schemaVersion: 1 }, content: [table(["Name", "Value"], ["Alpha", "One"], ["Beta", "Two changed"], ["Gamma", "Three"])] };
+    const { container } = show("en", [{ path: "body", before, after }]);
+    const tableEl = container.querySelector(".diff-table") as HTMLElement;
+    expect(tableEl).not.toBeNull();
+    const rows = [...tableEl.querySelectorAll("tr")];
+    // Header row, a fold, the changed row, and another fold.
+    expect(rows.map((r) => r.className)).toEqual(["diff-table-row diff-table-same", "diff-table-fold", "diff-table-row diff-table-edited", "diff-table-fold"]);
+    expect(rows[0]!.textContent).toContain("Name");
+    expect(rows[1]!.textContent).toBe("1 unchanged row");
+    expect(rows[3]!.textContent).toBe("1 unchanged row");
+    expect(rows[2]!.querySelector("ins")?.textContent).toBe(" changed");
+    expect(rows[2]!.querySelectorAll("td")).toHaveLength(2);
+    expect(tableEl.textContent).not.toContain("Alpha");
+  });
+
+  it("marks a row removed whole without striking its text through", () => {
+    const before = { type: "doc", attrs: { schemaVersion: 1 }, content: [table(["A", "B"], ["Old one", "Old two"], ["Keep", "Here"])] };
+    const after = { type: "doc", attrs: { schemaVersion: 1 }, content: [table(["A", "B"], ["New three", "New four"], ["Keep", "Here"])] };
+    const { container } = show("en", [{ path: "body", before, after }]);
+    const removed = container.querySelector("tr.diff-table-removed") as HTMLElement;
+    expect(removed).not.toBeNull();
+    expect(removed.querySelector("del")).toBeNull();
+    expect(removed.textContent).toContain("Old one");
+    expect(container.querySelector("tr.diff-table-added")?.textContent).toContain("New three");
+    // The removed row keeps its background/bar through the cell, and its accessible label.
+    expect(removed.getAttribute("aria-label")).toBe("Removed");
+  });
+});

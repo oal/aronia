@@ -30,7 +30,7 @@ describe("diffRichText", () => {
   it("pairs an edited paragraph with the one it replaced and diffs it word by word, unchanged runs together", () => {
     const rows = diffRichText(doc(p("Intro"), p("One"), p("The quick brown fox jumps"), p("End")), doc(p("Intro"), p("One"), p("The quick red fox jumps high"), p("End")));
     expect(kinds(rows)).toEqual(["same:2", "edited", "same:1"]);
-    expect(inline(rows[1])).toBe("The quick [-brown][+red] fox jumps[+ high]");
+    expect(inline(rows[1])).toBe("The quick [-brown fox jumps][+red fox jumps high]");
   });
 
   it("keeps blocks whole when they share too few words, differ in type or attributes, or were only added", () => {
@@ -182,5 +182,71 @@ describe("humanizeKey", () => {
     expect(humanizeKey("pageURLPrefix")).toBe("Page URL prefix");
     expect(humanizeKey("items[2].heading")).toBe("items[2].heading");
     expect(humanizeKey("seo.title")).toBe("seo.title");
+  });
+});
+
+describe("rich-text tables and short unchanged runs", () => {
+  const cell = (type: "tableHeader" | "tableCell", text: string): JsonValue => ({ type, content: [p(text)] });
+  const table = (rows: string[][], header = true): JsonValue => ({
+    type: "table",
+    content: rows.map((row, i) => ({ type: "tableRow", content: row.map((text) => cell(header && i === 0 ? "tableHeader" : "tableCell", text)) })),
+  });
+
+  it("pairs a removed and an added table by row, then diffs a changed cell word by word", () => {
+    const before = doc(table([["Name", "Value"], ["Alpha", "One"], ["Beta", "Two"], ["Gamma", "Three"]]));
+    const after = doc(table([["Name", "Value"], ["Alpha", "One"], ["Beta", "Two changed"], ["Gamma", "Three"]]));
+    const rows = diffRichText(before, after);
+    expect(rows.map((r) => r.kind)).toEqual(["table"]);
+    const changed = rows[0]!.kind === "table" ? rows[0]! : null;
+    expect(changed).not.toBeNull();
+    expect(changed!.rows.map((r) => r.kind)).toEqual(["same", "same", "edited", "same"]);
+    const edited = changed!.rows[2]!;
+    if (edited.kind !== "edited") throw new Error("expected an edited row");
+    expect(edited.cells.map((c) => c.kind)).toEqual(["same", "edited"]);
+    const second = edited.cells[1]!;
+    if (second.kind !== "edited") throw new Error("expected an edited cell");
+    expect(second.spans.map((s) => `${s.op}:${s.text}`)).toEqual(["same:Two", "ins: changed"]);
+    // Two changed cells in one edited row are diffed separately.
+    const twoCells = diffRichText(doc(table([["A", "B"], ["one two", "three four"]])), doc(table([["A", "B"], ["one X", "three Y"]])));
+    const row = twoCells[0]!.kind === "table" ? twoCells[0]!.rows[1]! : null;
+    expect(row?.kind).toBe("edited");
+    if (row?.kind !== "edited") throw new Error("expected an edited row");
+    expect(row.cells.map((c) => c.kind)).toEqual(["edited", "edited"]);
+  });
+
+  it("falls back to whole tables when the column count differs or a row changes too much", () => {
+    const wrongColumns = diffRichText(doc(table([["A", "B"], ["one", "two"]])), doc(table([["A", "B", "C"], ["one", "two", "three"]])));
+    expect(wrongColumns.map((r) => r.kind)).toEqual(["removed", "added"]);
+    // A row whose words are nearly all new is a removed and an added row, inside the table's row diff.
+    const rows = diffRichText(doc(table([["A", "B"], ["Old sentence one", "Two three four"]])), doc(table([["A", "B"], ["Completely new words here", "Five six seven"]])));
+    const tableRow = rows[0]!.kind === "table" ? rows[0]! : null;
+    expect(tableRow?.rows.map((r) => r.kind)).toEqual(["same", "removed", "added"]);
+  });
+
+  it("stays bounded and fast on adversarial tables, falling back to whole tables", () => {
+    const n = 4_000;
+    const big = (side: string) => doc(table(Array.from({ length: n }, (_, i) => [`cell ${i} ${"word ".repeat(20)}${side}`, "same"]), false));
+    const started = performance.now();
+    expect(diffRichText(big("a"), big("b"), { cells: 50_000, budget: 1_000_000 }).map((r) => r.kind)).toEqual(["removed", "added"]);
+    // Huge changed cells: the word comparison exceeds its limits and the whole tables stand.
+    const long = (w: string) => doc(table([["H"], [Array.from({ length: 5_000 }, (_, i) => `${w}${i}`).join(" ")]], false));
+    expect(diffRichText(long("a"), long("b"), { cells: 50_000, budget: 1_000_000 }).map((r) => r.kind)).toEqual(["removed", "added"]);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it("folds an unchanged run of fewer than three words between two edits into them, and leaves three words split", () => {
+    const spans = (a: string, b: string) => {
+      const rows = diffRichText(doc(p(a)), doc(p(b)));
+      const row = rows[0];
+      if (row?.kind !== "edited") throw new Error("expected an edited paragraph");
+      return row.spans.map((s) => `${s.op}:${s.text}`).join("|");
+    };
+    // "c d" (two words) between the edits b→X and e→Y is folded into both sides.
+    expect(spans("a b c d e f g", "a X c d Y f g")).toBe("same:a |del:b c d e|ins:X c d Y|same: f g");
+    // Three words stay unchanged between the edits.
+    const kept = spans("a b c d e f g", "a X c d e Y g");
+    expect(kept).toContain("del:b");
+    expect(kept).toContain("ins:X");
+    expect(kept).toContain("same: c d e ");
   });
 });
