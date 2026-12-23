@@ -432,6 +432,45 @@ public sealed class RedirectTests
         Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/dot", "/x/../dot")]
+    [InlineData("/dot", "/x/%2e%2E/dot")]
+    [InlineData("/dot", "/x/.%2e/dot")]
+    [InlineData("/dot", "/x/%2E./dot?q=1")]
+    [InlineData("/here", "/./here")]
+    [InlineData("/here", "/%2e/here")]
+    [InlineData("/here", "/here/.")]
+    [InlineData("/here", "/here/x/.. ")]
+    [InlineData("/here", "/here/x/.\t.#top")]
+    [InlineData("/here", "./here")]
+    [InlineData("/bs/*", "/bs\\a")]
+    [InlineData("/bs", "\\bs")]
+    [InlineData("/bs", "/x\\..\\bs")]
+    public async Task A_redirect_to_a_path_browsers_rewrite_is_refused(string from, string to)
+    {
+        await using var host = await Routes.StartAsync();
+        var redirect = await Entries.CreateAsync(host, Redirect(from, Href(to)));
+
+        var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Equal("/fields/to", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_an_address_with_other_dots_and_backslashes_works()
+    {
+        await using var host = await Routes.StartAsync();
+        string[] targets =
+        [
+            "/a..b", "/v1.0", "/...", "/.well-known/x", "/a./b", "/x/%2e%2ea", "/%252e%252e/x", "/a%5Cb", "/a%2F..%2Fb", "/r%C3%B8d", "/a:b", "/x/", "/",
+            "/x?to=/a/../b\\c", "/x#/../y", "?a=..", "guide/intro", "https://example.com/a/../b", "//example.com/a/./b", "mailto:a@example.com",
+        ];
+        for (var i = 0; i < targets.Length; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect($"/from-{i}", Href(targets[i])));
+            Assert.Equal((targets[i], 301), await Routes.RedirectAsync(host, $"/from-{i}"));
+        }
+    }
+
     [Fact]
     public async Task A_redirect_to_a_url_with_a_query_works()
     {

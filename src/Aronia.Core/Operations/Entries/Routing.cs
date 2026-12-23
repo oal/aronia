@@ -979,6 +979,11 @@ internal static class Routing
         else
         {
             target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
+            if (publishing && target is not null && BrowserRewrites(target))
+            {
+                throw Invalid("/fields/to",
+                    $"The redirect's target '{target}' has a '.' or '..' segment or a backslash in its path, so browsers would go to another address. Write the path it leads to.");
+            }
             row = row with { Location = target };
         }
 
@@ -1048,6 +1053,22 @@ internal static class Routing
     private static ProblemException RedirectFromPage(string path, Guid page) =>
         Fail.Conflict(ConflictReason.RouteTaken, $"The page '{page}' is published at '{path}', so a redirect from there would never apply.",
             "Redirect another path, or unpublish or move that page.", [new ProblemError("/fields/from", "routeTaken", $"'{path}' is a page")]);
+
+    /// <summary>
+    /// True for an address on the redirect's own host that a browser reads as another path than the one written, which the loop check couldn't see:
+    /// it takes out <c>.</c> and <c>..</c> segments (<c>%2e</c> is a dot there) and reads a backslash as a slash.
+    /// </summary>
+    private static bool BrowserRewrites(string address)
+    {
+        var path = address.Trim().Split('?', '#')[0];
+        // Another host's, or with a scheme (a path has a ':' only after a slash).
+        if (path.StartsWith("//", StringComparison.Ordinal) || (!path.StartsWith('/') && path.Contains(':', StringComparison.Ordinal)))
+        {
+            return false;
+        }
+        return path.Contains('\\', StringComparison.Ordinal)
+            || path.Split('/').Any(segment => segment.Replace("%2e", ".", StringComparison.OrdinalIgnoreCase) is "." or "..");
+    }
 
     private static async ValueTask<RouteRow?> FirstLiveRouteAsync(FutureState state, SiteDefinition site, string locale, Guid entryId, CancellationToken ct)
     {
