@@ -35,6 +35,19 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
 
     public ValueTask LockTokensAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
 
+    /// <summary>What a revoke changes and <see cref="RelyOnTokenAsync"/> counts on: any token's revocation, since they are few.</summary>
+    private const string Revocations = "tokens:revoked";
+
+    public ValueTask<TokenRow?> RelyOnTokenAsync(Guid id, CancellationToken ct)
+    {
+        // Before the read: what is revoked after it is noticed when the session comes to write, and nothing is after that.
+        Session.RelyOn(Revocations);
+        return GetTokenAsync(id, ct);
+    }
+
+    /// <summary><see cref="LockTokensAsync"/> for what revokes or removes tokens.</summary>
+    public ValueTask LockTokensToRevokeAsync(CancellationToken ct) => Session.ChangeAsync(Revocations, ct);
+
     public async ValueTask<TokenRow?> LockTokenAsync(Guid id, CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
@@ -132,7 +145,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
 
     public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         return await WriteListAsync(RevokeTokenSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
     }
 
@@ -152,7 +165,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
 
     public async ValueTask<IReadOnlyList<TokenRow>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         return await WriteListAsync(RevokeSiteTokensSql, MapToken, ct, Sql.Text(site), Sql.Time(at)).ConfigureAwait(false);
     }
 

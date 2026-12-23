@@ -60,7 +60,9 @@ below). The principles below hold in both.
     the plan publishes) writes no further chunk and publishes nothing, the run failing with the refusal (audited as
     `operation.refused`); a service must still have its token or its service client. A scheduled changeset whose scheduler can't act any more
     fails when due (`changeset.failed`, the problem recorded, its drafts kept, as for any scheduler who lost their
-    rights) instead of publishing; someone who can schedules it again. A
+    rights) instead of publishing; someone who can schedules it again. What acts counts on that token until it commits
+    (`IOperationStore.RelyOnTokenAsync`): one revoked since the check makes the transaction start over, and the check then
+    refuses it, so nothing commits as a token whose revoke has already been answered. A
     personal or OAuth token made while the user's row existed names the row's creation time (`details.userSince`) and
     works only while that row does: a user deleted and invited again never inherits an old token. **The same person by email:** a sign-in through an
     identity provider is the user its subject is linked to; else the user whose id is the provider's trusted email

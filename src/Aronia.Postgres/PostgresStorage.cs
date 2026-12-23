@@ -455,6 +455,10 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         ObjectDisposedException.ThrowIf(_released, this);
         try
         {
+            if (_operations is not null)
+            {
+                await _operations.EnsureTokensStandAsync(cancellationToken).ConfigureAwait(false);
+            }
             if (_content is not null)
             {
                 // The find keys of what the transaction wrote go with its last held-back writes (one batch, then commit).
