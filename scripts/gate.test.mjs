@@ -7,8 +7,9 @@ import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx,
+  STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
+  SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep,
@@ -96,6 +97,9 @@ if (mode === "missing") process.exit(1);
 if (mode === "no-tests") { writeTrx([], "Completed"); process.exit(0); }
 if (mode === "skipped") { writeTrx([{ name: "Ns.Pass", fqn: "Ns.Pass", outcome: "Passed" }, { name: "Ns.CrashFixTests.Skip", fqn: "Ns.CrashFixTests.Skip", outcome: "NotExecuted" }], "Completed", [{ outcome: "Warning", text: "[xUnit.net 00:00:00.00] Ns.CrashFixTests.Skip [SKIP]" }]); process.exit(0); }
 if (mode === "rerun-extra") { if (filtered) { writeTrx([{ name: "Ns.A", fqn: "Ns.A", outcome: "Passed" }, { name: "Ns.B", fqn: "Ns.B", outcome: "Passed" }], "Completed"); process.exit(0); } fail("Ns.A", "Ns.A"); process.exit(1); }
+if (mode === "rerun-missing") { if (filtered) { pass("Ns.A", "Ns.A"); process.exit(0); } writeTrx([{ name: "Ns.A", fqn: "Ns.A", outcome: "Failed" }, { name: "Ns.B", fqn: "Ns.B", outcome: "Failed" }], "Failed"); process.exit(1); }
+if (mode === "current-one") { pass("Ns.OpenApiTests.One", "Ns.OpenApiTests.One"); process.exit(0); }
+if (mode === "current-both") { writeTrx([{ name: "Ns.OpenApiTests.One", fqn: "Ns.OpenApiTests.One", outcome: "Passed" }, { name: "Ns.OpenApiTests.Two", fqn: "Ns.OpenApiTests.Two", outcome: "Passed" }], "Completed"); process.exit(0); }
 if (mode === "pass") { pass("Ns.Pass", "Ns.Pass"); process.exit(0); }
 process.exit(9);
 `);
@@ -148,71 +152,123 @@ const maxOverlap = (intervals) => {
   return max;
 };
 
-test("table covers every tests/*Tests project and scripts/e2e-*.sh, and declares required properties", () => {
+test("table covers projects, src/packages folders and E2E scripts; native output is cleaned before every attempt", () => {
   const projects = fs.readdirSync(path.join(repoRoot, "tests"), { withFileTypes: true })
     .filter((e) => e.isDirectory() && e.name.endsWith("Tests")).map((e) => e.name);
-  assert.ok(projects.length > 0);
   for (const p of projects) assert.ok(STEPS.some((s) => s.kind === "dotnet-test" && s.project === p), `missing tests/${p}`);
   for (const p of ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"]) {
     assert.ok(STEPS.some((s) => s.kind === "dotnet-test" && s.project === p && s.env.ARONIA_TEST_STORAGE === "sqlite"), `missing sqlite ${p}`);
   }
-  const scripts = fs.readdirSync(path.join(repoRoot, "scripts")).filter((n) => /^e2e-.*\.sh$/.test(n));
-  assert.ok(scripts.length > 0);
-  for (const name of scripts) assert.ok(STEPS.some((s) => s.script === `scripts/${name}`), `missing scripts/${name}`);
-  for (const name of ["build", "pnpm-install", "pnpm-build"]) {
-    const s = STEPS.find((x) => x.name === name);
-    assert.equal(s.alwaysRun, true);
+  for (const folder of fs.readdirSync(path.join(repoRoot, "src"), { withFileTypes: true }).filter((e) => e.isDirectory())) {
+    assert.ok(SELECTION_ROWS.some(([re]) => re.test(`src/${folder.name}/x`)), `no selection row for src/${folder.name}`);
   }
+  for (const folder of fs.readdirSync(path.join(repoRoot, "packages"), { withFileTypes: true }).filter((e) => e.isDirectory())) {
+    assert.ok(SELECTION_ROWS.some(([re]) => re.test(`packages/${folder.name}/x`)), `no selection row for packages/${folder.name}`);
+  }
+  const scripts = fs.readdirSync(path.join(repoRoot, "scripts")).filter((n) => /^e2e-.*\.sh$/.test(n));
+  for (const name of scripts) {
+    assert.ok(STEPS.some((s) => s.script === `scripts/${name}`), `missing scripts/${name}`);
+    assert.ok(SELECTION_ROWS.some(([re]) => re.test(`scripts/${name}`)), `no selection row for scripts/${name}`);
+  }
+  for (const name of ["build", "pnpm-install", "pnpm-build"]) assert.equal(STEPS.find((s) => s.name === name).alwaysRun, true);
+  assert.equal(STEPS.find((s) => s.name === "build").retryClr, true);
+  assert.equal(STEPS.find((s) => s.name === "cli-aot-publish").retryClr, true);
+  assert.match(STEPS.find((s) => s.name === "cli-aot-publish").command, new RegExp(`rm -rf ${NATIVE_CLI}`));
+  assert.match(fs.readFileSync(path.join(repoRoot, "scripts/e2e-aot.sh"), "utf8"), /rm -rf samples\/Example\.Cms\/obj\/Release\/net10\.0\/linux-x64\/native/);
+  assert.match(fs.readFileSync(path.join(repoRoot, "scripts/e2e-cli-dist.sh"), "utf8"), /rm -rf src\/Aronia\.Cli\/obj\/Release\/net10\.0\/linux-x64\/native/);
+  assert.equal(STEPS.find((s) => s.name === "openapi-current").requiredTests.length, 2);
+  assert.equal(STEPS.find((s) => s.name === "cli-reference-current").requiredTests.length, 2);
   assert.ok(STEPS.filter((s) => s.kind === "e2e").every((s) => s.exclusive));
-  const template = STEPS.find((s) => s.name === "e2e-template");
-  assert.deepEqual(template.nameLocks, ["e2e-template"]);
+  assert.deepEqual(STEPS.find((s) => s.name === "e2e-template").nameLocks, ["e2e-template"]);
   const portNames = new Set(STEPS.flatMap((s) => (s.ports || []).map((p) => p.env)));
-  for (const env of [
-    "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_ADMIN_WEB_PORT",
-    "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_TPL_DASHBOARD_PORT", "ARONIA_E2E_RAZOR_SITE_PORT",
-  ]) assert.ok(portNames.has(env), `missing port ${env}`);
-  assert.ok(STEPS.find((s) => s.name === "openapi-current").dotnetTest);
-  assert.ok(STEPS.find((s) => s.name === "cli-reference-current").dotnetTest);
+  for (const env of ["ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_ADMIN_WEB_PORT",
+    "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_TPL_DASHBOARD_PORT", "ARONIA_E2E_RAZOR_SITE_PORT"]) assert.ok(portNames.has(env), `missing port ${env}`);
 });
 
-test("selection: everything runs by default; docs prose omits only steps that do not read docs", () => {
-  const all = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
-  for (const file of ["unclassified/new.xyz", "docs/openapi/authoring.v1.json", "templates/Aronia.Templates/content/aronia/a.csproj",
-    "packages/admin/src/App.tsx", "packages/preview/src/x.ts", "packages/client/src/y.ts", "scripts/e2e-mcp.sh",
-    "scripts/e2e-admin.sh", "scripts/e2e-new.sh", "tests/Aronia.PropertyTests/Invariants.cs", "src/Aronia.Core/X.cs"]) {
-    const names = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name);
-    assert.deepEqual(names.slice().sort(), all, `${file} should select everything`);
+test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything", () => {
+  const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
+    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests"]);
+  const allNames = STEPS.map((s) => s.name).sort();
+  const expect = (file, extras = []) => {
+    const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
+    assert.deepEqual(got, [...new Set([...BASE, ...extras])].sort(), `selection for ${file}`);
+  };
+  expect("packages/admin/src/App.tsx", ["e2e-admin", "storybook", "admin-demo-shots"]);
+  expect("packages/preview/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
+  expect("packages/client/src/y.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
+  expect("packages/react/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
+  expect("packages/richtext/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
+  expect("packages/tanstack-start/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template"]);
+  expect("src/Aronia.Core/Content/X.cs", ["e2e-sqlite", "e2e-mcp"]);
+  expect("src/Aronia.Core/Sync/SyncFiles.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
+  expect("src/Aronia.Core/Hosting/EnvironmentState.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
+  expect("src/Aronia.Core/Media/BlobStore.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
+  expect("src/Aronia.AspNetCore/X.cs", ["e2e-sqlite", "e2e-mcp"]);
+  expect("src/Aronia.Postgres/X.cs", ["e2e-sync", "e2e-efcore"]);
+  expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite", "e2e-template-sqlite"]);
+  expect("src/Aronia.Identity/X.cs", ["e2e-mcp", "e2e-admin"]);
+  expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", "e2e-admin"]);
+  expect("src/Aronia.Admin/X.cs", ["e2e-admin"]);
+  expect("src/Aronia.Assistant/X.cs", ["e2e-admin"]);
+  expect("packages/astro/src/x.ts", ["e2e-template", "e2e-template-sqlite"]);
+  expect("templates/Aronia.Templates/content/x", ["e2e-template", "e2e-template-sqlite"]);
+  expect("src/Aronia.Aspire.Hosting/X.cs", ["e2e-template", "e2e-template-sqlite"]);
+  expect("packages/testing/src/x.ts", ["e2e-testing"]);
+  expect("src/Aronia.Razor/SitePages.cs", ["e2e-razor", "e2e-template-sqlite"]);
+  expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor", "e2e-template-sqlite"]);
+  expect("packages/razor/src/x.ts", ["e2e-razor", "e2e-template-sqlite"]);
+  expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore"]);
+  expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template", "cli-aot-publish"]);
+  expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
+  expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
+  expect("samples/web/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"]);
+  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", "e2e-template", "e2e-efcore"]);
+  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", "e2e-template", "e2e-efcore"]);
+  expect("src/Aronia.Statistics/X.cs");
+  expect("src/Aronia.Search.Vector/X.cs");
+  expect("src/Aronia.Blobs.S3/X.cs");
+  expect("src/Aronia.Media.NetVips/X.cs");
+  expect("src/Aronia.Testing/X.cs");
+  expect("src/Aronia/X.cs");
+  expect("tests/Aronia.Core.Tests/X.cs");
+  expect("scripts/e2e-m1.sh", ["e2e-m1"]);
+  expect("scripts/e2e-mcp.sh", ["e2e-mcp", "e2e-aot"]);
+  expect("scripts/e2e-admin.sh", ["e2e-admin", "e2e-aot"]);
+  expect("scripts/e2e-aot.sh", ["e2e-aot"]);
+  expect("scripts/mcp-claude.mjs", ["e2e-mcp", "e2e-admin", "e2e-aot"]);
+  expect("scripts/admin-shots.mjs", ["e2e-admin", "e2e-aot"]);
+  expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
+  expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
+  expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
+  expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
+  for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "package.json", "tsconfig.base.json", "src/EmbeddedUi.targets", "scripts/build-embedded-ui.mjs", "scripts/gate.mjs", "unclassified/new.xyz",
+    "docs/openapi/authoring.v1.json", "docs/reference/cli.md"]) {
+    assert.deepEqual(selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort(), allNames, `${file} runs everything`);
   }
   const docs = selectSteps({ changedFiles: ["README.md", "docs/spec/07-frontend.md"] });
-  const names = docs.selected.map((i) => i.step.name);
+  const docNames = docs.selected.map((i) => i.step.name);
   for (const n of ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
-    "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]) {
-    assert.ok(names.includes(n), `docs prose should keep ${n}`);
-  }
-  assert.ok(!names.includes("e2e-admin") && !names.includes("pnpm-test") && !names.includes("storybook"));
-  assert.ok(docs.excluded.length > 10);
-  assert.ok(docs.excluded.every((e) => e.reason.includes("docs prose")));
-  // A mixed change runs everything.
-  const mixed = selectSteps({ changedFiles: ["README.md", "src/Aronia.Core/X.cs"] }).selected.map((i) => i.step.name);
-  assert.ok(mixed.includes("e2e-admin") && mixed.includes("pnpm-test"));
-  // Generated reference/openapi Markdown or JSON is not prose: it runs everything.
-  assert.equal(selectSteps({ changedFiles: ["docs/reference/cli.md"] }).selected.length, STEPS.filter((s) => !s.nightlyOnly).length);
+    "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]) assert.ok(docNames.includes(n), `docs keeps ${n}`);
+  assert.ok(!docNames.includes("e2e-admin") && !docNames.includes("pnpm-test") && !docNames.includes("storybook"));
+  assert.ok(docs.excluded.length > 10 && docs.excluded.every((e) => e.reason.includes("left to nightly")));
+  const mixed = selectSteps({ changedFiles: ["README.md", "src/Aronia.Core/Content/X.cs"] }).selected.map((i) => i.step.name);
+  assert.ok(mixed.includes("e2e-sqlite") && mixed.includes("e2e-mcp") && !mixed.includes("e2e-admin"));
 });
 
-test("selection: --all, --nightly, --only and dependencies", () => {
-  const all = selectSteps({ all: true }).selected.map((i) => i.step.name);
-  assert.deepEqual(all.slice().sort(), STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort());
-  assert.ok(!all.includes("stress-load"));
+test("selection: --all, --nightly, --only, dependency closure and refused combinations", () => {
+  const all = selectSteps({ all: true }).selected.map((i) => i.step.name).sort();
+  assert.deepEqual(all, STEPS.map((s) => s.name).sort());
   const nightly = selectSteps({ nightly: true });
   for (const n of ["stress-load", "stress-upgrade", "stress-crash"]) assert.ok(nightly.selected.some((i) => i.step.name === n));
-  for (const item of nightly.selected.filter((i) => i.step.kind === "dotnet-test")) {
-    assert.equal(item.step.env.ARONIA_PROPERTY_ITERATIONS, "300");
-  }
+  for (const item of nightly.selected.filter((i) => i.step.kind === "dotnet-test")) assert.equal(item.step.env.ARONIA_PROPERTY_ITERATIONS, "300");
   assert.equal(selectSteps({ all: true }).selected.find((i) => i.step.name === "dotnet-test-Aronia.PropertyTests").step.env.ARONIA_PROPERTY_ITERATIONS, null);
   const only = selectSteps({ only: "dotnet-test-Aronia.Core.Tests" }).selected.map((i) => i.step.name);
   assert.deepEqual(only, ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Core.Tests"]);
   assert.throws(() => selectSteps({ only: "no-such-step" }), /unknown step/);
   assert.throws(() => selectSteps({ only: "x,y" }), /unknown step 'x'/);
+  assert.throws(() => selectSteps({ all: true, only: "gate-tests" }), /cannot be combined/);
+  assert.throws(() => selectSteps({ nightly: true, only: "gate-tests" }), /cannot be combined/);
 });
 
 test("keys: tree, name, definition (command, after, environment) and tool versions matter; allowed env is in the key", () => {
@@ -233,29 +289,45 @@ test("keys: tree, name, definition (command, after, environment) and tool versio
   assert.deepEqual(stepDefinition(STEPS[0], { ARONIA_PROPERTY_SEED: "1", E2E_ONLY: "x" }), stepDefinition(STEPS[0], {}));
 });
 
-test("environment scrubbing drops ARONIA_/E2E_/STRESS_/UPGRADE_/CRASH_/... except the allow-list", async (t) => {
+test("environment is an allow-list; sensitive variables are dropped and only keyed allowed ones change the key", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t);
   const outFile = path.join(aux, "env.json"), script = path.join(aux, "write-env.mjs");
   fs.writeFileSync(script, `import fs from "node:fs"; fs.writeFileSync(process.env.OUT, JSON.stringify(process.env));\n`);
-  const callerEnv = {
-    PATH: process.env.PATH, HOME: process.env.HOME,
-    ARONIA_PROPERTY_SEED: "7", ARONIA_TEST_STORAGE: "sqlite", E2E_ONLY: "m22a", STRESS_DURATION: "1s",
-    UPGRADE_SKIP_BUILD: "1", ARONIA_CRASH_NO_BUILD: "1", LARGE_ENTRIES: "1", SQLITE_KEEP: "1", SECURITY_X: "1",
-    ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-cache", ARONIA_E2E_CONTAINER: "my-container", AGENT: "1", ASPIRE_X: "1", CLAUDECODE: "1",
+  const allowed = {
+    PATH: process.env.PATH, HOME: process.env.HOME, USER: "tester", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TERM: "xterm",
+    TMPDIR: aux, XDG_RUNTIME_DIR: aux, DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus", DOCKER_HOST: "unix:///tmp/docker.sock",
+    CONTAINER_HOST: "unix:///tmp/podman.sock", TESTCONTAINERS_RYUK_DISABLED: "true", HTTP_PROXY: "http://proxy:1", http_proxy: "http://proxy:1",
+    DOTNET_ROOT: "/dotnet", NUGET_PACKAGES: "/nuget", ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-cache", ARONIA_E2E_CONTAINER: "my-container",
+    ARONIA_TEST_POSTGRES_IMAGE: "postgres:18",
   };
+  const dropped = {
+    Aronia__Sites__main__Origin: "https://evil.example", ConnectionStrings__aronia: "Host=evil", ASPNETCORE_ENVIRONMENT: "Production",
+    NoWarn: "CS1234", Configuration: "Release", BuildEmbeddedUi: "false", DOTNET_ENVIRONMENT: "Production",
+    ARONIA_TEST_STORAGE: "sqlite", ARONIA_PROPERTY_SEED: "7", E2E_ONLY: "m22a", STRESS_DURATION: "1s", UPGRADE_SKIP_BUILD: "1",
+    ARONIA_CRASH_NO_BUILD: "1", AGENT: "1", CLAUDECODE: "1", NODE_OPTIONS: "--max-old-space-size=1",
+  };
+  const callerEnv = { ...allowed, ...dropped };
   const s = step("env", `${process.execPath} '${script}'`, { env: { OUT: outFile } });
   await runFake(repo, [s], { t, aux, callerEnv });
   const env = JSON.parse(fs.readFileSync(outFile, "utf8"));
-  for (const k of ["ARONIA_PROPERTY_SEED", "ARONIA_TEST_STORAGE", "E2E_ONLY", "STRESS_DURATION", "UPGRADE_SKIP_BUILD",
-    "ARONIA_CRASH_NO_BUILD", "LARGE_ENTRIES", "SQLITE_KEEP", "SECURITY_X", "AGENT", "ASPIRE_X", "CLAUDECODE"]) {
-    assert.equal(env[k], undefined, `${k} should be dropped`);
-  }
-  assert.equal(env.ARONIA_E2E_ADMIN_PLAYWRIGHT, "/pw-cache");
-  assert.equal(env.ARONIA_E2E_CONTAINER, "my-container");
+  for (const [k, v] of Object.entries(allowed)) assert.equal(env[k], v, `${k} should pass through`);
+  for (const k of Object.keys(dropped)) assert.equal(env[k], undefined, `${k} should be dropped`);
   assert.equal(env.OUT, outFile);
-  const envWithSensitive = environmentForStep(s, { ...callerEnv, ARONIA_PROPERTY_SEED: "99" });
-  assert.equal(envWithSensitive.ARONIA_PROPERTY_SEED, undefined);
-  assert.equal(envWithSensitive.ARONIA_E2E_ADMIN_PLAYWRIGHT, "/pw-cache");
+  for (const k of ["Aronia__X", "ConnectionStrings__x", "NoWarn", "Configuration", "BuildEmbeddedUi", "ASPNETCORE_ENVIRONMENT"]) assert.equal(isAllowedEnv(k), false, k);
+  for (const k of ["PATH", "LANG", "LC_ALL", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "CONTAINER_HOST", "TESTCONTAINERS_RYUK_DISABLED",
+    "HTTP_PROXY", "http_proxy", "DOTNET_ROOT", "NUGET_PACKAGES", "ARONIA_E2E_ADMIN_PLAYWRIGHT", "ARONIA_E2E_CONTAINER", "ARONIA_TEST_POSTGRES_IMAGE"]) {
+    assert.equal(isAllowedEnv(k), true, k);
+  }
+  assert.equal(isKeyedEnv("PATH"), false);
+  assert.equal(isKeyedEnv("ARONIA_E2E_ADMIN_PLAYWRIGHT"), true);
+  assert.equal(isKeyedEnv("DOTNET_ROOT"), true);
+  assert.equal(isKeyedEnv("LANG"), true);
+  assert.equal(isKeyedEnv("ARONIA_TEST_POSTGRES_IMAGE"), true);
+  assert.equal(environmentForStep(s, callerEnv).Aronia__Sites__main__Origin, undefined);
+  assert.deepEqual(stepDefinition(s, { PATH: "/a", ARONIA_PROPERTY_SEED: "1" }), stepDefinition(s, { PATH: "/b" }));
+  assert.notDeepEqual(stepDefinition(s, { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-one" }), stepDefinition(s, { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-two" }));
+  assert.notDeepEqual(stepDefinition(s, { DOTNET_ROOT: "/one" }), stepDefinition(s, { DOTNET_ROOT: "/two" }));
+  assert.deepEqual(scrubEnvironment({ PATH: "/bin", NoWarn: "x", ARONIA_TEST_STORAGE: "sqlite" }), { PATH: "/bin" });
 });
 
 test("reuse: only clean passes are reused; worktree-local prelude steps always rerun; fresh ignores passes", async (t) => {
@@ -307,7 +379,7 @@ test("plan shows selected/excluded reasons and last result for pass, flaky, fail
   assert.match(out.text, /flaky-step: selected \(test\) — last flaky at .*FlakeTests\.A/);
   assert.match(out.text, /fail-step: selected \(test\) — last failed at /);
   assert.match(out.text, /never-step: selected \(test\) — never run/);
-  assert.match(out.text, /e2e-m1: excluded \(test exclusion\)/);
+  assert.match(out.text, /e2e-m1: left out \(test exclusion\)/);
 });
 
 test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, exit 0, not reused", async (t) => {
@@ -355,6 +427,21 @@ test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra 
   await expectFailed(scenario("missing"), 1, /missing TRX/);
   await expectFailed(scenario("no-tests"), 1, /no executed tests/);
   await expectFailed(scenario("rerun-extra"), 4, /exactly the failed tests/);
+  await expectFailed(scenario("rerun-missing"), 4, /exactly the failed tests/);
+  await expectFailed(scenario("persistent", { suffix: "-check", kind: "check" }), 1, /test failure/);
+  fs.writeFileSync(count, "0");
+  const oneNamed = step("required-one", `node '${fake}' current-one`, {
+    kind: "check", dotnetTest: true, project: "Aronia.Core.Tests", requiredTests: ["OpenApiTests.One", "OpenApiTests.Two"], env: { FAKE_COUNT: count },
+  });
+  const oneRes = await runFake(repo, [oneNamed], { t, aux, shared });
+  assert.equal(oneRes.result.exitCode, 1);
+  assert.match(oneRes.result.rows[0].reason, /named test\(s\) did not run: OpenApiTests\.Two/);
+  fs.writeFileSync(count, "0");
+  const bothNamed = step("required-both", `node '${fake}' current-both`, {
+    kind: "check", dotnetTest: true, project: "Aronia.Core.Tests", requiredTests: ["OpenApiTests.One", "OpenApiTests.Two"], env: { FAKE_COUNT: count },
+  });
+  const bothRes = await runFake(repo, [bothNamed], { t, aux, shared });
+  assert.equal(bothRes.result.exitCode, 0, bothRes.out);
   fs.writeFileSync(count, "0");
   const skippedRun = await runFake(repo, [scenario("skipped")], { t, aux, shared });
   assert.equal(skippedRun.result.exitCode, 0, skippedRun.out);
@@ -561,6 +648,7 @@ test("memory is awaited before a slot and rechecked after winning it (releasing 
   assert.equal(r.result.exitCode, 0);
   assert.ok(calls >= 5, `expected memory recheck after slot, calls=${calls}`);
   assert.ok(Date.now() - started >= 20, "waited for memory after releasing the slot");
+  assert.match(r.out, /Waiting for memory for memory:/);
   // A second, always-high check runs once and has no delay.
   calls = 0;
   const quickStart = Date.now();
@@ -681,18 +769,150 @@ test("plan and reuse work in another checkout with the same tree, and a lock err
   assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
 });
 
-test("an SDK Internal CLR error during a build is retried, like the template E2E does", async (t) => {
-  const repo = makeRepo(t), aux = tempDir(t), count = path.join(aux, "count.txt");
+test("CLR retries look only at that attempt, require the crash itself, stop after 3 retries and note them", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), count = path.join(aux, "count.txt");
   const script = path.join(aux, "clr.mjs");
-  fs.writeFileSync(script, `import fs from "node:fs"; const f = process.argv[2]; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, "utf8")) : 0; fs.writeFileSync(f, String(n + 1)); if (n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }\n`);
-  const build = step("build", `node '${script}' '${count}'`, { retryClr: true });
-  const r = await runFake(repo, [build], { t, aux });
-  assert.equal(r.result.exitCode, 0, r.out);
-  assert.equal(r.result.rows[0].result, "passed");
-  assert.equal(Number(fs.readFileSync(count, "utf8")), 2);
-  assert.match(fs.readFileSync(path.join(r.logsDir, "build.log"), "utf8"), /retrying build/);
-  fs.writeFileSync(count, "0");
-  const noRetry = await runFake(repo, [step("plain-build", `node '${script}' '${count}'`)], { t, aux });
+  fs.writeFileSync(script, `import fs from "node:fs"; const f = process.argv[2]; const mode = process.argv[3]; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, "utf8")) : 0; fs.writeFileSync(f, String(n + 1));
+if (mode === "once" && n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
+if (mode === "always") { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
+if (mode === "then-fail" && n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
+if (mode === "then-fail") { console.error("ordinary build failure"); process.exit(1); }
+if (mode === "message-only" && n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(1); }
+if (mode === "message-only") { console.error("ordinary build failure"); process.exit(1); }
+process.exit(0);\n`);
+  const run = async (mode) => {
+    fs.writeFileSync(count, "0");
+    const r = await runFake(repo, [step(`build-${mode}`, `node '${script}' '${count}' ${mode}`, { retryClr: true })], { t, aux, shared });
+    return { ...r, calls: Number(fs.readFileSync(count, "utf8")) };
+  };
+  const once = await run("once");
+  assert.equal(once.result.exitCode, 0, once.out);
+  assert.equal(once.result.rows[0].result, "passed");
+  assert.equal(once.result.rows[0].retries, 1);
+  assert.equal(once.calls, 2);
+  assert.match(once.out, /retried 1 time\(s\) after Internal CLR error/);
+  assert.match(fs.readFileSync(once.result.summaryJsonPath, "utf8"), /"retries": 1/);
+  const always = await run("always");
+  assert.equal(always.result.exitCode, 1);
+  assert.equal(always.result.rows[0].retries, 3);
+  assert.equal(always.calls, 4, "initial attempt plus at most 3 retries");
+  assert.match(always.out, /retried 3 time\(s\)/);
+  const thenFail = await run("then-fail");
+  assert.equal(thenFail.result.exitCode, 1);
+  assert.equal(thenFail.calls, 2, "an ordinary failure after a crash is not retried");
+  assert.equal(thenFail.result.rows[0].retries, 1);
+  const messageOnly = await run("message-only");
+  assert.equal(messageOnly.result.exitCode, 1);
+  assert.equal(messageOnly.calls, 1, "a non-crash exit is not retried even if the message appears");
+  const noRetry = await runFake(repo, [step("plain-build", `node '${script}' '${count}' always`)], { t, aux, shared });
   assert.equal(noRetry.result.exitCode, 1);
-  assert.equal(Number(fs.readFileSync(count, "utf8")), 1);
+});
+
+test("--no-renames: a renamed source file still selects its old path's steps", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t);
+  fs.mkdirSync(path.join(repo, "src/Aronia.Admin"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "src/Aronia.Admin/Admin.cs"), "class A {}\n");
+  execFileSync("git", ["add", "src/Aronia.Admin/Admin.cs"], { cwd: repo });
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "admin"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
+  execFileSync("git", ["mv", "src/Aronia.Admin/Admin.cs", "docs/guide.md"], { cwd: repo });
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "rename"], { cwd: repo });
+  const out = capture(), err = capture();
+  const plan = await runCli(["--plan", "--base", "HEAD~1"], {
+    root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions, sharedDir: path.join(aux, "shared"),
+  });
+  assert.equal(plan.exitCode, 0, err.text);
+  assert.match(out.text, /e2e-admin: selected/);
+  assert.match(out.text, /e2e-sqlite: left out/);
+});
+
+test("SIGKILL or SIGHUP of the gate stops its step group and blocks the next gate in that worktree until gone", async (t) => {
+  for (const signal of ["SIGKILL", "SIGHUP"]) {
+    const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+    const script = path.join(aux, `long-${signal}.mjs`), pidFile = path.join(aux, `pid-${signal}`), started = path.join(aux, `started-${signal}`);
+    fs.writeFileSync(script, `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(started)}, "1"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
+    const gate1 = spawnGateChild({
+      root: repo, sharedDir: shared, logsDir: path.join(aux, `logs-${signal}-1`), minMemoryBytes: 0, slots: 1, versions,
+      stopGraceMs: 350, fresh: true, handleSignals: false,
+      selected: selectedOf([step("long-step", `node '${script}'`)]),
+    }, aux);
+    await waitFile(started);
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    const at = Date.now();
+    gate1.child.kill(signal);
+    const killed = await gate1.done;
+    if (signal === "SIGKILL") assert.equal(killed.signal, "SIGKILL"); else assert.notEqual(killed.code, 0);
+    const gate2 = spawnGateChild({
+      root: repo, sharedDir: shared, logsDir: path.join(aux, `logs-${signal}-2`), minMemoryBytes: 0, slots: 1, versions,
+      stopGraceMs: 350, fresh: true, handleSignals: false,
+      selected: selectedOf([step("quick-step", "true")]),
+    }, aux);
+    const done2 = await gate2.done;
+    assert.equal(done2.code, 0, done2.err);
+    assert.ok(Date.now() - at >= 250, `${signal}: second gate started before the previous steps were killed`);
+    if (signal === "SIGKILL") assert.match(done2.out, /Waiting for steps from a previous gate in this worktree/);
+    let alive = true;
+    try { process.kill(pid, 0); } catch { alive = false; }
+    assert.equal(alive, false, `${signal}: step process survived`);
+  }
+});
+
+test("passes are recorded as each step finishes, survive interruption, and are removed if a later check sees a change", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const tree = git(repo, ["rev-parse", "HEAD^{tree}"]).trim();
+  const passStep = step("early-pass", "true");
+  const long = path.join(aux, "long.mjs"), started = path.join(aux, "long.started"), pidFile = path.join(aux, "long.pid");
+  fs.writeFileSync(long, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(started)}, "1"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
+  const gate = spawnGateChild({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, "logs-int"), minMemoryBytes: 0, slots: 1, versions,
+    fresh: true, handleSignals: false, selected: selectedOf([passStep, step("long-step", `node '${long}'`)]),
+  }, aux);
+  await waitFile(started);
+  const early = readLastResult(shared, tree, "early-pass");
+  assert.ok(early && early.status === "passed" && early.when, "pass must be recorded before the gate ends");
+  gate.child.kill("SIGKILL");
+  await gate.done;
+  assert.ok(readLastResult(shared, tree, "early-pass"), "interrupted run keeps its completed pass");
+  const longPid = Number(fs.readFileSync(pidFile, "utf8"));
+  const endWait = Date.now() + 3000;
+  while (Date.now() < endWait) { try { process.kill(longPid, 0); await new Promise((r) => setTimeout(r, 20)); } catch { break; } }
+  let alive = true;
+  try { process.kill(longPid, 0); } catch { alive = false; }
+  assert.equal(alive, false, "supervisor kills the step after gate SIGKILL");
+
+  const repo2 = makeRepo(t), aux2 = tempDir(t), shared2 = path.join(aux2, "shared");
+  const tree2 = git(repo2, ["rev-parse", "HEAD^{tree}"]).trim();
+  const file = resultFile(shared2, tree2, "early-pass");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{\"previous\":true}\n");
+  const r = await runFake(repo2, [passStep, step("mutates", "printf 'x\\n' >> tracked.txt")], { t, aux: aux2, shared: shared2 });
+  assert.equal(r.result.exitCode, 1);
+  assert.ok(r.result.worktreeChanged);
+  assert.equal(fs.readFileSync(file, "utf8"), "{\"previous\":true}\n", "a later change removes what this run recorded");
+});
+
+test("partial runs name their scope and --only cannot be combined with --all/--nightly", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const s = step("only-step", "true");
+  const changed = await runFake(repo, [s], {
+    t, aux, shared, mode: "changed", excluded: [{ name: "e2e-aot", reason: "left to nightly" }, { name: "e2e-template", reason: "left to nightly" }],
+  });
+  assert.equal(changed.result.exitCode, 0);
+  assert.match(changed.out, /PASSED \(left to nightly: e2e-aot, e2e-template\)\s*$/);
+  assert.match(changed.out, /Left out: e2e-aot, e2e-template/);
+  const summary = JSON.parse(fs.readFileSync(changed.result.summaryJsonPath, "utf8"));
+  assert.deepEqual(summary.leftOut, ["e2e-aot", "e2e-template"]);
+  assert.match(fs.readFileSync(changed.result.summaryMdPath, "utf8"), /left out: e2e-aot, e2e-template/);
+  const only = await runFake(repo, [s], { t, aux, shared, mode: "only", excluded: [{ name: "other-step", reason: "not selected by --only" }] });
+  assert.match(only.out, /PASSED \(only: only-step\)\s*$/);
+  const full = await runFake(repo, [s], { t, aux, shared, mode: "all", excluded: [] });
+  assert.match(full.out, /^PASSED\s*$/m);
+  for (const args of [["--all", "--only", "gate-tests"], ["--nightly", "--only", "gate-tests"]]) {
+    const err = capture();
+    const r = await runCli(args, { root: repo, env: {}, stdout: capture().stream, stderr: err.stream, versions });
+    assert.equal(r.exitCode, 2);
+    assert.match(err.text, /cannot be combined/);
+  }
 });

@@ -9,7 +9,7 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
-  looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
+  looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
 } from "./gate-lib.mjs";
 const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,12 +43,13 @@ function parseArgs(argv) {
   return o;
 }
 const usage = `Usage: scripts/gate.sh [options]
-Runs the verification for the files changed against origin/main (the merge base). Everything runs by default; only
-a complete change of docs prose leaves out the steps that don't read docs.
+Runs the branch gate for files changed against origin/main (the merge base): the base steps plus the union of matching
+path rows (docs prose keeps its own rule; unknown paths run everything). What is left out is named in --plan, the
+summary and the last line.
   --all             run every step
-  --nightly         run every step plus longer property runs and stress/upgrade/crash
-  --only a,b        run the named steps (and what they need)
-  --plan            print selected and excluded steps, reasons, and each step's last result; run nothing
+  --nightly         run every step with longer property runs
+  --only a,b        run the named steps (and what they need); cannot combine with --all/--nightly
+  --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
   --fresh           ignore kept passes
   -h, --help        show this help
@@ -79,15 +80,15 @@ function createStop() {
   };
 }
 const openLock = (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); return fs.openSync(file, "a+"); };
-function tryFlock(fd) {
-  const r = spawnSync("flock", ["-n", String(LOCK_FD)], { stdio: lockStdio(fd), encoding: "utf8" });
+function tryFlock(fd, shared = false) {
+  const r = spawnSync("flock", [...(shared ? ["-s"] : []), "-n", String(LOCK_FD)], { stdio: lockStdio(fd), encoding: "utf8" });
   if (r.error) throw new Error(`flock failed: ${r.error.message}`);
   if (r.status === 0) return true;
   if (r.status === 1 && !String(r.stderr || "").trim()) return false;
   throw new Error(`flock failed (exit ${r.status}): ${String(r.stderr || "").trim()}`);
 }
-function startFlockWait(fd, stop) {
-  const child = spawn("flock", [String(LOCK_FD)], { stdio: lockStdio(fd) });
+function startFlockWait(fd, stop, shared = false) {
+  const child = spawn("flock", [...(shared ? ["-s"] : []), String(LOCK_FD)], { stdio: lockStdio(fd) });
   let stderr = "", settled = false;
   child.stderr.on("data", (c) => (stderr += c));
   const promise = new Promise((resolve, reject) => {
@@ -106,8 +107,8 @@ function startFlockWait(fd, stop) {
   });
   return { promise, cancel() { if (!settled) child.kill("SIGTERM"); } };
 }
-async function waitFlock(fd, stop) {
-  const wait = startFlockWait(fd, stop);
+async function waitFlock(fd, stop, shared = false) {
+  const wait = startFlockWait(fd, stop, shared);
   try { return await wait.promise; } catch (e) { if (stop.stopped) return false; throw e; }
 }
 function makeRelease(fd) {
@@ -203,9 +204,16 @@ const memoryOk = (ctx) => {
   const min = ctx.options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
   return min <= 0 || readMemory(ctx.options) >= min;
 };
-async function waitForMemory(ctx) {
+async function waitForMemory(ctx, stepName) {
+  const min = ctx.options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  let announced = false;
   while (!ctx.stop.stopped) {
-    if (memoryOk(ctx)) return true;
+    const available = min <= 0 ? min : readMemory(ctx.options);
+    if (min <= 0 || available >= min) return true;
+    if (!announced) {
+      announced = true;
+      ctx.write(`Waiting for memory for ${stepName}: ${(available / 1024 ** 3).toFixed(1)} GB available, need ${(min / 1024 ** 3).toFixed(1)} GB\n`);
+    }
     await new Promise((resolve) => {
       let off = () => {};
       const timer = setTimeout(() => { off(); resolve(); }, ctx.options.memoryPollMs ?? 1000);
@@ -228,25 +236,107 @@ const resultFile = (sharedDir, tree, name) => path.join(sharedDir, "results", tr
 function readLastResult(sharedDir, tree, name) {
   try { return JSON.parse(fs.readFileSync(resultFile(sharedDir, tree, name), "utf8")); } catch { return null; }
 }
-async function runShell(ctx, step, command, logPath, dynamic) {
-  fs.appendFileSync(logPath, `\n$ ${command}\n`);
-  const fd = fs.openSync(logPath, "a");
-  let child;
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const signalGroup = (pgid, sig) => { try { process.kill(-pgid, sig); } catch { /* gone */ } };
+async function supervise(cfg) {
+  const lockFd = openLock(cfg.activeLock);
+  const stop = createStop();
+  let gateGone = false, child = null, pgid = null, childResult = null, finished = false;
+  process.stdin.resume();
+  process.stdin.on("end", () => { gateGone = true; stop.stop(); });
+  process.stdin.on("close", () => { gateGone = true; stop.stop(); });
+  process.stdin.on("error", () => { gateGone = true; stop.stop(); });
+  const finish = (code, signal) => {
+    if (finished) return;
+    finished = true;
+    try { process.stdout.write(`${JSON.stringify({ code, signal })}\n`); } catch { /* gate gone */ }
+    closeQuietly(lockFd);
+    process.exit(0);
+  };
+  const killGroup = async () => {
+    if (!pgid) return;
+    signalGroup(pgid, "SIGTERM");
+    const deadline = Date.now() + cfg.graceMs;
+    while (Date.now() < deadline && groupAlive(pgid)) await sleep(100);
+    if (groupAlive(pgid)) {
+      signalGroup(pgid, "SIGKILL");
+      const end = Date.now() + 5000;
+      while (Date.now() < end && groupAlive(pgid)) await sleep(50);
+    }
+  };
   try {
-    child = spawn("bash", ["-e", "-u", "-o", "pipefail", "-c", command], {
-      cwd: ctx.root, env: environmentForStep(step, ctx.callerEnv, dynamic), detached: true, stdio: ["ignore", fd, fd],
+    if (!tryFlock(lockFd, true) && !(await waitFlock(lockFd, stop, true))) { closeQuietly(lockFd); process.exit(0); }
+  } catch (e) {
+    closeQuietly(lockFd);
+    process.stderr.write(`gate supervisor: ${e.message}\n`);
+    process.exit(1);
+  }
+  stop.onStop(() => {
+    if (!child) return;
+    killGroup().then(() => finish(childResult ? childResult.code : null, childResult ? childResult.signal : "TERM"));
+  });
+  if (gateGone) { closeQuietly(lockFd); process.exit(0); }
+  const logFd = fs.openSync(cfg.logPath, "a");
+  try {
+    child = spawn("bash", ["-e", "-u", "-o", "pipefail", "-c", cfg.command], {
+      cwd: cfg.cwd, env: cfg.env, detached: true, stdio: ["ignore", logFd, logFd],
     });
+  } finally { closeQuietly(logFd); }
+  pgid = child.pid;
+  child.on("error", () => { childResult = { code: null, signal: null }; if (!gateGone) finish(null, null); });
+  child.on("close", (code, signal) => {
+    childResult = { code, signal };
+    if (!gateGone) finish(code, signal);
+  });
+  if (gateGone) { await killGroup(); if (childResult) finish(childResult.code, childResult.signal); }
+}
+function activeLockFile(sharedDir, root) {
+  const hash = crypto.createHash("sha256").update(fs.realpathSync(root)).digest("hex").slice(0, 16);
+  return path.join(sharedDir, "names", `worktree-${hash}.active.lock`);
+}
+async function waitForActiveSteps(sharedDir, root, stop, write) {
+  const fd = openLock(activeLockFile(sharedDir, root));
+  try {
+    if (!tryFlock(fd)) {
+      if (write) write(`Waiting for steps from a previous gate in this worktree (${root}) to finish...\n`);
+      if (!(await waitFlock(fd, stop))) return false;
+    }
+    return true;
   } finally { closeQuietly(fd); }
+}
+async function runShell(ctx, step, command, logPath, dynamic) {
+  const start = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0;
+  fs.appendFileSync(logPath, `\n$ ${command}\n`);
+  const config = {
+    command, env: environmentForStep(step, ctx.callerEnv, dynamic), cwd: ctx.root, logPath, graceMs: ctx.stopGraceMs,
+    activeLock: activeLockFile(ctx.sharedDir, ctx.root),
+  };
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "__supervise", JSON.stringify(config)], {
+    cwd: ctx.root, env: process.env, detached: true, stdio: ["pipe", "pipe", "pipe"],
+  });
   const entry = { child };
   ctx.active.add(entry);
-  if (child.pid) ctx.groups.add(child.pid);
-  if (ctx.stop.stopped && child.pid) { try { process.kill(-child.pid, "SIGTERM"); } catch { /* gone */ } }
+  let out = "", err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  if (ctx.stop.stopped) { try { child.stdin.end(); } catch { /* gone */ } }
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v) => { if (done) return; done = true; ctx.active.delete(entry); resolve(v); };
+    const finish = (v) => { if (done) return; done = true; ctx.active.delete(entry); resolve({ ...v, start }); };
     child.on("error", (e) => { fs.appendFileSync(logPath, `spawn error: ${e.message}\n`); finish({ code: null, signal: null }); });
-    child.on("close", (code, signal) => finish({ code, signal }));
+    child.on("close", (code, signal) => {
+      let parsed = null;
+      try { parsed = JSON.parse(out.trim().split("\n").pop()); } catch { /* no result */ }
+      if (parsed && (parsed.code === null || typeof parsed.code === "number")) finish({ code: parsed.code, signal: parsed.signal });
+      else {
+        if (err) fs.appendFileSync(logPath, `supervisor: ${err}\n`);
+        finish({ code: code === 0 ? 1 : code, signal });
+      }
+    });
   });
+}
+function readLogFrom(logPath, offset) {
+  try { return fs.readFileSync(logPath).subarray(offset).toString("utf8"); } catch { return ""; }
 }
 function seededFailure(ctx, step, failed) {
   if (step.propertySuite) return true;
@@ -285,6 +375,8 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
   if (ctx.stop.stopped) return { aborted: true };
   const verdict = verifyTrx(first.xml, { exitCode: first.run.code });
   if (first.run.code === 0 && verdict.ok && verdict.trx.failed.length === 0) {
+    const missing = missingRequiredTests(verdict.trx, step.requiredTests);
+    if (missing.length) return finish("failed", { reason: `named test(s) did not run: ${missing.join(", ")}` });
     if (step.after) {
       const after = await runShell(ctx, step, step.after, logPath, dynamic);
       if (ctx.stop.stopped) return { aborted: true };
@@ -298,7 +390,7 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
     return finish("failed", { failedTests: failed.map((f) => f.name), reason: "seed/property test failure is never retried" });
   }
   if (first.run.code === 0 || step.kind !== "dotnet-test" || failed.length === 0 || failed.length > 3) {
-    return finish("failed", { failedTests: failed.map((f) => f.name), reason: failed.length ? undefined : "test command failed" });
+    return finish("failed", { failedTests: failed.map((f) => f.name), reason: failed.length ? "test failure" : "test command failed" });
   }
   if (seededFailure(ctx, step, failed)) {
     return finish("failed", { failedTests: failed.map((f) => f.name), reason: "seed/property test failure is never retried" });
@@ -325,12 +417,12 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
   return finish("failed", { failedTests: [...new Set([...failed.map((f) => f.name), ...stillFailed])], reason });
 }
 const emptyRow = (name, result, extra = {}) => ({
-  name, result, queueSeconds: 0, runSeconds: 0, failedTests: [], flakyTests: [], log: null, reused: false, reason: null, ...extra,
+  name, result, queueSeconds: 0, runSeconds: 0, failedTests: [], flakyTests: [], log: null, reused: false, reason: null, retries: 0, ...extra,
 });
 async function executeStep(ctx, state) {
   const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [];
   try {
-    if (!(await waitForMemory(ctx))) return { aborted: true };
+    if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
     for (const name of [...(step.nameLocks || [])].sort()) {
       const lock = await acquireNamedLock(ctx.sharedDir, name, ctx.stop, ctx.write, name);
       if (!lock) return { aborted: true };
@@ -340,7 +432,7 @@ async function executeStep(ctx, state) {
     if (!ports) return { aborted: true };
     releases.push(ports.release);
     for (;;) {
-      if (!(await waitForMemory(ctx))) return { aborted: true };
+      if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
       const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
       if (!slot) return { aborted: true };
       if (memoryOk(ctx)) { releases.push(slot.release); break; }
@@ -354,14 +446,17 @@ async function executeStep(ctx, state) {
       queueSeconds, runSeconds: Math.max(0, (Date.now() - startedAt) / 1000), log: displayPath(ctx.root, logPath), ...extra,
     }) });
     if (step.dotnetTest) return executeDotnetStep(ctx, state, logPath, ports.env, finish);
-    const attempts = step.retryClr ? 6 : 1;
-    for (let attempt = 1; attempt <= attempts; attempt++) {
+    let retries = 0;
+    const maxRetries = 3;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const run = await runShell(ctx, step, step.command, logPath, ports.env);
       if (ctx.stop.stopped) return { aborted: true };
-      if (run.code === 0) return finish("passed");
-      const crash = step.retryClr && attempt < attempts && fs.readFileSync(logPath, "utf8").includes("Internal CLR error");
-      if (!crash) return finish("failed", { reason: `exit ${run.code ?? run.signal}` });
-      fs.appendFileSync(logPath, `\n(Internal CLR error; retrying build, attempt ${attempt})\n`);
+      if (run.code === 0) return finish("passed", { retries });
+      const crash = step.retryClr && retries < maxRetries && (run.code === null || run.code >= 128) &&
+        readLogFrom(logPath, run.start).includes("Internal CLR error");
+      if (!crash) return finish("failed", { reason: `exit ${run.code ?? run.signal}${retries ? ` after ${retries} retries` : ""}`, retries });
+      retries++;
+      fs.appendFileSync(logPath, `\n(Internal CLR error; retrying build, retry ${retries} of ${maxRetries})\n`);
     }
   } catch (e) {
     fs.mkdirSync(ctx.logsDir, { recursive: true });
@@ -370,7 +465,7 @@ async function executeStep(ctx, state) {
   } finally { for (const release of releases.reverse()) release(); }
 }
 function emitRow(write, row) {
-  const base = `step=${row.name} queue=${(row.queueSeconds || 0).toFixed(1)}s run=${(row.runSeconds || 0).toFixed(1)}s log=${row.log || "-"}`;
+  const base = `step=${row.name} queue=${(row.queueSeconds || 0).toFixed(1)}s run=${(row.runSeconds || 0).toFixed(1)}s${row.retries ? ` retries=${row.retries}` : ""} log=${row.log || "-"}`;
   if (row.reused) {
     const f = row.reusedFrom || {};
     write(`REUSED ${base} passed=${f.when || "?"} where=${f.where || "?"}${f.hostname ? ` (${f.hostname})` : ""}\n`);
@@ -382,20 +477,6 @@ function emitRow(write, row) {
 }
 function tailLog(file, lines = 40) {
   try { return fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/).slice(-lines).join("\n"); } catch { return ""; }
-}
-const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-const signalGroup = (pgid, sig) => { try { process.kill(-pgid, sig); } catch { /* gone */ } };
-async function drainGroups(groups, graceMs) {
-  const alive = () => groups.filter(groupAlive);
-  if (alive().length === 0) return;
-  for (const g of alive()) signalGroup(g, "SIGTERM");
-  const deadline = Date.now() + graceMs;
-  while (Date.now() < deadline && alive().length > 0) await sleep(100);
-  if (alive().length && Date.now() >= deadline) {
-    for (const g of alive()) signalGroup(g, "SIGKILL");
-    const end = Date.now() + 5000;
-    while (Date.now() < end && alive().length > 0) await sleep(50);
-  }
 }
 function paths(root, options) {
   const raw = git(root, ["rev-parse", "--git-common-dir"]).trim();
@@ -421,7 +502,7 @@ function planText(item, sharedDir, tree, versions, callerEnv, fresh) {
     if (last.status === "passed" && last.key === key && last.tree === tree && !fresh && !step.alwaysRun) {
       status = `passed at ${last.when} in ${last.where}${last.hostname ? ` (${last.hostname})` : ""} (reusable)`;
     } else if (last.status === "passed") {
-      status = `last passed at ${last.when} in ${last.where} (not reused: ${step.alwaysRun ? "worktree-local step always reruns" : "definition or tool versions differ"})`;
+      status = `last passed at ${last.when} in ${last.where}${last.retries ? ` after ${last.retries} retries` : ""} (not reused: ${step.alwaysRun ? "worktree-local step always reruns" : "definition or tool versions differ"})`;
     } else if (last.status === "flaky") {
       status = `last flaky at ${last.when} in ${last.where}${last.flakyTests?.length ? ` (${last.flakyTests.join(", ")})` : ""}`;
     } else if (last.status === "failed") {
@@ -440,7 +521,7 @@ async function runGate(options) {
     if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
     const tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
     for (const item of selected) write(planText(item, sharedDir, tree, versions, callerEnv, fresh));
-    for (const item of excluded) write(`${item.name}: excluded (${item.reason})\n`);
+    for (const item of excluded) write(`${item.name}: left out (${item.reason})\n`);
     return { exitCode: 0 };
   }
   if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
@@ -461,24 +542,55 @@ async function runGate(options) {
       if (!lock) return { exitCode: 2 };
       ownLock = true;
     }
+    if (!(await waitForActiveSteps(sharedDir, root, stop, write))) return { exitCode: 2 };
     if (!clean()) return { exitCode: 2, refused: true };
     const head = git(root, ["rev-parse", "HEAD"]).trim(), tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
     const startedAt = new Date();
     fs.mkdirSync(logsDir, { recursive: true });
     const ctx = {
       root, sharedDir, logsDir, options: { ...options, minMemoryBytes }, callerEnv, slots, stop, active: new Set(),
-      groups: new Set(), portOptions: options.portOptions || {}, write, sourceCache: new Map(),
+      portOptions: options.portOptions || {}, write, sourceCache: new Map(), stopGraceMs,
     };
-    let signalName = null, stopDrain = Promise.resolve(), wakeResolve = null;
+    let signalName = null, wakeResolve = null;
     const wake = () => { if (wakeResolve) { const r = wakeResolve; wakeResolve = null; r(); } };
     stop.onStop(() => wake());
     const onSignal = (signal) => {
       if (signalName) return;
       signalName = signal; stop.stop();
-      stopDrain = drainGroups([...ctx.groups], stopGraceMs); wake();
+      for (const entry of ctx.active) { try { entry.child.stdin.end(); } catch { /* gone */ } }
+      wake();
     };
-    const onSigint = () => onSignal("SIGINT"), onSigterm = () => onSignal("SIGTERM");
-    if (options.handleSignals !== false) { process.on("SIGINT", onSigint); process.on("SIGTERM", onSigterm); }
+    const onSigint = () => onSignal("SIGINT"), onSigterm = () => onSignal("SIGTERM"), onSighup = () => onSignal("SIGHUP");
+    if (options.handleSignals !== false) {
+      process.on("SIGINT", onSigint); process.on("SIGTERM", onSigterm); process.on("SIGHUP", onSighup);
+    }
+    const recorded = new Map();
+    let changeDetected = false;
+    const treeUnchanged = () => {
+      try {
+        return git(root, ["rev-parse", "HEAD"]).trim() === head && git(root, ["rev-parse", "HEAD^{tree}"]).trim() === tree && gitStatus(root).trim() === "";
+      } catch { return false; }
+    };
+    const cleanupRecorded = () => {
+      for (const [file, previous] of recorded) {
+        try { if (previous === null) fs.unlinkSync(file); else writeAtomic(file, previous); } catch { /* ignore */ }
+      }
+      recorded.clear();
+    };
+    const recordResult = (state, row, finishedAt) => {
+      if (!state || row.reused || row.name === "worktree-check" || row.result === "skipped") return;
+      if (!treeUnchanged()) { changeDetected = true; cleanupRecorded(); return; }
+      const file = resultFile(sharedDir, tree, row.name);
+      if (!recorded.has(file)) recorded.set(file, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+      const payload = {
+        version: 2, key: state.key, tree, step: row.name, definition: stepDefinition(state.step, callerEnv), versions,
+        status: row.result, when: finishedAt.toISOString(), where: root, hostname: os.hostname(),
+        queueSeconds: Number((row.queueSeconds || 0).toFixed(3)), runSeconds: Number((row.runSeconds || 0).toFixed(3)),
+        failedTests: row.failedTests || [], flakyTests: row.flakyTests || [], reason: row.reason || null, retries: row.retries || 0,
+      };
+      try { writeAtomic(file, `${JSON.stringify(payload, null, 2)}\n`); }
+      catch (e) { writeErr(`warning: could not keep result for ${row.name}: ${e.message}\n`); }
+    };
     const waitChange = () => new Promise((r) => (wakeResolve = r));
     const states = selected.map((item) => {
       const step = effectiveStep(item.step, { nightly: options.nightly });
@@ -511,7 +623,9 @@ async function runGate(options) {
       running++;
       executeStep(ctx, state).then((result) => {
         if (result.row) {
-          state.row = result.row; rows.set(state.step.name, result.row); emitRow(write, result.row);
+          state.row = result.row; rows.set(state.step.name, result.row);
+          recordResult(state, result.row, new Date());
+          emitRow(write, result.row);
           if (result.row.result === "failed") {
             const tail = tailLog(path.isAbsolute(result.row.log) ? result.row.log : path.join(root, result.row.log));
             if (tail) write(`--- last lines of ${result.row.log} ---\n${tail}\n---\n`);
@@ -524,7 +638,8 @@ async function runGate(options) {
       }).catch((e) => {
         running--;
         const row = emptyRow(state.step.name, "failed", { reason: e.message || String(e) });
-        state.row = row; rows.set(state.step.name, row); state.status = "done"; emitRow(write, row); wake();
+        state.row = row; rows.set(state.step.name, row); state.status = "done";
+        recordResult(state, row, new Date()); emitRow(write, row); wake();
       });
       wake();
     };
@@ -576,14 +691,17 @@ async function runGate(options) {
         }
         await waitChange();
       }
-      await stopDrain;
     } finally {
-      if (options.handleSignals !== false) { process.off("SIGINT", onSigint); process.off("SIGTERM", onSigterm); }
+      if (options.handleSignals !== false) {
+        process.off("SIGINT", onSigint); process.off("SIGTERM", onSigterm); process.off("SIGHUP", onSighup);
+      }
     }
     const headAfter = git(root, ["rev-parse", "HEAD"]).trim(), treeAfter = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
     const statusAfter = gitStatus(root);
-    const worktreeChanged = headAfter !== head || treeAfter !== tree || statusAfter.trim() !== ""
-      ? { headBefore: head, headAfter, treeBefore: tree, treeAfter, status: statusAfter } : null;
+    const finalChanged = headAfter !== head || treeAfter !== tree || statusAfter.trim() !== "";
+    const worktreeChanged = finalChanged || changeDetected
+      ? (finalChanged ? { headBefore: head, headAfter, treeBefore: tree, treeAfter, status: statusAfter } : { duringRun: true }) : null;
+    if (worktreeChanged) cleanupRecorded();
     const ordered = states.map((s) => {
       let row = s.row || rows.get(s.step.name);
       if (!row) {
@@ -593,41 +711,32 @@ async function runGate(options) {
       return row;
     });
     if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
-    if (!worktreeChanged && !stop.stopped) {
-      for (const row of ordered) {
-        if (row.reused || row.name === "worktree-check") continue;
-        const state = byName.get(row.name);
-        if (!state) continue;
-        const payload = {
-          version: 2, key: state.key, tree, step: row.name, definition: stepDefinition(state.step, callerEnv), versions,
-          status: row.result, when: new Date().toISOString(), where: root, hostname: os.hostname(),
-          queueSeconds: Number((row.queueSeconds || 0).toFixed(3)), runSeconds: Number((row.runSeconds || 0).toFixed(3)),
-          failedTests: row.failedTests || [], flakyTests: row.flakyTests || [], reason: row.reason || null,
-        };
-        try { writeAtomic(resultFile(sharedDir, tree, row.name), `${JSON.stringify(payload, null, 2)}\n`); }
-        catch (e) { writeErr(`warning: could not keep result for ${row.name}: ${e.message}\n`); }
-      }
-    }
-    const overall = summarize(ordered);
+    const mode = options.mode || "changed";
+    const scopeSuffix = mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}`
+      : mode === "changed" && excluded.length ? `left to nightly: ${excluded.map((e) => e.name).join(", ")}` : "";
+    const overall = summarize(ordered, scopeSuffix);
     let exitCode = overall.exitCode, lastLine = overall.lastLine;
-    if (stop.stopped) { exitCode = signalName === "SIGINT" ? 130 : 143; lastLine = `INTERRUPTED (${signalName})`; }
+    if (stop.stopped) { exitCode = signalName === "SIGINT" ? 130 : 143; lastLine = `INTERRUPTED (${signalName})${scopeSuffix ? ` (${scopeSuffix})` : ""}`; }
     const table = formatSummaryTable(ordered);
     const summary = {
       version: 2, mode: options.mode || "selected", base: options.base ?? null, head, tree,
       startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), versions, slots,
       exitCode, lastLine, flakyTests: overall.flakyTests,
       failedSteps: ordered.filter((r) => r.result === "failed").map((r) => r.name), worktreeChanged,
-      steps: ordered, excluded,
+      steps: ordered, excluded, leftOut: excluded.map((e) => e.name),
     };
     const jsonPath = path.join(logsDir, "summary.json"), mdPath = path.join(logsDir, "summary.md");
     try {
       writeAtomic(jsonPath, `${JSON.stringify(summary, null, 2)}\n`);
       const flaky = overall.flakyTests.length
         ? ["", "*** FLAKY TESTS (passed on retry; never hidden) ***", ...overall.flakyTests.map((f) => `  - ${f.step}: ${f.test}`)] : [];
+      const leftLine = summary.leftOut.length ? [`- left out: ${summary.leftOut.join(", ")}`] : [];
       writeAtomic(mdPath, ["# Gate summary", "", `- mode: ${summary.mode}`, `- head: ${head}`, `- tree: ${tree}`,
-        `- started: ${summary.startedAt}`, `- finished: ${summary.finishedAt}`, `- result: ${lastLine}`, "", "```", table, "```", ...flaky, ""].join("\n"));
+        `- started: ${summary.startedAt}`, `- finished: ${summary.finishedAt}`, `- result: ${lastLine}`, ...leftLine, "", "```", table, "```", ...flaky, ""].join("\n"));
     } catch (e) { writeErr(`warning: could not write summary: ${e.message}\n`); }
-    write(`\n${table}\n\nLogs: ${displayPath(root, logsDir)}/\nSummary: ${displayPath(root, jsonPath)}\n`);
+    write(`\n${table}\n`);
+    if (summary.leftOut.length) write(`Left out: ${summary.leftOut.join(", ")}\n`);
+    write(`\nLogs: ${displayPath(root, logsDir)}/\nSummary: ${displayPath(root, jsonPath)}\n`);
     if (worktreeChanged) writeErr(`Refusing to record results: the worktree or HEAD changed during the run.\n${statusAfter}`);
     if (overall.flakyTests.length) {
       write(`\n*** FLAKY TESTS (passed on retry; reported, never hidden) ***\n`);
@@ -653,10 +762,16 @@ async function runCli(argv, options = {}) {
     const stop = createStop();
     if (!args.plan) {
       const onSig = () => stop.stop();
-      process.once("SIGINT", onSig); process.once("SIGTERM", onSig);
+      process.once("SIGINT", onSig); process.once("SIGTERM", onSig); process.once("SIGHUP", onSig);
       try { lock = await worktreeLock(sharedDir, root, stop, write); }
-      finally { process.off("SIGINT", onSig); process.off("SIGTERM", onSig); }
+      finally { process.off("SIGINT", onSig); process.off("SIGTERM", onSig); process.off("SIGHUP", onSig); }
       if (!lock) return { exitCode: stop.stopped ? 143 : 2 };
+      const onSig2 = () => stop.stop();
+      process.once("SIGINT", onSig2); process.once("SIGTERM", onSig2); process.once("SIGHUP", onSig2);
+      let activeOk;
+      try { activeOk = await waitForActiveSteps(sharedDir, root, stop, write); }
+      finally { process.off("SIGINT", onSig2); process.off("SIGTERM", onSig2); process.off("SIGHUP", onSig2); }
+      if (!activeOk) { lock.release(); return { exitCode: stop.stopped ? 143 : 2 }; }
     }
     try {
       if (!args.plan && gitStatus(root).trim() !== "") {
@@ -696,6 +811,7 @@ async function runCli(argv, options = {}) {
   } catch (e) { writeErr(`gate: ${e.message || e}\n`); return { exitCode: 2 }; }
 }
 async function main() {
+  if (process.argv[2] === "__supervise") { await supervise(JSON.parse(process.argv[3])); return; }
   const result = await runCli(process.argv.slice(2));
   process.exitCode = result.exitCode;
 }
