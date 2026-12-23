@@ -125,16 +125,16 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
 
     public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, CancellationToken ct)
     {
-        // Type and field keys are identifiers (ARN0008) and the name is derived from them, so they can be inlined.
+        // Type and field keys are identifiers (ARN0008) and the name is derived from them; DDL takes no parameters, so they are quoted into it.
         // Scalars index JSON null as SQL NULL (DocumentSql.Scalar), the expressions queries read them with, so null and missing values sort alike.
         var sql = method == "gin"
-            ? $"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents USING gin ({DocumentSql.Field(field, "doc")} jsonb_path_ops) WHERE type = '{type}'"
-            : $"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = '{type}'";
+            ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents USING gin ({DocumentSql.Field(field, "doc")} jsonb_path_ops) WHERE type = {DocumentSql.Literal(type)}"
+            : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
         await ExecuteAsync(sql, ct).ConfigureAwait(false);
     }
 
     public async ValueTask DropFieldIndexAsync(string name, CancellationToken ct) =>
-        await ExecuteAsync($"DROP INDEX IF EXISTS \"{name}\"", ct).ConfigureAwait(false);
+        await ExecuteAsync($"DROP INDEX IF EXISTS {DocumentSql.Identifier(name)}", ct).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
         await ListAsync("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname LIKE 'aronia\\_f\\_%' ORDER BY indexname",
