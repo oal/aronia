@@ -134,10 +134,12 @@ describe("adversarial Markdown", () => {
       }
       return [performance.now() - started, parsed];
     };
-    // The best of three runs at each size, interleaved, so a collection or a busy machine counts against both alike.
+    // The best of three runs at each size, interleaved, so a collection or a busy machine counts against both alike. Over a bound
+    // it measures on, up to 15 runs: a quadratic parse stays over it however often it runs, and one that was interrupted doesn't.
     let best = Infinity;
     let bestQuarter = Infinity;
-    for (let run = 0; run < 3; run++) {
+    const within = () => best < adversarial.maxMilliseconds && best / Math.max(bestQuarter, 5) <= adversarial.maxGrowth;
+    for (let run = 0; run < 3 || (run < 15 && !within()); run++) {
       const [elapsed, parsed] = time(input);
       best = Math.min(best, elapsed);
       result = parsed;

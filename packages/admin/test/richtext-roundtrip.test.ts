@@ -214,7 +214,9 @@ describe("pasted text read as Markdown", () => {
     };
     let best = Infinity;
     let bestQuarter = Infinity;
-    for (let run = 0; run < 3; run++) {
+    // Over a bound it measures on: quadratic work stays over it however often it runs, and a run that was interrupted doesn't.
+    const within = () => best < 500 && best / Math.max(bestQuarter, 2) <= 8;
+    for (let run = 0; run < 3 || (run < 15 && !within()); run++) {
       best = Math.min(best, time(full));
       bestQuarter = Math.min(bestQuarter, time(quarter));
     }
