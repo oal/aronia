@@ -26,6 +26,7 @@ import {
   type StoppedTurn,
   type TurnEnd,
 } from "./conversation.js";
+import { holdReload } from "../lazyPage.js";
 import { SignInRequired } from "../session.js";
 import type { AssistantConfig, AssistantState, ConversationMessage, JsonObject, TurnRequest } from "./wire.js";
 import type { Pointed, Pointer } from "./pointing.js";
@@ -284,6 +285,10 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   }, []);
   // A turn still on its way when the page goes away is stopped (the host keeps what it wrote).
   useEffect(() => () => abort.current?.abort(), []);
+
+  // Opening another page keeps the text in the box and the turn on its way; the page loading itself again wouldn't.
+  const keeps = running || draft.trim().length > 0;
+  useEffect(() => (keeps ? holdReload(() => true) : undefined), [keeps]);
 
   const state = useQuery({
     queryKey: ["assistant-state"],

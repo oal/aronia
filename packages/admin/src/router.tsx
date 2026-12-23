@@ -1,11 +1,13 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, type RouterHistory } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
+import { lazyPage } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
@@ -39,7 +41,7 @@ const changesets = createRoute({
 });
 
 /** The changeset page loads when first opened (its own chunk). */
-const ChangesetReview = lazy(() => import("./pages/ChangesetReview.js").then((m) => ({ default: m.ChangesetReview })));
+const ChangesetReview = lazyPage(() => import("./pages/ChangesetReview.js").then((m) => ({ default: m.ChangesetReview })));
 
 /** `?resume=<nonce>`: back from the step-up page, approve what this tab asked to approve (if the content is still that). */
 const changeset = createRoute({
@@ -123,7 +125,7 @@ function EditorLoading() {
 }
 
 /** The entry editor loads when first opened (its own chunk). */
-const EntryEditorPage = lazy(() => import("./editor/EntryEditor.js").then((m) => ({ default: m.EntryEditorPage })));
+const EntryEditorPage = lazyPage(() => import("./editor/EntryEditor.js").then((m) => ({ default: m.EntryEditorPage })));
 
 /** `?locale=nb` the variant, `?changeset=…` the layer the form writes into, `?field=…` a field to focus. */
 const entry = createRoute({
@@ -142,7 +144,7 @@ const entry = createRoute({
 });
 
 /** The full-screen preview loads when first opened (its own chunk). */
-const FullScreenPreviewPage = lazy(() => import("./pages/preview/FullScreenPreview.js").then((m) => ({ default: m.FullScreenPreviewPage })));
+const FullScreenPreviewPage = lazyPage(() => import("./pages/preview/FullScreenPreview.js").then((m) => ({ default: m.FullScreenPreviewPage })));
 
 /** The full-screen preview (M22-A): `?site=&layer=&path=&locale=` its state, `from` where Exit goes. The shell leaves it bare. */
 const preview = createRoute({
@@ -160,7 +162,7 @@ const preview = createRoute({
 });
 
 /** The compare route loads when first opened (its own chunk). */
-const ComparePageLazy = lazy(() => import("./pages/compare/ComparePage.js").then((m) => ({ default: m.ComparePage })));
+const ComparePageLazy = lazyPage(() => import("./pages/compare/ComparePage.js").then((m) => ({ default: m.ComparePage })));
 
 /** Comparing a changeset on its pages (M24): `?entry=&site=&path=&locale=&device=` its state, `resume` back from step-up. The shell leaves it bare. */
 const compare = createRoute({
@@ -179,7 +181,7 @@ const compare = createRoute({
 });
 
 /** The media library loads when first opened (its own chunk). */
-const AssetLibraryPage = lazy(() => import("./pages/assets/AssetLibrary.js").then((m) => ({ default: m.AssetLibraryPage })));
+const AssetLibraryPage = lazyPage(() => import("./pages/assets/AssetLibrary.js").then((m) => ({ default: m.AssetLibraryPage })));
 
 /** The media library, its filters, search and view in the URL. */
 const assets = createRoute({
@@ -198,12 +200,12 @@ const assets = createRoute({
 });
 
 /** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
-const StatisticsLayout = lazy(() => import("./pages/statistics/Statistics.js").then((m) => ({ default: m.StatisticsLayout })));
-const ToDoPage = lazy(() => import("./pages/statistics/ToDo.js").then((m) => ({ default: m.ToDoPage })));
-const StatisticsPagesPage = lazy(() => import("./pages/statistics/Pages.js").then((m) => ({ default: m.StatisticsPagesPage })));
-const StatisticsSearchesPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSearchesPage })));
-const StatisticsMissingPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsMissingPage })));
-const StatisticsSourcesPage = lazy(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSourcesPage })));
+const StatisticsLayout = lazyPage(() => import("./pages/statistics/Statistics.js").then((m) => ({ default: m.StatisticsLayout })));
+const ToDoPage = lazyPage(() => import("./pages/statistics/ToDo.js").then((m) => ({ default: m.ToDoPage })));
+const StatisticsPagesPage = lazyPage(() => import("./pages/statistics/Pages.js").then((m) => ({ default: m.StatisticsPagesPage })));
+const StatisticsSearchesPage = lazyPage(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSearchesPage })));
+const StatisticsMissingPage = lazyPage(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsMissingPage })));
+const StatisticsSourcesPage = lazyPage(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSourcesPage })));
 
 const statistics = createRoute({ getParentRoute: () => root, path: "/statistics", component: () => <Suspense fallback={<EditorLoading />}><StatisticsLayout /></Suspense> });
 
@@ -258,7 +260,7 @@ const statisticsSources = createRoute({
 });
 
 /** People loads when first opened (its own chunk). */
-const PeoplePage = lazy(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
+const PeoplePage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
 
 const people = createRoute({
   getParentRoute: () => root,
@@ -282,13 +284,13 @@ const schemaPlan = createRoute({
 });
 
 /** The System section loads when first opened (its own chunk). */
-const SystemLayout = lazy(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
-const SystemIndex = lazy(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
-const WebhooksPage = lazy(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
-const WebhookPage = lazy(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
-const JobsPage = lazy(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
-const JobPage = lazy(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
-const HandlersPage = lazy(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+const SystemLayout = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
+const SystemIndex = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
+const WebhooksPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
+const WebhookPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
+const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
+const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
+const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
 
 const system = createRoute({
   getParentRoute: () => root,
@@ -363,7 +365,7 @@ const routeTree = root.addChildren([home, content.addChildren([contentTree, type
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
-  return createRouter({ routeTree, basepath: "/admin", ...(history ? { history } : {}), defaultPreload: false });
+  return createRouter({ routeTree, basepath: "/admin", ...(history ? { history } : {}), defaultPreload: false, defaultErrorComponent: PageError });
 }
 
 export function memoryRouter(path: string) {

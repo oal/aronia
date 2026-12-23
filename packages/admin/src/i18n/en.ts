@@ -23,6 +23,9 @@ export const en = {
   "notFound.title": "Page not found",
   "notFound.text": "There is nothing at this address. It may have moved, or the link may be incomplete.",
   "notFound.home": "Go to Home",
+  "pageError.title": "This page couldn't load",
+  "pageError.text": "The CMS may have been upgraded since you opened this tab, or it can't be reached right now. Reload to try again.",
+  "pageError.reload": "Reload",
 
   // Shared
   "common.loading": "Loading…",
