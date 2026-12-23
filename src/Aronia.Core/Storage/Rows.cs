@@ -262,6 +262,9 @@ public sealed record BreadcrumbRow(Guid EntryId, string Type, string? Title, str
 {
     /// <summary>The ancestor's document visibility: a reader that can't see it doesn't get the crumb.</summary>
     public string Visibility { get; init; } = "public";
+
+    /// <summary>The locale <see cref="Url"/> is in, or null without a URL.</summary>
+    public string? UrlLocale { get; init; }
 }
 
 /// <summary>An entry's identity, as reference checks need it. <see cref="CreatedIn"/> is set while it exists only in a changeset.</summary>

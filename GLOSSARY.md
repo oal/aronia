@@ -93,8 +93,10 @@ The admin's way of editing a variant with another locale's value of each localiz
 _Avoid_: Side-by-side view, compare mode
 
 **Fallback chain**:
-The locales a site looks in, in order, for an entry returned by reference or listing that isn't live in the requested
-locale (`nb-NO → nb → en`). Nothing is copied; routes don't fall back.
+The locales a site looks in, in order, when the locale being read has no document for what it returns: an entry in a
+listing, or any reference, link, shared component or breadcrumb, also inside a document served from a fallback locale
+(that document's own fields stay in the locale it was served from). `nb-NO → nb → en`. Nothing is copied; routes don't
+fall back.
 _Avoid_: Language fallback, master language
 
 **Invariant part**:

@@ -162,8 +162,12 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
 - **Fallback.** A site defines a fallback chain per locale (`nb-NO → nb → en`). Fallback is applied when content is read, and
   nothing is copied:
   - **Entry fallback (the default):** wherever an entry is returned *by reference or listing* (an author, a
-    teaser, settings, a shared component), the first live variant in the chain is served. The response reports the
-    locale actually served (`locale` vs `requestedLocale`).
+    teaser, settings, a shared component), the first live variant in the reading locale's chain is served. The
+    response reports the locale actually served (`locale` vs `requestedLocale`). References inside a document served
+    from a fallback locale follow the locale being read too, not the document's: its own fields stay in the served
+    locale, while every reference, link (field or rich text), asset, shared component, menu item and breadcrumb
+    resolves in the reading locale's chain, nested levels included. A target whose first document in the chain the
+    reader may not see is left out, never replaced by a later fallback's document ([06](06-api.md#entries-components-and-references-on-the-wire)).
   - **Field fallback (opt-in per site):** a live variant whose optional localized field is null shows the fallback
     locale's value. This suits partially translated sites. Storyblok, Contentful and Umbraco offer field-level
     fallback.
@@ -913,14 +917,15 @@ it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.m
 redirect's result carries the locale its path is in, and a canonical link names its locale (`route.canonicalLocale`)
 so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
 built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
-with prefixes it must agree with the prefix, and may be left out). A reference, a link or a breadcrumb to a page live
-only in another locale of the fallback chain carries the page's fallback route in the reading locale, with that locale
-(`sys.locale`, a link's `locale`, [06](06-api.md#entries-components-and-references-on-the-wire)), so it stays on the
-reading locale's host; so does an expanded reference or a listing's item served from another locale's content (its
-`sys.url` is the reading locale's, its own URL among its `sys.alternates`). Such a URL is used only when the reader
-sees the document it serves (the reading locale's variant may be for a group only); otherwise the target's own URL,
-with its locale. Breadcrumbs read the ancestors in the requested locale's chain, leaving out those the reader can't
-see. A preview stack doesn't plan fallback routes of its own: it serves the published ones, so a stack that unpublishes
+with prefixes it must agree with the prefix, and may be left out). A reference, a link or a breadcrumb resolves in the
+reading locale's fallback chain ([06](06-api.md#entries-components-and-references-on-the-wire)): its document is the
+first live one there, whose title, fields and expanded content are shown, and its URL stays on the reading locale's
+host — the canonical route there when that document is the reading locale's, else its fallback route there, with that
+locale (`sys.locale`, a link's `locale`), or without one its own canonical URL with its document's locale. An expanded
+reference or a listing's item carries the same URL in `sys.url`, its own URL among `sys.alternates`. A target whose
+first document in the chain the reader may not see (the reading locale's variant may be for a group only) is left out,
+never replaced by a later fallback's document. Breadcrumbs read the ancestors in the reading locale's chain the same
+way, leaving out those the reader can't see. A preview stack doesn't plan fallback routes of its own: it serves the published ones, so a stack that unpublishes
 a page's nb variant shows a 404 at nb's path where publishing it would serve the fallback route (the stack-versus-publishing
 property, `QueryProperties`, leaves that case out on purpose). An entry named by path (`--parent`, `entries.get`
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has

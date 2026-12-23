@@ -365,20 +365,29 @@ two can never collide:
   internal links come back with `ref.sys` (`title`, `url`, `locale`), `ref.sys.url` being the target's own URL, and
   `url` beside `ref`: the target's URL with its `query` and `anchor`, `null` when the target has no URL or the reader
   may not see it (`url` is ignored on input; an older host omits it, and renderers use `ref.sys.url` then).
-- **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
-  paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
-  requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
-  route there (a target live only in another locale of the chain), with the requested locale, when the reader sees the
-  document that route serves (else the target's own URL: a variant for a group only never shows its path to others);
-  without either, its canonical URL in the locale it is live in, with that locale. Whenever the target's document is
-  another locale's than the requested one, the response adds the target's `e:{id}` cache tag, since that locale's routes
-  can change its URL. An expanded reference or a listing's item there carries the same URL in `sys.url`, with
-  `sys.locale` (every entry on such a site has it), and its own URL among `sys.alternates`. On a site with prefixes the canonical URL names its own locale, so `locale` is the target's.
-  Breadcrumbs read the ancestors in the requested locale's fallback chain there too.
-- **Published reads** (the Query API) expand references in the site's fallback chain for the document's locale:
-  an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back
-  with their entry's fields (and add its `e:{id}` cache tag). **Authoring reads** keep every reference, with the
-  target's published title and URL (`null` when it isn't published) and a shared component's published fields.
+- **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. A reference, a
+  link (in a field or rich text), an asset or shared component resolves in the reading locale's fallback chain, also
+  inside a document served from a fallback locale: the document's own fields stay in the locale it was served from,
+  while each target is its document in the reading locale when it is live there, else its first fallback, for the
+  stub's title, URL and locale and for expanded fields alike. Nested levels keep the reading locale, a shared
+  component's own references included. A target whose first document in the chain the reader may not see is left out
+  as if it weren't live, never replaced by a later fallback's document (a variant for a group only never shows its
+  path to others). On a site whose paths name no locale (a host per locale, [03](03-content-model.md#sites)) the URL
+  is the target's route in the requested locale: its canonical route there when its document is the requested
+  locale's, else its fallback route there, with the requested locale; without one, its canonical URL in the locale
+  its document is in, with that locale. Whenever the target's document is another locale's than the requested one,
+  the response adds the target's `e:{id}` cache tag, since that locale's routes can change its URL. An expanded
+  reference or a listing's item there carries the same URL in `sys.url`, with `sys.locale` (every entry on such a
+  site has it), and its own URL among `sys.alternates`. On a site with prefixes the target's canonical URL names its
+  document's own locale, so `locale` is the document's in the chain: the reading locale's when the target is live
+  there, else its fallback's. A page served by canonical fallback routing is read in the locale of its route.
+  Breadcrumbs resolve their ancestors in the reading locale's fallback chain the same way, each with its title, URL
+  and URL locale from the document it resolves to.
+- **Published reads** (the Query API) expand references in the reading locale's fallback chain: an optional reference
+  to an entry that isn't live there, or whose first document there the reader may not see, is `null` and drops out of
+  lists, shared components come back with their entry's fields in that chain (and add its `e:{id}` cache tag).
+  **Authoring reads** keep every reference, with the target's published title and URL (`null` when it isn't published)
+  and a shared component's published fields.
 - Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
@@ -1145,7 +1154,8 @@ encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2
 told, and `%41` in one is an `A`. A control character in a stored address is left out, and the address is otherwise as it was
 written. A path whose page isn't live any more is a 404 with
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
-fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
+fallback locale's document is returned with `route.canonical`, read in the locale of its route (its references and
+breadcrumbs follow that locale's chain). `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
 mount page and that page's ancestors. On a site whose paths name their locale, a path without `locale` that matches
 nothing in the locale it names is looked up in the site's other locales' redirects (manual, route history and prefix
@@ -1373,8 +1383,9 @@ or a category menu with numbers, in one query:
 - **`by`** (required) is one `[Filterable]` field, of the same kind in every queried type: a reference, a reference list, a
   list (by item, except of points), an enum or a boolean. Other kinds are `usage`/`notFilterable`, and a field whose visibility doesn't
   admit the reader is `usage`/`fieldHidden`, as in `where`.
-- **A reference's value** is the target's stub, in the requested locale or its fallback. A target that isn't live there or
-  that the reader isn't admitted to is left out before `limit` applies, its id included.
+- **A reference's value** is the target's stub, resolved in the requested locale's fallback chain (the reading locale's
+  chain). A target that isn't live there or that the reader isn't admitted to is left out before `limit` applies, its id
+  included.
 - **Order:** the largest counts first, then by the value's JSON text (a reference's by id). `limit` is 1–500 (default 50), and `more` says whether values were left
   out. There are no pages: a listing with `where` reads the entries of a value.
 - **Cache tags** are the listing's, and for a reference also the target types' listings and `e:{id}` for each target shown, so a
@@ -1879,7 +1890,10 @@ from that entry's root, so a click opens the shared entry.
 - **References returned only as stubs add no tags.** A stub carries only a title and a URL. When a publish changes
   an entry's title or any of its URLs, its event also lists `e:{referrer}` for every entry that references it,
   found through the reference index. So does the event of a page that moves the pages below it, for the entries that reference those,
-  including where the page below shows a fallback's content at its address in that locale. Each page carries its own entry's tag, so pages showing the stub are purged.
+  including where the page below shows a fallback's content at its address in that locale. A target's first publish in
+  the reading locale (a document being added) or its unpublish there changes the stub from, or to, a fallback's
+  document, so its event carries the tag of each page showing it too. Each page carries its own entry's tag, so pages
+  showing the stub are purged.
   This keeps a page with a large menu from carrying hundreds of tags.
 - **Tag budget.** A response that would carry more than `Aronia:Cache:MaxTags` tags (default 200) carries
   `s:{site}` and `x:{site}` in their place, because CDN header limits (about 16 KB) would otherwise truncate them.

@@ -1380,19 +1380,21 @@ public interface IQueryStore : IStackReads
     /// <summary>
     /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in the first
     /// of <paramref name="locales"/>: those with a document in one of them (the first that has one), with its visibility,
-    /// and their URL in the first locale (its canonical route, else for a document from a later locale its fallback
-    /// route). A stack reads the drafted parents of its layers.
+    /// and its URL: the document's own canonical route in its locale, or with <paramref name="hostUrls"/> (a site with a
+    /// host per locale) the fallback route in the first locale when the document is from a later one. A stack reads the
+    /// drafted parents of its layers.
     /// </summary>
     ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
-        CancellationToken cancellationToken);
+        bool hostUrls, CancellationToken cancellationToken);
 
     /// <summary>
-    /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> that has
-    /// one, in the site or shared: what reference stubs and shared components are expanded from. With
-    /// <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document from another locale
-    /// takes that locale's URL (<see cref="GetUrlsInLocaleAsync"/>) when it has one the reader may see. The documents of
-    /// <paramref name="whole"/> (null for every id) come whole (or cut by <paramref name="fields"/> when given), the others
-    /// cut to what a stub shows (<see cref="ReferencedRow.Whole"/>): a menu of fifty links doesn't read fifty pages.
+    /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> (the
+    /// reading locale's fallback chain) that has one, in the site or shared: what reference stubs and shared components
+    /// are expanded from. With <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document
+    /// from another locale takes the reading locale's fallback route when it has one the reader may see, else its own
+    /// canonical URL in its locale. The documents of <paramref name="whole"/> (null for every id) come whole (or cut by
+    /// <paramref name="fields"/> when given), the others cut to what a stub shows (<see cref="ReferencedRow.Whole"/>): a
+    /// menu of fifty links doesn't read fifty pages.
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);

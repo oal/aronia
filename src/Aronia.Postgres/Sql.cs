@@ -86,26 +86,29 @@ internal static class Sql
 /// <summary>The read behind reference stubs and shared components, shared by authoring reads and the Query API.</summary>
 internal static class Referenced
 {
-    // For each id: the entry's type and site, and its document in the first locale of the chain (site-scoped in the site,
-    // or shared) that has one, in the source (published, or a preview stack). The URL comes from the routes, not the
-    // document: a route below an anchor moves with the anchor without rewriting the documents below it. With $4 (the
-    // locale read in, on a site with a host per locale; $5 its fallback chain, $6 the visibilities the reader sees) the
-    // URL is the reading locale's when the document is another locale's and the reader sees what that URL serves
-    // (RouteSql.InLocale); else the URL is the document's, in its locale. The documents of $7 (null for all) come whole, the
-    // others cut to what a stub shows (ReferencedRow.Whole). $2 null reads every site's documents, with anySite only: a kept plan can't use
-    // the index for a condition that may not hold.
+    // For each id: the entry's type and site, and its document in the first locale of the chain ($3, the locale read
+    // in and its fallbacks) that has one, in the site or shared, in the source (published, or a preview stack). The URL
+    // comes from the routes, not the document: a route below an anchor moves with the anchor without rewriting the
+    // documents below it. With $4 (the locale read in, on a site with a host per locale; $5 the visibilities the reader
+    // sees) the URL is the reading locale's when the document is another locale's and the reader sees it (its fallback
+    // route there, else the document's own canonical route in its locale); else the document's own canonical route, in
+    // its locale. The documents of $6 (null for all) come whole, the others cut to what a stub shows
+    // (ReferencedRow.Whole). $2 null reads every site's documents, with anySite only: a kept plan can't use the index for
+    // a condition that may not hold.
     public static string SqlFor(Aronia.Query.ReadSource source, Aronia.Query.DocumentFieldCut? fields = null, Func<NpgsqlParameter, string>? param = null, bool anySite = false)
     {
         var whole = fields is not null && param is not null ? DocumentCutSql.Text("d", "e.type", fields, param) : "d.doc::text";
         return $"""
         SELECT e.id, e.type, d.locale,
-               CASE WHEN d.locale IS NULL THEN NULL WHEN $7::uuid[] IS NULL OR e.id = ANY($7::uuid[]) THEN {whole}
+               CASE WHEN d.locale IS NULL THEN NULL WHEN $6::uuid[] IS NULL OR e.id = ANY($6::uuid[]) THEN {whole}
                     ELSE jsonb_build_object('sys', jsonb_build_object('title', d.head -> 'sys' -> 'title', 'url', d.head -> 'sys' -> 'url'),
                                             'fields', d.head -> 'fields')::text END,
-               coalesce(l.path, u.path),
-               CASE WHEN l.path IS NOT NULL THEN l.anchor_route_id ELSE u.anchor_route_id END,
-               d.visibility, d.site_id, e.site_id, CASE WHEN l.path IS NULL THEN d.locale ELSE $4::text END,
-               l.path IS NOT NULL, l.visibility, $7::uuid[] IS NULL OR e.id = ANY($7::uuid[])
+               coalesce(f.path, u.path),
+               CASE WHEN f.path IS NOT NULL THEN f.anchor_route_id ELSE u.anchor_route_id END,
+               d.visibility, d.site_id, e.site_id, CASE WHEN f.path IS NOT NULL THEN $4::text ELSE d.locale END,
+               f.path IS NOT NULL,
+               CASE WHEN f.path IS NOT NULL THEN d.visibility END,
+               $6::uuid[] IS NULL OR e.id = ANY($6::uuid[])
         FROM unnest($1::uuid[]) AS ids(id)
         JOIN entries e ON e.id = ids.id
         LEFT JOIN LATERAL (
@@ -121,7 +124,12 @@ internal static class Referenced
             WHERE r.entry_id = e.id AND r.site_id = d.site_id AND r.locale = d.locale
             LIMIT 1
         ) u ON true
-        LEFT JOIN LATERAL ({RouteSql.InLocale(source, "e.id", "d.site_id", "$4::text", "$5::text[]", "$6::text[]")} AND d.locale IS DISTINCT FROM $4::text) l ON true
+        LEFT JOIN LATERAL (
+            {RouteSql.Fallback("e.id", "d.site_id", "$4::text")}
+              AND d.locale IS DISTINCT FROM $4::text
+              AND ($5::text[] IS NULL OR d.visibility = ANY($5::text[]) OR visibility_admits(d.visibility, $5::text[]))
+            LIMIT 1
+        ) f ON true
         """;
     }
 
