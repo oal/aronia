@@ -382,7 +382,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   (checked with the CMS, `GET /preview`), resolves with the preview token in preview, throws the router's `redirect`
   and `notFound()`, and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
   no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
-  an error is never cached for a year); otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
+  an error is never cached for a year) or the answer is an error, whatever was set before it failed; otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
   since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
   server function a request calls adds its tags to the response's one `Cache-Tag` (the union, so a page purges when
   anything any of its loaders read changes), and a `private`/`no-store` `Cache-Control` set by any of them wins;
@@ -440,9 +440,9 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
   `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
-  `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2); otherwise TanStack
+  `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
-  as it is. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
+  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
   page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
@@ -534,7 +534,8 @@ a probe `Host` that is no configured origin keeps Astro's URL and the first site
 Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
-`robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
+`robots` take the site they are given. What such a route answers differs by host, so where a shared cache may keep it it says
+`Vary: Host`, and it is `no-store` where the site has no origin and its addresses come from the request. A prerendered Astro page reads the `site` option, else the client's own. A single
 site app asks nothing more than before: its client has its site.
 
 **The sample front end** (`samples/web`) and the starter (`dotnet new aronia`, `web/`) are this pattern: `src/server.ts`

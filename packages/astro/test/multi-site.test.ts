@@ -87,6 +87,16 @@ describe("an Astro app serving two sites", () => {
     expect(await (await get("https://www.example.com/")).text()).toBe("<h1>Main (main)</h1>");
   });
 
+  it("varies on Host for a response without tags too, such as a robots.txt made of the site alone", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://docs.example.org/robots.txt"));
+    const response = (await middleware(context, async () =>
+      new Response(`Sitemap: ${(await context.locals.aronia!.client.site()).origin}/sitemap.xml`, { headers: { "Cache-Control": "public, s-maxage=3600" } }))) as Response;
+    expect(await response.text()).toContain("https://docs.example.org/");
+    expect(response.headers.get("Vary")).toBe("Host");
+    expect(response.headers.get("Cache-Control")).toBe("public, s-maxage=3600");
+  });
+
   it("caps an e:-only page over the budget with the site the request resolved", async () => {
     for (const cache of [null, createTagCache({ maxTags: 1 })]) {
       const middleware = aroniaMiddleware(client, { ...options, cache, maxTags: 1 });

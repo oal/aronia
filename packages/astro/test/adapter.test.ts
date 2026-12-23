@@ -351,6 +351,15 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(gone.headers.get("Cache-Control")).toContain("s-maxage");
   });
 
+  it("takes an error out of shared caches whatever the page set, also one that read nothing", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const answer = async (status: number, cacheControl: string) =>
+      ((await middleware(contextFor(new Request("https://www.example.com/x")), async () => new Response("x", { status, headers: { "Cache-Control": cacheControl } }))) as Response).headers.get("Cache-Control");
+    expect(await answer(503, "public, s-maxage=60")).toBe("no-store");
+    expect(await answer(401, "private, no-store")).toBe("private, no-store");
+    expect(await answer(404, "public, s-maxage=60")).toBe("public, s-maxage=60");
+  });
+
   it("leaves a response that read nothing alone, and binds only the client for a prerendered page", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: null });
     const asset = await middleware(contextFor(new Request("https://www.example.com/robots.txt")), async () => new Response("ok", { headers: { "Cache-Control": "max-age=60" } }));
