@@ -95,23 +95,32 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   today's behaviour; `test/open.test.ts` and `test/field-surface.test.tsx` hold both ways. `E2E_ONLY=m23` runs its flow.
 - **Comparing a changeset on its pages (M24, [13](docs/spec/13-admin.md#comparing-on-the-pages-m24),
   [07](docs/spec/07-frontend.md#comparing-two-frames-m24), ADR 0037, done).** The route is `/admin/changesets/$id/compare`
-  (`pages/compare`): two preview frames, before and after (each page at its own site's preview address, `usePreviewTemplates`), scrolled together with the changed regions outlined, a rail of the
-  changeset's entries with Reviewed ticks kept in the browser, the field changes in a drawer, and Approve from the bar. The overlay's
-  side is the `compare` feature (additive, version 2 stays: `aronia:outline`, `aronia:scrollTo`, `aronia:scroll`, sent only when
-  the frame named it; the admin's end in `editor/preview/link.ts`) and `static=1` frames that open no stream and say only one
-  `aronia:ready` (the changeset page's pictures, `pages/changeset/PagePictures.tsx`, at most three pairs live). An older overlay
-  keeps one slot state per tab, so the admin loads a second frame of a site only once one said `compare`
-  (`editor/preview/support.ts`; older: one side at a time, and no pictures). An open changeset is compared with what is published; a
+  (`pages/compare`): three views in the address (`view=`: Text, Text and page, Pages; an entry of only text and rich text opens on
+  text where there is room, anything else on pages), the selected entry's changed fields and blocks outlined (a rich-text block
+  or table row by its text inside the field's region, the current change stronger), the rail collapsed to titles, standout
+  badges and a uses disclosure, change-by-change stepping with `k`/`j` and the diff, drawer and frames moving to the change,
+  Reviewed / Looked at ticks and `Reviewed, next entry`, Approve from the bar, and two preview frames scrolled together
+  (each page at its own site's preview address, `usePreviewTemplates`). The overlay's side is the `compare` feature and the
+  additive `blocks` feature (version 2 stays: `aronia:outline` with changed `blocks`/`current`, `aronia:scrollTo` with `path`/
+  `block`, `aronia:scroll`; sent only when the frame named them; the admin's end in `editor/preview/link.ts`) and `static=1`
+  frames that open no stream and say only one `aronia:ready` (the changeset page's pictures, `pages/changeset/PagePictures.tsx`,
+  at most three pairs live). The overlay re-measures its outline boxes once per frame on page scroll too (sticky elements), and
+  matches blocks linearly inside the field's region. An older overlay keeps one slot state per tab, so the admin loads a second
+  frame of a site only once one said `compare` (`editor/preview/support.ts`; older: one side at a time, and no pictures). An open
+  changeset is compared with what is published; a
   published one as a **version overlay**: its entries at the versions it replaced or published, stored once per changeset and side
   and read like a preview layer (`PreviewSession.versions`). The overlay is written only by `preview.createToken`
   (`VersionOverlayBuilder`); reads never build one, and `previews.pruneOverlays` (`VersionOverlayPruneJob`) removes those no token
   needs. Both providers store and read it (a change to it is a change to both). `changesets.compare` lists a changeset's entries,
   parts, versions and pages for the route; each side's versions are replayed from the publication events (`PublicationHistory`).
-  The admin's rich-text diffs are inline by word within paired blocks, bounded by `DIFF_LIMITS` (`model/diff.ts`;
-  `test/diff.test.ts` holds the adversarial sizes). Tests: `VersionOverlayTests`, the overlay sides in `QueryProperties`,
-  `SiteOnlyDatabaseTests`, `VersionOverlayBenchmark`; the admin's `compare.test.tsx`, `compare-published.test.tsx`,
-  `compare-link.test.ts`, `page-pictures.test.tsx`; `@aronia-cms/preview`'s `compare.test.ts`. `E2E_ONLY=m24` runs its flow
-  (screenshots in `artifacts/admin-shots/m24/`); the admin demonstration's `compare` scene shows it.
+  The admin's rich-text diffs are inline by word within paired blocks and tables by row then word in each cell, with short
+  unchanged runs folded into the edits, bounded by `DIFF_LIMITS` (`model/diff.ts`; `test/diff.test.ts` holds the adversarial
+  sizes); `model/changes.ts` lists an entry's changes in reading order and decides the default view; a changeset card folds
+  when ticked (both the open and published pages, sharing `reviewed.ts`). Tests: `VersionOverlayTests`, the overlay sides in
+  `QueryProperties`, `SiteOnlyDatabaseTests`, `VersionOverlayBenchmark`; the admin's `compare.test.tsx`, `compare-552.test.tsx`,
+  `compare-published.test.tsx`, `compare-link.test.ts`, `changes.test.ts`, `page-pictures.test.tsx`; `@aronia-cms/preview`'s
+  `compare.test.ts`. `E2E_ONLY=m24` runs its flow (screenshots in `artifacts/admin-shots/m24/`); the admin demonstration's
+  `compare` scene shows it.
 - **Write mode, placeholders and the `/` menu ([13](docs/spec/13-admin.md#write-mode),
   [04](docs/spec/04-schema.md#editor-and-query-metadata), ADR 0038, done).** `[WriteMode]` on an entry or page type opens
   its entries in the admin as one document instead of a form beside the preview, laid out from the model alone

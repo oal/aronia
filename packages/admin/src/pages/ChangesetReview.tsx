@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
@@ -423,6 +423,10 @@ function PublishedEntry({ entry, changeset, model, compare, ticks, onTick }: { e
   const kind = entry.kind in PUBLISHED_KINDS ? PUBLISHED_KINDS[entry.kind as keyof typeof PUBLISHED_KINDS] : PUBLISHED_KINDS.changed;
   const page = entry.pages.find((p) => p.path !== null) ?? entry.pages[0];
   const fingerprint = publishedFingerprint(entry);
+  const ticked = isReviewed(ticks, entry.entry, fingerprint);
+  const [unfolded, setUnfolded] = useState(false);
+  const bodyId = useId();
+  const folded = ticked && !unfolded;
   return (
     <li className="published-entry" data-testid="published-entry">
       <div className="published-entry-head">
@@ -443,22 +447,37 @@ function PublishedEntry({ entry, changeset, model, compare, ticks, onTick }: { e
           </Link>
         ) : null}
         <span className="entry-tick">
-          <CheckboxField isSelected={isReviewed(ticks, entry.entry, fingerprint)} onChange={(ticked) => onTick(entry.entry, fingerprint, ticked)}>
+          <CheckboxField
+            isSelected={ticked}
+            onChange={(next) => {
+              onTick(entry.entry, fingerprint, next);
+              setUnfolded(false);
+            }}
+          >
             <span aria-hidden="true">{t("compare.looked")}</span>
             <span className="visually-hidden">{t("compare.lookedEntry", { title })}</span>
           </CheckboxField>
         </span>
+        {ticked ? (
+          <Button size="sm" variant="quiet" className="cs-entry-fold" aria-expanded={unfolded} {...(unfolded ? { "aria-controls": bodyId } : {})} onPress={() => setUnfolded((v) => !v)} data-testid="entry-fold">
+            {unfolded ? t("csEntries.hideChanges") : t("csEntries.showChanges")}
+          </Button>
+        ) : null}
       </div>
-      {page ? (
-        <p className="published-entry-path muted">
-          {page.path ?? page.previousPath}
-          {page.path !== null && page.previousPath ? ` ← ${page.previousPath}` : null}
-        </p>
-      ) : null}
-      {entry.changedAgain ? (
-        <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
-      ) : null}
-      {compare ? <PagePictures changeset={changeset} entry={entry.entry} title={title} published place={publishedPlace(entry)} shownOn={entry.shownOn ?? null} /> : null}
+      {folded ? null : (
+        <div id={bodyId} className="cs-entry-body">
+          {page ? (
+            <p className="published-entry-path muted">
+              {page.path ?? page.previousPath}
+              {page.path !== null && page.previousPath ? ` ← ${page.previousPath}` : null}
+            </p>
+          ) : null}
+          {entry.changedAgain ? (
+            <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
+          ) : null}
+          {compare ? <PagePictures changeset={changeset} entry={entry.entry} title={title} published place={publishedPlace(entry)} shownOn={entry.shownOn ?? null} /> : null}
+        </div>
+      )}
     </li>
   );
 }
