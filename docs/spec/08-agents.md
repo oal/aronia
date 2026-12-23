@@ -623,7 +623,7 @@ v1 completes it as described here:
     content:write"`. The issuer is `Aronia:Identity:Issuer`, required outside development (the host doesn't start without
     it); in development, unset, it is the request's origin.
   - `/oauth/authorize` takes a client id that is an https URL to a Client ID Metadata Document (http on loopback in
-    development only), fetched through the SSRF guard (addresses checked at connect time, no redirects, 16 KB, 10
+    development only; its redirect URIs carry no user name, fragment or control character), fetched through the SSRF guard (addresses checked at connect time, no redirects, 16 KB, 10
     seconds), validated (`client_id` exactly the URL, `client_name`, `redirect_uris`, public client) and cached in
     `client_metadata_cache` as its `Cache-Control` allows (5 minutes to a day; it must be served as `application/json`,
     and `retention.expired` deletes documents past their lifetime). The redirect URI must be one of the
