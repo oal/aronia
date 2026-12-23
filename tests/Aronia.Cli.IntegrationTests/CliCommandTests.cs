@@ -542,7 +542,7 @@ public sealed class CliCommandTests
         var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
         var editor = await host.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "ed" },
             new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ed@example.com", access, ["*"])), TestContext.Current.CancellationToken);
-        cli.Variables["ARONIA_TOKEN"] = editor.Secret;
+        cli.Variables["ARONIA_TOKEN"] = editor.Secret!;
         var refused = await cli.RunAsync("users", "ls");
         Assert.Equal(3, refused.Exit);
         Assert.Equal("missingPermission", (string?)refused.Problem["reason"]);

@@ -70,6 +70,12 @@ internal sealed record ExecOptions(bool DryRun = false, string? Confirm = null, 
 /// </summary>
 internal static class Exec
 {
+    /// <summary>What stands for a secret in a repeated call's answer: the host never keeps one to give again.</summary>
+    public const string SecretShown = "(the secret was shown when the first call with this idempotency key made it, and isn't kept)";
+
+    /// <summary>The secret a create answered with, or null where a repeated call's answer has none.</summary>
+    public static string? Secret(JsonNode? data) => (string?)data?["secret"];
+
     /// <summary>Signs in, binds the operation from the catalog and runs it. Writes the result's meta (dry run, confirm token, write target) to the envelope.</summary>
     public static async Task<CallResult> RunAsync(Connection connection, string operationName, JsonObject input, ExecOptions options, CancellationToken cancellationToken)
     {

@@ -353,7 +353,7 @@ internal static partial class EntryLoader
 
         bool PersonalTitle(JsonObject page) => page["title"] is not null && Text(page["type"]) is { } key && (!actor.ReadsContent || (schema.FindType(key) is { } titled && titled.TitleFields.Any(titled.IsPersonal)));
 
-        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsHidden(actor, schema, type, TopOf(key));
+        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsHidden(actor, schema, type, EntryWrites.ChangedField(key));
 
         string Replace(string text) => replaced.Aggregate(text, (t, r) => t.Replace(r.From, r.To, StringComparison.Ordinal));
     }
@@ -368,7 +368,7 @@ internal static partial class EntryLoader
         || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
-        [.. changes.Select(c => hidden(TopOf(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
+        [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
     private static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
         [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key) } : w)];
@@ -397,7 +397,7 @@ internal static partial class EntryLoader
     private static JsonArray WithholdMarkers(Func<string, bool> hidden, JsonArray markers)
     {
         var shown = (JsonArray)markers.DeepClone();
-        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && hidden(TopOf(field))))
+        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && hidden(EntryWrites.ChangedField(field))))
         {
             marker["theirs"] = null;
             marker["mine"] = null;
@@ -417,9 +417,6 @@ internal static partial class EntryLoader
     /// <summary>Whether a field's values are withheld: every one for an actor that reads no content, else a personal-data field's, of the type when it is known and of any type when it isn't.</summary>
     private static bool IsHidden(Actor actor, ContentSchema schema, ContentTypeSchema? type, string key) =>
         !actor.ReadsContent || (actor.WithholdsPersonalData && (type?.IsPersonal(key) ?? schema.Types.Any(t => t.IsPersonal(key))));
-
-    /// <summary>A path's own field (a list's <c>#order</c> left out).</summary>
-    private static string TopOf(string path) => EntryWrites.TopField(path.Split('#')[0]);
 
     /// <summary>Whether a message about a field may name its value: every one that isn't only about what is accepted.</summary>
     private static bool NamesValue(string message) => !AcceptedOnly().IsMatch(message);

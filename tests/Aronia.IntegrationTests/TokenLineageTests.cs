@@ -56,7 +56,7 @@ public sealed partial class RemoteMcpTests
         var sessionRoot = new MintedToken("lin-session-root", Guid.Parse((string)sessionMeta["actor"]!["token"]!), "oauth", sessionSecret);
 
         using var patClient = host.CreateAuthoringClient(pat.Secret);
-        var patTokens = new List<MintedToken> { new("lin-pat", pat.Token.Id, "personal", pat.Secret) };
+        var patTokens = new List<MintedToken> { new("lin-pat", pat.Token.Id, "personal", pat.Secret!) };
         var sessionTokens = new List<MintedToken> { sessionRoot };
 
         // Minted with the session-bound token.
@@ -88,7 +88,7 @@ public sealed partial class RemoteMcpTests
         return new TokenFamily
         {
             Csrf = (string)sessionToken["csrf"]!,
-            Survivor = new MintedToken("survivor-token", survivor.Token.Id, "service", survivor.Secret),
+            Survivor = new MintedToken("survivor-token", survivor.Token.Id, "service", survivor.Secret!),
             PatTokens = patTokens,
             SessionTokens = sessionTokens,
         };

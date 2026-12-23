@@ -1,0 +1,231 @@
+{
+ "release": "0.1.0-preview.1",
+ "commit": "ede13e11",
+ "time": "2026-12-22T20:45Z",
+ "label": null,
+ "machine": "Intel(R) Core(TM) i5-6500T CPU @ 2.50GHz, 2 threads, 2 GB",
+ "size": "small",
+ "rounds": 3,
+ "dotnet": null,
+ "postgres": null,
+ "profile": "vps",
+ "limits": {
+  "storage": "postgres",
+  "cores": 2,
+  "host": 576,
+  "postgres": 448,
+  "connections": 16
+ },
+ "failures": [],
+ "skipped": [
+  "api: search as you type",
+  "api: search with snippets"
+ ],
+ "actions": {
+  "seed, first": {
+   "n": 3,
+   "p50": 7209.69,
+   "p95": null,
+   "cpuMs": 6496.38,
+   "allocatedMB": 713.483,
+   "statements": 7200,
+   "dbMs": 1052.58,
+   "peakMB": 163,
+   "postgresPeakMB": 59
+  },
+  "seed, nothing changed": {
+   "n": 15,
+   "p50": 1447.89,
+   "p95": null,
+   "cpuMs": 1285.12,
+   "allocatedMB": 317.261,
+   "statements": 1410.8,
+   "dbMs": 134.08,
+   "peakMB": 181,
+   "postgresPeakMB": 64
+  },
+  "seed, nothing changed, dry run": {
+   "n": 9,
+   "p50": 1391.75,
+   "p95": null,
+   "cpuMs": 953.69,
+   "allocatedMB": 316.256,
+   "statements": 1414,
+   "dbMs": 122.02,
+   "peakMB": 185,
+   "postgresPeakMB": 62
+  },
+  "seed, one change": {
+   "n": 9,
+   "p50": 1485.58,
+   "p95": null,
+   "cpuMs": 974.17,
+   "allocatedMB": 321.602,
+   "statements": 1570,
+   "dbMs": 142.53,
+   "peakMB": 189,
+   "postgresPeakMB": 70
+  },
+  "export": {
+   "n": 6,
+   "p50": 2516.48,
+   "p95": null,
+   "cpuMs": 1174.87,
+   "allocatedMB": 100.03,
+   "statements": 1104.5,
+   "dbMs": 166.88,
+   "peakMB": 178,
+   "postgresPeakMB": 85
+  },
+  "admin: a list": {
+   "n": 60,
+   "p50": 32.63,
+   "p95": 39.39,
+   "cpuMs": 30.1,
+   "allocatedMB": 8.619,
+   "statements": 16,
+   "dbMs": 18.2,
+   "peakMB": 169,
+   "postgresPeakMB": 85
+  },
+  "admin: the tree": {
+   "n": 60,
+   "p50": 20.1,
+   "p95": 58.09,
+   "cpuMs": 21.7,
+   "allocatedMB": 1.141,
+   "statements": 27.1,
+   "dbMs": 3.53,
+   "peakMB": 161,
+   "postgresPeakMB": 85
+  },
+  "admin: search": {
+   "n": 60,
+   "p50": 19.66,
+   "p95": 24.91,
+   "cpuMs": 17.68,
+   "allocatedMB": 2.36,
+   "statements": 14,
+   "dbMs": 7.55,
+   "peakMB": 170,
+   "postgresPeakMB": 88
+  },
+  "editor: open": {
+   "n": 60,
+   "p50": 16.07,
+   "p95": 32.78,
+   "cpuMs": 15.71,
+   "allocatedMB": 1.304,
+   "statements": 24.1,
+   "dbMs": 2.1,
+   "peakMB": 170,
+   "postgresPeakMB": 88
+  },
+  "editor: autosave": {
+   "n": 120,
+   "p50": 40.17,
+   "p95": 72.68,
+   "cpuMs": 37.37,
+   "allocatedMB": 5.171,
+   "statements": 78.1,
+   "dbMs": 15.69,
+   "peakMB": 184,
+   "postgresPeakMB": 101
+  },
+  "editor: publish": {
+   "n": 30,
+   "p50": 65.45,
+   "p95": 103.52,
+   "cpuMs": 56.8,
+   "allocatedMB": 5.426,
+   "statements": 123.3,
+   "dbMs": 16.54,
+   "peakMB": 184,
+   "postgresPeakMB": 101
+  },
+  "publish 50 pages": {
+   "n": 9,
+   "p50": 729.4,
+   "p95": null,
+   "cpuMs": 526.29,
+   "allocatedMB": 173.76,
+   "statements": 740.3,
+   "dbMs": 333.25,
+   "peakMB": 209,
+   "postgresPeakMB": 108
+  },
+  "api: resolve a page": {
+   "n": 180,
+   "p50": 11.74,
+   "p95": 19.56,
+   "cpuMs": 12.55,
+   "allocatedMB": 1.121,
+   "statements": 45.1,
+   "dbMs": 1.47,
+   "peakMB": 181,
+   "postgresPeakMB": 108
+  },
+  "api: search": {
+   "n": 60,
+   "p50": 55.9,
+   "p95": 67.46,
+   "cpuMs": 44.29,
+   "allocatedMB": 14.864,
+   "statements": 25.2,
+   "dbMs": 19.97,
+   "peakMB": 181,
+   "postgresPeakMB": 108
+  },
+  "image: upload 12 megapixels": {
+   "n": 6,
+   "p50": 125.58,
+   "p95": null,
+   "cpuMs": 179.93,
+   "allocatedMB": 0.216,
+   "statements": 9,
+   "dbMs": 0.24,
+   "peakMB": 184,
+   "postgresPeakMB": 113
+  },
+  "image: first rendering": {
+   "n": 6,
+   "p50": 256.17,
+   "p95": null,
+   "cpuMs": 249.71,
+   "allocatedMB": 0.18,
+   "statements": 16,
+   "dbMs": 0.47,
+   "peakMB": 224,
+   "postgresPeakMB": 113
+  },
+  "start": {
+   "n": 3,
+   "p50": 2038,
+   "p95": null,
+   "cpuMs": 1951.82,
+   "allocatedMB": 8.512,
+   "statements": 133,
+   "dbMs": 12.73,
+   "peakMB": 49,
+   "postgresPeakMB": 57
+  }
+ },
+ "memory": {
+  "started, empty": {
+   "hostMB": 58.6,
+   "postgresMB": 44.4,
+   "cpuMsPerSecond": 9.2,
+   "allocatedKBPerSecond": 17.2,
+   "statementsPerSecond": 13.3,
+   "heapMB": 4.4
+  },
+  "after the work": {
+   "hostMB": 199.3,
+   "postgresMB": 112.8,
+   "cpuMsPerSecond": 6.6,
+   "allocatedKBPerSecond": 19.6,
+   "statementsPerSecond": 14.1,
+   "heapMB": 18.9
+  }
+ }
+}

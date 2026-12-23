@@ -46,7 +46,7 @@ public sealed class GrantLimitTests
         var access = host.Services.GetRequiredService<AccessOptions>();
         var created = await host.Executor.ExecuteAsync(new CreateToken { Name = user + "'s laptop", Scopes = ["admin"] },
             new ExecutionOptions(Actor.ForUser(user, access, ["*"])), Ct);
-        return created.Secret;
+        return created.Secret!;
     }
 
     private static JsonObject Grant(string role, string? site = null, string? subtree = null, string[]? types = null)

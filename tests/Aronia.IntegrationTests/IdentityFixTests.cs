@@ -20,7 +20,7 @@ public sealed partial class RemoteMcpTests
         var access = setup.Host.Services.GetRequiredService<Operations.Access.AccessOptions>();
         var created = await setup.Host.Executor.ExecuteAsync(new Operations.Tokens.CreateToken { Name = user + "'s laptop", Scopes = scopes },
             new Operations.ExecutionOptions(Operations.Actor.ForUser(user, access, ["*"])), Ct);
-        return created.Secret;
+        return created.Secret!;
     }
 
     [Fact]

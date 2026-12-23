@@ -10,6 +10,8 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
     /// <summary>Serializes token creation and every token revocation (SQLite has one writer; same transaction guard).</summary>
     private ValueTask LockTokensAsync(CancellationToken ct) => Session.Operations.LockTokensAsync(ct);
 
+    private ValueTask LockTokensToRevokeAsync(CancellationToken ct) => ((SqliteOperationStore)Session.Operations).LockTokensToRevokeAsync(ct);
+
     /// <summary>
     /// Every write of a user's takes this shared, first, and some then wait for another site's network: so shared, it isn't
     /// the right to write. A session that comes to write after someone else had it exclusively starts over instead.
@@ -147,7 +149,7 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
 
     public async ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         // What the caller signs in with stays: its token, every token that made it, their connection, session and client.
         IReadOnlyList<(Guid Id, string? Authorization, string? Session, string? Client)> kept = keepToken is null ? [] : await ListAsync("""
             WITH RECURSIVE owned(id, user_id, kind, details) AS (

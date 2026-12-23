@@ -6,9 +6,7 @@ import { canonical } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import type { Actor, Fields } from "./content.js";
-import cloudsPhoto from "./public/photos/clouds.jpg?inline";
-import lakePhoto from "./public/photos/lake.jpg?inline";
-import tentPhoto from "./public/photos/tent.jpg?inline";
+import { photos } from "./photos.js";
 
 const BASE = "/api/authoring/v1";
 type Row = { [key: string]: Json };
@@ -58,11 +56,11 @@ export interface BlobInfo {
   createdAt?: string;
 }
 
-/** The journal's own pictures, inlined from the starter blog's CC0 set (public/photos/CREDITS.md) so the demonstration needs no files. */
-export const journalPictures: { [sha: string]: string } = {
-  ["b1".repeat(32)]: lakePhoto,
-  ["b2".repeat(32)]: cloudsPhoto,
-  ["b3".repeat(32)]: tentPhoto,
+/** The journal's own pictures. */
+const journalPictures: { [sha: string]: string } = {
+  ["b1".repeat(32)]: photos.lake,
+  ["b2".repeat(32)]: photos.clouds,
+  ["b3".repeat(32)]: photos.tent,
 };
 
 function mediaTypeOf(name: string): string {
@@ -319,7 +317,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       const info = blobs.get(sha) ?? uploads.get(sha);
       if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
       if (info.mediaType === "application/pdf") return ok("<html><body>Demonstration PDF</body></html>" as Json, { "content-type": "text/html" });
-      return ok((journalPictures[sha] ?? lakePhoto) as Json, { "content-type": "image/jpeg" });
+      return { status: 200, file: journalPictures[sha] ?? photos.lake };
     }
     const uploadGet = new RegExp(`^${BASE}/uploads/([^/]+)$`).exec(path);
     if (uploadGet && call.method === "GET") {

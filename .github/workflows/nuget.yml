@@ -14,7 +14,11 @@ name: NuGet
 #   - here: the repository variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a
 #     required reviewer so a publish waits for a click).
 #
-# Before a release, set the new version in README.md's install command on main; the run stops when it isn't there.
+# Before a release, on main (the run stops when either is missing):
+#   - measure it on benchy: scripts/perf/release.sh <version>, and commit docs/perf/releases (.claude/skills/benchy/SKILL.md).
+#     An urgent fix can go without: -f without_benchmarks=true.
+#   - set the new version in README.md's install command.
+# When both registries have the version, its commit is tagged v<version>.
 #
 # Manual only: Actions tab → NuGet → Run workflow, or
 #   gh workflow run nuget.yml -f version=0.1.0-preview.1
@@ -27,6 +31,11 @@ on:
         description: "Version to publish (SemVer, no leading v)"
         required: true
         type: string
+      without_benchmarks:
+        description: "Publish without results from benchy (an urgent fix)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -49,9 +58,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Check the version
+        env:
+          WITHOUT_BENCHMARKS: ${{ inputs.without_benchmarks }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { printf "'%s' isn't a SemVer version\n" "$VERSION"; exit 1; }
           grep -qxF "dotnet new install Aronia.Templates@$VERSION" README.md || { printf "README.md doesn't install version %s: set it there first\n" "$VERSION"; exit 1; }
+          [[ "$WITHOUT_BENCHMARKS" == true ]] || compgen -G "docs/perf/releases/$VERSION/*.json" > /dev/null || { printf "Version %s has no benchmarks: run scripts/perf/release.sh %s and commit docs/perf/releases\n" "$VERSION" "$VERSION"; exit 1; }
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
@@ -146,3 +158,19 @@ jobs:
         run: >
           dotnet nuget push "nupkgs/*.nupkg" --api-key "$NUGET_API_KEY"
           --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  tag:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A run for a version that is out already leaves its tag alone.
+      - name: Tag the commit
+        run: |
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]]; then echo "v$VERSION is tagged already"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" tag -a "v$VERSION" -m "$VERSION"
+          git push origin "refs/tags/v$VERSION"
