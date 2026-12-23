@@ -74,6 +74,7 @@ public sealed class SiteReader
     private readonly HashSet<string> _tags = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
     private bool _restricted;
+    private bool _failed;
 
     internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
     {
@@ -117,6 +118,20 @@ public sealed class SiteReader
     /// what is read just then would keep the old results.
     /// </summary>
     public bool Searched { get; private set; }
+
+    /// <summary>
+    /// Whether a read threw. What was read may be incomplete, with no tag that a later publish would purge, so no cache should keep it.
+    /// </summary>
+    public bool Failed
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _failed;
+            }
+        }
+    }
 
     /// <summary>
     /// Whether a response made from the reads is for this visitor only, never for shared caches: a preview, a visitor with
@@ -389,7 +404,19 @@ public sealed class SiteReader
     /// <summary>A read's answer, once its tags are kept.</summary>
     private async Task<QueryResult> Track(ValueTask<QueryResult> read)
     {
-        var result = await read.ConfigureAwait(false);
+        QueryResult result;
+        try
+        {
+            result = await read.ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_lock)
+            {
+                _failed = true;
+            }
+            throw;
+        }
         lock (_lock)
         {
             _tags.UnionWith(result.CacheTags);

@@ -152,6 +152,55 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task A_page_whose_template_caught_a_failed_read_is_no_store_and_never_kept()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On()).SeededAsync(SiteHost.Page("plain", "people", "home", "People"));
+        await FollowAsync(host);
+        var url = $"/en/people?read={SiteHost.Id("nora")}";
+        var failed = await host.GetAsync(url, headers: ("X-Fail-Read", "all"));
+        Assert.Contains(">unavailable<", failed.Text, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.OK, "no-store", (string?)null, (string?)null),
+            (failed.Status, failed.Header("Cache-Control"), failed.Header("ETag"), failed.Header("X-Aronia-Cache")));
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+
+        var working = await host.GetAsync(url);
+        Assert.Equal("miss", working.Header("X-Aronia-Cache"));
+        Assert.Contains(">Nora<", working.Text, StringComparison.Ordinal);
+        Assert.Equal("hit", (await host.GetAsync(url)).Header("X-Aronia-Cache"));
+    }
+
+    [Fact]
+    public async Task A_failure_among_reads_made_at_once_is_remembered()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On()).SeededAsync(SiteHost.Page("plain", "people", "home", "People"));
+        await FollowAsync(host);
+        var url = $"/en/people?read={SiteHost.Id("nora")}&read={SiteHost.Id("kari")}";
+        var failed = await host.GetAsync(url, headers: ("X-Fail-Read", SiteHost.Id("nora").ToString()));
+        Assert.Contains(">unavailable<", failed.Text, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.OK, "no-store", (string?)null, (string?)null),
+            (failed.Status, failed.Header("Cache-Control"), failed.Header("ETag"), failed.Header("X-Aronia-Cache")));
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+
+        var working = await host.GetAsync(url);
+        Assert.Equal("miss", working.Header("X-Aronia-Cache"));
+        Assert.Contains(">Nora, Kari Ås<", working.Text, StringComparison.Ordinal);
+        Assert.Equal("hit", (await host.GetAsync(url)).Header("X-Aronia-Cache"));
+    }
+
+    [Fact]
+    public async Task A_restricted_entry_caught_by_the_template_does_not_count_as_a_failed_read()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On()).SeededAsync(SiteHost.Page("plain", "people", "home", "People"));
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{SiteHost.Id("nora")}'");
+        await FollowAsync(host);
+        var url = $"/en/people?read={SiteHost.Id("nora")}";
+        var first = await host.GetAsync(url);
+        Assert.Contains(">restricted<", first.Text, StringComparison.Ordinal);
+        Assert.Equal("private, max-age=0", first.Header("Cache-Control"));
+        Assert.NotNull(first.Header("ETag"));
+    }
+
+    [Fact]
     public async Task A_page_made_members_only_or_unpublished_is_dropped()
     {
         await using var host = await StartAsync();
