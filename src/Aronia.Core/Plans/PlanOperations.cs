@@ -14,7 +14,7 @@ namespace Aronia.Plans;
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, ValidationReason.FieldInvalid, ValidationReason.TreeTooDeep, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {

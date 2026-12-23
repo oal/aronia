@@ -419,16 +419,8 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     internal static async ValueTask<string?> LastKeyAsync(OperationContext ctx, Guid changeset, string siteId, Guid? parent, Guid excluding, CancellationToken ct)
     {
         var last = await ctx.Content.GetLastChildKeyAsync(siteId, parent, ct).ConfigureAwait(false);
-        foreach (var change in await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
-        {
-            if (change.EntryId != excluding && change.Kind is ChangeKinds.Create or ChangeKinds.Move &&
-                (string?)change.Payload["parent"] == parent?.ToString() && (string?)change.Payload["sortKey"] is { Length: > 0 } key &&
-                (last is null || string.CompareOrdinal(key, last) > 0))
-            {
-                last = key;
-            }
-        }
-        return last;
+        var changed = await ctx.Content.GetLastChangedChildKeyAsync(changeset, parent, excluding, ct).ConfigureAwait(false);
+        return last is null || string.CompareOrdinal(changed, last) > 0 ? changed : last;
     }
 
     /// <summary>

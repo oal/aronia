@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:d2537e9cdf1ae509a899cc08bcc3920399abb6c13f2a2b621a41c3bfc429cbdd"
+    "x-aronia-catalog-hash": "sha256:0cf8c815aef92619dae373941ab470c92300cab9dde16da2a685fd7d3a842d65"
   },
   "servers": [
     {
@@ -2575,6 +2575,7 @@
           "usage/readOnlyField",
           "validation/fieldInvalid",
           "validation/notAllowedChild",
+          "validation/treeTooDeep",
           "validation/crossSite",
           "conflict/entryExists",
           "conflict/singletonExists",
@@ -7618,6 +7619,7 @@
           "usage/tooComplex",
           "usage/unknownType",
           "validation/fieldInvalid",
+          "validation/treeTooDeep",
           "conflict/entryExists",
           "conflict/entryInAnotherChangeset",
           "conflict/changesetNotOpen",
@@ -50817,14 +50819,14 @@
           {
             "code": "validation",
             "reason": "pathTooLong",
-            "description": "The page, or one the change moves, would be at a path of more than 2048 bytes (UTF-8). A draft of such a page has no URL.",
+            "description": "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.",
             "hint": "Give the page, or one above it, a shorter slug, or move it up."
           },
           {
             "code": "validation",
             "reason": "treeTooDeep",
-            "description": "The page, or one the change moves, would be more than 64 levels below its site's root page.",
-            "hint": "Move the page up."
+            "description": "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.",
+            "hint": "Put the page further up."
           },
           {
             "code": "validation",

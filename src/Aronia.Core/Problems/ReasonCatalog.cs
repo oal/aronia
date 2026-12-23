@@ -201,8 +201,8 @@ public static class ReasonCatalog
             "Move it under a page outside its subtree; for a changeset that can't publish, move one of the pages out of the loop in the changeset."),
         Info(ValidationReason.RedirectLoop, "The redirect would lead back to itself.", "Point it at a page, not a redirect chain back to it."),
         Info(ValidationReason.AddressReserved, "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).", "Choose another address, or give the CMS a host name of its own."),
-        Info(ValidationReason.PathTooLong, "The page, or one the change moves, would be at a path of more than 2048 bytes (UTF-8). A draft of such a page has no URL.", "Give the page, or one above it, a shorter slug, or move it up."),
-        Info(ValidationReason.TreeTooDeep, "The page, or one the change moves, would be more than 64 levels below its site's root page.", "Move the page up."),
+        Info(ValidationReason.PathTooLong, "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.", "Give the page, or one above it, a shorter slug, or move it up."),
+        Info(ValidationReason.TreeTooDeep, "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.", "Put the page further up."),
         Info(ValidationReason.Singleton, "Singletons can't be deleted.", "Change its fields instead."),
 
         Info(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs the confirm token from its dry run here (an agent publishing, say).", "Run it with dryRun=true, show the result, then repeat it with the confirmToken."),

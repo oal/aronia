@@ -487,6 +487,9 @@ public interface IContentStore
     /// <summary>The greatest sort key under a parent in the shared draft: placed pages' and unplaced pages' draft keys (null without children).</summary>
     ValueTask<string?> GetLastChildKeyAsync(string siteId, Guid? parentId, CancellationToken cancellationToken);
 
+    /// <summary>The greatest sort key a changeset's creates and moves put a page at under a parent (null without any), leaving out one entry's.</summary>
+    ValueTask<string?> GetLastChangedChildKeyAsync(Guid changesetId, Guid? parentId, Guid excluding, CancellationToken cancellationToken);
+
     /// <summary>
     /// entries.search's page (docs/spec/06-api.md#searching-entries-and-the-authoring-tree): entries whose documents in the layer match the text,
     /// best rank first (one row per entry, at its best document), then id. A layer's drafted documents are matched

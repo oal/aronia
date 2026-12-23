@@ -713,9 +713,9 @@ host restarted, takes a crashed worker's run over within about half a minute. A 
 while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
 A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
 instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
-five new tries. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
-`conflict`/`tooManyRuns`. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
-last run ended longest ago, then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
+five new tries. Only claims since the checkpoint that counts them are counted (its `claims`), so a run of an older version starts afresh. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
+`conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
+last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
 a run takes time with its steps, however many there are. The publish
 the plan asks for is the last, atomic step. `runs.cancel` stops a run after its current chunk; applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was

@@ -3901,14 +3901,14 @@
           {
             "code": "validation",
             "reason": "pathTooLong",
-            "description": "The page, or one the change moves, would be at a path of more than 2048 bytes (UTF-8). A draft of such a page has no URL.",
+            "description": "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.",
             "hint": "Give the page, or one above it, a shorter slug, or move it up."
           },
           {
             "code": "validation",
             "reason": "treeTooDeep",
-            "description": "The page, or one the change moves, would be more than 64 levels below its site's root page.",
-            "hint": "Move the page up."
+            "description": "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.",
+            "hint": "Put the page further up."
           },
           {
             "code": "validation",

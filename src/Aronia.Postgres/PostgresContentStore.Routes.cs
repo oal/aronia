@@ -563,6 +563,19 @@ internal sealed partial class PostgresContentStore
         return rows[0];
     }
 
+    public async ValueTask<string?> GetLastChangedChildKeyAsync(Guid changesetId, Guid? parentId, Guid excluding, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            $"""
+            SELECT c.payload ->> 'sortKey' FROM changes c
+            WHERE c.changeset_id = $1 AND c.kind IN ('create', 'move') AND c.payload ->> 'parent' {(parentId is null ? "IS NULL" : "= $2")}
+              AND (c.payload ->> 'sortKey') COLLATE "C" > '' AND c.entry_id <> $3
+            ORDER BY (c.payload ->> 'sortKey') COLLATE "C" DESC LIMIT 1
+            """,
+            r => r.GetString(0), ct, Sql.Uuid(changesetId), Sql.Text(parentId?.ToString()), Sql.Uuid(excluding)).ConfigureAwait(false);
+        return rows.FirstOrDefault();
+    }
+
     public async ValueTask<IReadOnlySet<Guid>> GetTreeParentsAsync(string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid> excluded, CancellationToken ct)
     {
         if (ids.Count == 0)

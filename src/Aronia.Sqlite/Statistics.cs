@@ -13,6 +13,7 @@ internal static class Statistics
         ["api_tokens_creator"] = ("api_tokens", "1000 100"),
         ["changes_entry"] = ("changes", "2000 2"),
         ["changes_key"] = ("changes", "2000 50 2 1 1"),
+        ["changes_parent"] = ("changes", "1000 40 5 1"),
         ["draft_documents_entry"] = ("draft_documents", "1000 2"),
         ["draft_documents_key"] = ("draft_documents", "1000 100 90 2 1"),
         ["draft_documents_layer_entry"] = ("draft_documents", "1000 100 2"),

@@ -564,8 +564,9 @@ M12-B (as built below). Decisions the sections here leave open:
   a round trip, and `tests/fixtures/slugs/cases.json` is run by both suites (`slug.test.ts`, `SlugFixtureTests`), so
   the two can't drift: a change to one is a change to both and to the fixtures. (A read operation for one string per
   keystroke would have been a second surface for nothing the fixtures don't already guard.)
-- **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time. Each
-  change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in
+- **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time,
+  of no more than one call takes (1 000 `ops`, 2 000 paths; [06](06-api.md#input-limits)): the changes after those wait for the next, in
+  order. Each change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in
   (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
   path still holds its base, dropped when it already holds the value, and otherwise shown as a conflict, so a change
   typed while a batch was out never goes over someone else's save of the same field (the core checks only the
