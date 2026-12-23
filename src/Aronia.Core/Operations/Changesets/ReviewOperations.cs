@@ -194,7 +194,7 @@ public static class ChangesetReviews
     /// The state each of <paramref name="rows"/> shows (<see cref="ShownState"/>), for a list's page in a few queries: the
     /// approved ones' reviews, authors, drafts and changes are read for all of them at once, and each approver is checked
     /// again once (<see cref="CountingAsync"/>, as <see cref="ViewAsync"/> does for one). Only an approver whose rights depend
-    /// on where each entry is costs more: their changeset's entries are then placed (<see cref="ApprovalCoverage"/>).
+    /// on where each entry is costs more: the changesets' entries are then placed, all at once (<see cref="ApprovalPlaces"/>).
     /// </summary>
     internal static async ValueTask<IReadOnlyDictionary<Guid, string>> ShownStatesAsync(OperationContext ctx, IReadOnlyList<ChangesetRow> rows, CancellationToken ct)
     {
@@ -233,10 +233,12 @@ public static class ChangesetReviews
         var states = candidates.ToDictionary(id => id, id => ChangesetRules.EntryStates(id, drafts[id], changes[id], snapshot));
         var approvers = new Dictionary<string, Actor?>(StringComparer.Ordinal);
         var changesets = rows.ToDictionary(r => r.Id);
+        var places = new ApprovalPlaces(ctx, [.. candidates.Select(id => changesets[id])],
+            id => [.. drafts[id].Select(d => d.EntryId).Concat(changes[id].Select(c => c.EntryId)).Distinct().Order()], inputs);
         foreach (var id in candidates)
         {
             var hash = ChangesetRules.ContentHash(drafts[id], changes[id], states[id]);
-            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]], new ApprovalCoverage(ctx, changesets[id], [.. changes[id]]),
+            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]], new ApprovalCoverage(ctx, changesets[id], [.. changes[id]], places),
                 lockAccess: false, ct, firstOnly: true, approvers).ConfigureAwait(false);
             shown[id] = counting.Count > 0 ? ChangesetStates.Approved : ChangesetStates.InReview;
         }
@@ -276,12 +278,16 @@ public static class ChangesetReviews
     /// checked again (<see cref="Access.StoredActors.RecheckAsync"/>: the same user, enabled, the token they approved with
     /// not revoked; one that expired, as signing out does, still counts), still holding what approving this changeset asks
     /// where each of its entries is (<paramref name="coverage"/>), and with four-eyes not an author. The publish gate takes each approver's access lock (<paramref name="lockAccess"/>); a view
-    /// reads without it.
+    /// reads without it. Once the changeset is published or abandoned nothing goes by them any more, and all show as they were given.
     /// </summary>
     private static async ValueTask<IReadOnlySet<Guid>> CountingAsync(OperationContext ctx, IReadOnlyList<ChangesetReviewRow> valid,
         IReadOnlyList<ChangesetAuthorRow> authors, ApprovalCoverage coverage, bool lockAccess, CancellationToken ct, bool firstOnly = false,
         Dictionary<string, Actor?>? approvers = null)
     {
+        if (coverage.Settled)
+        {
+            return valid.Select(a => a.Id).ToHashSet();
+        }
         var counting = new HashSet<Guid>();
         foreach (var approval in valid)
         {
@@ -630,21 +636,20 @@ public static class ChangesetReviews
 /// Whether an approver may still approve all of a changeset (docs/spec/09-security.md#approvals): what
 /// <c>changesets.approve</c> asks, at every entry where the publish leaves it, and <c>content.delete</c> where it deletes
 /// (ADR 0033). An approver who holds all of it without limits is answered without placing the entries, which are read once
-/// for any other. A published or abandoned changeset has nothing left to place: its approvals show as they were.
+/// for any other (with <paramref name="places"/>, together with those of the other changesets of a list).
 /// </summary>
-internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null)
+internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null)
 {
     private static readonly IReadOnlyList<string> Permissions = OperationContext.LimitPermissionsOf(typeof(ApproveChangeset));
 
     private IReadOnlyList<ChangeRow>? _changes = changes;
     private PublishPlaces? _places;
 
+    /// <summary>Whether the changeset is published or abandoned: there is nothing left to cover.</summary>
+    public bool Settled => ChangesetStates.Finished.Contains(changeset.State);
+
     public async ValueTask<bool> CoversAsync(Actor approver, CancellationToken ct)
     {
-        if (ChangesetStates.Finished.Contains(changeset.State))
-        {
-            return true;
-        }
         if (!Permissions.All(approver.HasPermission))
         {
             return false;
@@ -657,14 +662,51 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
                 return true;
             }
         }
-        if (_places is null)
-        {
-            // Where the entries are doesn't depend on which sites whoever asks may read.
-            using var _ = ctx.ReadEverySite();
-            _places = await EntryLimits.PublishPlacesAsync(ctx,
-                Publisher.Prepare(ctx, await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false), changeset.Id), ct).ConfigureAwait(false);
-        }
+        _places ??= await (places ?? new ApprovalPlaces(ctx, [changeset])).OfAsync(changeset.Id, ct).ConfigureAwait(false);
         return EntryLimits.DecidePublish(ctx, approver, Permissions, _places) is null;
+    }
+}
+
+/// <summary>
+/// Where the publishes of some changesets leave their entries, read for all of them at once when the first is asked about:
+/// the round trips follow how deep addresses hang under other entries, not how many entries or changesets there are.
+/// </summary>
+/// <param name="entries">The entries each changeset changes, in id order, when <paramref name="read"/> has them; else they are read.</param>
+internal sealed class ApprovalPlaces(OperationContext ctx, IReadOnlyList<ChangesetRow> changesets, Func<Guid, IReadOnlyList<Guid>>? entries = null,
+    IReadOnlyDictionary<Guid, EntryInputs>? read = null)
+{
+    private readonly Dictionary<Guid, IReadOnlyList<EntryOutcome>> _outcomes = [];
+    private readonly Dictionary<Guid, ProblemException> _failed = [];
+    private ChainReads? _reads;
+
+    public async ValueTask<PublishPlaces> OfAsync(Guid changeset, CancellationToken ct)
+    {
+        // Where the entries are doesn't depend on which sites whoever asks may read.
+        using var _ = ctx.ReadEverySite();
+        if (_reads is null)
+        {
+            _reads = new ChainReads(ctx);
+            if (read is not null)
+            {
+                _reads.Add(read);
+            }
+            foreach (var row in changesets)
+            {
+                try
+                {
+                    var plans = await ChangesetPublishing.LoadPlansAsync(ctx, row, null, lockEntries: false, ct, entries?.Invoke(row.Id), read).ConfigureAwait(false);
+                    _outcomes[row.Id] = Publisher.Prepare(ctx, plans, row.Id);
+                }
+                catch (ProblemException ex)
+                {
+                    // That changeset's approvals don't count; the others' do.
+                    _failed[row.Id] = ex;
+                }
+            }
+            await EntryLimits.PrefetchAsync(ctx, _outcomes.Values.SelectMany(o => o), _reads, ct).ConfigureAwait(false);
+        }
+        return _failed.TryGetValue(changeset, out var failure) ? throw failure
+            : await EntryLimits.PublishPlacesAsync(ctx, _outcomes[changeset], ct, _reads).ConfigureAwait(false);
     }
 }
 

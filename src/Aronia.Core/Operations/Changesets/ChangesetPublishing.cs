@@ -20,10 +20,11 @@ internal static class ChangesetPublishing
     /// <summary>
     /// The plan of every entry a changeset changes, in entry id order (the order entries are locked in). With
     /// <paramref name="over"/>, entries are read as that future state has them published, and each draft gets the
-    /// conflict markers publishing that state would give it.
+    /// conflict markers publishing that state would give it. With <paramref name="read"/>, the entries are loaded from
+    /// what was read already.
     /// </summary>
     public static async ValueTask<List<EntryPlan>> LoadPlansAsync(OperationContext ctx, ChangesetRow changeset, FutureState? over, bool lockEntries, CancellationToken ct,
-        IReadOnlyList<Guid>? entries = null)
+        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null)
     {
         // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
         var ids = entries ?? (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
@@ -32,9 +33,9 @@ internal static class ChangesetPublishing
             await ctx.Content.LockEntriesAsync(ids, ct).ConfigureAwait(false);
         }
         // Every entry in a fixed number of statements, as loading each would read it (deleted ones included).
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = read ?? await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
-        var byEntry = inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
+        var byEntry = ids.Where(inputs.ContainsKey).SelectMany(id => inputs[id].Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
         {

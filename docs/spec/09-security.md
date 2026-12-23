@@ -859,7 +859,9 @@ so production can't be mistaken for anything else.
     `in_review` for a changeset stored as `approved` whose approvals stopped counting (an approver demoted, disabled
     meanwhile, or no longer holding what approving asks by configuration; promoted again, their approval counts).
     `changesets.unschedule` goes back to `approved` by the same count. A published changeset's approvals show as they
-    were given, whatever its approver may do since.
+    were given, whatever its approver may do since: demoted, disabled or without the grants it took. Counting an approval of an
+    approver with limited grants places every entry of the changeset, read together (`ChainReads`), so the database is
+    asked as often for a changeset of many entries, or a list of many changesets, as for one.
   - **Content changes drop approvals however they happen:** an edit into the changeset, and also another publish that
     rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers), a schema
     plan that rewrites its drafts (nested prunes, type renames, a type's first localized field), and a direct write to

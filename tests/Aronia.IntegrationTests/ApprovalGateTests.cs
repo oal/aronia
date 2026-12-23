@@ -141,9 +141,15 @@ public sealed class ApprovalGateTests
         await RoleAsync(host, "editor");
         Assert.Equal("approved", (string?)(await Cs.GetAsync(host, changeset))["state"]);
         (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
-        // What was published stays shown as it was approved.
-        await RoleAsync(host, left);
-        Assert.True((bool)(await Cs.GetAsync(host, changeset))["review"]!["approved"]!);
+        // What was published stays shown as it was approved, also when its approver may approve nothing any more, or is gone.
+        foreach (var role in new[] { left, "viewer" })
+        {
+            await RoleAsync(host, role);
+            Assert.True((bool)(await Cs.GetAsync(host, changeset))["review"]!["approved"]!, role);
+        }
+        await Database.ExecuteAsync(host, "UPDATE aronia.users SET disabled_at = $1 WHERE id = $2", host.Clock.GetUtcNow(), Reviewer);
+        var review = (await Cs.GetAsync(host, changeset))["review"]!;
+        Assert.True((bool)review["approved"]! && (bool)review["approvals"]!.AsArray().Single()!["current"]!, "disabled");
     }
 
     [Fact]

@@ -638,9 +638,11 @@ internal static partial class EntryLoader
     internal static HashSet<string> SummaryKeys(ContentSchema schema) =>
         [.. from type in schema.Types
             from field in type.Fields
+            let mounts = schema.Types.Any(t => t.Route?.Mount is { } mount && mount.SettingsType == type.Key && mount.Field == field.Key)
             where type.TitleFields.Contains(field.Key) // Title
                 || field.Kind == FieldKind.Blob // an asset's file, whose name its title may be
                 || field.Key == type.Route?.Reference?.Field // the anchor a content hash and grant limits go by
+                || mounts // the page a mount hangs under, which grant limits go by too
             from key in field.VersionKeys
             select key];
 
