@@ -31,6 +31,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private ContentSchema Schema => scope.Schema;
 
+    /// <summary>What this answer may expand: the request's when it makes several reads, else this read's own.</summary>
+    private readonly ExpansionBudget _budget = scope.Budget ?? new ExpansionBudget(engine.Options.MaxExpandedSize);
+
     /// <summary>The canonical routes read so far, by entry; an entry without any has an empty list.</summary>
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _routes = [];
 
@@ -106,7 +109,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             var type = Schema.FindType(r.Hit.Type);
             var selection = r.Selection.ForEntryType(r.Hit.Type);
-            return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection), selection, r.RequestedLocale);
+            return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection, out _), selection, r.RequestedLocale);
         }).ToList();
         await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
         return [.. nodes.Select(n => n.Document)];
@@ -117,8 +120,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// selection that names fields keeps only their stored keys (<see cref="FieldSchema.ReadKeys"/>) and computed values.
     /// The document's other keys (<c>sys</c>, <c>id</c>, <c>type</c>, <c>locale</c>) stay whole. Null keys means every field.
     /// </summary>
-    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection)
+    /// <param name="size">The length of what is kept, as JSON.</param>
+    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection, out int size)
     {
+        size = json.Length;
         var kept = KeptKeys(type, selection);
         if (kept is null)
         {
@@ -129,6 +134,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         try
         {
             var length = Encoding.UTF8.GetBytes(json, buffer);
+            size = length;
             var reader = new Utf8JsonReader(buffer.AsSpan(0, length), default);
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
@@ -152,7 +158,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 }
                 if (name == "fields" && reader.TokenType == JsonTokenType.StartObject)
                 {
-                    document[name] = ParseKeptFields(ref reader, kept);
+                    document[name] = ParseKeptFields(ref reader, kept, ref size);
                 }
                 else
                 {
@@ -167,7 +173,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
     }
 
-    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, IReadOnlySet<string> kept)
+    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, IReadOnlySet<string> kept, ref int size)
     {
         var fields = new JsonObject();
         while (reader.Read())
@@ -191,7 +197,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             else
             {
+                var start = reader.TokenStartIndex;
                 reader.Skip();
+                size -= (int)(reader.BytesConsumed - start);
             }
         }
         return fields;
@@ -422,7 +430,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
                     var childSelection = item.Selection.ForEntryType(row.Type);
-                    children.Add(new Node(hit, type, ParseDocument(json, type, childSelection), childSelection, item.Locale, item.ReadLocale));
+                    var document = ParseDocument(json, type, childSelection, out var size);
+                    _budget.Take(size);
+                    children.Add(new Node(hit, type, document, childSelection, item.Locale, item.ReadLocale));
                     slots.Add(item);
                 }
             }
@@ -486,7 +496,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     // The published document's own URL isn't the page's in a preview that leaves it without an address.
                     var url = row.Url ?? (scope.Source is StackSource ? null : (string?)target["sys"]?["url"]);
                     known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], url, true, target["fields"] as JsonObject,
-                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
+                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = referenced.Length };
                     if (row.AnchorRouteId is { } anchor)
                     {
                         // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
@@ -528,7 +538,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls)
         {
             RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
-            PlainRichText = plain is { Count: > 0 } ? plain.Contains : null,
+            PlainRichText = plain is { Count: > 0 } ? plain.Contains : null, Budget = _budget,
         }, ct).ConfigureAwait(false);
     }
 
@@ -805,7 +815,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             // Each lender's document parsed once, in the chain's order, cut to the selected fields.
             var lenders = Site.Fallbacks(node.Locale)
                 .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc)
-                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection)["fields"] as JsonObject))
+                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection, out _)["fields"] as JsonObject))
                     : default)
                 .Where(l => l.Fields is not null)
                 .ToList();

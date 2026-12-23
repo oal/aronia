@@ -435,9 +435,18 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   - `*` means all own fields, which is the default.
   - References are stubs unless selected.
   - Components and shared components are always resolved, because they are part of the entry. Shared components inside
-    shared components are resolved five levels deep, and at most 1,000 for one entry (an expanded reference is an entry
-    of its own): the outer levels first, each in the entry's order. The rest come back as they are stored, `{ key, type,
+    shared components are resolved five levels deep, and for one entry (an expanded reference is an entry of its own) at
+    most 1,000, until their documents come to 4 000 000 characters of JSON (the one that reaches it is the last): the
+    outer levels first, each in the entry's order. The rest come back as they are stored, `{ key, type,
     ref }` without `sys` and `fields`. This holds for every read, authoring reads, previews, GraphQL and webhook documents too.
+  - What references and shared components bring into **one answer** has a limit too, `Aronia:Query:MaxExpandedSize`
+    (16 000 000 characters of JSON): stubs, shared components and the entries a selection expands, at every level, counted
+    while they are expanded. A listing's items, a batch's sub-queries and a GraphQL operation's root fields share it, and an
+    answer that goes over it is refused whole (`usage`/`tooComplex`), never returned with something left out. 500 articles with
+    their stubs and shared components come to about 2 million, with their authors, tags and linked articles' summaries
+    expanded to about 4. In process each read has its own. The Authoring API reads one entry and doesn't refuse it, so it can
+    always be opened and changed; a webhook's document that is too large is left out of its delivery
+    ([10](10-platform.md#documents-in-deliveries-m18-b)).
   - `sys` selects system data only.
   - *M9-A, M9-B1:* `...article{heading}` at an entry's level selects per entry type (as GraphQL's `... on Article`): on a
     query of several types (`?type=article,author`, the tree, search, `resolve`, an entry by id, a reference to several
@@ -1520,7 +1529,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `tree`, `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
-  unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the sorted
+  unknown kind or parameter fails that sub-query only (what they expand together is limited, and refuses the whole batch:
+  [Selection](#paging-selection-filtering)). The response's `meta.cacheTags` and tag header are the sorted
   union of the sub-queries' tags with the budget applied once (over it, each site's `s:{site}` and `x:{site}`); `Cache-Control` is the
   strictest of theirs; the ETag covers the whole body. Sub-queries run concurrently as separate engine calls (at most
   `Aronia:Query:BatchConcurrency`, default 4, at a time) and share the request's reference cache (a stub or expansion
@@ -1807,6 +1817,7 @@ and M9-B's plan), and since M9-B1 served:
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
+  So is what an answer expands (`Aronia:Query:MaxExpandedSize`, [Selection](#paging-selection-filtering)): the operation is refused, without `data`.
   A `match` takes at most 256 characters, as `q` does (`usage`/`badInput`).
 - **Introspection** (`__schema`, `__type`) is answered in development only, from the generated schema's syntax tree, in
   a document of its own; elsewhere `refused`/`introspectionOff`, with a hint to read the committed `aronia.graphql` or

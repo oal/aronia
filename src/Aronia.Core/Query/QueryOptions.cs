@@ -60,6 +60,16 @@ public sealed class QueryOptions
     /// </summary>
     public TimeSpan StatementTimeout { get; set; } = DefaultStatementTimeout;
 
+    /// <summary>The default <see cref="MaxExpandedSize"/>.</summary>
+    public const int DefaultMaxExpandedSize = 16_000_000;
+
+    /// <summary>
+    /// The most JSON that references and shared components may bring into one answer (<c>Aronia:Query:MaxExpandedSize</c>, in
+    /// characters, default 16 000 000), counted while they are expanded (<see cref="ExpansionBudget"/>). A listing's items, a batch's
+    /// sub-queries and a GraphQL operation's root fields share it. More is <c>usage</c>/<c>tooComplex</c>, never a shorter answer.
+    /// </summary>
+    public int MaxExpandedSize { get; set; } = DefaultMaxExpandedSize;
+
     /// <summary>The default <see cref="OverlayLimit"/>.</summary>
     public const int DefaultOverlayLimit = 200;
 

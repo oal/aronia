@@ -227,6 +227,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var processed = 0;
+        var size = BatchSize;
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
         {
             return 0;
@@ -234,7 +235,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
         // Not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).
         while (!cancellationToken.IsCancellationRequested && registry?.AcceptsWork != false)
         {
-            await using var batch = await storage.EventLog.ClaimAsync(Consumer, BatchSize, cancellationToken).ConfigureAwait(false);
+            await using var batch = await storage.EventLog.ClaimAsync(Consumer, size, cancellationToken).ConfigureAwait(false);
             if (batch is null || batch.Events.Count == 0)
             {
                 return processed;
@@ -289,7 +290,12 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             if (documentWebhooks.Count > 0)
             {
                 var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
-                var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false);
+                if (await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false) is not var (more, found))
+                {
+                    // Their documents are too much at once: the same events again, fewer at a time, down to one.
+                    size = Math.Max(1, batch.Events.Count / 2);
+                    continue;
+                }
                 deliveries.AddRange(more);
                 warnings = found;
                 // Inserted in the order of the events, whichever kind of webhook a delivery is for.

@@ -30,6 +30,9 @@ public static class WebhookDocuments
     /// <summary>The reason a delivery carries no document though its event's type has one: there is none (any more) in its source and locale.</summary>
     public const string Gone = "documentGone";
 
+    /// <summary>The reason a delivery carries no document though its event's type has one: it expands more than an answer may (<see cref="QueryOptions.MaxExpandedSize"/>).</summary>
+    public const string TooLarge = "documentTooLarge";
+
     /// <summary>
     /// Checks a webhook's document settings against the model: <c>include</c> is <c>document</c> or absent; <c>where</c>
     /// and <c>select</c> need it; it needs an events webhook whose every pattern matches entry events only; <c>where</c>
@@ -449,7 +452,11 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// </summary>
     private static readonly Reader Authoring = Reader.Preview with { SeesAuthoringFields = true };
 
-    public async ValueTask<(List<DeliveryRow> Deliveries, Dictionary<Guid, string?> Warnings)> DeliverAsync(IReadOnlyList<WebhookRow> webhooks, IReadOnlyList<LoggedEvent> events,
+    /// <summary>
+    /// The deliveries of a batch of events. Null when their documents expand more together than an answer may: the caller takes
+    /// fewer events. A document that is too much by itself goes out as ids only (<see cref="WebhookDocuments.TooLarge"/>).
+    /// </summary>
+    public async ValueTask<(List<DeliveryRow> Deliveries, Dictionary<Guid, string?> Warnings)?> DeliverAsync(IReadOnlyList<WebhookRow> webhooks, IReadOnlyList<LoggedEvent> events,
         DateTimeOffset now, CancellationToken ct, IReadOnlyDictionary<Guid, string>? visibilities = null)
     {
         var deliveries = new List<DeliveryRow>();
@@ -549,7 +556,9 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         }
 
         // One read per webhook, source, layer, site and locale: the documents of every entry the batch names there.
-        var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match, bool Withheld)>();
+        // Together they may expand what one answer may; those of a single event each as much.
+        var together = events.Count > 1 ? new ExpansionBudget(engine.Options.MaxExpandedSize) : null;
+        var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match, string? LeftOut)>();
         foreach (var group in items.GroupBy(i => (Webhook: i.Webhook.Id, i.Source, i.Layer, Site: i.Site.Id, i.Locale)))
         {
             var first = group.First();
@@ -562,26 +571,45 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 // The public reads no draft (M20-D's verification of M20-B): a draft event goes out with ids only.
                 foreach (var id in ids)
                 {
-                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, true);
+                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, WebhookDocuments.Withheld);
                 }
                 continue;
             }
-            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring) { View = view, Preview = source is StackSource }, ids, group.Key.Locale,
-                reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
+            var budget = together ?? new ExpansionBudget(engine.Options.MaxExpandedSize);
+            IReadOnlySet<Guid> existing, withheld;
+            IReadOnlyDictionary<Guid, (JsonObject Body, string? Version)> matching;
+            try
+            {
+                (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring) { View = view, Preview = source is StackSource, Budget = budget }, ids,
+                    group.Key.Locale, reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
+            }
+            catch (ProblemException) when (budget.Exceeded)
+            {
+                if (together is not null)
+                {
+                    return null;
+                }
+                // Only what matches the webhook's where is expanded, so it is one to deliver.
+                foreach (var id in ids)
+                {
+                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, WebhookDocuments.TooLarge);
+                }
+                continue;
+            }
             foreach (var id in ids)
             {
                 read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] =
-                    (existing.Contains(id), matching.TryGetValue(id, out var match) ? match : null, withheld.Contains(id));
+                    (existing.Contains(id), matching.TryGetValue(id, out var match) ? match : null, withheld.Contains(id) ? WebhookDocuments.Withheld : null);
             }
         }
 
         foreach (var item in items)
         {
-            var (exists, match, restricted) = read[(item.Webhook.Id, item.Entry, item.Source, item.Layer, item.Locale)];
-            if (restricted)
+            var (exists, match, leftOut) = read[(item.Webhook.Id, item.Entry, item.Source, item.Layer, item.Locale)];
+            if (leftOut is not null)
             {
-                // Not for the public (visibility: public): the event goes out with ids only, whatever the where says of it.
-                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, WebhookDocuments.Withheld, now, null, visibilities));
+                // Not for the public (visibility: public), or too large: the event goes out with ids only, whatever the where says of one that isn't for the public.
+                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, leftOut, now, null, visibilities));
                 continue;
             }
             if (exists && match is null)

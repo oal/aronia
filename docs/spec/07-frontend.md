@@ -1499,7 +1499,8 @@ ComponentViewProps<Hero>`):
   `P` may be any object type, including a named interface. A view declares the extra props it needs on its props type
   (`ComponentViewProps<Hero> & { tone: string }`), and `ComponentViews<C, P>` carries `P`; the list infers it from
   `props` (not from `components`) and checks the views against it. React's `ComponentList` also takes
-  `children(view, item)` to wrap each rendered view (an `<li>`, say); a component without a view is left out, not
+  `children(view, item)` to wrap each rendered view (an `<li>`, say); a component without a view is left out (so is a shared one
+  that came without its `fields`, past what an entry's read expands, [06](06-api.md#paging-selection-filtering)), not
   wrapped. Astro has no wrapper pattern, so `@aronia-cms/astro` exports `viewOf(components, component, of, field, key,
   active, extra?)`, returning the view and its props (`fields`, `componentKey`, `edit`, then `extra`), for an app that
   writes the loop itself.

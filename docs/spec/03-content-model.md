@@ -699,7 +699,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   URL, or be a reference target of its own (an author, a product, a downloadable report), belongs in an entry or page
   type, referenced with `Ref<T>`.
 - **Shared components in shared components.** A standalone component can hold others, where its fields allow them. Reads
-  expand them five levels deep, and at most 1,000 in one entry ([06](06-api.md#paging-selection-filtering)). In published content
+  expand them five levels deep, and at most 1,000 (or 4 000 000 characters of them) in one entry ([06](06-api.md#paging-selection-filtering)). In published content
   **a shared component can't hold itself**, directly or through others, in any locale: publishing refuses it
   (`validation`/`fieldInvalid`, naming the field that leads back to it). It is checked against the whole future
   published state, so two changesets that are each fine alone can't make a circle together, scheduled ones included. A

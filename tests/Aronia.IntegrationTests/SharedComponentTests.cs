@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Reading;
 using Aronia.Schema;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -311,7 +312,7 @@ public sealed class SharedComponentTests
     }
 
     [Fact]
-    public async Task Every_read_of_a_component_that_holds_itself_ends_at_the_same_depth()
+    public async Task Every_read_of_a_component_that_holds_itself_is_expanded_five_levels_deep()
     {
         await using var host = await StartAsync();
         var a = await HeroAsync(host, "A");
@@ -389,6 +390,116 @@ public sealed class SharedComponentTests
         // What was read is taken back as it was, those left as stored too.
         (await Cs.PatchAsync(host, page, null, new JsonObject { ["sections"] = read["fields"]!["sections"]!.DeepClone() }, "en")).Expect(HttpStatusCode.OK);
         Assert.Equal("published", (string?)(await Cs.EntryAsync(host, page, locale: "en"))["sys"]!["status"]);
+    }
+
+    [Fact]
+    public async Task An_entry_is_read_with_shared_components_up_to_a_size_and_one_left_as_stored_can_be_embedded()
+    {
+        await using var host = await StartAsync();
+        // Its document has the headline as its title too: a million characters.
+        var hero = await HeroAsync(host, new string('h', 500_000));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author, extra: new JsonObject { ["sections"] = new JsonArray([.. Enumerable.Repeat(hero, 12).Select(Shared)]) }));
+        var read = (await host.Query.GetJson($"entries/{page}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, Expanded(read));
+        var sections = read["fields"]!["sections"]!.AsArray();
+        Assert.All(sections.Skip(4), s => Assert.Equal(["key", "ref", "type"], s!.AsObject().Select(p => p.Key).Order()));
+        Assert.Equal(4, Expanded((await host.Query.GetJson("entries?site=docs&type=article&locale=en")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal(4, Expanded(await Cs.EntryAsync(host, page, locale: "en")));
+
+        // The last one, which the read left as stored, is embedded with its fields; what is embedded isn't shared.
+        var key = (string)sections[11]!["key"]!;
+        (await host.Authoring.PostJson($"entries/{page}/components/{key}/inline?locale=en")).Expect(HttpStatusCode.OK);
+        var embedded = (await Cs.EntryAsync(host, page, locale: "en"))["fields"]!["sections"]![11]!;
+        Assert.Equal("""{"ref":null}""", embedded["sys"]!.ToJsonString());
+        Assert.Equal(500_000, ((string)embedded["fields"]!["headline"]!).Length);
+        (await host.Authoring.PostJson($"entries/{page}/components/{key}/inline?locale=en")).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+    }
+
+    private static async Task<JsonObject> GraphQLAsync(AroniaTestHost host, string query)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "graphql") { Content = new StringContent(new JsonObject { ["query"] = query }.ToJsonString(), Encoding.UTF8, "application/json") };
+        return JsonNode.Parse(await (await host.Query.SendAsync(request, Ct)).Content.ReadAsStringAsync(Ct))!.AsObject();
+    }
+
+    /// <summary>What expanding brings into an answer has one limit: a listing, a batch and a GraphQL operation past it are refused whole.</summary>
+    [Fact]
+    public async Task An_answer_that_would_expand_too_much_is_refused_whole_and_a_smaller_one_is_complete()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxExpandedSize"] = "35000" });
+        // An article brings in a bit over 10 000 (the headline, and the document's title): three fit, four don't.
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = new string('h', 5000) } });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        async Task<string> ArticleAsync(string slug, int heroes) =>
+            await Entries.CreateAndPublishAsync(host, Entries.Article(slug, slug, author, parent: root, extra: new JsonObject { ["sections"] = new JsonArray([.. Enumerable.Repeat(hero, heroes).Select(Shared)]) }));
+        var pages = new List<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            pages.Add(await ArticleAsync($"page-{i}", 1));
+        }
+        var listed = $"entries?site=docs&type=article&locale=en&where[parent]={root}";
+        Assert.Equal(3, Expanded((await host.Query.GetJson($"{listed}&limit=3")).Expect(HttpStatusCode.OK).Json));
+        var refused = await host.Query.GetJson($"{listed}&limit=4");
+        Assert.Contains("Aronia:Query:MaxExpandedSize", (string?)refused.Problem(HttpStatusCode.BadRequest, "usage", "tooComplex")["detail"], StringComparison.Ordinal);
+        Assert.Contains("no-store", refused.Header("Cache-Control"), StringComparison.Ordinal);
+        // Without the components there is nothing to refuse.
+        (await host.Query.GetJson($"{listed}&limit=4&select=heading")).Expect(HttpStatusCode.OK);
+
+        JsonObject Batch(int count) => new([.. pages.Take(count).Select((p, i) => KeyValuePair.Create($"p{i}", (JsonNode?)new JsonObject { ["entry"] = new JsonObject { ["site"] = "docs", ["id"] = p, ["locale"] = "en" } }))]);
+        Assert.Equal(3, Expanded((await host.Query.PostJson("batch", Batch(3))).Expect(HttpStatusCode.OK).Json));
+        (await host.Query.PostJson("batch", Batch(4))).Problem(HttpStatusCode.BadRequest, "usage", "tooComplex");
+
+        string Operation(int count) => $"{{ {string.Join(' ', pages.Take(count).Select((p, i) => $"p{i}: entry(site: \"docs\", locale: \"en\", id: \"{p}\") {{ ... on Article {{ sections {{ ... on Hero {{ headline }} }} }} }}"))} }}";
+        var three = await GraphQLAsync(host, Operation(3));
+        Assert.Null(three["errors"]);
+        Assert.Equal(3, three["data"]!.AsObject().Count(f => f.Value is not null));
+        var four = await GraphQLAsync(host, Operation(4));
+        Assert.Equal("tooComplex", (string?)four["errors"]![0]!["extensions"]!["reason"]);
+        Assert.Null(four["data"]);
+
+        // The entries a selection expands count, at each level: the page links to one that expands its own.
+        var links = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = "Links", ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = pages[0] } } });
+        var linking = await Entries.CreateAndPublishAsync(host, Entries.Article("linking", "Linking", author, parent: root, extra: new JsonObject { ["sections"] = new JsonArray([.. Enumerable.Repeat(links, 5).Select(Shared)]) }));
+        (await host.Query.GetJson($"entries/{linking}?site=docs&locale=en&select=sections{{...hero{{callToAction{{heading}}}}}}")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson($"entries/{linking}?site=docs&locale=en&select=sections{{...hero{{callToAction{{sections}}}}}}")).Problem(HttpStatusCode.BadRequest, "usage", "tooComplex");
+
+        // The site's own reads have the limit each, not a page's together.
+        var reader = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "docs", Locale = "en" }, cancellationToken: Ct);
+        foreach (var page in pages)
+        {
+            Assert.NotNull(await reader.EntryAsync<TestModel.Article>(Guid.Parse(page), cancellationToken: Ct));
+        }
+
+        // The authoring API reads an entry, too large for an answer or not, so it can be changed.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var webhook = (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "pages", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray("article"), ["include"] = "document",
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        var large = await ArticleAsync("large", 5);
+        (await host.Query.GetJson($"entries/{large}?site=docs&locale=en")).Problem(HttpStatusCode.BadRequest, "usage", "tooComplex");
+        Assert.Equal(5, Expanded(await Cs.EntryAsync(host, large, locale: "en")));
+
+        // Webhooks: each document that fits by itself is delivered, however many come at once; the one that doesn't goes out as ids.
+        foreach (var page in pages)
+        {
+            (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = $"Again {page}" }, "en")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        }
+        List<JsonNode> deliveries = [];
+        for (var deadline = DateTime.UtcNow.AddSeconds(30); deliveries.Count < 5 && DateTime.UtcNow < deadline; await Task.Delay(50, Ct))
+        {
+            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+            deliveries = [.. (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(d => d!["payload"]!["data"]!)];
+        }
+        Assert.Equal(pages.Append(large).Order(), deliveries.Select(d => (string)d["entryId"]!).Order());
+        Assert.All(deliveries, d =>
+        {
+            var tooLarge = (string?)d["entryId"] == large;
+            Assert.Equal(tooLarge ? "documentTooLarge" : null, (string?)d["documentReason"]);
+            Assert.Equal(tooLarge ? 0 : 1, d["document"] is { } document ? Expanded(document) : 0);
+        });
     }
 
     /// <summary>#466: the text's link needs a stub of the page, the shared component's link the whole of it, in a later round.</summary>

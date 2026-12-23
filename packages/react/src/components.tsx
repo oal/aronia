@@ -70,7 +70,7 @@ export function ComponentList<C extends EditableComponent, O extends EditableEnt
   return createElement(
     Fragment,
     null,
-    ...(items ?? []).map((item) => {
+    ...(items ?? []).filter(hasFields).map((item) => {
       const rendered = view(item, components, componentEdit(of, field, item.key, item.sys, active), extraProps(props, item));
       if (rendered === null || !children) return rendered;
       return createElement(Fragment, { key: item.key }, children(rendered, item));
@@ -112,8 +112,11 @@ export function ComponentItem<C extends EditableComponent, O extends EditableEnt
   props?: P | ((item: C) => P);
 }): ReactNode {
   const active = usePreview() !== null;
-  return value ? view(value, components, componentEdit(of, field, null, value.sys, active), extraProps(props, value)) : null;
+  return value && hasFields(value) ? view(value, components, componentEdit(of, field, null, value.sys, active), extraProps(props, value)) : null;
 }
+
+/** Whether a component came with its fields: a shared one past what an entry's read expands is left as stored, without them, and out of the page. */
+const hasFields = (item: EditableComponent): boolean => Boolean(item.fields);
 
 function extraProps<C extends EditableComponent, P extends ComponentViewExtras>(props: P | ((item: C) => P) | undefined, item: C): P | undefined {
   return typeof props === "function" ? (props as (item: C) => P)(item) : props;

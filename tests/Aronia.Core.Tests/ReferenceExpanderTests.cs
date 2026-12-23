@@ -183,7 +183,7 @@ public sealed class ReferenceExpanderTests
     }
 
     [Fact]
-    public async Task A_shared_component_that_holds_itself_ends_at_the_same_depth()
+    public async Task A_shared_component_that_holds_itself_is_expanded_five_levels_deep()
     {
         var stored = new Dictionary<Guid, JsonObject>
         {
@@ -239,6 +239,58 @@ public sealed class ReferenceExpanderTests
         Assert.Equal([.. ids.Take(ReferenceExpander.MaxShared), ids[^1]], asked);
         Assert.Equal(ReferenceExpander.MaxShared, many["parts"]!.AsArray().Count(item => item!["sys"] is not null));
         Assert.NotNull(one["parts"]![0]!["sys"]);
+    }
+
+    private static ReferenceExpander.Loader Sized(int size) => (ids, _, _) =>
+        ValueTask.FromResult<IReadOnlyDictionary<Guid, ReferencedEntry>>(ids.ToDictionary(id => id, id => new ReferencedEntry(id, "part", "T", null, true, new JsonObject { ["text"] = "t" }) { Size = size }));
+
+    private static JsonObject Holds(int count) =>
+        new() { ["parts"] = new JsonArray([.. Enumerable.Range(0, count).Select(k => (JsonNode)new JsonObject { ["key"] = $"k{k}", ["type"] = "part", ["ref"] = Shared(k % 3).ToString() })]) };
+
+    [Fact]
+    public async Task Shared_components_are_expanded_in_a_value_until_what_they_bring_in_reaches_the_limit()
+    {
+        var schema = Schema();
+        var (many, one) = (Holds(20), Holds(1));
+        await ReferenceExpander.ExpandAllAsync(schema, [(schema.FindType("thing")!, many), (schema.FindType("thing")!, one)], Sized((ReferenceExpander.MaxSharedSize / 4) + 1), new ExpandOptions(DropNotLive: true),
+            TestContext.Current.CancellationToken);
+        // The one that reaches it is the last, and the next value has room of its own.
+        Assert.Equal(["k0", "k1", "k2", "k3"], many["parts"]!.AsArray().Where(p => p!["sys"] is not null).Select(p => (string?)p!["key"]));
+        Assert.All(many["parts"]!.AsArray().Skip(4), p => Assert.Equal(["key", "type", "ref"], p!.AsObject().Select(f => f.Key)));
+        Assert.NotNull(one["parts"]![0]!["sys"]);
+        // One larger than the limit is still expanded, alone.
+        var large = Holds(2);
+        await ReferenceExpander.ExpandAsync(schema, schema.FindType("thing")!, large, Sized(ReferenceExpander.MaxSharedSize * 2), new ExpandOptions(DropNotLive: true), TestContext.Current.CancellationToken);
+        Assert.Equal([true, false], large["parts"]!.AsArray().Select(p => p!["sys"] is not null));
+    }
+
+    [Fact]
+    public async Task What_several_values_bring_in_is_counted_together_and_refused_past_the_budget()
+    {
+        var schema = Schema();
+        async Task<bool> FitsAsync(Aronia.Query.ExpansionBudget? budget, params JsonObject[] values)
+        {
+            try
+            {
+                await ReferenceExpander.ExpandAllAsync(schema, [.. values.Select(v => ((IFieldSet)schema.FindType("thing")!, v))], Sized(1000), new ExpandOptions(DropNotLive: true) { Budget = budget },
+                    TestContext.Current.CancellationToken);
+                return true;
+            }
+            catch (Aronia.Problems.ProblemException e)
+            {
+                Assert.Equal("tooComplex", e.Problem.Reason);
+                Assert.True(budget!.Exceeded);
+                return false;
+            }
+        }
+        Assert.True(await FitsAsync(new(4000), Holds(2), Holds(2)));
+        Assert.False(await FitsAsync(new(3999), Holds(2), Holds(2)));
+        Assert.True(await FitsAsync(null, Holds(2), Holds(2)));
+        // Over several calls too, and stubs count with their texts.
+        var budget = new Aronia.Query.ExpansionBudget(2500);
+        Assert.True(await FitsAsync(budget, Holds(2)));
+        Assert.True(await FitsAsync(budget, new JsonObject { ["one"] = new JsonObject { ["id"] = Thing.ToString() } }));
+        Assert.False(await FitsAsync(budget, Holds(1)));
     }
 
     /// <summary>Through its own fields, an embedded component's or an object's; not a type that only holds one that may.</summary>
