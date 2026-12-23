@@ -294,11 +294,12 @@ public sealed class RichTextFixtureTests
         Assert.True(input.Length <= Html.MaxLength, $"{name} is {input.Length} characters");
         var maxNodes = (int)(fixture["maxNodes"] ?? fixtures["maxNodes"])!;
         HtmlResult? result = null;
-        double Time(string text, out HtmlResult? parsed)
+        (double Milliseconds, long Bytes) Time(string text, out HtmlResult? parsed)
         {
             GC.Collect();
             var noGc = GC.TryStartNoGCRegion(240_000_000);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             try
             {
                 parsed = Html.ToRichText(text, maxNodes);
@@ -307,6 +308,7 @@ public sealed class RichTextFixtureTests
             {
                 parsed = null;
             }
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             if (noGc && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion)
             {
@@ -319,18 +321,27 @@ public sealed class RichTextFixtureTests
                     // Allocations elsewhere in the process outgrew the region and a collection ended it.
                 }
             }
-            return elapsed;
+            return (elapsed, allocated);
         }
         double best = double.MaxValue, bestQuarter = double.MaxValue;
+        long bestBytes = long.MaxValue, bestQuarterBytes = long.MaxValue;
         for (var run = 0; run < 3; run++)
         {
-            best = Math.Min(best, Time(input, out result));
-            bestQuarter = Math.Min(bestQuarter, Time(quarter, out _));
+            var full = Time(input, out result);
+            best = Math.Min(best, full.Milliseconds);
+            bestBytes = Math.Min(bestBytes, full.Bytes);
+            var quartered = Time(quarter, out _);
+            bestQuarter = Math.Min(bestQuarter, quartered.Milliseconds);
+            bestQuarterBytes = Math.Min(bestQuarterBytes, quartered.Bytes);
         }
         Assert.True(best < (int)fixtures["maxMilliseconds"]!, $"{name} took {best:F0} ms");
         var growth = best / Math.Max(bestQuarter, 5);
         Assert.True(growth <= (double)fixtures["maxGrowth"]!,
             $"{name} took {best:F0} ms, {growth:F1} times as long as at a quarter of its size ({bestQuarter:F0} ms): not linear");
+        Assert.True(bestBytes < (long)fixtures["maxAllocatedBytes"]!, $"{name} allocated {bestBytes:N0} bytes");
+        var byteGrowth = (double)bestBytes / Math.Max(bestQuarterBytes, 4096);
+        Assert.True(byteGrowth <= (double)fixtures["maxGrowth"]!,
+            $"{name} allocated {bestBytes:N0} bytes, {byteGrowth:F1} times as much as at a quarter of its size ({bestQuarterBytes:N0} bytes): not linear");
         if ((string?)fixture["error"] == "tooLarge")
         {
             Assert.Null(result);

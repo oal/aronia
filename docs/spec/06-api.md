@@ -924,31 +924,39 @@ class), rules, tables (`thead`/`tbody`/`tfoot`, `tr`, `th`/`td`, `colspan`/`rows
 underline, strike, inline code, sub- and superscript and links are the subset that maps onto the schema. Entities
 decode with `WebUtility.HtmlDecode`'s named set and numeric references (including the whitespace references), and the
 common semicolon-less forms (`nbsp`, `amp`, `lt`, `gt`, `quot`, `copy`, `reg`) decode too; unknown entities stay
-literal, and CDATA text is kept. Whitespace collapses outside `pre`, and HTML whitespace is one explicit class; a line
-break or spaces right after `br` keep no leading space, and blocks inside a heading are separated by a hard break when
-the field allows it, else a space, while blocks inside `pre` separate by a newline. Blocks inside an inline element
-keep that element's marks (a link too). Closing a formatting element while another is open keeps the open mark on
-following text as browsers do, and `b`/`strong` with `font-weight: normal` (or `400`) is not bold. An optional
-`</head>` ends at `<body>` or at the first element or text belonging to the body. `script`, `style`, `template`,
-`title`, comments, `svg` and `math` give no text (`script`, `style`, `comment`, `element`); a self-closed `svg` or
-`math` ends there, while `noscript`, `textarea`, `select`/`option`, `object` and `video` keep their fallback text.
-`img` is skipped with a warning (`image`), with no upload or fetch. A link is always an external link (a safe scheme
-or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an unsafe or empty
-href loses the link and warns `unsafeLink`, while an anchor without an href (such as `<a name=x>`) unwraps quietly. A
-link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in the document
-or editor — and warns `newTab`; `newTab` is never made from HTML. Event attributes and `style` are always dropped
-(`attribute`). A table's `caption` becomes a paragraph before the table, and a `div` or `p` directly in a table or a row
-(or other stray content there) is unwrapped into a paragraph beside it; nothing in a table the field doesn't allow is
-dropped. Any element rich text can't express is unwrapped, keeping its text (`element`), and anything the field's
-`[RichText(Allow = …)]` doesn't allow is unwrapped or dropped the way pasted HTML in the admin is (a heading or code
-block as a paragraph, a list, quote or table unwrapped, a horizontal rule gone, a disallowed mark or hard break
-dropped/space; `disallowed`); a field that doesn't allow paragraphs gets `validation`/`fieldInvalid` from the
-validator, never a server error. Every construct kept as text or left out adds an `htmlUnsupported` warning per kind
-and name, at the pointer of the top-level block it ended up in (`/fields/body/content/1`, including inside a wrapping
-`div` or `body`), naming what and where in the source (`element div, at line 1, column 4`, a tab counts as four
-columns; names are cut to 64 characters). At most 100 issues are listed per value, ranked so lost content (`image`,
-`script`, `style`) comes before dropped attributes (`attribute`, `newTab`), with the rest counted in a final
-`htmlUnsupported` warning; issues are otherwise in source order. `PUT …/parts/{locale}` replaces
+literal, and CDATA text is kept. Attribute values decode `&colon;`, `&Tab;` and `&NewLine;` too, before a link's
+href is checked. Whitespace collapses outside `pre`, and HTML whitespace is one explicit class; a line break or spaces
+right after `br` keep no leading space, and blocks inside a heading are separated by a hard break when the field allows
+it, else a space, while blocks inside `pre` separate by a newline and a block inside an inline element separates the
+text after it from the text before it. Blocks inside an inline element keep that element's marks (a link too). Closing
+a formatting element while another is open keeps the open mark on following text as browsers do; a new `a` closes an
+open one; and `b`/`strong` with `font-weight: normal` (or `400`) is not bold. Head metadata tags read their attributes
+like any tag (an apostrophe in an unquoted value does not swallow the document), and an optional `</head>` ends at
+`<body>` or at the first element or text belonging to the body. `script`, `style`, `template`, `title`, comments,
+`svg` and `math` give no text (`script`, `style`, `comment`, `element`); self-closing syntax counts only for `svg` and
+`math`, which end there, while `script`, `style`, `title`, `template` and `textarea` consume their raw content until
+their closing tag or the end, and `noscript`, `textarea`, `select`/`option`, `object` and `video` keep their fallback
+text. `img` is skipped with a warning (`image`), with no upload or fetch. A link is always an external link (a safe
+scheme or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an unsafe
+or empty href loses the link and warns `unsafeLink`, while an anchor without an href (such as `<a name=x>`) unwraps
+quietly. A link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in
+the document or editor — and warns `newTab`; `newTab` is never made from HTML. Event attributes and `style` are always
+dropped (`attribute`), including on `li`, `tr`, `td`/`th` and table captions and sections. A table's `caption` becomes
+a paragraph before the table, and a `div` or `p` directly in a table or a row (or other stray content there) is
+unwrapped into a paragraph beside it; an open `colgroup` closes at any start tag except `col`/`template` or at
+non-whitespace text, an open `caption` closes before `tr`, `thead`, `tbody`, `tfoot` or `colgroup`, and `colgroup`'s
+children convert too; nothing in a table the field doesn't allow is dropped. Any element rich text can't express is
+unwrapped, keeping its text (`element`), and anything the field's `[RichText(Allow = …)]` doesn't allow is unwrapped or
+dropped the way pasted HTML in the admin is (a heading or code block as a paragraph, a list, quote or table unwrapped, a
+horizontal rule gone, a disallowed mark or hard break dropped/space; `disallowed`); a field that doesn't allow
+paragraphs gets `validation`/`fieldInvalid` from the validator, never a server error. Every construct kept as text or
+left out adds an `htmlUnsupported` warning per kind and name, at the pointer of the top-level block it ended up in
+(`/fields/body/content/1`, including inside a wrapping `div` or `body`), naming what and where in the source
+(`element div, at line 1, column 4`, a tab counts as four columns; names are cut to 64 characters). At most 100 issues
+are listed per value, ranked with real losses (`image`, `script`, `style`, `comment`, excluded `svg`/`math`/`title`/
+`template`) before lost links and disallowed constructs, then generic unwrapping (`element`, `nesting`), then dropped
+attributes (`attribute`, `newTab`); each kind and name gets a slot before a duplicate of another uses one, with the rest
+counted in a final `htmlUnsupported` warning; issues are otherwise in source order. `PUT …/parts/{locale}` replaces
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,

@@ -24,12 +24,17 @@ public sealed class HtmlPropertyTests
         : int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var p) && p > 0 ? p
         : 150;
 
+    private static int Seed =>
+        int.TryParse(Environment.GetEnvironmentVariable("ARONIA_HTML_PROPERTY_SEED"), out var s) ? s
+        : int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"), out var p) ? p
+        : 20261223;
+
     [Fact]
     public void Random_html_keeps_every_word_and_passes_the_validator_and_allow_list()
     {
         for (var i = 0; i < Iterations; i++)
         {
-            var generator = new Generator(new Random(20261223 + i));
+            var generator = new Generator(new Random(Seed + i));
             var (html, expected, excluded, allow) = generator.Document();
             HtmlResult result;
             try
@@ -131,9 +136,13 @@ public sealed class HtmlPropertyTests
             {
                 _html.Append("<head><title>");
                 ExcludedWord();
-                _html.Append("</title><meta charset=\"utf-8\"><style>");
+                _html.Append("</title><meta charset=\"utf-8\"><meta content=Let's><style>");
                 ExcludedWord();
                 _html.Append("</style>");
+                if (random.Next(2) == 0)
+                {
+                    _html.Append("</head>");
+                }
                 if (random.Next(2) == 0)
                 {
                     _html.Append("<body>");
@@ -251,7 +260,7 @@ public sealed class HtmlPropertyTests
                         {
                             _html.Append(' ');
                         }
-                        switch (random.Next(4))
+                        switch (random.Next(5))
                         {
                             case 0:
                                 _html.Append("<div>").Append(Word()).Append("</div>");
@@ -261,6 +270,9 @@ public sealed class HtmlPropertyTests
                                 break;
                             case 2:
                                 _html.Append(Word()).Append("<br>").Append(Word());
+                                break;
+                            case 4:
+                                _html.Append(Word()).Append("<hr>").Append(Word());
                                 break;
                             default:
                                 _html.Append("<span>").Append(Word()).Append("</span>");
@@ -309,7 +321,7 @@ public sealed class HtmlPropertyTests
 
         private void ExcludedSnippet()
         {
-            switch (random.Next(7))
+            switch (random.Next(8))
             {
                 case 0:
                     _html.Append("<script>").Append(ExcludedWord()).Append("</script>");
@@ -329,8 +341,11 @@ public sealed class HtmlPropertyTests
                 case 5:
                     _html.Append("<!--").Append(ExcludedWord()).Append("-->");
                     break;
-                default:
+                case 6:
                     _html.Append("<svg/>");
+                    break;
+                default:
+                    _html.Append("<script/>").Append(ExcludedWord()).Append("</script><style/>").Append(ExcludedWord()).Append("</style>");
                     break;
             }
         }
@@ -377,9 +392,25 @@ public sealed class HtmlPropertyTests
         private void Table(int depth)
         {
             _html.Append("<table>");
+            if (random.Next(4) == 0)
+            {
+                _html.Append("<colgroup><col>");
+                if (random.Next(2) == 0)
+                {
+                    _html.Append("<col>");
+                }
+                if (random.Next(2) == 0)
+                {
+                    _html.Append("</colgroup>");
+                }
+            }
             if (random.Next(3) == 0)
             {
-                _html.Append("<caption>").Append(Word()).Append("</caption>");
+                _html.Append("<caption>").Append(Word());
+                if (random.Next(2) == 0)
+                {
+                    _html.Append("</caption>");
+                }
             }
             if (random.Next(4) == 0)
             {
@@ -452,7 +483,7 @@ public sealed class HtmlPropertyTests
             {
                 return Word();
             }
-            switch (random.Next(16))
+            switch (random.Next(18))
             {
                 case 0:
                     return Word();
@@ -496,6 +527,20 @@ public sealed class HtmlPropertyTests
                     return random.Next(3) == 0
                         ? "<img src=\"x.png\" alt=\"" + ExcludedWord() + "\">"
                         : "<textarea>" + Word() + "</textarea>";
+                case 15:
+                {
+                    // A block at the end of an inline wrapper, immediately followed by a word: each must be separate.
+                    var block = random.Next(3) switch { 0 => "p", 1 => "div", _ => "noscript" };
+                    var (open, close) = random.Next(3) switch
+                    {
+                        0 => ("<a href=\"/x\">", "</a>"),
+                        1 => ("<span>", "</span>"),
+                        _ => ("<strong>", "</strong>"),
+                    };
+                    return open + "<" + block + ">" + Word() + "</" + block + ">" + close + Word();
+                }
+                case 16:
+                    return "<span><noscript>" + Word() + "</noscript></span>" + Word();
                 default:
                     return random.Next(3) switch
                     {
@@ -510,8 +555,9 @@ public sealed class HtmlPropertyTests
         {
             if (random.Next(8) == 0)
             {
-                // An inline element holding blocks.
-                return " <p>" + Word() + "</p> <p>" + Word() + "</p> ";
+                // An inline element holding blocks, with or without spaces around them.
+                var space = random.Next(2) == 0 ? "" : " ";
+                return space + "<p>" + Word() + "</p>" + space + "<p>" + Word() + "</p>" + space;
             }
             return random.Next(4) == 0 ? InlineFragment(depth + 1) + " " + Word() : Word();
         }

@@ -290,6 +290,60 @@
       "unsupported": [
         "attribute"
       ]
+    },
+    {
+      "name": "head-declarations",
+      "description": "One tokenizer burst of declarations inside head stays linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<!>",
+          65000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": []
+    },
+    {
+      "name": "head-processing-instructions",
+      "description": "One tokenizer burst of processing instructions inside head stays linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<?>",
+          65000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": []
+    },
+    {
+      "name": "head-comments",
+      "description": "Many empty comments inside head stay linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<!---->",
+          28500
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": [
+        "comment"
+      ]
     }
-  ]
+  ],
+  "maxAllocatedBytes": 64000000
 }

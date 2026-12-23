@@ -625,11 +625,14 @@ makes its own gate script or lock.
   document, unsupported kinds and each issue's kind, name, line, column and top-level block (and `allow` letting a case
   unwrap what a field doesn't allow); `html-input/adversarial/cases.json` builds inputs up to the `$html` limit from
   repeated parts (deep nesting, many tags, rows, breaks, entities and attributes, unclosed raw text and comments, long
-  names and hrefs) and the converter must stay linear under the same ceiling and `maxGrowth` check as Markdown.
-  `HtmlInputTests` checks the server's typed problems, warnings and `$html` writes over HTTP and plans on both storage
-  providers. Random inputs check that conversion never throws and that all text outside the excluded elements is kept,
-  blocks never run together, and results pass the validator and a field's allow-list (about a third carry an allow-list;
-  `ARONIA_HTML_PROPERTY_ITERATIONS` lengthens the bounded suite run).
+  names and hrefs) and the converter must stay linear in time and allocated bytes under the same ceiling and
+  `maxGrowth` check as Markdown (and a byte ceiling, so a quadratic tokenizer fails even when fast). `HtmlInputTests`
+  checks the server's typed problems, warnings and `$html` writes over HTTP and plans on both storage providers. Random
+  inputs include metadata in `head`, unclosed `colgroup` and `caption`, omitted end tags and inline blocks without
+  spaces around them, and check that conversion never throws and that all text outside the excluded elements is kept,
+  blocks never run together, and results pass the validator and a field's allow-list (about a third carry an
+  allow-list; `ARONIA_HTML_PROPERTY_ITERATIONS` and `ARONIA_HTML_PROPERTY_SEED` lengthen and seed the bounded suite
+  run).
 - **Read models agree, as built** (M4-B, `QueryProperties`): random landing pages (a value of every field kind) and
   localized articles (two locales, references, rich text, plain objects) are published, and the Authoring API's view
   equals the Query API's document field by field (references by id; a renamed field's deprecated alias aside).

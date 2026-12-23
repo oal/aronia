@@ -91,11 +91,6 @@ public static class Html
         "script", "style", "title", "template", "svg", "math",
     };
 
-    private static readonly HashSet<string> HeadOnlyTags = new(StringComparer.Ordinal)
-    {
-        "base", "basefont", "bgsound", "link", "meta", "title", "style", "script", "template", "noscript", "noframes",
-    };
-
     private static readonly HashSet<string> FormattingTags = new(StringComparer.Ordinal)
     {
         "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u", "del",
@@ -134,10 +129,12 @@ public static class Html
     private static string Shorten(string name) =>
         name.Length <= MaxName ? name : name[..(MaxName - 1)] + "…";
 
-    private static int IssuePriority(string kind) => kind switch
+    private static int IssuePriority(string kind, string name) => kind switch
     {
-        "image" or "script" or "style" => 0,
-        "disallowed" or "comment" or "unsafeLink" or "element" or "nesting" => 1,
+        "image" or "script" or "style" or "comment" => 0,
+        "element" when name is "svg" or "math" or "title" or "template" => 0,
+        "unsafeLink" or "disallowed" => 1,
+        "element" or "nesting" => 2,
         "newTab" or "attribute" => 3,
         _ => 2,
     };
@@ -160,7 +157,7 @@ public static class Html
         name is "href" or "title" or "name" or "id" or "style" or "class" or "start" or "colspan" or "rowspan" or "target"
         || (name.Length > 2 && name.StartsWith("on", StringComparison.Ordinal));
 
-    private static bool TryDecodeEntity(string text, int at, out string decoded, out int consumed)
+    private static bool TryDecodeEntity(string text, int at, out string decoded, out int consumed, bool attributes = false)
     {
         decoded = "";
         consumed = 0;
@@ -219,7 +216,15 @@ public static class Html
         if (j < text.Length && text[j] == ';')
         {
             var token = text[at..(j + 1)];
-            var value = WebUtility.HtmlDecode(token);
+            var value = attributes
+                ? token switch
+                {
+                    "&colon;" => ":",
+                    "&Tab;" => "\t",
+                    "&NewLine;" => "\n",
+                    _ => WebUtility.HtmlDecode(token),
+                }
+                : WebUtility.HtmlDecode(token);
             if (value == token)
             {
                 return false;
@@ -244,7 +249,7 @@ public static class Html
         return true;
     }
 
-    private static string DecodeEntities(string raw)
+    private static string DecodeEntities(string raw, bool attributes = false)
     {
         if (raw.IndexOf('&') < 0)
         {
@@ -253,7 +258,7 @@ public static class Html
         var sb = new StringBuilder(raw.Length);
         for (var i = 0; i < raw.Length;)
         {
-            if (raw[i] == '&' && TryDecodeEntity(raw, i, out var decoded, out var consumed))
+            if (raw[i] == '&' && TryDecodeEntity(raw, i, out var decoded, out var consumed, attributes))
             {
                 sb.Append(decoded);
                 i += consumed;
@@ -308,7 +313,8 @@ public static class Html
     private sealed class Parser(int maxNodes, HtmlAllow? allow)
     {
         public SortedSet<string> Unsupported { get; } = new(StringComparer.Ordinal);
-        private readonly List<(HtmlIssue Issue, int Priority, long Seq)> _issues = [];
+        private readonly List<(HtmlIssue Issue, int Priority, long Seq, (string Kind, string Name) Key)> _issues = [];
+        private readonly Dictionary<(string Kind, string Name), int> _issueKeyCounts = [];
         private long _issueSeq;
         private int _issueTotal;
         private long _spent;
@@ -323,30 +329,83 @@ public static class Html
             Unsupported.Add(kind);
             _issueTotal++;
             var seq = ++_issueSeq;
-            var priority = IssuePriority(kind);
+            var priority = IssuePriority(kind, name ?? "");
             var issue = new HtmlIssue(kind, Shorten(name ?? ""), line, column, _topBlock);
+            var key = (kind, name ?? "");
             if (_issues.Count < MaxIssues)
             {
-                _issues.Add((issue, priority, seq));
+                _issues.Add((issue, priority, seq, key));
+                _issueKeyCounts[key] = _issueKeyCounts.GetValueOrDefault(key) + 1;
                 return;
             }
             var worst = -1;
             var worstPriority = -1;
+            var worstDuplicate = -1;
             var worstSeq = -1L;
             for (var i = 0; i < _issues.Count; i++)
             {
-                var (_, p, s) = _issues[i];
-                if (p > worstPriority || (p == worstPriority && s > worstSeq))
+                var (_, p, s, oldKey) = _issues[i];
+                if (p <= priority)
+                {
+                    continue;
+                }
+                var duplicate = _issueKeyCounts[oldKey] > 1 ? 1 : 0;
+                if (p > worstPriority || (p == worstPriority && (duplicate > worstDuplicate || (duplicate == worstDuplicate && s > worstSeq))))
                 {
                     worst = i;
                     worstPriority = p;
+                    worstDuplicate = duplicate;
                     worstSeq = s;
                 }
             }
-            if (priority < worstPriority)
+            if (worst >= 0)
             {
-                _issues[worst] = (issue, priority, seq);
+                Replace(worst, issue, priority, seq, key);
+                return;
             }
+            if (_issueKeyCounts.ContainsKey(key))
+            {
+                return;
+            }
+            // Every kind and name gets one slot before a duplicate of another kind and name uses one, when the
+            // duplicate is no more severe than the new issue.
+            var duplicateIndex = -1;
+            var duplicatePriority = -1;
+            var duplicateSeq = -1L;
+            for (var i = 0; i < _issues.Count; i++)
+            {
+                var (_, p, s, oldKey) = _issues[i];
+                if (_issueKeyCounts[oldKey] <= 1 || p < priority)
+                {
+                    continue;
+                }
+                if (p > duplicatePriority || (p == duplicatePriority && s > duplicateSeq))
+                {
+                    duplicateIndex = i;
+                    duplicatePriority = p;
+                    duplicateSeq = s;
+                }
+            }
+            if (duplicateIndex >= 0)
+            {
+                Replace(duplicateIndex, issue, priority, seq, key);
+            }
+        }
+
+        private void Replace(int index, HtmlIssue issue, int priority, long seq, (string Kind, string Name) key)
+        {
+            var oldKey = _issues[index].Key;
+            var remaining = _issueKeyCounts[oldKey] - 1;
+            if (remaining == 0)
+            {
+                _issueKeyCounts.Remove(oldKey);
+            }
+            else
+            {
+                _issueKeyCounts[oldKey] = remaining;
+            }
+            _issues[index] = (issue, priority, seq, key);
+            _issueKeyCounts[key] = _issueKeyCounts.GetValueOrDefault(key) + 1;
         }
 
         private void Spend(long units)
@@ -421,31 +480,17 @@ public static class Html
                 Current().Children.Add(node);
             }
 
-            void SkipTag()
+            void AddSourceText(string text, int textLine, int textColumn)
             {
-                AdvanceTo(pos + 1);
-                while (pos < length)
+                if (text.Length == 0)
                 {
-                    var ch = input[pos];
-                    if (ch is '"' or '\'')
-                    {
-                        AdvanceTo(pos + 1);
-                        while (pos < length && input[pos] != ch)
-                        {
-                            AdvanceTo(pos + 1);
-                        }
-                        if (pos < length)
-                        {
-                            AdvanceTo(pos + 1);
-                        }
-                        continue;
-                    }
-                    AdvanceTo(pos + 1);
-                    if (ch == '>')
-                    {
-                        return;
-                    }
+                    return;
                 }
+                if (stack[^1].Tag == "colgroup" && !text.All(IsSpace))
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
+                Current().Children.Add(new DomText(text, textLine, textColumn));
             }
 
             static bool IsTagNameStart(char ch) => char.IsAsciiLetter(ch);
@@ -470,6 +515,18 @@ public static class Html
                     }
                 }
 
+                if (tag == "a")
+                {
+                    CloseTag("a");
+                }
+                if (tag is "tr" or "thead" or "tbody" or "tfoot" or "colgroup")
+                {
+                    CloseNearest(["caption"], ["table"]);
+                }
+                if (tag is not ("col" or "template") && stack[^1].Tag == "colgroup")
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
                 if (ClosesParagraph.Contains(tag))
                 {
                     CloseNearest(["p"], ["table", "td", "th", "blockquote", "li"]);
@@ -578,21 +635,13 @@ public static class Html
                             p++;
                         }
                         var name = input[(pos + 1)..p].ToLowerInvariant();
-                        if (name == "head" || name == "base" || name == "basefont" || name == "bgsound" || name == "link" || name == "meta")
-                        {
-                            SkipTag();
-                            continue;
-                        }
-                        if (name is "title" or "style" or "script" or "template")
-                        {
-                            // Falls through to the normal open-tag path, which skips its content and stays in head.
-                        }
-                        else
+                        if (name is not ("head" or "base" or "basefont" or "bgsound" or "link" or "meta" or "title" or "style" or "script" or "template"))
                         {
                             inHead = false;
                         }
+                        // The normal open-tag path reads these tags' attributes and skips their content too.
                     }
-                    else if (input[pos..].StartsWith("<!--", StringComparison.Ordinal) || (pos + 1 < length && input[pos + 1] is '!' or '?'))
+                    else if ((pos + 4 <= length && string.CompareOrdinal(input, pos, "<!--", 0, 4) == 0) || (pos + 1 < length && input[pos + 1] is '!' or '?'))
                     {
                         // A comment or declaration stays in head; the normal path handles it.
                     }
@@ -605,13 +654,13 @@ public static class Html
                 var ltPos = input.IndexOf('<', pos);
                 if (ltPos < 0)
                 {
-                    AddText(new DomText(DecodeEntities(input[pos..]), line, column));
+                    AddSourceText(DecodeEntities(input[pos..]), line, column);
                     AdvanceTo(length);
                     break;
                 }
                 if (ltPos > pos)
                 {
-                    AddText(new DomText(DecodeEntities(input[pos..ltPos]), line, column));
+                    AddSourceText(DecodeEntities(input[pos..ltPos]), line, column);
                     AdvanceTo(ltPos);
                 }
 
@@ -620,14 +669,14 @@ public static class Html
                 var startPos = pos;
                 if (pos + 1 >= length)
                 {
-                    AddText(new DomText("<", startLine2, startColumn2));
+                    AddSourceText("<", startLine2, startColumn2);
                     AdvanceTo(pos + 1);
                     break;
                 }
                 var next = input[pos + 1];
                 if (next == '!')
                 {
-                    if (string.CompareOrdinal(input, pos, "<!--", 0, 4) == 0)
+                    if (pos + 4 <= length && string.CompareOrdinal(input, pos, "<!--", 0, 4) == 0)
                     {
                         var end = input.IndexOf("-->", pos + 4, StringComparison.Ordinal);
                         var stop = end < 0 ? length : end + 3;
@@ -635,7 +684,7 @@ public static class Html
                         AdvanceTo(stop);
                         continue;
                     }
-                    if (string.CompareOrdinal(input, pos, "<![CDATA[", 0, 9) == 0)
+                    if (pos + 9 <= length && string.CompareOrdinal(input, pos, "<![CDATA[", 0, 9) == 0)
                     {
                         var contentStart = pos + 9;
                         var end = input.IndexOf("]]>", contentStart, StringComparison.Ordinal);
@@ -677,7 +726,7 @@ public static class Html
                 }
                 if (!IsTagNameStart(next))
                 {
-                    AddText(new DomText("<", startLine2, startColumn2));
+                    AddSourceText("<", startLine2, startColumn2);
                     AdvanceTo(pos + 1);
                     continue;
                 }
@@ -763,7 +812,7 @@ public static class Html
                             }
                             if (relevant)
                             {
-                                attrValue = DecodeEntities(input[valueFrom..pos]);
+                                attrValue = DecodeEntities(input[valueFrom..pos], attributes: true);
                             }
                             if (pos < length)
                             {
@@ -784,7 +833,7 @@ public static class Html
                             }
                             if (relevant)
                             {
-                                attrValue = DecodeEntities(input[valueFrom..pos]);
+                                attrValue = DecodeEntities(input[valueFrom..pos], attributes: true);
                             }
                         }
                     }
@@ -800,9 +849,15 @@ public static class Html
                     break;
                 }
 
+                if (inHead && tagName is "base" or "basefont" or "bgsound" or "link" or "meta")
+                {
+                    continue;
+                }
+                // Only svg and math end with />; other start tags ignore the slash and open or consume their content.
+                var selfClosed = selfClosing && tagName is "svg" or "math";
                 if (tagName == "head")
                 {
-                    if (!selfClosing)
+                    if (!selfClosed)
                     {
                         inHead = true;
                     }
@@ -815,7 +870,7 @@ public static class Html
                     AdvanceTo(length);
                     break;
                 }
-                if (tagName == "textarea" && !selfClosing)
+                if (tagName == "textarea" && !selfClosed)
                 {
                     var close = FindRawClose(input, pos, tagName);
                     var contentEnd = close < 0 ? length : close;
@@ -836,7 +891,7 @@ public static class Html
                 if (ExcludedTags.Contains(tagName))
                 {
                     var kind = tagName is "script" or "style" ? tagName : "element";
-                    if (!selfClosing)
+                    if (!selfClosed)
                     {
                         var close = FindRawClose(input, pos, tagName);
                         if (close < 0)
@@ -861,7 +916,7 @@ public static class Html
                 }
                 var elementNode = new DomElement(tagName, attrs, startLine2, startColumn2);
                 Current().Children.Add(elementNode);
-                if (!VoidTags.Contains(tagName) && !selfClosing)
+                if (!VoidTags.Contains(tagName))
                 {
                     stack.Add(elementNode);
                 }
@@ -904,6 +959,7 @@ public static class Html
             public List<Mark> Marks { get; set; } = [];
             public bool HasText { get; set; }
             public bool PendingSpace { get; set; }
+            public bool PendingBlockSeparator { get; set; }
             public List<Mark> PendingMarks { get; set; } = [];
             public bool HasContent { get; set; }
         }
@@ -968,19 +1024,18 @@ public static class Html
 
         private void EmitInlineNodes(List<DomNode> nodes, List<Mark> marks, Flow flow)
         {
-            var pending = false;
             foreach (var node in nodes)
             {
                 switch (node)
                 {
                     case DomText text:
-                        if (pending)
+                        if (flow.PendingBlockSeparator)
                         {
                             if (HasFlowContent(flow))
                             {
                                 AddInlineSeparator(flow, marks);
                             }
-                            pending = false;
+                            flow.PendingBlockSeparator = false;
                         }
                         AppendInlineText(flow, text.Text, marks);
                         break;
@@ -994,20 +1049,20 @@ public static class Html
                             {
                                 AddInlineSeparator(flow, marks);
                             }
-                            pending = false;
+                            flow.PendingBlockSeparator = false;
                             Report("element", element.Tag, element.Line, element.Column);
                             EmitInlineNodes(element.Children, marks, flow);
-                            pending = true;
+                            flow.PendingBlockSeparator = true;
                         }
                         else
                         {
-                            if (pending)
+                            if (flow.PendingBlockSeparator)
                             {
                                 if (HasFlowContent(flow))
                                 {
                                     AddInlineSeparator(flow, marks);
                                 }
-                                pending = false;
+                                flow.PendingBlockSeparator = false;
                             }
                             EmitInlineElement(element, marks, flow);
                         }
@@ -1442,6 +1497,7 @@ public static class Html
         private void FlushFlow(Flow flow, JsonArray blocks)
         {
             flow.PendingSpace = false;
+            flow.PendingBlockSeparator = false;
             flow.PendingMarks = [];
             FlushText(flow);
             if (flow.Items.Count == 0)
@@ -1742,6 +1798,10 @@ public static class Html
             {
                 if (text.Length == 0)
                 {
+                    if (block && any)
+                    {
+                        previousBlock = true;
+                    }
                     continue;
                 }
                 if (any && (previousBlock || block))
@@ -1786,6 +1846,10 @@ public static class Html
                     {
                         parts.Add((textValue, isBlock || inner.Any(p => p.Block)));
                     }
+                    else if (isBlock || inner.Any(p => p.Block))
+                    {
+                        parts.Add(("", true));
+                    }
                     break;
             }
         }
@@ -1802,6 +1866,7 @@ public static class Html
 
         private JsonObject ListItem(DomElement li, int depth, List<Mark> marks)
         {
+            CheckAttributes(li);
             var item = NewNode("listItem");
             var content = new JsonArray();
             if (!ConvertContainer(li.Children, depth, marks, content))
@@ -1922,6 +1987,7 @@ public static class Html
                 {
                     if (child is DomElement li && li.Tag == "li")
                     {
+                        CheckAttributes(li);
                         EmitFlow(li.Children, depth, marks, blocks, top);
                     }
                     else
@@ -1993,6 +2059,7 @@ public static class Html
                     case DomElement child:
                         if (child.Tag is "thead" or "tbody" or "tfoot")
                         {
+                            CheckAttributes(child);
                             ProcessTableChildren(child.Children, depth, marks, blocks, top, rows, allowed);
                         }
                         else if (child.Tag == "caption")
@@ -2001,6 +2068,7 @@ public static class Html
                             {
                                 _topBlock = blocks.Count;
                             }
+                            CheckAttributes(child);
                             Report("element", "caption", child.Line, child.Column);
                             EmitFlow(child.Children, depth, marks, blocks, top);
                         }
@@ -2008,8 +2076,15 @@ public static class Html
                         {
                             ProcessTableRow(child, depth, marks, blocks, top, rows, allowed);
                         }
-                        else if (child.Tag is "colgroup" or "col")
+                        else if (child.Tag == "colgroup")
                         {
+                            CheckAttributes(child);
+                            Report("element", child.Tag, child.Line, child.Column);
+                            ProcessTableChildren(child.Children, depth, marks, blocks, top, rows, allowed);
+                        }
+                        else if (child.Tag == "col")
+                        {
+                            CheckAttributes(child);
                             Report("element", child.Tag, child.Line, child.Column);
                         }
                         else
@@ -2023,6 +2098,7 @@ public static class Html
 
         private void ProcessTableRow(DomElement row, int depth, List<Mark> marks, JsonArray blocks, bool top, JsonArray rows, bool allowed)
         {
+            CheckAttributes(row);
             var cells = new JsonArray();
             var any = false;
             foreach (var child in row.Children)
@@ -2037,6 +2113,7 @@ public static class Html
                 }
                 if (child is DomElement cell && cell.Tag is "th" or "td")
                 {
+                    CheckAttributes(cell);
                     any = true;
                     if (allowed)
                     {
