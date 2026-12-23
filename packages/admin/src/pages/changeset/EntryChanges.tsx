@@ -1,7 +1,7 @@
 // An entry's changes in a changeset (docs/spec/13-admin.md#changesets): its structural changes, a visibility change, and its
 // field changes per variant, as the changeset's page lists them in each entry's card and the compare route's drawer shows the
 // selected one. Holds no rule: what changed is changesets.diff's.
-import { DiffReads, FieldChanges, type Titles } from "../../components/FieldDiff.js";
+import { DiffChanges, DiffReads, FieldChanges, type Titles } from "../../components/FieldDiff.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { changeKey, groupChanges } from "../../model/diff.js";
@@ -19,11 +19,28 @@ function PartHead({ level, children }: { level: 3 | 4; children: string }) {
  * false), a visibility change, and its field changes per variant, each under a heading at `level` (a level below whatever
  * names the entry: the changeset page's card heading, or the compare route's drawer).
  */
-export function EntryChanges({ entry, changeset, model, titles, level = 3, structural = true }: { entry: EntryDiff; changeset: string; model: FormModel; titles: Titles; level?: 3 | 4; structural?: boolean }) {
+export function EntryChanges({
+  entry,
+  changeset,
+  model,
+  titles,
+  level = 3,
+  structural = true,
+  currentChange = null,
+}: {
+  entry: EntryDiff;
+  changeset: string;
+  model: FormModel;
+  titles: Titles;
+  level?: 3 | 4;
+  structural?: boolean;
+  /** The change the compare route is on (its DOM node carries `data-change-current`). */
+  currentChange?: string | null;
+}) {
   const i18n = useI18n();
   const { t } = i18n;
   // Only the variants it changes: a part with no field changes and no conflict says nothing.
-  const parts = entry.parts.filter((p) => p.changes.length > 0 || p.conflicts.length > 0);
+  const parts = entry.parts.map((part, index) => ({ part, index })).filter(({ part }) => part.changes.length > 0 || part.conflicts.length > 0);
   const kinds = structuralChanges(entry);
   return (
     <div className="entry-changes">
@@ -31,8 +48,9 @@ export function EntryChanges({ entry, changeset, model, titles, level = 3, struc
         <ul className="structural">
           {kinds.map((c, i) => {
             const key = changeKey(c.kind);
+            const changeKeyName = `s${i}`;
             return (
-              <li key={i}>
+              <li key={i} data-change-key={changeKeyName} data-change-current={currentChange === changeKeyName ? "true" : undefined}>
                 <span className={`badge badge-${c.kind}`}>{key ? t(key) : c.kind}</span>
                 {c.locale ? <span className="muted"> ({i18n.languageName(c.locale)})</span> : null}
               </li>
@@ -40,21 +58,27 @@ export function EntryChanges({ entry, changeset, model, titles, level = 3, struc
           })}
         </ul>
       ) : null}
-      {entry.visibility ? <VisibilityChange change={entry.visibility} model={model} /> : null}
+      {entry.visibility ? (
+        <div data-change-key="vis" data-change-current={currentChange === "vis" ? "true" : undefined}>
+          <VisibilityChange change={entry.visibility} model={model} />
+        </div>
+      ) : null}
       {parts.length === 0 && kinds.length === 0 && !entry.visibility ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
-      {parts.map((part) => (
-        <div className="part" key={part.locale ?? "invariant"}>
+      {parts.map(({ part, index }) => (
+        <div className="part" key={part.locale ?? index}>
           <PartHead level={level}>{part.locale ? t("review.part.locale", { locale: i18n.languageName(part.locale) }) : t("review.part.invariant")}</PartHead>
           {part.conflicts.length > 0 ? (
             <Notice tone="warning" role="alert">
               <p>{t("review.conflicts", { count: part.conflicts.length })}</p>
             </Notice>
           ) : null}
-          <DiffReads.Provider value={{ changeset, locale: part.locale ?? null }}>
-            {groupChanges(part.changes).map((group) => (
-              <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />
-            ))}
-          </DiffReads.Provider>
+          <DiffChanges.Provider value={{ part: index, current: currentChange }}>
+            <DiffReads.Provider value={{ changeset, locale: part.locale ?? null }}>
+              {groupChanges(part.changes).map((group) => (
+                <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />
+              ))}
+            </DiffReads.Provider>
+          </DiffChanges.Provider>
         </div>
       ))}
     </div>

@@ -57,8 +57,8 @@ const shots = {
   },
   compare: {
     scene: "compare",
-    alt: "A changeset compared on its pages: the article as published now and with the changeset, side by side, the changed regions outlined, the changeset's entries in the rail and the field changes below.",
-    pins: { rail: '[data-testid="compare-rail"]', before: '[data-testid="compare-frame-before"]', after: '[data-testid="compare-frame-after"]', drawer: '[data-testid="compare-drawer"]' },
+    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the next entry to review in the toolbar.",
+    pins: { rail: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', after: '[data-testid="compare-frame-after"]', next: '[data-testid="compare-next-reviewed"]' },
   },
   changesets: {
     scene: "changesets",

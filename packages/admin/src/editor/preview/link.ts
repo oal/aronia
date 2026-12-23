@@ -329,18 +329,29 @@ export interface ScrollPosition {
   ratio: number;
 }
 
+/** A changed block (or table row) inside a field's region: the field path, a fingerprint of its text, and which match of that text it is (M24). */
+export interface OutlineBlock {
+  path: string;
+  text: string;
+  occurrence: number;
+}
+
 /**
- * What a frame outlines (`aronia:outline`, M24): the changed entries' regions (at `paths`, the changed ones; all of an
- * entry's without), `solid` (after) or `dashed` (before), with a label per entry (by id).
+ * What a frame outlines (`aronia:outline`, M24): the changed entry's regions (at `paths`, the changed ones; all of an
+ * entry's without), and the changed blocks inside a rich-text field's region (with `current` the one being reviewed),
+ * `solid` (after) or `dashed` (before), with a label per entry (by id). Blocks go only to an overlay that names `blocks`.
  */
 export interface OutlineSet {
-  entries: { entry: string; paths?: string[] }[];
+  entries: { entry: string; paths?: string[]; blocks?: OutlineBlock[]; current?: number }[];
   style: "solid" | "dashed";
   labels: Record<string, string>;
 }
 
 /** How many anchors a position carries at most. */
 const MAX_ANCHORS = 24;
+
+/** How many changed blocks an outline entry carries at most (the overlay's cap, in `compare.ts`). */
+export const MAX_OUTLINE_BLOCKS = 64;
 
 function readAnchor(value: unknown): ScrollAnchor | null {
   if (typeof value !== "object" || value === null) return null;
@@ -652,10 +663,19 @@ export class PreviewChannel {
     this.outlined = set;
     if (!this.has("compare")) return false;
     const sent = set ?? { entries: [], style: "solid", labels: {} };
+    const blocks = this.has("blocks");
     this.post({
       type: "aronia:outline",
       version: PROTOCOL_VERSION,
-      entries: sent.entries.map((e) => ({ entry: e.entry, ...(e.paths !== undefined ? { paths: [...e.paths] } : {}) })),
+      entries: sent.entries.map((e) => {
+        const out: { entry: string; paths?: string[]; blocks?: OutlineBlock[]; current?: number } = { entry: e.entry, ...(e.paths !== undefined ? { paths: [...e.paths] } : {}) };
+        if (blocks && e.blocks !== undefined && e.blocks.length > 0) {
+          const list = e.blocks.slice(0, MAX_OUTLINE_BLOCKS).map((b) => ({ ...b }));
+          out.blocks = list;
+          if (e.current !== undefined && e.current >= 0 && e.current < list.length) out.current = e.current;
+        }
+        return out;
+      }),
       style: sent.style,
       labels: { ...sent.labels },
     });
@@ -678,12 +698,22 @@ export class PreviewChannel {
   }
 
   /**
-   * Brings an entry's first outlined region (else its first region) into view (`aronia:scrollTo` with `entry`, M24); a page
-   * without one stays where it is. Returns whether it was sent (the overlay compares).
+   * Brings an entry's first outlined region (else its first region) into view (`aronia:scrollTo` with `entry`, M24), or a
+   * field's region (`path`) or a changed block inside it (`block`); a page without one stays where it is. Path and block
+   * go only to an overlay that names `blocks`. Returns whether it was sent (the overlay compares).
    */
-  reveal(entry: string): boolean {
+  reveal(entry: string, path?: string | null, block?: OutlineBlock | null): boolean {
     if (!this.has("compare")) return false;
-    this.post({ type: "aronia:scrollTo", version: PROTOCOL_VERSION, anchors: [], ratio: 0, entry });
+    const blocks = this.has("blocks");
+    this.post({
+      type: "aronia:scrollTo",
+      version: PROTOCOL_VERSION,
+      anchors: [],
+      ratio: 0,
+      entry,
+      ...(blocks && path !== undefined && path !== null && path.length > 0 ? { path } : {}),
+      ...(blocks && block !== undefined && block !== null ? { block: { ...block } } : {}),
+    });
     return true;
   }
 
