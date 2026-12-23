@@ -240,13 +240,13 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
 
     public async ValueTask<SystemStatus> Handle(GetSystemStatus op, OperationContext ctx, CancellationToken ct)
     {
-        var consumers = await ctx.Session.Events.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
         var roles = host?.Roles ?? ["web", "worker"];
         if (environment is not null)
         {
-            // Read the identity again: another replica may have adopted it.
+            // Read the identity again: another replica may have adopted it. First, since the session keeps showing what was there at its first read.
             await environment.RefreshAsync(ctx.Session, ct).ConfigureAwait(false);
         }
+        var consumers = await ctx.Session.Events.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
         return new SystemStatus(
             host?.Environment ?? "production",
             roles,

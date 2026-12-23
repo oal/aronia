@@ -67,7 +67,7 @@ public interface IStorage
 
     /// <summary>
     /// What the provider has to say about the health of its own database, for <c>system.status</c> and <c>aronia doctor</c>:
-    /// null where the operator watches the database server itself. What it reads in the database it reads with <paramref name="session"/>.
+    /// null where the operator watches the database server itself. A provider with a pool of connections reads with <paramref name="session"/>.
     /// </summary>
     ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
 
