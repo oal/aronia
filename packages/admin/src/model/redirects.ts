@@ -1,6 +1,7 @@
 // The Redirects view's words (docs/spec/13-admin.md#redirects): what the search box is asked, and how an address ends. What
 // answers at an address, and which redirects there are, is the core's to say (redirects.check, redirects.list).
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { isAroniaError } from "@aronia-cms/client";
+import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 
 export type RedirectItem = AuthoringResult<"redirects.list">["items"][number];
 export type AddressCheck = AuthoringResult<"redirects.check">;
@@ -12,6 +13,21 @@ export type RedirectStatus = (typeof REDIRECT_STATUSES)[number];
 /** Whether the search text reads as an address (a path or a full URL), which is looked up as well as searched for. */
 export function readsAsAddress(text: string): boolean {
   return /^(\/|https?:\/\/[^/\s])/i.test(text.trim());
+}
+
+/**
+ * Asks the core where an address leads. A full URL's host says its locale, so `locale` goes along only with a path, or
+ * when the core can't tell: a host per locale, and no origins configured.
+ */
+export async function checkAddress(api: AuthoringClient, input: { site: string; address: string; changeset?: string }, locale: string | null | undefined): Promise<AddressCheck> {
+  const named = locale ? { ...input, locale } : input;
+  if (!isFullUrl(input.address)) return await api.call("redirects.check", named);
+  try {
+    return await api.call("redirects.check", input);
+  } catch (error) {
+    if (!locale || !isAroniaError(error) || error.reason !== "missingLocale") throw error;
+    return await api.call("redirects.check", named);
+  }
 }
 
 /** Whether an address is a full URL, whose host says which site it is on. */

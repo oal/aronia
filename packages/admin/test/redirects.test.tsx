@@ -2,7 +2,7 @@
 // it makes, publishes and deletes through the operations every entry goes through. It holds no rule about redirects.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pathOfAddress, readsAsAddress } from "../src/model/redirects.js";
+import { checkAddress, pathOfAddress, readsAsAddress } from "../src/model/redirects.js";
 import { useContentModel } from "../src/pages/content/ContentLayout.js";
 import { RedirectForm } from "../src/pages/content/RedirectForm.js";
 import { redirectsInput } from "../src/pages/content/Redirects.js";
@@ -244,6 +244,21 @@ describe("a new redirect", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     await waitFor(() => expect(made).toHaveBeenCalled());
     expect(host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body).toMatchObject({ site: "journal", fields: { from: "/a", fromLocale: "sv" } });
+  });
+
+  it("names the chosen locale for a URL when no origin says one", async () => {
+    const calls: unknown[] = [];
+    const missing = { status: 400, body: { code: "usage", reason: "missingLocale", title: "Usage", status: 400, detail: "name it", hint: null } };
+    const { api } = servicesFor(
+      fakeHost((call) => {
+        const q = new URL(call.path, "http://x").searchParams;
+        calls.push(Object.fromEntries(q));
+        return q.get("locale") ? { status: 200, body: { site: "main", outcome: "nothing", steps: [{ address: "/a", locale: "sv" }] } } : missing;
+      }),
+    );
+    expect((await checkAddress(api, { site: "main", address: "https://example.se/a" }, "sv")).steps[0]!.locale).toBe("sv");
+    expect(calls).toEqual([{ site: "main", address: "https://example.se/a" }, { site: "main", address: "https://example.se/a", locale: "sv" }]);
+    await expect(checkAddress(api, { site: "main", address: "https://example.se/a" }, null)).rejects.toMatchObject({ reason: "missingLocale" });
   });
 
   it("keeps what was typed when the core refuses, and Escape closes the form", async () => {

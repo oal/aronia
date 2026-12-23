@@ -444,6 +444,40 @@ public sealed class RedirectReadTests
         (await host.Authoring.GetJson($"redirects?site=main&changeset={Guid.NewGuid()}")).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
     }
 
+    [Theory]
+    [InlineData("rename", false)]
+    [InlineData("rename", true)]
+    [InlineData("unpublish", false)]
+    [InlineData("unpublish", true)]
+    [InlineData("edit", true)]
+    public async Task A_redirect_waits_at_a_page_its_changeset_takes_away(string change, bool prefix)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var two = await Routes.PageAsync(host, "two", root);
+        var changeset = await Cs.CreateAsync(host);
+        if (change == "unpublish")
+        {
+            (await host.Authoring.PostJson($"entries/{two}/unpublish", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            (await host.Authoring.PatchJson($"entries/{two}", new JsonObject { ["set"] = new JsonObject { [change == "rename" ? "slug" : "title"] = "twob" }, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        }
+        var redirect = await Entries.CreateAsync(host, Redirect(prefix ? "/two/*" : "/two", Href("https://partner.example.org/")).With("changeset", changeset));
+
+        Assert.Null((await CheckAsync(host, "/two"))["steps"]![0]!["waiting"]);
+        var check = await CheckAsync(host, "/two", $"site=main&changeset={changeset}");
+        Assert.Equal("/two: page", Trail(check));
+        var waits = (string?)check["steps"]![0]!["waiting"]?["entry"]!["id"] == redirect;
+
+        // It waits there exactly when it answers there once the changeset is published.
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        var after = await CheckAsync(host, "/two");
+        Assert.Equal((change, prefix, waits), (change, prefix, (string?)after["steps"]![0]!["redirect"]?["entry"]?["id"] == redirect));
+        Assert.True(prefix || waits);
+    }
+
     [Fact]
     public async Task A_path_of_many_segments_is_looked_up_too()
     {

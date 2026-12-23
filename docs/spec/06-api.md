@@ -1077,7 +1077,8 @@ two can't disagree; a query string and a fragment aren't looked at. `steps` has 
 | `nothing` | Nothing answers there. |
 
 What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
-not published as it is there: the one that would answer once published. There is none where a page answers, which comes before every redirect.
+not published as it is there: the one that would answer once published. There is none where a page answers, which
+comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for.
 
 ## Query API
 

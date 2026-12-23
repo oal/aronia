@@ -17,7 +17,7 @@ import { PublishEntryDialog, publishActionFor } from "../../editor/PublishEntry.
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { type FormModel, type TypeDef } from "../../model/form.js";
-import { readsAsAddress, type RedirectItem } from "../../model/redirects.js";
+import { checkAddress, readsAsAddress, type RedirectItem } from "../../model/redirects.js";
 import { actorName } from "../../model/review.js";
 import { mayChangeSomewhere, rightsFor } from "../../model/rights.js";
 import { writtenPath } from "../statistics/RedirectDialog.js";
@@ -111,7 +111,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const check = useQuery({
     queryKey: ["content", "address", site, changeset, locale, asked],
     enabled: !checking && asked !== null,
-    queryFn: () => api.call("redirects.check", { address: asked!, site, ...(locale && asked!.startsWith("/") ? { locale } : {}), ...(changeset ? { changeset } : {}) }),
+    queryFn: () => checkAddress(api, { address: asked!, site, ...(changeset ? { changeset } : {}) }, locale),
   });
 
   const verdict = useVerdict();

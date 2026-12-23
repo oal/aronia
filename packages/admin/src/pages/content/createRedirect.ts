@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useWorkingIn } from "../../app.js";
-import { isFullUrl, pathOfAddress } from "../../model/redirects.js";
+import { checkAddress, isFullUrl, pathOfAddress } from "../../model/redirects.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import type { TypeDef } from "../../model/form.js";
 
@@ -47,7 +47,7 @@ export function useCreateRedirect(type: TypeDef | null, site: string) {
   };
   // Whose address a URL is, is the core's to say: it refuses one of another site, and with a host per locale the host says the locale.
   const localeOf = async (url: string, chosen: string | null | undefined): Promise<string | null | undefined> => {
-    const { steps } = await api.call("redirects.check", { site, address: url.trim() });
+    const { steps } = await checkAddress(api, { site, address: url.trim() }, chosen);
     return chosen ? (steps.find((step) => step.redirect?.origin !== "alias")?.locale ?? chosen) : chosen;
   };
   const send = async ({ from, to, status, fromLocale }: NewRedirect): Promise<CreatedRedirect> => {

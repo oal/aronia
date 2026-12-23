@@ -646,7 +646,7 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
                 outcome = AddressOutcomes.Elsewhere;
             }
         }
-        return new AddressCheck(site.Id, outcome, await StepsAsync(op, ctx, site, stops, ct).ConfigureAwait(false));
+        return new AddressCheck(site.Id, outcome, await StepsAsync(op, ctx, scope, stops, ct).ConfigureAwait(false));
     }
 
     /// <summary>The site, path and locale asked about; a URL's host names the site, and an alias of it is the first step.</summary>
@@ -708,10 +708,11 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
     }
 
     /// <summary>The steps with their pages' titles, their redirect entries' summaries and what is waiting to be published at each.</summary>
-    private static async ValueTask<IReadOnlyList<AddressStep>> StepsAsync(CheckAddress op, OperationContext ctx, SiteDefinition site, List<Stop> stops, CancellationToken ct)
+    private async ValueTask<IReadOnlyList<AddressStep>> StepsAsync(CheckAddress op, OperationContext ctx, ReadScope scope, List<Stop> stops, CancellationToken ct)
     {
+        var site = scope.Site;
         var type = RedirectReads.TypeOf(ctx.Schema);
-        var waiting = type is null ? [] : await WaitingAsync(ctx, type, site, op.Changeset, stops, ct).ConfigureAwait(false);
+        var waiting = type is null ? [] : await WaitingAsync(ctx, type, scope, op.Changeset, stops, ct).ConfigureAwait(false);
         var held = waiting.Values.DistinctBy(w => w.Row.Id).ToList();
         var targets = await RedirectReads.Targets.LoadAsync(ctx, site, op.Changeset,
             stops.Select(s => s.Answer?.Page?.EntryId).OfType<Guid>().Concat(held.Select(w => w.Target).OfType<Guid>()), ct).ConfigureAwait(false);
@@ -747,13 +748,15 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
 
     /// <summary>
     /// By step, the unpublished redirect entry that would answer there: one from the address itself, else the longest prefix, unless
-    /// something that comes before it answers already: a page before every redirect, a redirect from the address before a prefix. They are found by what their <c>from</c> can be written as, and judged by how
-    /// publishing reads it.
+    /// something that comes before it answers already: a page before every redirect, a redirect from the address before a prefix. Where a
+    /// page answers, a changeset's redirect from the address itself waits only if the changeset takes the page away: its preview says so. They are found by what
+    /// their <c>from</c> can be written as, and judged by how publishing reads it.
     /// </summary>
-    private static async ValueTask<Dictionary<int, RedirectReads.Written>> WaitingAsync(OperationContext ctx, ContentTypeSchema type, SiteDefinition site, Guid? layer, List<Stop> stops, CancellationToken ct)
+    private async ValueTask<Dictionary<int, RedirectReads.Written>> WaitingAsync(OperationContext ctx, ContentTypeSchema type, ReadScope scope, Guid? layer, List<Stop> stops, CancellationToken ct)
     {
-        var asked = stops.Select((s, i) => (Index: i, s.Answer))
-            .Where(s => s.Answer is { Path: not null, Route: not { Kind: RouteRow.Canonical or RouteRow.Fallback } }).ToList();
+        static bool AtPage(AddressAnswer answer) => answer.Route is { Kind: RouteRow.Canonical or RouteRow.Fallback };
+        var site = scope.Site;
+        var asked = stops.Select((s, i) => (Index: i, s.Answer)).Where(s => s.Answer is { Path: not null } answer && (layer is not null || !AtPage(answer))).ToList();
         var patterns = asked.SelectMany(s => Spellings(s.Answer!.Path!)).Distinct(StringComparer.Ordinal).Select(FindEntriesHandler.Escape).ToList();
         var found = new List<RedirectReads.Written>();
         foreach (var status in patterns.Count == 0 ? [] : new[] { EntryFindStatuses.Draft, EntryFindStatuses.Changed })
@@ -768,18 +771,30 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
             var above = RoutePaths.Prefixes(answer!.Path!);
             var least = answer.Route switch { null => 0, { Kind: RouteRow.PrefixRedirect } route => route.Path.Length, _ => int.MaxValue };
             if ((here.FirstOrDefault(f => !f.Source.Prefix && f.Source.Path == answer.Path)
-                ?? here.Where(f => f.Source.Prefix && f.Source.Path!.Length >= least && above.Contains(f.Source.Path)).MaxBy(f => f.Source.Path!.Length)) is { } first)
+                ?? here.Where(f => f.Source.Prefix && f.Source.Path!.Length >= least && above.Contains(f.Source.Path)).MaxBy(f => f.Source.Path!.Length)) is { } first
+                && (!AtPage(answer) || await TakenAwayAsync(layer!.Value, answer).ConfigureAwait(false)))
             {
                 waiting[index] = first;
             }
         }
         return waiting;
+
+        async ValueTask<bool> TakenAwayAsync(Guid changeset, AddressAnswer page)
+        {
+            var preview = scope with { Source = new StackSource([changeset]), Reader = Reader.Preview, Preview = true };
+            return !AtPage(await engine.AnswersAsync(preview, RequestedPath.OfServer(page.Path!, null), site.PathsNameLocale ? null : page.Locale, ctx.Now, ct).ConfigureAwait(false));
+        }
     }
 
-    /// <summary>What a redirect that answers at a path may have as its <c>from</c>: the path or a prefix of it, decoded or as a URL has it.</summary>
+    private const int MostSegments = 50;
+
+    /// <summary>
+    /// What a redirect that answers at a path may have as its <c>from</c>: the path or a prefix of it, decoded or as a URL has it. Prefixes of
+    /// more than <see cref="MostSegments"/> segments aren't looked for: each costs a comparison with every unpublished redirect.
+    /// </summary>
     private static IEnumerable<string> Spellings(string path)
     {
         static IEnumerable<string> Both(string path) => new[] { path, RequestedPath.OfServer(path, null).Written }.Distinct();
-        return Both(path).SelectMany(p => new[] { p, p + "/" }).Concat(RoutePaths.Prefixes(path).Where(p => p != "/").SelectMany(Both).Select(p => p + "/*"));
+        return Both(path).SelectMany(p => new[] { p, p + "/" }).Concat(RoutePaths.Prefixes(path).Where(p => p != "/").OrderBy(p => p.Length).Take(MostSegments).SelectMany(Both).Select(p => p + "/*"));
     }
 }
