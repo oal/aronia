@@ -34,6 +34,8 @@ export const schema = {
 } as const;
 
 const quote = (key: string, sys: Quote["sys"] = { ref: null }): Quote => ({ key, type: "quote", sys, fields: { text: "So" } });
+/** A shared component past what an entry's read expands: as stored, without fields. No list or text renders it. */
+const left = (key: string): Quote => ({ key, type: "quote", ref: "shared" }) as unknown as Quote;
 const hero = (key: string, headline: string, inner: Quote[]): Hero => ({ key, type: "hero", sys: { ref: null }, fields: { headline, inner } });
 
 export interface Schema {
@@ -61,7 +63,7 @@ export const article: Article = {
     requestedLocale: "en",
   },
   fields: {
-    sections: [hero("h", "Hi", []), quote("q", { ref: "shared", locale: "nb" }), hero("n", "Outer", [quote("in")])],
+    sections: [hero("h", "Hi", []), quote("q", { ref: "shared", locale: "nb" }), hero("n", "Outer", [quote("in"), left("deep")]), left("left")],
     box: quote("b"),
     body: {
       type: "doc",
@@ -69,6 +71,7 @@ export const article: Article = {
       content: [
         { type: "paragraph", content: [{ type: "text", text: "Text" }] },
         { type: "component", attrs: { key: "r", componentType: "quote", fields: { text: "So" } } },
+        { type: "component", attrs: { key: "left", componentType: "quote", ref: "shared" } as never },
       ],
     },
   },

@@ -107,6 +107,11 @@ internal sealed partial class SqliteContentStore
             $"SELECT {ReferenceColumns} FROM reference_index WHERE from_entry_id = $1 AND (published OR (draft AND NOT $2)) ORDER BY from_locale, draft, field_path, to_entry_id",
             MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            "SELECT DISTINCT from_entry_id, to_entry_id FROM reference_index WHERE from_entry_id IN (SELECT value FROM json_each($1)) AND published AND kind = 'component' ORDER BY from_entry_id, to_entry_id",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetChangesetReferencesToAsync(Guid changesetId, Guid entryId, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {ReferenceColumns} FROM reference_index WHERE draft AND from_changeset_id = $1 AND to_entry_id = $2 AND from_entry_id <> $2 ORDER BY from_entry_id, from_locale, field_path",

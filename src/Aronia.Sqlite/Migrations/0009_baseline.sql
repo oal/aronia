@@ -1,7 +1,8 @@
--- Aronia's system schema on SQLite: the Postgres schema after its migration 0012, in
+-- Aronia's system schema on SQLite: the Postgres schema (its 0021_baseline.sql, where the tables are described), in
 -- SQLite's terms. UUIDs are lowercase text (so they order as in Postgres and equal the ids inside JSON), timestamps are
 -- UTC text of one fixed width (so they order as text), JSON and arrays are JSON text, booleans are 0 and 1. A unique
--- constraint that treats NULLs as equal in Postgres is a unique index over coalesce(..., '') here.
+-- constraint that treats NULLs as equal in Postgres is a unique index over coalesce(..., '') here. The scripts up to 0009 were squashed
+-- into this one, which keeps the last one's number.
 
 PRAGMA application_id = 1098018401;
 
@@ -68,6 +69,7 @@ CREATE TABLE blobs (
     metadata TEXT DEFAULT '{}' NOT NULL,
     created_at TEXT NOT NULL,
     created_by TEXT,
+    last_uploaded_at TEXT,
     CONSTRAINT blobs_sha256_check CHECK ((length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*')),
     CONSTRAINT blobs_pkey PRIMARY KEY (sha256)
 ) STRICT;
@@ -200,6 +202,9 @@ CREATE TABLE data_protection_keys (
     CONSTRAINT data_protection_keys_pkey PRIMARY KEY (name)
 ) STRICT;
 
+-- The tables of documents: head is the document with its fields cut to an asset's file and alternative text (DocumentHead.Sql;
+-- docs/spec/05-storage.md#document-heads), which titles, URLs, dates, parents and reference stubs are read from. SQLite reads a row from
+-- its start and parses a document each time something is read from it, so head comes first and doc last.
 CREATE TABLE draft_documents (
     layer_id TEXT NOT NULL,
     site_id TEXT,
@@ -208,12 +213,13 @@ CREATE TABLE draft_documents (
     tombstone INTEGER DEFAULT false NOT NULL,
     type TEXT NOT NULL,
     visibility TEXT DEFAULT 'public' NOT NULL,
-    doc TEXT NOT NULL,
     ref_ids TEXT DEFAULT '[]' NOT NULL,
     cache_tags TEXT DEFAULT '[]' NOT NULL,
     schema_hash TEXT NOT NULL,
     published_at TEXT,
     etag TEXT NOT NULL,
+    head TEXT NOT NULL GENERATED ALWAYS AS (CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END) STORED,
+    doc TEXT NOT NULL,
     CONSTRAINT draft_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT draft_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
@@ -514,7 +520,6 @@ CREATE TABLE published_documents (
     locale TEXT NOT NULL,
     type TEXT NOT NULL,
     visibility TEXT DEFAULT 'public' NOT NULL,
-    doc TEXT NOT NULL,
     ref_ids TEXT DEFAULT '[]' NOT NULL,
     cache_tags TEXT DEFAULT '[]' NOT NULL,
     schema_hash TEXT NOT NULL,
@@ -522,6 +527,8 @@ CREATE TABLE published_documents (
     etag TEXT NOT NULL,
     parent_id TEXT,
     sort_key TEXT,
+    head TEXT NOT NULL GENERATED ALWAYS AS (CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END) STORED,
+    doc TEXT NOT NULL,
     CONSTRAINT published_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT published_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
@@ -531,6 +538,14 @@ CREATE TABLE recovery_requests (
     email TEXT NOT NULL,
     base_url TEXT NOT NULL,
     requested_at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'recovery',
+    user_id TEXT,
+    name TEXT,
+    language TEXT,
+    expires_at TEXT,
+    actor_name TEXT,
+    created_by TEXT,
+    local_developer INTEGER NOT NULL DEFAULT 0,
     CONSTRAINT recovery_requests_pkey PRIMARY KEY (id)
 ) STRICT;
 
@@ -552,6 +567,14 @@ CREATE TABLE reference_index (
     CONSTRAINT reference_index_from_entry_id_fkey FOREIGN KEY (from_entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT reference_index_from_version_id_fkey FOREIGN KEY (from_version_id) REFERENCES versions(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT reference_index_to_entry_id_fkey FOREIGN KEY (to_entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE removed_files (
+    storage_key TEXT NOT NULL,
+    blob_sha256 TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    pending INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT removed_files_pkey PRIMARY KEY (storage_key)
 ) STRICT;
 
 CREATE TABLE routes (
@@ -633,6 +656,10 @@ CREATE TABLE search_documents (
     indexed_at TEXT NOT NULL,
     tsv TEXT NOT NULL,
     words TEXT,
+    snippet_text TEXT,
+    snippet_outline TEXT,
+    snippet_etag TEXT,
+    snippet_fields TEXT,
     CONSTRAINT search_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT search_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
@@ -887,6 +914,49 @@ CREATE TABLE webhooks (
     CONSTRAINT webhooks_pkey PRIMARY KEY (id)
 ) STRICT;
 
+-- Version overlays (ADR 0037).
+CREATE TABLE version_overlays (
+    layer_id TEXT NOT NULL,
+    changeset_id TEXT NOT NULL,
+    side TEXT NOT NULL,
+    site_id TEXT NOT NULL,
+    schema_hash TEXT NOT NULL,
+    built_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    CONSTRAINT version_overlays_pkey PRIMARY KEY (layer_id),
+    CONSTRAINT version_overlays_side_check CHECK ((side IN ('before', 'after'))),
+    CONSTRAINT version_overlays_changeset_id_fkey FOREIGN KEY (changeset_id) REFERENCES changesets(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT version_overlays_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE overlay_documents (
+    layer_id TEXT NOT NULL,
+    site_id TEXT,
+    entry_id TEXT NOT NULL,
+    locale TEXT NOT NULL,
+    tombstone INTEGER DEFAULT false NOT NULL,
+    type TEXT NOT NULL,
+    visibility TEXT DEFAULT 'public' NOT NULL,
+    published_at TEXT,
+    sort_key TEXT,
+    head TEXT NOT NULL GENERATED ALWAYS AS (CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END) STORED,
+    doc TEXT NOT NULL,
+    CONSTRAINT overlay_documents_layer_id_fkey FOREIGN KEY (layer_id) REFERENCES version_overlays(layer_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE overlay_routes (
+    layer_id TEXT NOT NULL,
+    site_id TEXT NOT NULL,
+    locale TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    path TEXT,
+    anchor_key TEXT,
+    anchor_entry_id TEXT,
+    anchor_path TEXT,
+    CONSTRAINT overlay_routes_pkey PRIMARY KEY (layer_id, entry_id, site_id, locale),
+    CONSTRAINT overlay_routes_layer_id_fkey FOREIGN KEY (layer_id) REFERENCES version_overlays(layer_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
 CREATE UNIQUE INDEX changes_key ON changes (changeset_id, entry_id, kind, coalesce(locale, ''));
 CREATE UNIQUE INDEX draft_documents_key ON draft_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
 CREATE UNIQUE INDEX draft_search_documents_key ON draft_search_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
@@ -959,7 +1029,7 @@ CREATE INDEX placements_tree_path ON placements (tree_path );
 CREATE INDEX published_documents_listing ON published_documents (site_id, type, locale, published_at DESC, entry_id);
 CREATE INDEX published_documents_tree ON published_documents (site_id, locale, parent_id, sort_key, entry_id, visibility) WHERE (sort_key IS NOT NULL);
 -- A page's children, in a listing's order (Postgres has no such index).
-CREATE INDEX published_documents_parent ON published_documents (site_id, locale, (doc -> 'sys' ->> 'parent'), published_at DESC, entry_id) WHERE (doc -> 'sys' ->> 'parent') IS NOT NULL;
+CREATE INDEX published_documents_parent ON published_documents (site_id, locale, (head -> 'sys' ->> 'parent'), published_at DESC, entry_id) WHERE (head -> 'sys' ->> 'parent') IS NOT NULL;
 CREATE INDEX recovery_requests_email ON recovery_requests (email);
 CREATE INDEX recovery_requests_requested ON recovery_requests (requested_at, id);
 CREATE INDEX reference_index_from_draft ON reference_index (from_entry_id, from_locale, from_changeset_id) WHERE draft;
@@ -1003,6 +1073,13 @@ CREATE UNIQUE INDEX webhook_deliveries_message ON webhook_deliveries (webhook_id
 CREATE INDEX webhook_deliveries_webhook ON webhook_deliveries (webhook_id, created_at DESC);
 CREATE INDEX published_documents_entry ON published_documents (entry_id);
 CREATE INDEX placements_siblings ON placements (site_id, parent_id, sort_key, entry_id);
+CREATE INDEX draft_documents_parent ON draft_documents (((head -> 'sys') ->> 'parent'));
+CREATE INDEX api_tokens_creator ON api_tokens (((created_by ->> 'id')));
+CREATE INDEX recovery_requests_user_kind ON recovery_requests (user_id, kind);
+CREATE INDEX version_overlays_changeset ON version_overlays (changeset_id);
+CREATE UNIQUE INDEX overlay_documents_key ON overlay_documents (layer_id, entry_id, locale, coalesce(site_id, ''));
+CREATE INDEX overlay_routes_path ON overlay_routes (layer_id, site_id, locale, path);
+CREATE INDEX draft_routes_mount ON draft_routes (layer_id, site_id, locale, anchor_key) WHERE (kind = 'mount');
 
 -- Postgres checks a page's path and its place among its siblings at commit, so a transaction may pass through states
 -- that break them (two pages swapping slugs). SQLite checks a unique index after every row, so these three rules are

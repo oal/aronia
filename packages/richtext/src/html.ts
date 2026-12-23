@@ -63,7 +63,8 @@ function component<C extends ComponentLike>(node: ComponentNode<C>, options: ToH
   const type = node.attrs.componentType;
   // An own renderer only: a type called "constructor" isn't Object's.
   const render = renderers !== undefined && Object.hasOwn(renderers, type) ? renderers[type] : undefined;
-  return render ? render(node) : "";
+  // A shared component past what an entry's read expands is left as stored, without fields: it renders nothing.
+  return render && node.attrs.fields ? render(node) : "";
 }
 
 function block(node: BlockNode): string {

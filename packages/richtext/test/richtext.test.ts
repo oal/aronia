@@ -141,6 +141,9 @@ describe("toHtml", () => {
     };
     expect(toHtml(withHero)).toBe("");
     expect(toHtml(withHero, { components: { hero: (n) => `<section>${n.attrs.fields.headline}</section>` } })).toBe("<section>Hi</section>");
+    // A shared one past what an entry's read expands comes without fields.
+    const left = { ...withHero, content: [{ type: "component", attrs: { key: "Q81m", componentType: "hero", ref: "shared" } }] } as unknown as RichText<Hero>;
+    expect(toHtml(left, { components: { hero: (n) => `<section>${n.attrs.fields.headline}</section>` } })).toBe("");
   });
 
   it("renders the empty document as nothing", () => {

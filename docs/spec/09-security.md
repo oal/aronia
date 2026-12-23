@@ -464,6 +464,12 @@ below). The principles below hold in both.
   A separate role model for AI tools would be a second thing to keep right. Aronia has one model.
 - **Reading is filtered at the source.** Authoring reads return only what the actor can read. Content they can't
   read is `not_found`, indistinguishable from content that doesn't exist.
+- **Writing doesn't give reading.** An actor with a write permission and no `content.read` (a token with the scope
+  `content:write` alone) may write, and gets back what it needs to go on: ids, revisions, status, addresses and which fields
+  changed. The fields' values are left out and named in `withheld`, titles are null, a change, a conflict and a problem's
+  message say `withheld` instead of a value, and there is no `undo` that would hold one. Dry runs, replays and problems go
+  the same way (`EntryLoader.Withhold`, run by the executor on every result). Problems about the input itself are whole.
+  A write grant limited to a site is the exception: it needs `content.read` there too, since an entry of a site the actor doesn't read is `not_found`.
 
 ### Effective rights
 
@@ -626,7 +632,11 @@ As built (M21-A):
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
-  tokens are their own grants).
+  tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
+  reads: another is `not_found`. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
+  or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
+  id and type).
 - **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
   site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
   types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
@@ -951,7 +961,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   visibility).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
-  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan
+  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A schema plan's step that makes a
+  reference required lists the published entries whose reference publishing would then refuse, judged with the visibilities
+  the plan leaves (its group renames and type minimums, and for a target page the pages above it), as it lists those whose
+  target won't be live ([04](04-schema.md#schema-migrations)). A type's new minimum in a schema plan
   narrows its entries at once and leaves published referrers as they are until they are published again: the reference is
   left out for readers who can't see its target. Optional references stay `null` for
   readers who can't see the target.
@@ -1031,7 +1044,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   purges the site (`s:{site}` and `x:{site}`, where `s:` is the revalidation contract's tag for the whole site, and since
   the M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
-  `recomputeVisibility`, `destructive` when it widens.
+  `recomputeVisibility`, `destructive` when it widens. A `require` step or a retired field made writable again lists the
+  published entries whose required reference would then be refused, by the rule above, as publishing would refuse it.
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
   rename left vector search chunks under the old name until they were indexed again; the EF Core bridge's
   `Published<T>` matched single-name visibilities only.

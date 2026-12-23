@@ -36,6 +36,26 @@ public sealed class PreviewSiteTests
         host.GetAsync(origin + "/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent(new[] { ("token", token), ("path", path), ("admin", admin), ("slot", slot), ("locale", locale) }
             .Where(f => f.Item2 is not null).Select(f => KeyValuePair.Create(f.Item1, f.Item2!))), [("Sec-Fetch-Site", "same-origin"), .. headers]);
 
+    /// <summary>A form sent without a Content-Length, as a chunked body is.</summary>
+    private sealed class UnsizedForm : HttpContent
+    {
+        private readonly byte[] _form;
+
+        public UnsizedForm(string form)
+        {
+            _form = System.Text.Encoding.UTF8.GetBytes(form);
+            Headers.ContentType = new("application/x-www-form-urlencoded");
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(_form).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     /// <summary>The Cookie header a browser sends after a reply.</summary>
     private static (string, string) Cookie(Reply reply) => ("Cookie", string.Join("; ", reply.Cookies.Select(c => c.Split(';')[0]).Where(c => !c.EndsWith('='))));
 
@@ -65,6 +85,7 @@ public sealed class PreviewSiteTests
             (await EnterAsync(host, "nonsense", "/"), HttpStatusCode.BadRequest),
             (await host.GetAsync("/__aronia/preview", HttpMethod.Put), HttpStatusCode.MethodNotAllowed),
             (await EnterAsync(host, token, "/" + new string('a', 17 * 1024)), HttpStatusCode.RequestEntityTooLarge),
+            (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new UnsizedForm($"token={token}&path=/{new string('a', 17 * 1024)}")), HttpStatusCode.RequestEntityTooLarge),
             (await host.GetAsync("/__aronia/preview/stream"), HttpStatusCode.Unauthorized),
         })
         {

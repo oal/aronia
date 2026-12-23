@@ -177,6 +177,57 @@ internal sealed class FieldRights
         });
     }
 
+    /// <summary>
+    /// Takes what the actor can't change (read-only fields included), at every depth, out of values copied into a new place from
+    /// another part of the entry, which holds nothing of its own yet: a top-level field is left out, a nested one gets its default.
+    /// Changes <paramref name="values"/> in place, and returns the top-level fields that lost a value for want of a permission.
+    /// </summary>
+    public IReadOnlyList<string> LeaveOutOfCopy(JsonObject values)
+    {
+        var lost = new List<string>();
+        foreach (var field in _type.Fields.Where(f => values.ContainsKey(f.Key) && EntryWrites.HasRules(_ctx, _ctx.Schema, f, [])))
+        {
+            var localized = Localized(field.Key);
+            var missing = false;
+            if (!Changeable(field, localized))
+            {
+                missing = !EntryWrites.ReadOnly(field) && !EntryWrites.Same(field, values[field.Key], null);
+                values.Remove(field.Key);
+            }
+            else if (values[field.Key] is { } value)
+            {
+                RetiredFields.Walk(_ctx.Schema, field, value, (set, fields) => missing |= Empty(set, fields, localized));
+            }
+            if (missing)
+            {
+                lost.Add(field.Key);
+            }
+        }
+        return lost;
+    }
+
+    private bool Empty(IFieldSet set, JsonObject fields, bool localized)
+    {
+        var missing = false;
+        foreach (var field in set.Fields)
+        {
+            if (fields[field.Key] is not { } value)
+            {
+                continue;
+            }
+            if (!Changeable(field, localized))
+            {
+                missing |= !EntryWrites.ReadOnly(field) && !EntryWrites.Same(field, value, null);
+                fields[field.Key] = field.CreateDefault();
+            }
+            else
+            {
+                RetiredFields.Walk(_ctx.Schema, field, value, (inner, w) => missing |= Empty(inner, w, localized));
+            }
+        }
+        return missing;
+    }
+
     /// <summary>Whether setting the plain object to null would clear a value the actor can't change (an item or component in it is a removal, which is theirs to do).</summary>
     private static bool Holds(ObjectSchema set, JsonObject fields, bool localized, Func<FieldSchema, bool, bool> changeable) => set.Fields.Any(f =>
         changeable(f, localized) ? f is { Kind: FieldKind.Object, Object: { } obj } && fields[f.Key] is JsonObject inner && Holds(obj, inner, localized, changeable)

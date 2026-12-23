@@ -245,6 +245,45 @@ internal sealed partial class PostgresContentStore
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
             r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
+    /// <summary>
+    /// The stored type, own visibility and placement parent of these entries and every placed ancestor, one lookup per row.
+    /// Each row is looked up on its own (OFFSET 0 keeps the lateral queries apart): without it the planner estimates the
+    /// recursion far above its rows and joins by scanning both tables at every level.
+    /// </summary>
+    internal const string VisibilitySourcesSql =
+        """
+        WITH RECURSIVE chain (id, type, visibility, parent_id) AS (
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM unnest($1) AS i(id)
+            CROSS JOIN LATERAL (SELECT id, type, visibility FROM entries WHERE id = i.id OFFSET 0) e
+            LEFT JOIN LATERAL (SELECT parent_id FROM placements WHERE entry_id = i.id OFFSET 0) p ON true
+            UNION
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM chain c
+            CROSS JOIN LATERAL (SELECT id, type, visibility FROM entries WHERE id = c.parent_id OFFSET 0) e
+            LEFT JOIN LATERAL (SELECT parent_id FROM placements WHERE entry_id = c.parent_id OFFSET 0) p ON true
+        )
+        SELECT id, type, visibility, parent_id FROM chain
+        """;
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        // Without JIT: the planner guesses far more rows for the recursion than it has, whatever the statistics, and
+        // compiling the statement takes longer than running it. One batch, one round trip.
+        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(VisibilitySourcesSql) { Parameters = { Sql.UuidArray(ids) } });
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var rows = new List<(Guid, string, string, Guid?)>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            rows.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetUuid(3)));
+        }
+        return rows;
+    }
+
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {
         TouchFindKeyType(from);

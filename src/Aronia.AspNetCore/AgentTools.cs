@@ -102,7 +102,7 @@ internal static class AgentTools
         {
             input["cursor"] = cursor;
         }
-        var value = await executor.BindInputAsync(operation, input, ct).ConfigureAwait(false);
+        var value = await executor.BindInputAsync(operation, input, actor, ct).ConfigureAwait(false);
         var outcome = await executor.RunAsync(operation, value, new ExecutionOptions(actor), ct).ConfigureAwait(false);
         data["diff"] = Serialize(executor, operation, outcome.Result);
     }
