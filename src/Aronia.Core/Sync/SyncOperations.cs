@@ -115,8 +115,8 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [HttpEndpoint("POST", "sync/pull")]
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
-[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, UnavailableReason.SyncSourceUnavailable, ValidationReason.FieldInvalid,
-    RefusedReason.MissingPermission)]
+[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, UnavailableReason.SyncSourceUnavailable,
+    ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {

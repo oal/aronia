@@ -126,6 +126,13 @@ public static class MediaTypes
         }
     }
 
+    /// <summary>
+    /// Whether content starting with <paramref name="head"/> is what a blob's row says it is: what <see cref="Sniff"/> says now, or
+    /// said when the row was made (some HEIF brands were <c>video/mp4</c>).
+    /// </summary>
+    internal static bool Agrees(string mediaType, ReadOnlySpan<byte> head) =>
+        Sniff(head) is var sniffed && (sniffed == mediaType || (sniffed == "image/heic" && mediaType == "video/mp4"));
+
     /// <summary><c>image</c>, <c>video</c>, <c>audio</c> or <c>file</c>.</summary>
     public static string Category(string mediaType) => mediaType switch
     {

@@ -403,7 +403,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                     await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
                 }
                 sha = Convert.ToHexStringLower(hash.GetHashAndReset());
-                if (size != blob.Size || MediaTypes.Sniff(head.ToArray()) != blob.MediaType)
+                if (size != blob.Size || !MediaTypes.Agrees(blob.MediaType, head.ToArray()))
                 {
                     // The feed says what the file is; the file is served by that, so its bytes must agree, as an upload's do.
                     LogMismatch(logger, blob.Sha256, source);
