@@ -14,6 +14,9 @@ public static class DocumentSql
     /// <summary>A manifest identifier as a SQL literal (identifiers never contain quotes; doubled anyway).</summary>
     public static string Literal(string identifier) => "'" + identifier.Replace("'", "''", StringComparison.Ordinal) + "'";
 
+    /// <summary>A name as a quoted SQL identifier.</summary>
+    internal static string Identifier(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
     /// <summary>A content field's value as stored (references, assets and lists: what their GIN indexes cover).</summary>
     public static string Field(string key, string document = "d.doc") => $"({document} -> 'fields' -> {Literal(key)})";
 

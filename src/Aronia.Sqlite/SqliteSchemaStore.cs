@@ -112,7 +112,7 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         Session.Write(db =>
         {
-            db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
+            db.Run($"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
             Statistics.Add(db, "published_documents", name, Statistics.OfField(scalar));
             return true;
         });
@@ -124,7 +124,7 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         Session.Write(db =>
         {
-            db.Run($"DROP INDEX IF EXISTS \"{name}\"");
+            db.Run($"DROP INDEX IF EXISTS {DocumentSql.Identifier(name)}");
             return true;
         });
         Session.Wrote = true;

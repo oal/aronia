@@ -25,6 +25,29 @@ internal static class DatabaseFile
         new FileStream(path, options).Dispose();
     }
 
+    /// <summary>
+    /// Takes everyone else's access away from a database that was there (a copy put back gets the usual one) and the files SQLite
+    /// keeps beside it, as <see cref="CreatePrivate"/> makes a new one. A file another user owns keeps its access: only its owner may change it.
+    /// </summary>
+    private static void MakePrivate(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+        {
+            try
+            {
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Not there, or not this user's.
+            }
+        }
+    }
+
     public static AroniaStartupException NotWritable(string path, string why) => new(
         $"Aronia: can't write '{path}' ({why.TrimEnd('.')}). SQLite storage changes its file and makes others beside it: check who owns the folder and its files, and that it isn't mounted read-only.");
 
@@ -67,6 +90,7 @@ internal static class DatabaseFile
         {
             throw NotWritable(path, ex.Message);
         }
+        MakePrivate(path);
         if (read > 0 && (read < header.Length || !header.StartsWith("SQLite format 3\0"u8)))
         {
             throw new AroniaStartupException($"Aronia: '{path}' isn't a SQLite database, or its beginning is damaged. Put back a backup, or give SQLite storage a file of its own.");
