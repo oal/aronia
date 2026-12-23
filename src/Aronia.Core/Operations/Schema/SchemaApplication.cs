@@ -690,7 +690,8 @@ internal static class SchemaAnalysis
             if (liveReferences.Count > 0)
             {
                 // Judged as the plan will leave visibilities: its group renames and type minima are the code's.
-                var effective = await EffectiveVisibilitiesAsync([.. liveReferences.SelectMany(r => new[] { r.Entry, r.Target }).Distinct()]).ConfigureAwait(false);
+                var effective = await Visibilities.PlanEffectiveAsync(ctx, plan, code, renamed,
+                    [.. liveReferences.SelectMany(r => new[] { r.Entry, r.Target }).Distinct()], ct).ConfigureAwait(false);
                 foreach (var (entry, target, steps) in liveReferences)
                 {
                     if (!(effective.GetValueOrDefault(entry) ?? VisibilityRule.Public).Implies(effective.GetValueOrDefault(target) ?? VisibilityRule.Public))
@@ -703,64 +704,6 @@ internal static class SchemaAnalysis
                 }
             }
             required.Clear();
-
-            // The effective visibility each entry will have once the plan is applied: its own (renamed by the plan's groups),
-            // its type's minimum in the code's model and, for a placed tree page, its parent's the same way.
-            async ValueTask<Dictionary<Guid, VisibilityRule>> EffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids)
-            {
-                var renames = SchemaPlanner.GroupRenames(plan.Steps);
-                var rows = (await ctx.Content.GetVisibilitySourcesAsync(ids, ct).ConfigureAwait(false))
-                    .ToDictionary(r => r.Entry, r => (r.Type, r.Visibility, r.ParentId));
-                var computed = new Dictionary<Guid, VisibilityRule>();
-                foreach (var id in ids)
-                {
-                    Effective(id);
-                }
-                return computed;
-
-                VisibilityRule Effective(Guid id)
-                {
-                    if (computed.TryGetValue(id, out var known))
-                    {
-                        return known;
-                    }
-                    var path = new List<(Guid Id, string Type, string Visibility)>();
-                    var seen = new HashSet<Guid>();
-                    var current = id;
-                    VisibilityRule above;
-                    while (true)
-                    {
-                        if (computed.TryGetValue(current, out var ready))
-                        {
-                            above = ready;
-                            break;
-                        }
-                        if (!rows.TryGetValue(current, out var row) || !seen.Add(current))
-                        {
-                            above = VisibilityRule.Public;
-                            break;
-                        }
-                        path.Add((current, row.Type, row.Visibility));
-                        var type = code.FindType(renamed.GetValueOrDefault(row.Type, row.Type));
-                        if (type is { IsTreePage: true } && row.ParentId is { } parent)
-                        {
-                            current = parent;
-                            continue;
-                        }
-                        above = VisibilityRule.Public;
-                        break;
-                    }
-                    for (var i = path.Count - 1; i >= 0; i--)
-                    {
-                        var (node, storedType, own) = path[i];
-                        var type = code.FindType(renamed.GetValueOrDefault(storedType, storedType));
-                        var rule = VisibilityRule.Parse(own).Rename(renames);
-                        above = Visibilities.Effective(type, rule.Encoded, above.Encoded);
-                        computed[node] = above;
-                    }
-                    return computed.GetValueOrDefault(id) ?? VisibilityRule.Public;
-                }
-            }
         }
 
         // Where entries will have documents once the plan is applied (Publishing.LiveKeys): it may add locales, or give a type its first variants.

@@ -509,6 +509,47 @@ public sealed class RequiredReferencePlanTests(ITestOutputHelper output)
         Same([.. refused.Keys], affected);
     }
 
+    [Theory]
+    [InlineData("minimum")]
+    [InlineData("renamed")]
+    public async Task A_target_page_narrowed_by_its_type_in_the_same_plan_is_judged_as_applied(string change)
+    {
+        EditedModel.Use(m => NoteRef(m, "page", required: false, "landingPage"));
+        await using var older = await EditedModel.StartAsync();
+        var home = await Entries.CreateAsync(older, Entries.LandingPage("home", "Home", site: "main"));
+        (await older.Authoring.PostJson($"entries/{home}/publish")).Expect(HttpStatusCode.OK);
+        var folder = await Entries.CreateAndPublishAsync(older, new JsonObject
+        {
+            ["type"] = "folderPage", ["site"] = "main", ["parent"] = home,
+            ["fields"] = new JsonObject { ["slug"] = "folder", ["heading"] = "Folder" },
+        });
+        var target = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("target", "Target", site: "main", parent: folder));
+        var openHome = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("open", "Open", site: "docs"));
+        var openTarget = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("open-target", "Open target", site: "docs", parent: openHome));
+        var restricted = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Restricted", ["page"] = target }, site: "main");
+        var fine = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Fine", ["page"] = openTarget }, site: "docs");
+
+        EditedModel.Use(m =>
+        {
+            NoteRef(m, "page", required: true, "landingPage");
+            if (change == "renamed")
+            {
+                EditedModel.RenameType(m, "folderPage", "sectionPage");
+                SchemaPlanTests.Type(m, "sectionPage")["visibility"] = new JsonArray("members");
+            }
+            else
+            {
+                SchemaPlanTests.Type(m, "folderPage")["visibility"] = new JsonArray("members");
+            }
+        });
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "page");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
     [Fact]
     public async Task A_reference_inside_a_component_is_judged_as_applied()
     {
