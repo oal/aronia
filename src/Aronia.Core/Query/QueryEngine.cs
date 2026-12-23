@@ -1314,8 +1314,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// <c>GET /search</c>: full-text search in a locale of the site, best match first (<c>ts_rank_cd</c> over the title at
-    /// weight A and the <c>[Searchable]</c> fields at theirs), with the same <c>select</c>, visibility and paging as a
-    /// listing. <c>q</c> takes web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>. Published documents are
+    /// weight A and the <c>[Searchable]</c> fields at theirs), with the same <c>where</c>, <c>select</c>, visibility and
+    /// paging as a listing. <c>where</c> filters the documents before candidates are chosen. <c>q</c> takes web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>. Published documents are
     /// matched through <c>search_documents</c>, which an event consumer keeps current (so a publish shows up after the
     /// indexer's next pass); a preview stack also matches its drafted documents, read as they are now. <c>mode=semantic</c>
     /// ranks by the nearest embeddings of the published documents' chunks, <c>mode=hybrid</c> fuses both lists by
@@ -1360,6 +1360,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var site = scope.Site;
         var locale = Locale(site, request.Locale);
         var types = ResolveTypes(schema, request.Type, site);
+        var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
+        CheckHidden(where, [], types, scope);
+        var restricted = UsesRestrictedField(where, [], types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
@@ -1374,8 +1377,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var prefix = request.Prefix == true ? SearchPrefix.Of(text) : null;
         var kind = prefix is null ? "search" : "search+prefix";
         string FingerprintOf(SearchMode m) => m == SearchMode.Fts
-            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind)
-            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, m.ToString());
+            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, QueryCursor.CanonicalWhere(request.Where))
+            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, m.ToString(), QueryCursor.CanonicalWhere(request.Where));
         KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
             QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
         if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))
@@ -1404,6 +1407,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             Snippet = request.Snippet == true,
             Prefix = prefix,
             Cut = fields,
+            Where = where,
         };
         var page = await Store.SearchAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
@@ -1422,7 +1426,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             tags.Add($"l:{site.Id}:{type}:{locale}");
         }
-        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted) { Cacheable = !fallback, SearchFallback = fallback };
+        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted || restricted) { Cacheable = !fallback, SearchFallback = fallback };
     }
 
     /// <summary>A hit's snippet as the Query API returns it, with the section its first match is in when it has one (<see cref="SearchSections"/>).</summary>
@@ -1523,7 +1527,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
         ["singleton"] = ["site", "type", "key", "locale", "select"],
         ["routes"] = ["site", "locale", "limit", "cursor"],
-        ["search"] = ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet", "prefix"],
+        ["search"] = ["site", "q", "type", "locale", "where", "mode", "select", "limit", "cursor", "snippet", "prefix"],
     };
 
     private static (string Kind, JsonObject Args) BatchArguments(string name, JsonNode? value)
@@ -1594,7 +1598,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             default:
                 return await SearchAsync(scope, new SearchRequest
                 {
-                    Q = Text(args, "q"), Type = Text(args, "type"), Locale = Text(args, "locale"), Mode = Text(args, "mode"), Select = Text(args, "select"),
+                    Q = Text(args, "q"), Type = Text(args, "type"), Locale = Text(args, "locale"), Where = Where(args), Mode = Text(args, "mode"), Select = Text(args, "select"),
                     Limit = Int(args, "limit"), Cursor = Text(args, "cursor"), Snippet = Bool(args, "snippet"), Prefix = Bool(args, "prefix"),
                 }, ct).ConfigureAwait(false);
         }
@@ -1971,6 +1975,9 @@ public sealed record SearchRequest
     public string? Type { get; init; }
 
     public string? Locale { get; init; }
+
+    /// <summary>A listing's <c>where</c> (the JSON form; REST brackets through <see cref="QueryParser.BracketsToJson"/>).</summary>
+    public JsonObject? Where { get; init; }
 
     /// <summary><c>fts</c> (the default), <c>semantic</c> or <c>hybrid</c> (these need vector search, <c>Aronia.Search.Vector</c>).</summary>
     public string? Mode { get; init; }

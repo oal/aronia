@@ -82,7 +82,7 @@ export interface QueryArgs {
   tree: { site: string; root?: string; depth?: number; locale?: string; select?: string; limit?: number; cursor?: string };
   singleton: { site: string; type: string; key?: string; locale?: string; select?: string };
   routes: { site: string; locale?: string; limit?: number; cursor?: string };
-  search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean; prefix?: boolean };
+  search: { site: string; q: string; type?: string; locale?: string; where?: WhereInput; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean; prefix?: boolean };
   feed: { site: string; since?: string; limit?: number };
   /** One served site: its locales, URL strategy, origin and whether it may be indexed. */
   site: { site: string };
@@ -207,7 +207,7 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       return { path: `/sites/${enc(site)}/routes`, params };
     }
     case "search": {
-      const { site, q, type, locale, mode, select, limit, cursor, snippet, prefix } = query.args;
+      const { site, q, type, locale, where, mode, select, limit, cursor, snippet, prefix } = query.args;
       set(params, "site", site);
       set(params, "q", q);
       set(params, "type", type);
@@ -216,6 +216,7 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "select", select);
       set(params, "limit", limit);
       set(params, "cursor", cursor);
+      if (where !== undefined) flattenWhere(where, "where", params);
       set(params, "snippet", snippet === true ? "true" : undefined);
       set(params, "prefix", prefix === true ? "true" : undefined);
       return { path: "/search", params };
@@ -458,6 +459,8 @@ export interface SearchOptions<S extends SchemaShape, K, X> extends SiteOption<S
   /** Only these types. */
   type?: K | readonly K[];
   locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  /** Filters on `[Filterable]` and system fields, as a listing's `where`: applied before candidates are ranked. */
+  where?: Where<S, K>;
   select?: X;
   limit?: number;
   cursor?: string;

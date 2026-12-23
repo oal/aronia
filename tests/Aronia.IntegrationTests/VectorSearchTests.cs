@@ -83,7 +83,7 @@ public sealed class VectorSearchTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<(AroniaTestHost Host, ConceptEmbeddings Provider)> StartAsync(int dimensions = 32, string model = "concepts-v1", int chunkCharacters = 1500)
+    private static async Task<(AroniaTestHost Host, ConceptEmbeddings Provider)> StartAsync(int dimensions = 32, string model = "concepts-v1", int chunkCharacters = 1500, int candidates = 200)
     {
         var provider = new ConceptEmbeddings(dimensions);
         var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
@@ -95,6 +95,7 @@ public sealed class VectorSearchTests
                 o.ChunkCharacters = chunkCharacters;
                 o.ChunkOverlap = 20;
                 o.MaxRequestsPerMinute = 0;
+                o.Candidates = candidates;
             });
             cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
         }, server: await AroniaPostgres.GetVectorAsync());
@@ -229,6 +230,35 @@ public sealed class VectorSearchTests
         Assert.Contains(cakes, Ids((await host.Query.GetJson("search?site=docs&q=sailing&mode=hybrid", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json));
         Assert.DoesNotContain(cakes, Ids((await host.Query.GetJson("search?site=docs&q=sailing&mode=semantic", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json));
         Assert.Equal(bikes, Ids((await host.Query.GetJson("search?site=docs&q=cycling&mode=semantic", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json)[0]);
+    }
+
+    [Fact]
+    public async Task A_vector_search_filters_before_candidates_are_chosen()
+    {
+        // One candidate: the nearest document is the car article, so a filter excluding it leaves only the bicycle.
+        var (host, _) = await StartAsync(candidates: 1);
+        await using var _ = host;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var bike = await Entries.CreateAndPublishAsync(host, Entries.Article("bike", "Bicycle ride", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Cycling on a bicycle every day.", ["publishedOn"] = "2027-01-01",
+        }));
+        var car = await Entries.CreateAndPublishAsync(host, Entries.Article("car", "Family car", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Picking a car for the family.", ["publishedOn"] = "2027-02-01",
+        }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id IN ($1::uuid, $2::uuid)", bike, car) == 2
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = ANY(ARRAY[$1, $2]::uuid[])", bike, car) == 2);
+
+        // Without a filter the nearest candidate is the car article (there is no full-text match for "automobile").
+        Assert.Equal([car], Ids((await host.Query.GetJson("search?site=docs&q=automobile&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        // A filter is applied in the nearest-chunk scan before that candidate is chosen.
+        var semantic = (await host.Query.GetJson("search?site=docs&type=article&q=automobile&mode=semantic&where[publishedOn][lt]=2027-02-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([bike], Ids(semantic));
+        var hybrid = (await host.Query.GetJson("search?site=docs&type=article&q=automobile&mode=hybrid&where[publishedOn][lt]=2027-02-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([bike], Ids(hybrid));
     }
 
     [Fact]

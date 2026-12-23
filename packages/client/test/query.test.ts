@@ -197,6 +197,10 @@ describe("select narrows the result type", () => {
     expect(perType.args.select).toBe("...article{author{name}},heading");
     const found = cms.q.search("bikes", { type: "tag", select: { label: true } });
     expectTypeOf<NonNullable<typeof found.__result>>().toEqualTypeOf<SearchList<Entry<"tag", { label: string }>>>();
+    const filtered = cms.q.search("bikes", { type: "tag", where: { label: { startsWith: "B" } } });
+    expect(filtered.args.where).toEqual({ label: { startsWith: "B" } });
+    // @ts-expect-error: article's field isn't a [Filterable] field of tag
+    cms.q.search("bikes", { type: "tag", where: { publishedOn: { gte: "2027-01-01" } } });
   });
 
   it("rejects fields, presets and component types the schema doesn't have", () => {
