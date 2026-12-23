@@ -61,6 +61,12 @@ internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
         await ListAsync($"SELECT {Columns} FROM events WHERE position > $1 ORDER BY position LIMIT $2", Map, ct,
             Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
+    /// <summary>One transaction writes at a time, so events commit in the order of their positions: every one is settled.</summary>
+    public async ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken ct) =>
+        await ListAsync("SELECT position, tx_id, cache_tags FROM events WHERE position > $1 ORDER BY position LIMIT $2",
+            r => new EventTags(new EventCursor((ulong)r.GetInt64(1), r.GetInt64(0)), true, r.GetTexts(2)), ct,
+            Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
+
     /// <summary>This log has no transaction ids, so it gives out cursors without one; Postgres' always have it.</summary>
     public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct) => ValueTask.FromResult(Knows(cursor));
 

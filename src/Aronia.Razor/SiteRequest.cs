@@ -191,6 +191,12 @@ public sealed class SiteRequest
     /// </summary>
     internal string? CacheControl { get; set; }
 
+    /// <summary>The page from the page cache that answered the request, or null.</summary>
+    internal KeptPage? Kept { get; set; }
+
+    /// <summary>Where the page this request renders goes in the page cache, if it may be kept; null when it isn't asked for.</summary>
+    internal PageKeeping? Keeping { get; set; }
+
     internal bool Opened => _site is not null;
 
     /// <summary>The locale the request named (its host's, or a preview's), which its reader reads in whatever the path says.</summary>

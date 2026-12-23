@@ -50,6 +50,28 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSo
         return await ReadAsync(connection, null, after, limit, ct).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("""
+            SELECT tx_id, position, tx_id < pg_snapshot_xmin(pg_current_snapshot()), cache_tags
+            FROM events
+            WHERE (tx_id, position) > ($1::xid8, $2::bigint)
+            ORDER BY tx_id, position
+            LIMIT $3
+            """, connection);
+        command.Parameters.Add(Sql.Xid8(after.TxId));
+        command.Parameters.Add(Sql.Long(after.Position));
+        command.Parameters.Add(Sql.Int(Math.Clamp(limit, 1, 10_000)));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var result = new List<EventTags>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            result.Add(new EventTags(new EventCursor(reader.GetFieldValue<ulong>(0), reader.GetInt64(1)), reader.GetBoolean(2), reader.GetFieldValue<string[]>(3)));
+        }
+        return result;
+    }
+
     public async ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
