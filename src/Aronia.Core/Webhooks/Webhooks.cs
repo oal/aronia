@@ -317,6 +317,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             }
             await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
             processed += batch.Events.Count;
+            size = Math.Min(BatchSize, size * 2);
         }
         return processed;
     }
@@ -334,6 +335,12 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
 /// </summary>
 public sealed partial class WebhookSender : IDisposable
 {
+    /// <summary>Deliveries claimed at once, at most.</summary>
+    private const int ClaimCount = 20;
+
+    /// <summary>What the payloads claimed at once may come to, in bytes of JSON; one larger is claimed alone.</summary>
+    internal const long ClaimSize = 4_000_000;
+
     private readonly IStorage _storage;
     private readonly WebhookOptions _options;
     private readonly TimeProvider _clock;
@@ -388,7 +395,7 @@ public sealed partial class WebhookSender : IDisposable
             await using (var session = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
                 var now = _clock.GetUtcNow();
-                claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
+                claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), ClaimCount, ClaimSize, cancellationToken).ConfigureAwait(false);
                 if (claimed.Count == 0)
                 {
                     return attempted;

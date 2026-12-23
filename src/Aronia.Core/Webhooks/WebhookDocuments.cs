@@ -30,8 +30,11 @@ public static class WebhookDocuments
     /// <summary>The reason a delivery carries no document though its event's type has one: there is none (any more) in its source and locale.</summary>
     public const string Gone = "documentGone";
 
-    /// <summary>The reason a delivery carries no document though its event's type has one: it expands more than an answer may (<see cref="QueryOptions.MaxExpandedSize"/>).</summary>
+    /// <summary>The reason a delivery carries no document though its event's type has one: it is larger than <see cref="MaxSize"/>, or expands more than an answer may (<see cref="QueryOptions.MaxExpandedSize"/>).</summary>
     public const string TooLarge = "documentTooLarge";
+
+    /// <summary>The largest document a delivery carries, in characters of the JSON sent, its own content and what it expands together.</summary>
+    public const int MaxSize = 1_000_000;
 
     /// <summary>
     /// Checks a webhook's document settings against the model: <c>include</c> is <c>document</c> or absent; <c>where</c>
@@ -453,8 +456,8 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     private static readonly Reader Authoring = Reader.Preview with { SeesAuthoringFields = true };
 
     /// <summary>
-    /// The deliveries of a batch of events. Null when their documents expand more together than an answer may: the caller takes
-    /// fewer events. A document that is too much by itself goes out as ids only (<see cref="WebhookDocuments.TooLarge"/>).
+    /// The deliveries of a batch of events. Null when their documents are more together than an answer may expand: the caller takes
+    /// fewer events. A document that is too large by itself goes out as ids only (<see cref="WebhookDocuments.TooLarge"/>).
     /// </summary>
     public async ValueTask<(List<DeliveryRow> Deliveries, Dictionary<Guid, string?> Warnings)?> DeliverAsync(IReadOnlyList<WebhookRow> webhooks, IReadOnlyList<LoggedEvent> events,
         DateTimeOffset now, CancellationToken ct, IReadOnlyDictionary<Guid, string>? visibilities = null)
@@ -556,9 +559,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         }
 
         // One read per webhook, source, layer, site and locale: the documents of every entry the batch names there.
-        // Together they may expand what one answer may; those of a single event each as much.
+        // Together they may expand, and come to, what one answer may expand; those of a single event each as much.
         var together = events.Count > 1 ? new ExpansionBudget(engine.Options.MaxExpandedSize) : null;
         var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match, string? LeftOut)>();
+        long total = 0;
         foreach (var group in items.GroupBy(i => (Webhook: i.Webhook.Id, i.Source, i.Layer, Site: i.Site.Id, i.Locale)))
         {
             var first = group.First();
@@ -598,8 +602,27 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             }
             foreach (var id in ids)
             {
-                read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] =
-                    (existing.Contains(id), matching.TryGetValue(id, out var match) ? match : null, withheld.Contains(id) ? WebhookDocuments.Withheld : null);
+                (JsonObject Body, string? Version)? match = null;
+                var leftOut = withheld.Contains(id) ? WebhookDocuments.Withheld : null;
+                if (matching.TryGetValue(id, out var found))
+                {
+                    WebhookDocuments.Strip(found.Body, reader.Gated);
+                    var size = found.Body.ToJsonString().Length;
+                    if (size > WebhookDocuments.MaxSize)
+                    {
+                        leftOut = WebhookDocuments.TooLarge;
+                    }
+                    else
+                    {
+                        match = found;
+                        total += (long)size * group.Count(i => i.Entry == id);
+                    }
+                }
+                read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (existing.Contains(id), match, leftOut);
+            }
+            if (together is not null && total > engine.Options.MaxExpandedSize)
+            {
+                return null;
             }
         }
 
@@ -624,7 +647,6 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             }
             var (shaped, version) = match!.Value;
             var body = (JsonObject)shaped.DeepClone();
-            WebhookDocuments.Strip(body, readers[item.Webhook.Id].Gated);
             var document = new JsonObject
             {
                 ["source"] = item.Source == DocumentSource.Draft ? "draft" : "published",
