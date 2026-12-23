@@ -283,7 +283,7 @@ As built (M18-B):
   changeset id for drafts, `version`: the document's `sys.version`, the published version's id (null for a draft
   never published), `locale`, `body`) and, when the source has no document, `documentReason`: `documentGone` (nothing
   in that source and locale when it was dispatched), `documentWithheld` or `documentTooLarge` (its `body` is more than
-  1 000 000 characters of JSON with what it expands, or expands more than an answer may,
+  1 000 000 characters of JSON as sent, where a letter outside ASCII is six (`\u00e5`), with what it expands, or expands more than an answer may,
   [06](06-api.md#paging-selection-filtering); a narrower `select` helps). A *none* event carries `document: null`
   without a reason. With no document to check the `where` against, the event goes out (ids only); with one, an event
   whose document doesn't match isn't delivered. Message ids are `msg_{eventId:N}_{locale}` for webhooks with
