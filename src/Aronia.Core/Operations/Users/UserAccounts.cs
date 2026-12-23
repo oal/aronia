@@ -817,7 +817,7 @@ public sealed partial class UserAccounts(
             }
         }
         user = await store.RecordSignInAsync(user.Id, null, null, now, ct).ConfigureAwait(false);
-        var signedIn = await StartSessionAsync(store, user, method, now, ct).ConfigureAwait(false);
+        var signedIn = await StartSessionAsync(store, user, method, now, ct, passkey: credential.Passkey?.CredentialId).ConfigureAwait(false);
         await store.DeleteFlowAsync(id, ct).ConfigureAwait(false);
         await AppendAsync(session, recovery ? EventTypes.UserRecovered : EventTypes.UserJoined, user.Id,
             new UserSignedUpPayload(user.Id, method) { RevokedOthers = recovery ? revokeOthers : null }, AroniaJson.Context.UserSignedUpPayload, now, ct).ConfigureAwait(false);
@@ -872,7 +872,7 @@ public sealed partial class UserAccounts(
         }
         await store.UpdatePasskeyUseAsync(credentialId, signCount, backedUp, now, ct).ConfigureAwait(false);
         user = await store.RecordSignInAsync(user.Id, null, null, now, ct).ConfigureAwait(false);
-        var signedIn = await StartSessionAsync(store, user, "passkey", now, ct).ConfigureAwait(false);
+        var signedIn = await StartSessionAsync(store, user, "passkey", now, ct, passkey: credentialId).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         return signedIn;
     }
@@ -1073,6 +1073,8 @@ public sealed partial class UserAccounts(
                     AroniaJson.Context.UserRolesChangedPayload, now, ct).ConfigureAwait(false);
             }
         }
+        // Also when they are the same: a sign-in is what makes them count for the person's connections a while longer.
+        await store.ConfirmGrantsAsync(user.Id, ProviderSource(signIn.Provider), now, ct).ConfigureAwait(false);
         user = await store.RecordSignInAsync(user.Id, email, name, now, ct).ConfigureAwait(false);
         var stepUpAt = signIn.StepUpAt is { } at && at <= now + ProviderClockSkew && now - at <= ProviderStepUpMaxAge ? (at > now ? now : at) : (DateTimeOffset?)null;
         var signedIn = await StartSessionAsync(store, user, "oidc:" + signIn.Provider, now, ct, stepUpAt).ConfigureAwait(false);
@@ -1092,7 +1094,8 @@ public sealed partial class UserAccounts(
         return signedIn;
     }
 
-    private async Task<SignedIn> StartSessionAsync(IIdentityStore store, UserRow user, string method, DateTimeOffset now, CancellationToken ct, DateTimeOffset? stepUpAt = null)
+    private async Task<SignedIn> StartSessionAsync(IIdentityStore store, UserRow user, string method, DateTimeOffset now, CancellationToken ct, DateTimeOffset? stepUpAt = null,
+        byte[]? passkey = null)
     {
         if (!MaySignIn(user))
         {
@@ -1107,6 +1110,8 @@ public sealed partial class UserAccounts(
         {
             SteppedUpAt = steppedUpAt,
             StepUpMethod = steppedUpAt is null ? null : method,
+            Passkey = passkey,
+            StepUpPasskey = passkey,
         };
         await store.InsertSessionAsync(row, ct).ConfigureAwait(false);
         return new SignedIn(user, row, secret);
@@ -1159,7 +1164,7 @@ public sealed partial class UserAccounts(
     {
         var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
-        var done = await session.Identity.SetSessionStepUpAsync(sessionId, at is { } when && when < now ? when : now, method, ct).ConfigureAwait(false);
+        var done = await session.Identity.SetSessionStepUpAsync(sessionId, at is { } when && when < now ? when : now, method, passkey: null, ct).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         return done;
     }
@@ -1190,16 +1195,16 @@ public sealed partial class UserAccounts(
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
         await store.UpdatePasskeyUseAsync(credentialId, signCount, backedUp, now, ct).ConfigureAwait(false);
-        var done = await store.SetSessionStepUpAsync(sessionId, now, "passkey", ct).ConfigureAwait(false);
+        var done = await store.SetSessionStepUpAsync(sessionId, now, "passkey", credentialId, ct).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         return done;
     }
 
-    /// <summary>The user's access (grants from configuration and storage; none when disabled).</summary>
+    /// <summary>What the user holds (every mapped role, however long ago its provider confirmed it; grants from configuration and storage; none when disabled).</summary>
     public async Task<UserAccess> AccessOfAsync(string userId, CancellationToken ct)
     {
         await using var session = await storage.BeginReadAsync(ct).ConfigureAwait(false);
-        return await AccessGrants.LoadAsync(session.Identity, access, userId, ct).ConfigureAwait(false);
+        return await AccessGrants.LoadAsync(session.Identity, access, userId, connectionAt: null, ct).ConfigureAwait(false);
     }
 
     private static async ValueTask AppendAsync<T>(IStorageSession session, EventType type, string userId, T payload, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info,

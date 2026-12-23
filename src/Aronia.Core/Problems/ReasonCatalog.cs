@@ -50,6 +50,7 @@ public static class ReasonCatalog
         ReasonRef.From(UnauthenticatedReason.TokenRevoked),
         ReasonRef.From(RefusedReason.MissingScope),
         ReasonRef.From(RefusedReason.MissingPermission),
+        ReasonRef.From(RefusedReason.ProviderSignInRequired),
         ReasonRef.From(RefusedReason.EnvironmentPolicy),
         ReasonRef.From(ConflictReason.IdempotencyKeyReused),
         ReasonRef.From(ConflictReason.ApprovalStale),
@@ -98,6 +99,7 @@ public static class ReasonCatalog
             "Sign the visitor in, then read with the site's read token naming their groups (Aronia-Visitor-Groups); visibility says which are needed."),
 
         Info(RefusedReason.MissingPermission, "The actor's grants don't include a permission the operation (or a field it writes) needs.", "Ask for a role that has it. A refusal is final: don't reach the same result another way."),
+        Info(RefusedReason.ProviderSignInRequired, "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it doesn't count for connections, personal tokens and work that runs later.", "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."),
         Info(RefusedReason.MissingScope, "The token's scopes don't cover the operation.", "Use a token with the scope. Don't work around the refusal."),
         Info(RefusedReason.EnvironmentPolicy, "The environment's policy doesn't allow this here (a reset in production, say).", "Do it in an environment that allows it, or change the policy."),
         Info(RefusedReason.ConfiguredInCode, "The resource comes from code or configuration, so the API can't change or delete it.", "Change it where it is declared (appsettings, Aronia:Webhooks:Endpoints)."),

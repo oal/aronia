@@ -208,6 +208,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   contentChanged: "reason.contentChanged",
   changesetNotOpen: "reason.changesetNotOpen",
   missingPermission: "reason.missingPermission",
+  providerSignInRequired: "reason.providerSignInRequired",
   lastSignInMethod: "reason.lastSignInMethod",
   ownUser: "reason.ownUser",
   lastRoleManager: "reason.lastRoleManager",

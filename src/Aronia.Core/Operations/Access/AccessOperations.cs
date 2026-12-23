@@ -39,7 +39,20 @@ public sealed record AccessView(
     /// what the actor may do with such entries: the approval policy's rules without a site.
     /// </summary>
     public IReadOnlyList<TypeAccess> Unsited { get; init; } = [];
+
+    /// <summary>
+    /// The roles the person has through identity providers, and until when they count for connections, personal tokens and work
+    /// that runs later (docs/spec/09-security.md#mapped-roles-and-connections); left out when there are none, or no limit.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProviderRoles>? ProviderRoles { get; init; }
 }
+
+/// <summary>
+/// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
+/// person's last sign-in through it; after <paramref name="CountsUntil"/> they count for connections only once they sign in there again.
+/// </summary>
+public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed);
 
 /// <summary>Who is asking: the actor's kind, id, name and client, and whether the client is an agent.</summary>
 public sealed record AccessActor(ActorKind Kind, string Id, string? Name, string? Client, bool Agent);
@@ -141,17 +154,26 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         }
 
         UserPreferences? preferences = null;
+        IReadOnlyList<ProviderRoles> providerRoles = [];
         // A site limit narrows reading too: permissions only where a grant reaches.
         permissions = actor.Grants is null ? permissions : [.. permissions.Where(p => !ContentPermissions.Contains(p) || sites.Any(s => s.Types.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))
             || unsited.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))];
         if (actor.Kind == ActorKind.User && await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false) is { } user)
         {
             preferences = new UserPreferences(user.Language);
+            providerRoles = [.. (await ctx.Session.Identity.GetGrantsAsync(actor.Id, ct).ConfigureAwait(false))
+                .Select(g => (Grant: g, Until: AccessGrants.CountsUntil(ctx.Access, g)))
+                .Where(g => g.Until is not null)
+                .GroupBy(g => AccessGrants.Provider(g.Grant)!, StringComparer.Ordinal)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now))];
         }
         return new AccessView(new AccessActor(actor.Kind, actor.Id, actor.Name, actor.Client, actor.Agent), [.. actor.Scopes], permissions,
             mayPublish && approval is null, approval, await ChangesetReviews.MayApproveAsync(actor, policy, catalog, ct).ConfigureAwait(false), sites, allowed, preferences)
         {
             Unsited = unsited,
+            ProviderRoles = providerRoles.Count > 0 ? providerRoles : null,
         };
     }
 }

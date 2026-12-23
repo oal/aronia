@@ -66,7 +66,7 @@ export function ChangesetManage({ view }: { view: View }) {
           {t("manage.publishesAt", { when: formatInZone(view.publishAt, zone, i18n.lang) })}
         </p>
       ) : null}
-      {view.state === "failed" ? <p className="section-text">{t("manage.failed")}</p> : null}
+      {view.state === "failed" ? <p className="section-text">{t(view.failure?.reason === "providerSignInRequired" ? "manage.failed.signIn" : "manage.failed")}</p> : null}
       {view.state === "published" && view.publishedAt ? <p className="section-text">{t("manage.publishedAt", { when: i18n.dateTime(view.publishedAt) })}</p> : null}
       {nothing ? <p className="muted">{t("manage.nothing")}</p> : null}
       {done ? (
@@ -291,7 +291,7 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
   const [zone, setZone] = useState(own);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [dry, setDry] = useState<{ at: string; token: string | null } | null>(null);
+  const [dry, setDry] = useState<{ at: string; token: string | null; rolesLapse: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -330,8 +330,8 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
       let token: string | null = null;
       api
         .call("changesets.schedule", { changeset: view.id, publishAt: iso, contentHash: view.contentHash }, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
-        .then(() => {
-          if (live) setDry({ at: iso, token });
+        .then((result) => {
+          if (live) setDry({ at: iso, token, rolesLapse: (result.warnings ?? []).some((w) => w.code === "providerRolesLapse") });
         })
         .catch((err: unknown) => {
           if (live) setError(err);
@@ -427,6 +427,11 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
               {rechecked && !checking && dry !== null ? (
                 <Notice tone="info" role="status" testId="schedule-rechecked">
                   <p>{t("publish.rechecked")}</p>
+                </Notice>
+              ) : null}
+              {dry?.rolesLapse ? (
+                <Notice tone="warning" role="status" testId="schedule-roles-lapse">
+                  <p>{t("schedule.rolesLapse")}</p>
                 </Notice>
               ) : null}
               {error ? <PublishProblems error={error} changeset={view.id} /> : null}

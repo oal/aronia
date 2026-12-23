@@ -100,7 +100,7 @@ internal static class SchemaRules
         {
             try
             {
-                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ct).ConfigureAwait(false);
+                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ctx.Now, ct).ConfigureAwait(false);
                 if (approver.HasPermission(Access.Permissions.SchemaApply))
                 {
                     ctx.Observe("schema.approval", hash);

@@ -53,6 +53,10 @@ internal static class ConsentPage
         {
             html.Append("<p class=\"warn\">").Append(t.Html("Consent.NoRole", $"<span class=\"host\">{E(pending.User.Id)}</span>")).Append("</p>");
         }
+        if (hasAccess && pending.SignInAgain.Count > 0)
+        {
+            html.Append("<p class=\"warn\" data-sign-in-again>").Append(t.Html("Consent.SignInAgain", E(string.Join(", ", pending.SignInAgain)))).Append("</p>");
+        }
         html.Append("<form method=\"post\" action=\"").Append(E($"{context.Request.PathBase}/oauth/consent")).Append("\">");
         html.Append($"<input type=\"hidden\" name=\"request\" value=\"{pending.Id}\"><input type=\"hidden\" name=\"csrf\" value=\"{E(pending.Csrf)}\">");
         if (hasAccess)

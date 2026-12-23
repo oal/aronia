@@ -34,6 +34,24 @@ public sealed class AccessOptions
         return this;
     }
 
+    /// <summary>
+    /// How long after a person's last sign-in through an identity provider the roles mapped from it count for their
+    /// connections, personal tokens and stored work (docs/spec/09-security.md#mapped-roles-and-connections); null for as long as they are
+    /// stored. Set by <c>AddIdentity()</c> from <c>Aronia:Identity:MappedRolesMaxAge</c>, never from <c>Aronia:Access</c>.
+    /// </summary>
+    public TimeSpan? MappedRolesMaxAge { get; private set; } = TimeSpan.FromDays(7);
+
+    /// <summary>What people see a provider called, by its name (<see cref="Users.UserOptions.ProviderLabel"/>).</summary>
+    public Func<string, string> ProviderLabel { get; private set; } = static name => name;
+
+    /// <summary>Records the identity providers' rule for mapped roles: a zero <paramref name="maxAge"/> turns it off.</summary>
+    public AccessOptions ForProviders(TimeSpan maxAge, Func<string, string> label)
+    {
+        MappedRolesMaxAge = maxAge > TimeSpan.Zero ? maxAge : null;
+        ProviderLabel = label;
+        return this;
+    }
+
     private (Dictionary<string, AccessGrant> Source, int Count, Dictionary<string, string[]> Normalized, Dictionary<string, List<GrantedRole>> Limited)? _grants;
 
     /// <summary>A grant's user as user ids are spelled: an email address in lower case; anything else (a subject) as it is.</summary>
@@ -169,3 +187,9 @@ public sealed class AccessGrant
     /// <summary>The grant's limits.</summary>
     public GrantLimits Limits => new GrantLimits { Site = Site, Subtree = Subtree, Types = Types, Locales = Locales, OwnOnly = OwnOnly }.Normalized();
 }
+
+/// <summary>
+/// The identity providers' rule for the roles their groups map to, which <c>AddIdentity()</c> registers and the access rules take
+/// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, and what people see a provider called.
+/// </summary>
+public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label);

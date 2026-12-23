@@ -894,7 +894,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
             }
             userAccess = row is { UserId: { } userId } && row.Kind != TokenKinds.Service
-                ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)
+                ? await AccessGrants.LoadAsync(session.Identity, access, userId, ConnectionAt(row, now), cancellationToken).ConfigureAwait(false)
                 : null;
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             if (row is not null)
@@ -926,11 +926,17 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
             {
                 Agent = row.Agent, Permissions = permissions, TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look,
-                Grants = grants,
+                Grants = grants, Lapsed = Actor.LapsedOf(userAccess, access, row.Scopes),
                 SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
                 RegisteredClient = row.Kind == TokenKinds.OAuth,
             };
     }
+
+    /// <summary>
+    /// The moment mapped roles are asked about for a token (docs/spec/09-security.md#mapped-roles-and-connections): null for one a session on the
+    /// host's pages gave its page, which lives no longer than the session; now for a connection's and a personal one, however it was made.
+    /// </summary>
+    private static DateTimeOffset? ConnectionAt(TokenRow row, DateTimeOffset now) => row.Details["session"] is not null ? null : now;
 
     /// <summary>A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.</summary>
     private static bool IsService(TokenRow row) => row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
@@ -1000,14 +1006,14 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         {
             Check(row);
         }
-        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants);
+        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, ConnectionAt(row, now));
         CheckUser(row, userAccess);
         if (actor.UserSince is { } since && userAccess?.Since != since)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user was deleted.", "Sign in again.");
         }
         var (permissions, grants) = RightsOf(row, userAccess, actor.Scopes);
-        return actor with { Permissions = permissions, Grants = grants, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look };
+        return actor with { Permissions = permissions, Grants = grants, Lapsed = Actor.LapsedOf(userAccess, access, actor.Scopes), TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look };
     }
 
     /// <summary>

@@ -300,7 +300,7 @@ public static class ChangesetReviews
                 {
                     try
                     {
-                        approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Actor, ct, lockAccess).ConfigureAwait(false);
+                        approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Actor, ctx.Now, ct, lockAccess).ConfigureAwait(false);
                     }
                     catch (ProblemException) when (approvers is not null)
                     {
@@ -420,7 +420,9 @@ public static class ChangesetReviews
                 $"The changeset {ChangesetLabels.Of(changeset)} was approved, but {(valid.Count > 0 ? "its approver can't approve any more"
                     : reviews.Skip(Since(reviews)).Any(r => r.Kind == Approved && r.VoidedAt is not null && r.ContentHash == hash) ? "the approval was voided (the token it was given with was revoked, or the local developer gave it)"
                     : "it changed since (an edit drops an approval)")}; {why}.",
-                "Request a review again (changesets.requestReview) and have a person approve it as it is now on the approval page.",
+                "Request a review again (changesets.requestReview) and have a person approve it as it is now on the approval page." +
+                (valid.Count > 0 && ctx.Access.MappedRolesMaxAge is not null
+                    ? " An approver whose role comes from an identity provider they haven't signed in through lately can sign in there again instead: their approval then counts." : ""),
                 extensions: extensions);
         }
         throw Fail.Refused(RefusedReason.ApprovalRequired,

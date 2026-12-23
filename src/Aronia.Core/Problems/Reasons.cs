@@ -84,6 +84,9 @@ public enum UnauthenticatedReason
 public enum RefusedReason
 {
     MissingPermission,
+
+    /// <summary>The permission comes from a role mapped by an identity provider, whose last sign-in is too long ago for connections, personal tokens and stored work.</summary>
+    ProviderSignInRequired,
     MissingScope,
     EnvironmentPolicy,
     DestructiveNotAllowed,

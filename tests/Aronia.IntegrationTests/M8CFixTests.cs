@@ -353,7 +353,8 @@ public sealed partial class RemoteMcpTests
         var lastRefused = (await ola.PostJson($"passkeys/{last}/delete")).Problem(HttpStatusCode.Forbidden, "refused", "lastSignInMethod");
         Assert.Contains("recovery link", (string?)lastRefused["detail"], StringComparison.Ordinal);
         Assert.Empty((await ola.PostJson($"passkeys/{last}/delete", new JsonObject { ["allowLastSignInMethod"] = true })).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
-        (await ola.PostJson($"passkeys/{last}/delete", new JsonObject { ["allowLastSignInMethod"] = true })).Problem(HttpStatusCode.NotFound, "not_found", "passkey");
+        // The session began with it, so it ended too.
+        (await ola.GetJson("passkeys")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenExpired");
 
         var types = (await EventsAsync(setup)).Select(e => (string?)e["type"]).ToList();
         Assert.Contains("user.passkeyAdded", types);

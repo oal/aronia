@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
+using Aronia.Operations.Access;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Storage;
@@ -530,13 +531,41 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
         await ctx.Content.UpdateChangesetAsync(scheduled, ct).ConfigureAwait(false);
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetScheduled, scheduled);
         var view = await ChangesetViews.BuildAsync(ctx, scheduled, ct).ConfigureAwait(false);
-        return new ChangesetScheduleResult
+        var warnings = new List<WriteWarning>();
+        if (view.Entries.Count == 0)
         {
-            Changeset = view,
             // Allowed, as publishing an empty changeset is, but probably not what was meant.
-            Warnings = view.Entries.Count > 0 ? [] :
-                [new WriteWarning("nothingToPublish", null, "The changeset has no changes, so publishing it when due will change nothing. Unschedule it to add some.")],
-        };
+            warnings.Add(new WriteWarning("nothingToPublish", null, "The changeset has no changes, so publishing it when due will change nothing. Unschedule it to add some."));
+        }
+        if (await RolesLapseByAsync(ctx, publishAt, ct).ConfigureAwait(false) is { } lapse)
+        {
+            warnings.Add(lapse);
+        }
+        return new ChangesetScheduleResult { Changeset = view, Warnings = warnings };
+    }
+
+    /// <summary>
+    /// A warning when the right to publish it rests on roles from an identity provider that won't count any more when it is due
+    /// (docs/spec/09-security.md#mapped-roles-and-connections), unless the scheduler signs in there again before: then it would fail.
+    /// </summary>
+    private static async ValueTask<WriteWarning?> RolesLapseByAsync(OperationContext ctx, DateTimeOffset publishAt, CancellationToken ct)
+    {
+        if (ctx.Actor.Kind != ActorKind.User || ctx.Access.MappedRolesMaxAge is null)
+        {
+            return null;
+        }
+        var then = await AccessGrants.LoadAsync(ctx.Session.Identity, ctx.Access, ctx.Actor.Id, publishAt, ct).ConfigureAwait(false);
+        bool Publishes(GrantedRole grant) => AccessRules.Allows(AccessRules.EffectiveSomewhere([grant], ctx.Access.AllRoles, ctx.Actor.Scopes), Permissions.ContentPublish);
+        // A role that still counts then covers a lapsed one's when it has no limits, or the same.
+        var lapsed = then.Lapsed.Where(l => Publishes(l.Grant)).ToList();
+        if (lapsed.FirstOrDefault(l => !then.Grants.Any(g => (g.Limits.IsEmpty || g.Limits == l.Grant.Limits) && Publishes(g))) is not { } gone ||
+            (ctx.Actor.SessionId is { } id && await ctx.Session.Identity.GetSessionAsync(id, ct).ConfigureAwait(false) is { RevokedAt: null } session && session.ExpiresAt > publishAt))
+        {
+            return null;
+        }
+        var provider = ctx.Access.ProviderLabel(gone.Provider);
+        return new WriteWarning("providerRolesLapse", null, $"Your right to publish comes from {provider}, and counts for scheduled work only for a time after you sign in there. " +
+            $"Sign in through {provider} again shortly before it is due, or have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
     }
 }
 

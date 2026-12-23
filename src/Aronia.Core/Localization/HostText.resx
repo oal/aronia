@@ -197,6 +197,9 @@
   <data name="Consent.Loopback" xml:space="preserve">
     <value>That is an app on this computer. Approve only if you just started connecting it yourself: any app can claim to be {0} on a local address.</value>
   </data>
+  <data name="Consent.SignInAgain" xml:space="preserve">
+    <value>Your roles from {0} don't count for connections now: it is too long since you last signed in through it. You can approve this, but it can't use them until you sign out here and sign in through {0} again.</value>
+  </data>
   <data name="Consent.NoRole" xml:space="preserve">
     <value>Your account ({0}) has no role here, so there is nothing to grant. Ask an administrator to give you one.</value>
   </data>

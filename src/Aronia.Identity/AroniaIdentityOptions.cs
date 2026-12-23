@@ -31,6 +31,14 @@ public sealed class AroniaIdentityOptions
     /// <summary>How long an access token (<c>aro_</c>) works. Default one hour.</summary>
     public TimeSpan AccessTokenLifetime { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// How long after a person's last sign-in through an identity provider the roles its groups map to (<c>RoleMappings</c>) count
+    /// for their connections, personal tokens and work that runs later. Then such calls are refused with
+    /// <c>providerSignInRequired</c> until the person signs in through it again, which is when the groups are read. Their session
+    /// on the host's pages isn't affected, nor are roles given in Aronia or in configuration. Default 7 days; zero turns it off.
+    /// </summary>
+    public TimeSpan MappedRolesMaxAge { get; set; } = TimeSpan.FromDays(7);
+
     /// <summary>How long a refresh token works unused. Each use rotates it. Default 30 days.</summary>
     public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(30);
 
@@ -252,6 +260,10 @@ internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings 
             options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero || options.HandedLinkLifetime <= TimeSpan.Zero)
         {
             failures.Add("Aronia:Identity's token and link lifetimes must be positive (and RefreshReuseGrace not negative).");
+        }
+        if (options.MappedRolesMaxAge < TimeSpan.Zero)
+        {
+            failures.Add("Aronia:Identity:MappedRolesMaxAge must not be negative: write a time (7.00:00:00 is seven days), or 0 for no limit.");
         }
         if (options.DeviceCodeLifetime < TimeSpan.FromMinutes(1) || options.DeviceCodeLifetime > TimeSpan.FromHours(1))
         {

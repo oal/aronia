@@ -262,6 +262,15 @@ below). The principles below hold in both.
     password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link or a
     new invitation gets the person back in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
     `user.passkeyRemoved` are audited.
+  - **Removing a passkey ends what it signed in.** A session records the passkey it was started with and the one it last
+    stepped up with (`user_sessions.passkey`, `step_up_passkey`). `passkeys.delete` ends every session of the person that names it in
+    either place, as signing out there would: its session-bound tokens, and the tokens made with those, expire at once, and approvals
+    given in it stay. The session it is removed from stays when it was started another way, also where it was stepped up with this
+    passkey: whoever removes it is there. Where that session was itself started with it, it ends too (`signedOut` in the answer, `current` on the
+    passkey in `passkeys.list`), as whoever else has the passkey could have started it; the page says so before it asks. Connections
+    (the CLI, MCP) aren't sessions: they stay, and are ended on the connections page. A session from before the passkey was recorded names none, and ends
+    after its 12 hours at most. Recovery's "remove my other passkeys and sign out everywhere else", and every recovery link someone else
+    made, revoke all the person's sessions, connections and tokens (above), so they needn't ask which passkey was whose.
   - **Identity providers:** `Aronia:Identity:Providers:{name}` (`Authority`, `ClientId`, `ClientSecret`, `Scopes`,
     `DisplayName`, `TrustEmailWithoutVerification`, `LinkByEmail` (default off, above), `Provisioning` (just-in-time provisioning, default on), `RoleClaim`
     and `RoleMappings` (claim values to roles), and the step-up rule `StepUpAmr`/`StepUpAcr`/`StepUpAnySignIn` (below:
@@ -269,7 +278,8 @@ below). The principles below hold in both.
     `/oauth/callback/{name}`. M7's `Aronia:Identity:Oidc` still works unchanged: it is the provider named `oidc`, with
     its callback at `/oauth/callback`, so existing registrations keep working. A provider that maps roles replaces its
     grants (source `provider:{name}`) with what the claims map to at each sign-in, so leaving a group takes the role
-    away at the next one. `Aronia:Identity:BuiltInUsers: false` makes an OIDC-only installation.
+    away at the next one, and for connections and personal tokens such a role counts only for a while after it
+    ([below](#mapped-roles-and-connections)). `Aronia:Identity:BuiltInUsers: false` makes an OIDC-only installation.
   - **The pages** (`/oauth/signin` for an authorization request: a passkey, a password where allowed, a button per
     provider, and the local developer in development over loopback without a provider; with one provider and no
     built-in users, the browser goes straight to it; `/auth/invitation`, `/auth/recovery`, `/auth/recover`,
@@ -580,6 +590,40 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   true` personal access token), so the per-client changeset comes from the token, not the flag; `aronia mcp` always
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries
   ([08 Agents](08-agents.md#install-and-connect)).
+
+### Mapped roles and connections
+
+A role mapped from an identity provider's groups is what the provider said at the person's last sign-in through it. A connection
+or a token can live for months without one, so for those the role counts for **seven days after that sign-in**
+(`Aronia:Identity:MappedRolesMaxAge`, a time span; `0` for no limit):
+
+- **Which roles.** Only grants with the source `provider:{name}`, each by the last sign-in through its own provider
+  (`grants.confirmed_at`, set by every sign-in through it, whether the roles changed or not). Roles assigned in Aronia and grants from
+  configuration always count. A sign-in some other way (a passkey, another provider) doesn't confirm them, nor does a step-up at the provider.
+- **For what.** Connections (MCP hosts, the CLI, devices) and personal tokens, whatever they were made from. Not for a session on the
+  host's pages (the admin): it ends after 12 hours at the latest, and its tokens with it.
+- **What the person sees.** What their other grants don't give is refused with `refused`/`providerSignInRequired`, whose hint names the provider
+  and says to sign in through it again. The CLI prints it, an MCP host gets it as the tool's error (`whoami` says it too, in
+  `signInAgain`), and the admin's connections page says until when the roles count (`access.mine`'s `providerRoles`). Reading
+  what a role alone lets them see goes the same way. The connection and its tokens stay: after a sign-in through the provider they work
+  again at once, with the roles the provider gives then. The consent page says it too when a new connection is approved in a session started some other way.
+- **Stored work goes by the same rule** (`StoredActors.RecheckAsync`): a scheduled changeset when it is due, a run at each chunk, a webhook's
+  reader when it delivers, and an approval when it is counted. The one thing that differs is work stored from a session on the host's
+  pages while that session is live, which goes by the session.
+  - *A changeset scheduled further ahead* than the role lasts publishes only if the person has signed in through the provider
+    meanwhile. Otherwise it fails with this reason, publishes nothing and keeps its drafts, as for a scheduler whose
+    role was taken away: Aronia can't tell the two apart. `changesets.schedule` warns when the time is past
+    what the scheduler's roles last (`providerRolesLapse`), and the admin says so in the dialog. Signing in after it failed doesn't publish it by itself: it is scheduled again.
+  - *An approval* counts only while its approver's role does, as for an approver who lost it ([Approvals](#approvals)): the changeset shows
+    `in_review` meanwhile, and the approval counts again after their sign-in. It isn't voided.
+  - *A webhook* whose reader's role stopped counting still delivers its events, with ids only. Give what must run on its own a
+    service token, or its owner an assigned role.
+- **What still counts them.** Who holds a user's access (`users.disable` and the like) and who is the last role manager go by the
+  grants stored, counting or not: a sign-in brings them back.
+- **After the upgrade** the last sign-in is read from the sessions still kept, else from when the role was first mapped, so some people are asked to sign in once.
+
+This bounds how long a role outlives its group; it is no immediate revocation. To end someone's access at once, disable
+them here (`users.disable`).
 
 ### Grant limits (M21)
 

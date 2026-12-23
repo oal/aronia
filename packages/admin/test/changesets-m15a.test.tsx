@@ -268,6 +268,30 @@ describe("a changeset's page", () => {
     expect(real.confirmToken).toBe("tok-schedule");
   });
 
+  it("warns when the scheduler's right to publish won't count by then, and says so when it failed for that", async () => {
+    let lapses = true;
+    const fake = host("open", (call) => {
+      if (pathOf(call) !== `${BASE}/changesets/${CS}/schedule`) return undefined;
+      const warnings: Json = lapses ? [{ code: "providerRolesLapse", path: null, message: "Your right to publish comes from Example SSO." }] : [];
+      return { status: 200, body: { ...(view("scheduled", { publishAt: "2026-12-08T14:00:00Z" }) as { [key: string]: Json }), warnings }, headers: { "aronia-confirm-token": "tok-schedule" } };
+    });
+    const { unmount } = renderAt(`/admin/changesets/${CS}`, fake);
+    fireEvent.click(await screen.findByTestId("manage-schedule"));
+    const dialog = await screen.findByTestId("schedule-dialog");
+    fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-08" } });
+    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("won't be published");
+    // It may still be scheduled.
+    expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(false);
+    lapses = false;
+    fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-07" } });
+    await waitFor(() => expect(within(dialog).queryByTestId("schedule-roles-lapse")).toBeNull());
+    unmount();
+
+    const failure = { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403 };
+    renderAt(`/admin/changesets/${CS}`, host("failed", (call) => (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET" ? { status: 200, body: view("failed", { failure }) } : undefined)));
+    expect(await screen.findByText(/hadn't signed in through their identity provider lately/)).toBeTruthy();
+  });
+
   it("disables Publish… and says why while the core would refuse it for want of a new approval", async () => {
     const fake = host("in_review", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("in_review", { review: { ...(review() as { [key: string]: Json }), approvalStale: true } }) };

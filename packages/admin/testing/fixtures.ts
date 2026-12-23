@@ -1446,7 +1446,7 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
 
 export function passkeyList(count = 2): Json {
   const items: Json[] = [
-    { id: "q83vEjRWeJA", name: "Work laptop", createdAt: ago(60 * 24 * 60), lastUsedAt: ago(5), backedUp: true, transports: ["internal", "hybrid"] },
+    { id: "q83vEjRWeJA", name: "Work laptop", createdAt: ago(60 * 24 * 60), lastUsedAt: ago(5), backedUp: true, transports: ["internal", "hybrid"], current: true },
     { id: "Zm9vYmFyMTI", name: "Phone", createdAt: ago(60 * 24 * 20), lastUsedAt: ago(60 * 24 * 3), backedUp: true, transports: ["hybrid"] },
     { id: "a2V5MzQ1Njc", name: "Security key", createdAt: ago(60 * 24 * 10), lastUsedAt: null, backedUp: false, transports: ["usb"] },
   ];
@@ -1478,6 +1478,8 @@ export function connectionList(): Json {
 }
 
 export interface SettingsOptions {
+  /** Roles from an identity provider: they count for connections now, or not until the next sign-in through it. */
+  providerRoles?: "count" | "lapsed";
   /** Ola has chosen Norwegian. */
   language?: "en" | "nb" | null;
   /** An actor without a stored user (the local developer): the language can't be saved. */
@@ -1489,6 +1491,11 @@ export interface SettingsOptions {
   noEventsOrigin?: boolean;
   /** A third site with each locale on its own host. */
   hostPerLocale?: boolean;
+}
+
+/** access.mine's roles from an identity provider, confirmed at the last sign-in through it. */
+function providerRoles(lapsed: boolean): Json {
+  return { provider: "Example SSO", roles: ["editor"], confirmedAt: lapsed ? "2026-08-20T08:00:00Z" : "2026-09-01T08:00:00Z", countsUntil: lapsed ? "2026-08-27T08:00:00Z" : "2026-09-08T08:00:00Z", lapsed };
 }
 
 export function settingsHost(options: SettingsOptions = {}): Handler {
@@ -1506,7 +1513,7 @@ export function settingsHost(options: SettingsOptions = {}): Handler {
       return ok({ items });
     }
     if (path === `${BASE}/access`)
-      return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null } }));
+      return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null }, ...(options.providerRoles ? { providerRoles: [providerRoles(options.providerRoles === "lapsed")] } : {}) }));
     if (path === `${BASE}/passkeys`) return ok(passkeyList(options.passkeys ?? 2));
     if (path === `${BASE}/connections`) return ok(options.noConnections ? { items: [], next: null } : connectionList());
     return library(call);

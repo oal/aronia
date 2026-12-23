@@ -391,7 +391,7 @@ _Avoid_: Editor (a role, not a kind of user), account
 
 **Identity provider**:
 An OpenID Connect service people sign in through (Entra ID, Google, Okta, Keycloak), configured by name; its claims
-can map to roles, and it can create users at their first sign-in (just-in-time provisioning).
+can map to roles, which count for connections only for a while after the person's last sign-in through it, and it can create users at their first sign-in (just-in-time provisioning).
 _Avoid_: IdP (in prose), SSO (for the provider), login provider
 
 **Passkey**:

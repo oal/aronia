@@ -47,7 +47,7 @@ public sealed class GrantLimitTests
     {
         var access = host.Services.GetRequiredService<AccessOptions>();
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
-        var grants = (await AccessGrants.LoadAsync(read.Identity, access, user, Ct)).Grants;
+        var grants = (await AccessGrants.LoadAsync(read.Identity, access, user, null, Ct)).Grants;
         var created = await host.Executor.ExecuteAsync(new CreateToken { Name = user + "'s laptop", Scopes = ["admin"] },
             new ExecutionOptions(Actor.ForUser(user, access, ["*"]).WithGrants(grants, access)), Ct);
         return created.Secret!;

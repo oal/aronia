@@ -181,7 +181,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `passkeys.list` | Read | `GET /passkeys` (your own, and how else you sign in, M8-C) |
 | `passkeys.beginRegistration` | Write | `POST /passkeys/options` (WebAuthn creation options; a person in a session on the host's pages, M8-C) |
 | `passkeys.register` | Write | `POST /passkeys` (201; `credential`, the browser's answer, and `name`, M8-C) |
-| `passkeys.delete` | Write | `POST /passkeys/{passkey}/delete` (step-up; `allowLastSignInMethod` for the last way to sign in, M8-C) |
+| `passkeys.delete` | Write | `POST /passkeys/{passkey}/delete` (step-up; `allowLastSignInMethod` for the last way to sign in, M8-C; ends the sessions started or last stepped up with it, `signedOut` when this one was, [09](09-security.md#identity)) |
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
