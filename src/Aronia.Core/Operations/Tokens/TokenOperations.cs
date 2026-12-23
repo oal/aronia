@@ -145,8 +145,8 @@ public sealed record TokenView(
         t.ExpiresAt, t.LastUsedAt, t.RevokedAt);
 }
 
-/// <summary>A new token: its view and its secret, shown this once.</summary>
-public sealed record CreatedToken(TokenView Token, string Secret)
+/// <summary>A new token: its view and its secret, shown this once (a retry with the same idempotency key answers without it).</summary>
+public sealed record CreatedToken(TokenView Token, string? Secret) : IShownOnceResult
 {
     /// <summary>
     /// A preview token's link: the site's preview address with the token in it (<c>sites.list</c>'s <c>preview</c>; with a host
@@ -155,6 +155,8 @@ public sealed record CreatedToken(TokenView Token, string Secret)
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Url { get; init; }
+
+    public object WithoutSecret() => this with { Secret = null, Url = null };
 }
 
 public sealed record TokenList(IReadOnlyList<TokenView> Items, string? Next);

@@ -203,7 +203,7 @@ internal static class AccessCommands
             ContentCommands.Put(input, "client", parse.GetValue(client));
             ContentCommands.Put(input, "expiresAt", parse.GetValue(expires));
             var result = await Exec.RunAsync(connection, "tokens.create", input, write.From(parse), ct).ConfigureAwait(false);
-            return Exec.Print(output(), result.Data, text: $"{result.Data?["secret"]}\n(shown once: store it now)");
+            return Exec.Print(output(), result.Data, text: Exec.Secret(result.Data) is { } secret ? $"{secret}\n(shown once: store it now)" : Exec.SecretShown);
         });
 
         var all = new Option<bool>("--all") { Description = "Everyone's tokens (needs tokens.manage)." };
@@ -282,6 +282,9 @@ internal static class AccessCommands
                 ? $"roles {string.Join(",", c?["roles"]?.AsArray().Select(r => (string?)r) ?? [])}, scopes {string.Join(" ", c?["scopes"]?.AsArray().Select(s => (string?)s) ?? [])}"
                 : string.Join(" ", c?["redirectUris"]?.AsArray().Select(u => (string?)u) ?? []));
 
+        static string ClientSecret(JsonNode? data) =>
+            Exec.Secret(data) is { } secret ? $"client_secret: {secret}\n(the secret is shown once: store it now)" : Exec.SecretShown;
+
         var kind = new Option<string?>("--kind") { Description = "dynamic (MCP hosts that registered themselves) or service (CI and services).", HelpName = "kind" };
         var list = new Command("ls", "List the registered OAuth clients (clients.list; needs tokens.manage).") { kind };
         Verb.Connected(list, context, output, async (parse, connection, ct) =>
@@ -307,7 +310,7 @@ internal static class AccessCommands
             }
             var result = await Exec.RunAsync(connection, "clients.create", input, createWrite.From(parse), ct).ConfigureAwait(false);
             return Exec.Print(output(), result.Data, text: result.DryRun ? Line(result.Data?["client"])
-                : $"client_id:     {result.Data?["client"]?["id"]}\nclient_secret: {result.Data?["secret"]}\n(the secret is shown once: store it now)");
+                : $"client_id:     {result.Data?["client"]?["id"]}\n" + ClientSecret(result.Data));
         });
 
         Command Change(string verb, string operation, string description, bool secret)
@@ -319,7 +322,7 @@ internal static class AccessCommands
             {
                 var result = await Exec.RunAsync(connection, operation, new JsonObject { ["client"] = parse.GetValue(client) }, write.From(parse), ct).ConfigureAwait(false);
                 return Exec.Print(output(), result.Data, text: secret && !result.DryRun
-                    ? $"client_secret: {result.Data?["secret"]}\n(the secret is shown once: store it now)"
+                    ? ClientSecret(result.Data)
                     : Line(secret ? result.Data?["client"] : result.Data));
             });
             return command;

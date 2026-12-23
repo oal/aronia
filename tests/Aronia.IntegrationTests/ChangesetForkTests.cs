@@ -343,6 +343,31 @@ public sealed class ChangesetForkTests
         }
     }
 
+    /// <summary>#462: a component list (<c>promos</c>) and a list of plain objects (<c>links</c>), by an operation and set whole.</summary>
+    [Theory, InlineData("promos", false), InlineData("promos", true), InlineData("links", false), InlineData("links", true)]
+    public async Task Items_of_an_unpublished_page_are_moved_in_a_changeset(string field, bool whole)
+    {
+        await using var host = await Hosts.StartAsync();
+        static JsonObject Promo(string key) => new() { ["key"] = key, ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = key } };
+        static JsonObject Link(string key) => new() { ["key"] = key, ["fields"] = new JsonObject { ["label"] = key } };
+        JsonArray Items(string first, string second) => field == "links" ? new(Link(first), Link(second)) : new(Promo(first), Promo(second));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("offers", site: "main", extra: new JsonObject { [field] = Items("a", "b") }));
+        async Task<string> OrderAsync(string? changeset) =>
+            string.Join(",", (await Cs.EntryAsync(host, page, changeset))["fields"]![field]!.AsArray().Select(i => (string?)i!["key"]));
+        (await host.Authoring.PostConfirmed($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host);
+        var body = whole
+            ? new JsonObject { ["set"] = new JsonObject { [field] = Items("b", "a") } }
+            : new JsonObject { ["ops"] = new JsonArray(new JsonObject { ["op"] = "move", ["path"] = field, ["key"] = "b", ["before"] = "a" }) };
+        body["changeset"] = changeset;
+
+        var moved = (await host.Authoring.PatchJson($"entries/{page}", body)).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)moved["unchanged"]!);
+        Assert.Equal($"{field}#order", (string?)Assert.Single(moved["changes"]!.AsArray())!["path"]);
+        Assert.Equal("b,a", await OrderAsync(changeset));
+        Assert.Equal("a,b", await OrderAsync(null));
+    }
+
     [Fact]
     public async Task A_list_operation_that_ends_at_what_the_changeset_shows_keeps_that_beside_another_change()
     {

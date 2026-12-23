@@ -1,13 +1,14 @@
 // Tables of the results of scripts/perf/perf.sh: one run, two compared, and docs/perf/trend.md over the saved ones.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = process.env.PERF_ROOT ?? process.cwd(), history = join(root, 'docs/perf/history'), trendFile = join(root, 'docs/perf/trend.md');
+const releases = join(root, 'docs/perf/releases'), releasesFile = join(root, 'docs/perf/releases.md');
 const number = n => n === null || n === undefined ? '–' : n >= 100 ? Math.round(n).toLocaleString('en').replaceAll(',', ' ') : n >= 10 ? n.toFixed(1) : n.toFixed(2);
 const lines = (head, rows) => [head, head.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n') + '\n';
 const settings = r => [r.dotnet, r.postgres].filter(Boolean).join(' ');
-export const row = r => `${r.time.slice(0, 10)}, commit ${r.commit}${r.label ? `, ${r.label}` : ''}. ${r.machine}. Site: ${r.size}${r.pages ? ` (${r.pages} more pages)` : ''}. ${r.rounds} round(s).${settings(r) ? ` With ${settings(r)}.` : ''}`;
+export const row = r => `${r.release ? `${r.release}, measured ` : ''}${r.time.slice(0, 10)}, commit ${r.commit}${r.label ? `, ${r.label}` : ''}. ${r.machine}. Site: ${r.size}${r.pages ? ` (${r.pages} more pages)` : ''}. ${r.rounds} round(s).${settings(r) ? ` With ${settings(r)}.` : ''}`;
 
 export function table(r) {
   const postgres = r.limits.storage === 'postgres';
@@ -44,20 +45,76 @@ export function save(results) {
   return files;
 }
 
+const columns = [['First seed', 'seed, first', 'p50', 's'], ['Unchanged seed', 'seed, nothing changed', 'p50'], ['Allocated', 'seed, nothing changed', 'allocatedMB', 'MB'], ['Statements', 'seed, nothing changed', 'statements', ''],
+  ['Autosave', 'editor: autosave', 'p50'], ['Publish', 'editor: publish', 'p50'], ['Publish 50', 'publish 50 pages', 'p50'], ['A page', 'site: a page', 'p50'], ['Start', 'start', 'p50']];
+const cell = (r, [, action, key, unit = 'ms']) => { const v = r.actions[action]?.[key]; return v === null || v === undefined ? '–' : unit === 's' ? `${(v / 1000).toFixed(1)} s` : `${number(v)} ${unit}`.trim(); };
+const memory = r => [r.memory['started, empty']?.hostMB, Math.max(...Object.values(r.actions).map(a => a.peakMB)), r.memory['after the work']?.hostMB].map(v => `${number(v)} MB`);
+
 function trend() {
   const all = readdirSync(history).filter(f => f.endsWith('.json')).sort().map(f => JSON.parse(readFileSync(join(history, f), 'utf8')));
   const groups = Map.groupBy(all, r => `${r.profile}, ${r.pages ? `${r.pages} more pages` : 'the small site'}, ${r.machine}${settings(r) ? `, ${settings(r)}` : ''}`);
-  const columns = [['First seed', 'seed, first', 'p50', 's'], ['Unchanged seed', 'seed, nothing changed', 'p50'], ['Allocated', 'seed, nothing changed', 'allocatedMB', 'MB'], ['Statements', 'seed, nothing changed', 'statements', ''],
-    ['Autosave', 'editor: autosave', 'p50'], ['Publish', 'editor: publish', 'p50'], ['Publish 50', 'publish 50 pages', 'p50'], ['A page', 'site: a page', 'p50'], ['Start', 'start', 'p50']];
-  const cell = (r, [, action, key, unit = 'ms']) => { const v = r.actions[action]?.[key]; return v === null || v === undefined ? '–' : unit === 's' ? `${(v / 1000).toFixed(1)} s` : `${number(v)} ${unit}`.trim(); };
-  const body = [...groups].map(([name, runs]) => `\n## ${name}\n\n${lines(['Run', ...columns.map(c => c[0]), 'Empty', 'At most', 'After the work'], runs.map(r => [`${r.time.slice(0, 10)} \`${r.commit}\` ${r.label}${r.failures.length ? ` (${r.failures.length} of ${r.rounds} rounds failed)` : ''}`, ...columns.map(c => cell(r, c)),
-    `${number(r.memory['started, empty']?.hostMB)} MB`, `${number(Math.max(...Object.values(r.actions).map(a => a.peakMB)))} MB`, `${number(r.memory['after the work']?.hostMB)} MB`]))}`);
+  const body = [...groups].map(([name, runs]) => `\n## ${name}\n\n${lines(['Run', ...columns.map(c => c[0]), 'Empty', 'At most', 'After the work'], runs.map(r => [`${r.time.slice(0, 10)} \`${r.commit}\` ${r.label}${r.failures.length ? ` (${r.failures.length} of ${r.rounds} rounds failed)` : ''}`, ...columns.map(c => cell(r, c)), ...memory(r)]))}`);
   writeFileSync(trendFile, `# Everyday work over time\n\nWritten by \`scripts/perf/perf.sh trend\` from the runs in [history](history): don't edit it. What the columns mean is in [actions.md](actions.md).\nTimes are p50. "Empty", "At most" and "After the work" are the host's memory.\n${body.join('')}`);
 }
 
+// --- releases, measured on one machine by release.sh -----------------------------------------------------------------
+const read = file => JSON.parse(readFileSync(file, 'utf8'));
+/** 0.1.0-preview.9 before 0.1.0-preview.10 before 0.1.0. */
+const inOrder = (a, b) => { const [x, p] = a.split(/-(.*)/s), [y, q] = b.split(/-(.*)/s); return x.localeCompare(y, 'en', { numeric: true }) || (p === undefined) - (q === undefined) || (p ?? '').localeCompare(q ?? '', 'en', { numeric: true }); };
+const measured = () => existsSync(releases) ? readdirSync(releases).sort(inOrder) : [];
+const resultsIn = folder => readdirSync(folder).filter(f => f.endsWith('.json')).map(f => read(join(folder, f)));
+
+/**
+ * What got worse by more than runs of the same code differ, steadiest first. Times come last: they are the least certain. The limits are from
+ * three runs of 0.1.0-preview.16 on benchy: with Postgres no time or CPU was more than 6 % off, on SQLite a few were, by up to 80 %.
+ */
+function worse(a, b) {
+  const found = [], look = (what, x, y, unit, noise, least) => { if (typeof x === 'number' && typeof y === 'number' && y - x > least && y > x * (1 + noise)) found.push(`${what}: ${number(x)} → ${number(y)} ${unit} (+${Math.round((y / x - 1) * 100)} %)`); };
+  // Images and starts are short and few: what the background loops happen to do beside them is part of what is counted.
+  // They add up to seven statements to a page too.
+  const beside = n => n.startsWith('image:') || n === 'start', postgres = b.limits.storage === 'postgres';
+  const each = (key, unit, noise, least, few = least) => { for (const [n, y] of Object.entries(b.actions)) if (a.actions[n]) look(n, a.actions[n][key], y[key], unit, noise, beside(n) ? few : least); };
+  if (b.failures.length > a.failures.length) found.push(`rounds that failed: ${a.failures.length} → ${b.failures.length}`);
+  each('allocatedMB', 'MB allocated', 0.05, 0.1, 0.5);
+  each('statements', 'statements', 0.05, 8, 15);
+  for (const [n, y] of Object.entries(b.memory)) if (a.memory[n]) look(n, a.memory[n].hostMB, y.hostMB, 'MB of memory', 0.1, 5);
+  each('peakMB', 'MB of memory at most', 0.1, 10);
+  each('cpuMs', 'ms of CPU', postgres ? 0.1 : 0.2, 2);
+  each('p50', 'ms', postgres ? 0.1 : 0.2, 3);
+  return found;
+}
+
+function release(folder, version) {
+  const results = resultsIn(folder);
+  if (!results.length) { console.error(`${folder} has no results.`); process.exit(2); }
+  if (version) {
+    mkdirSync(join(releases, version), { recursive: true });
+    for (const r of results) copyFileSync(join(folder, `${r.profile}.json`), join(releases, version, `${r.profile}.json`));
+    releasesTable();
+  }
+  const before = measured().filter(v => !version || inOrder(v, version) < 0).at(-1);
+  if (!before) { console.log('There is no earlier release to compare with.'); return; }
+  for (const b of results) {
+    const file = join(releases, before, `${b.profile}.json`);
+    if (!existsSync(file)) { console.log(`\n${before} has no ${b.profile} to compare with.`); continue; }
+    const a = read(file), found = worse(a, b);
+    console.log(`\n${compare(a, b)}`);
+    console.log(found.length ? `Worse than ${before}, ${b.profile}:\n${found.map(f => `- ${f}`).join('\n')}` : `Nothing is clearly worse than ${before}, ${b.profile}.`);
+  }
+}
+
+function releasesTable() {
+  const all = measured().flatMap(v => resultsIn(join(releases, v)));
+  const groups = Map.groupBy(all, r => `${r.profile}, ${r.machine}`);
+  const extra = [['A page allocates', 'site: a page', 'allocatedMB', 'MB'], ['1 000 pages', 'site: 1 000 pages, 16 at once', 'p50', 's']], shown = [...columns, ...extra];
+  const body = [...groups].map(([name, runs]) => `\n## ${name}\n\n${lines(['Release', ...shown.map(c => c[0]), 'Empty', 'At most', 'After the work'], runs.map(r => [`[${r.release}](releases/${r.release}) \`${r.commit}\`${r.failures.length ? ` (${r.failures.length} failed)` : ''}`, ...shown.map(c => cell(r, c)), ...memory(r)]))}`);
+  writeFileSync(releasesFile, `# Everyday work, release by release\n\nWritten by \`scripts/perf/release.sh\` from the results in [releases](releases): don't edit it. Every release is measured on the same\nsmall machine by the same harness; what the columns mean is in [actions.md](actions.md#releases). "Allocated" and "Statements" are of the seed that\nchanges nothing. Times are p50. "Empty", "At most" and "After the work" are the host's memory. A dash is something the release didn't have.\n${body.join('')}`);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , what, a, b] = process.argv, read = f => JSON.parse(readFileSync(resolve(process.env.PERF_CALLER ?? '.', f), 'utf8'));
+  const [, , what, a, b] = process.argv, from = f => read(resolve(process.env.PERF_CALLER ?? '.', f));
   if (what === 'trend') trend();
-  else if (a && b) console.log(compare(read(a), read(b)));
+  else if (what === 'release' && a) release(a, b);
+  else if (a && b) console.log(compare(from(a), from(b)));
   else { console.error('usage: scripts/perf/perf.sh compare <a.json> <b.json>'); process.exit(2); }
 }

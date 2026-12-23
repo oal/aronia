@@ -46,11 +46,12 @@ below). The principles below hold in both.
     (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
-    answers a consent page, in the lock order
+    answers a consent page, and looks again there whether the user is disabled, in the lock order
     of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
-    connection and its grants, then tokens), so a request racing the deletion either issues first (and is revoked with
-    the rest) or finds nobody to issue for; a deadlock or serialization failure there is retried once and then answered
-    `temporarily_unavailable` (503), never a 500. **Nothing acts through a stored actor without checking it again**
+    connection and its grants, then tokens), so a request racing the deletion or a disabling either issues first (and is
+    revoked with the rest) or finds nobody to issue for (`access_denied` at the consent, `invalid_grant` at the token
+    endpoint); a deadlock or serialization failure there is retried once and then answered `temporarily_unavailable`
+    (503), never a 500. **Nothing acts through a stored actor without checking it again**
     (M8-B2, `StoredActors`): a run's chunk, a scheduled changeset when it comes due and an approval when a publish counts
     it re-read the actor in the transaction that acts: the user's row must be the one they acted with (not deleted, nor
     deleted and invited again), not disabled, the token they acted with not revoked (one that merely expired still
@@ -60,7 +61,9 @@ below). The principles below hold in both.
     the plan publishes) writes no further chunk and publishes nothing, the run failing with the refusal (audited as
     `operation.refused`); a service must still have its token or its service client. A scheduled changeset whose scheduler can't act any more
     fails when due (`changeset.failed`, the problem recorded, its drafts kept, as for any scheduler who lost their
-    rights) instead of publishing; someone who can schedules it again. A
+    rights) instead of publishing; someone who can schedules it again. What acts counts on that token until it commits
+    (`IOperationStore.RelyOnTokenAsync`): one revoked since the check makes the transaction start over, and the check then
+    refuses it, so nothing commits as a token whose revoke has already been answered. A
     personal or OAuth token made while the user's row existed names the row's creation time (`details.userSince`) and
     works only while that row does: a user deleted and invited again never inherits an old token. **The same person by email:** a sign-in through an
     identity provider is the user its subject is linked to; else the user whose id is the provider's trusted email
@@ -107,7 +110,9 @@ below). The principles below hold in both.
     without a user yet (an email would have kept the first administrator's address with its owner; a link handed to
     someone with `users.manage` alone must not make them an administrator). The result is never stored with the link:
     a result implementing `IShownOnceResult` is kept without its secret wherever the executor keeps results for a retry
-    (idempotency keys, a confirm token's claim), so a replay answers without it. Events record the delivery
+    (idempotency keys, a confirm token's claim), so a replay answers without it. Every result with a secret does so: new
+    tokens and preview tokens (their link, which carries the token, included), service clients' secrets and webhooks'
+    signing secrets. A caller whose first answer was lost makes another and revokes that one. Events record the delivery
     (`user.invited`'s `delivery`, `user.recoveryLinkMade`), never the link. The CLI's `aronia users invite --link` and
     `aronia users recover --link` print it, `--open` opens it in the browser (to set up your own passkey); the admin's
     People page shows it with a copy button.
@@ -276,7 +281,8 @@ below). The principles below hold in both.
   (`clients.rotateSecret`) revokes the tokens issued with the old one at once. Both act as a service whose roles may
   grant only permissions their creator has, narrowed by their scopes, and both need `tokens.manage`. A service client
   acting with its own access token creates no tokens and no clients (M8-B2, `refused`/`serviceClient`): what it made
-  would outlive its secret's rotation and its deletion. Prefer a service
+  would outlive its secret's rotation and its deletion. It may make preview tokens (`preview.createToken`), which never
+  outlive the access token that made them and are revoked with it. Prefer a service
   client for CI and services that can do the client credentials grant; a service token for scripts that can't.
 
 - **Tokens.**
@@ -1396,7 +1402,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   pseudonym too, and the throttles and queued recovery requests keyed by their address are removed. Content records
   (versions, drafts, changesets) and platform rows (`job_runs.actor`, `webhooks.created_by`, `blobs.created_by`) keep
   the actor reference they were written with, and an idempotency key's stored result (24 hours) keeps the response
-  as sent.
+  as sent, without a secret it showed once.
 
 ## Threats and where they are handled
 
@@ -1431,7 +1437,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Dynamic registration flooded, or used to pose as a known app (M8-B1) | Public clients only; redirect URIs on loopback or the allow-list (checked at every authorization); per network (an IPv4 address or an IPv6 /64) 10 registrations an hour and 20 unused, 500 unused in all with one unused registration making room (M8-B2): the oldest from the network holding the most, never one with an authorization request still waiting (M8-C); unused registrations expire in a day; loopback redirects as IP literals, never mixed with web redirects; the consent page says the name isn't verified and names the host it returns to; the client's name on tokens and changesets carries that host |
 | A device code phished: someone gets a person to enter a code they started (M8-B1) | Device codes for the host's own CLI only; the consent page shows the client, the scopes and the code with a warning to deny unless the person just ran `aronia login`; codes last 10 minutes and are used once; user codes have about 2.6 × 10¹⁰ values and 20 tries per IP in 15 minutes |
 | A remembered consent used by another local app to get tokens without the person looking (M8-B1) | Consent is remembered only for https redirect URIs on a non-loopback host; loopback and app-scheme redirects, and device sign-ins, are asked every time |
-| A service client's secret leaked (M8-B1) | Secrets are hashed and shown once; they go only to the token endpoint; access tokens last an hour; `clients.rotateSecret` and `clients.delete` revoke the tokens issued with it; the client's roles grant only what its registrar has; and it mints nothing that would outlive that (M8-B2): `tokens.create` and `clients.create`/`rotateSecret`/`delete` are refused to a service client acting with its own token (`refused`/`serviceClient`), whatever its roles |
+| A service client's secret leaked (M8-B1) | Secrets are hashed and shown once; they go only to the token endpoint; access tokens last an hour; `clients.rotateSecret` and `clients.delete` revoke the tokens issued with it; the client's roles grant only what its registrar has; and it mints nothing that would outlive that (M8-B2): `tokens.create` and `clients.create`/`rotateSecret`/`delete` are refused to a service client acting with its own token (`refused`/`serviceClient`), whatever its roles; the preview tokens it makes end with the access token that made them |
 | A user's runs or scheduled changesets act after the user is deleted or disabled, or as a later user with the same id (M8-B2) | Deletion and disabling take the user's access lock exclusively and cancel their runs; every run chunk, due changeset and counted approval re-checks its stored actor (`StoredActors`): the same user row, enabled, token not revoked, rights read again; run chunks and a run's publish are authorized again with them (M8-C) |
 | A phished password, or a provider session without its second factor, registers a passkey that then steps up (M9-A) | Adding a passkey from the account page needs a step-up (a passkey, or the provider's multi-factor sign-in within the window), never a fresh sign-in alone; a first passkey otherwise comes only from an invitation or recovery link |
 | An invitation or recovery link handed back (`delivery: link`) instead of emailed: someone with `users.manage` alone takes one for an address configuration makes an administrator, or the link lands in an agent's transcript or a stored result | The actor needs every permission the address will hold, configuration grants included; agents' and services' tokens are refused; a person confirms with the dry run's token; results are stored for retries without the link (`IShownOnceResult`), and events record only the delivery; the link lasts 24 hours |

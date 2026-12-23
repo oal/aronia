@@ -221,9 +221,11 @@ public sealed record WebhookView(
     };
 }
 
-/// <summary>A created webhook with its secret, returned this once.</summary>
-public sealed record WebhookCreated(WebhookView Webhook, string Secret) : ICreatedResult
+/// <summary>A created webhook with its secret, returned this once (a retry with the same idempotency key answers without it).</summary>
+public sealed record WebhookCreated(WebhookView Webhook, string? Secret) : ICreatedResult, IShownOnceResult
 {
+    public object WithoutSecret() => this with { Secret = null };
+
     string ICreatedResult.ResourcePath => $"webhooks/{Webhook.Id}";
 }
 

@@ -59,7 +59,7 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask<IReadOnlyList<byte[]>> RevokeAuthorizationAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         await WriteAsync("UPDATE authorizations SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         await WriteAsync("UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id = $1", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await WriteListAsync(RevokeAuthorizationTokensSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
@@ -211,7 +211,7 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask<IReadOnlyList<byte[]>> RevokeClientTokensAsync(string clientId, DateTimeOffset at, CancellationToken ct)
     {
-        await LockTokensAsync(ct).ConfigureAwait(false);
+        await LockTokensToRevokeAsync(ct).ConfigureAwait(false);
         return await WriteListAsync(RevokeClientTokensSql, r => r.GetBytes(0), ct, Sql.Text(clientId), Sql.Time(at)).ConfigureAwait(false);
     }
 

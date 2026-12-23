@@ -544,8 +544,8 @@ public sealed partial class AuthorizationServer(
     /// <summary>
     /// Locks the signed-in user's access (shared) and row (<c>FOR KEY SHARE</c>) before a consent or device decision
     /// deletes its request or writes a connection (the lock order of <see cref="ShareConnectionUserAsync"/>): a deletion
-    /// racing it either waits for the decision (and then revokes the new connection) or went first, and then there is
-    /// nobody to approve for.
+    /// (or a disabling) racing it either waits for the decision (and then revokes the new connection) or went first, and then
+    /// there is nobody to approve for.
     /// </summary>
     private static async Task ShareRequestUserAsync(IStorageSession session, PendingConsent pending, CancellationToken cancellationToken)
     {
@@ -553,6 +553,12 @@ public sealed partial class AuthorizationServer(
         if (!await session.Identity.ShareUserAsync(pending.User.Id, cancellationToken).ConfigureAwait(false))
         {
             throw new OAuthClientException("access_denied", new HostMessage("OAuth.UserGone"));
+        }
+        // Read under the locks: whoever disabled the user since the request was checked has revoked what they had then, so
+        // nothing new may be made for them now.
+        if (await session.Identity.GetUserAsync(pending.User.Id, cancellationToken).ConfigureAwait(false) is { DisabledAt: not null })
+        {
+            throw new OAuthClientException("access_denied", new HostMessage("Account.Disabled"));
         }
     }
 
@@ -792,6 +798,10 @@ public sealed partial class AuthorizationServer(
         }
         authorization = live with { Scopes = authorization.Scopes };
         var user = await session.Identity.GetUserAsync(authorization.UserId, cancellationToken).ConfigureAwait(false);
+        if (user?.DisabledAt is not null)
+        {
+            throw new OAuthException("invalid_grant", "The connection's user is disabled.");
+        }
         var accessToken = TokenKinds.PrefixOf(TokenKinds.OAuth) + Secret();
         var accessExpires = Min(now + Options.AccessTokenLifetime, authorization.ExpiresAt);
         var details = new JsonObject

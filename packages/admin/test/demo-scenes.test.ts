@@ -1,5 +1,7 @@
 // The demonstration's library world (demo/scenes.ts): the website's docs frame it live, so what a scene shows first works.
-import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { photos } from "../demo/photos.js";
 import { demoHost } from "../demo/host.js";
 import { DEMO_OFFLINE, offlineDemo } from "../demo/offline.js";
 import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
@@ -21,6 +23,16 @@ async function send(host: Handler, method: string, path: string, body: Json = nu
   const answer = await host({ method, path: `${BASE}${path}`, body, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
   expect(answer?.status, `${method} ${path}`).toBeDefined();
   return { status: answer!.status, body: answer!.body as Body };
+}
+
+/** uploads.file over the fake host, with the photos served from demo/public as the build serves them beside index.html. */
+async function photoOf(host: Handler, sha: string): Promise<Response> {
+  const served = vi.spyOn(globalThis, "fetch").mockImplementation(async (address) => new Response(readFileSync(`${import.meta.dirname}/../demo/public/${String(address)}`), { headers: { "content-type": "image/jpeg" } }));
+  try {
+    return await fakeHost(host).fetch(`${BASE}/uploads/${sha.repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+  } finally {
+    served.mockRestore();
+  }
 }
 
 describe("the demonstration's scenes", () => {
@@ -173,13 +185,16 @@ describe("the demonstration's scenes", () => {
     const items = (await ask(libraryWorld(), "GET", "/entries?type=image"))["items"] as Body[];
     expect(items.find((i) => i["id"] === assetIds.blossom)).toMatchObject({ title: "Snow on a mountain ridge under moving clouds", asset: { name: "lake.jpg" } });
     expect(items.find((i) => i["id"] === assetIds.readingRoom)).toMatchObject({ title: "Flour-dusted loaves in a basket", asset: { name: "loaf.jpg" } });
-    // uploads.file answers with the photo's bytes, not the drawn test thumbnail.
-    const host = fakeHost(libraryWorld());
-    const response = await host.fetch(`${BASE}/uploads/${"a1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    // uploads.file answers with the photo, not the drawn test thumbnail.
+    const response = await photoOf(libraryWorld(), "a1");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
     const bytes = new Uint8Array(await response.arrayBuffer());
     expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+  });
+
+  it("has every photo as a file beside the page", () => {
+    for (const address of Object.values(photos)) expect(existsSync(`${import.meta.dirname}/../demo/public/${address}`), address).toBe(true);
   });
 
   it("serves the journal's images as the same photos", async () => {
@@ -189,7 +204,7 @@ describe("the demonstration's scenes", () => {
       title: "Snow on a mountain ridge under moving clouds",
       asset: { name: "lake.jpg", width: 1400, height: 934 },
     });
-    const response = await fakeHost(host).fetch(`${BASE}/uploads/${"b1".repeat(32)}/file?w=384`, { headers: { accept: "*/*" } });
+    const response = await photoOf(host, "b1");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
     const bytes = new Uint8Array(await response.arrayBuffer());

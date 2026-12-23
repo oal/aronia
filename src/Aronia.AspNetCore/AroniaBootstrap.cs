@@ -32,7 +32,7 @@ public static class AroniaBootstrap
         var access = services.GetRequiredService<AccessOptions>();
         var created = await services.GetRequiredService<OperationExecutor>().ExecuteAsync(new CreateToken { Name = name, Scopes = scopes },
             new ExecutionOptions(Actor.ForUser(userId, access, scopes)), cancellationToken).ConfigureAwait(false);
-        return created.Secret;
+        return created.Secret!;
     }
 
     /// <summary>

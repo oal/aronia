@@ -37,20 +37,16 @@ import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
 import { scriptTurn } from "../testing/assistantScript.js";
-import chiselPhoto from "./public/photos/chisel.jpg?inline";
-import garlicPhoto from "./public/photos/garlic.jpg?inline";
-import lakePhoto from "./public/photos/lake.jpg?inline";
-import loafPhoto from "./public/photos/loaf.jpg?inline";
+import { photos } from "./photos.js";
 
 export const assistantWorldConfig = assistantConfig;
 
-/** The library's seeded photos, as data URLs from the starter blog's CC0 set (public/photos/CREDITS.md). uploads.file
- * serves them in place of the drawn test thumbnails. */
+/** The library's seeded photos: uploads.file serves them in place of the drawn test thumbnails. */
 const demoPhotos: { [sha: string]: string } = {
-  ["a1".repeat(32)]: lakePhoto,
-  ["a2".repeat(32)]: loafPhoto,
-  ["a3".repeat(32)]: garlicPhoto,
-  ["a4".repeat(32)]: chiselPhoto,
+  ["a1".repeat(32)]: photos.lake,
+  ["a2".repeat(32)]: photos.loaf,
+  ["a3".repeat(32)]: photos.garlic,
+  ["a4".repeat(32)]: photos.chisel,
 };
 
 const BASE = "/api/authoring/v1";
@@ -895,11 +891,11 @@ export function libraryWorld(): Handler {
     if (uploadFile && call.method === "GET") {
       const sha = decodeURIComponent(uploadFile[1] ?? "");
       const photo = demoPhotos[sha];
-      if (photo !== undefined) return { status: 200, body: photo as Json, headers: { "content-type": "image/jpeg" } };
+      if (photo !== undefined) return { status: 200, file: photo };
       const info = uploads.get(sha);
       if (info === undefined) return assets(call);
       if (info["mediaType"] === "application/pdf") return { status: 200, body: "<html><body>Demonstration file</body></html>" as Json, headers: { "content-type": "text/html" } };
-      return { status: 200, body: lakePhoto as Json, headers: { "content-type": "image/jpeg" } };
+      return { status: 200, file: photos.lake };
     }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);
     if (uploadGet && call.method === "GET") {
