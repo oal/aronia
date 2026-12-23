@@ -383,6 +383,8 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 | Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints. They also say which layer a `baseRevision` was written in ([06](06-api.md#concurrency-and-idempotency)): one older than this is no longer checked for that |
 | Webhook deliveries | 30 days |
 | Job runs | 30 days |
+| Finished runs of long operations, with their input (a plan's content) | 30 days |
+| The assistant's tokens per person and day | 90 days, or until the user is deleted |
 | Idempotency keys | 24 hours |
 
 As built (M6-A), the table is applied by declared, non-destructive jobs ([10 Platform](10-platform.md#jobs)):
@@ -394,7 +396,8 @@ finished webhook deliveries after `Aronia:Retention:WebhookDeliveries` (30 days)
 by the destructive `versions.prune` (daily) after `Aronia:Retention:DraftCheckpoints` (90 days), except the ones a
 published version names as its parent, a part's newest version, and a layer's newest checkpoint while the layer has a
 draft of the part (two statements: lock the candidates `FOR UPDATE SKIP LOCKED`, then delete those still prunable on a
-fresh snapshot). `blobs.collect` (destructive)
+fresh snapshot). The destructive `runs.prune` (daily) removes runs that finished more than `Aronia:Retention:Runs` (30 days) ago, with the plan
+each was given; a run that waits or runs stays, and the same plan applied after its failed run is gone starts afresh ([06](06-api.md)). `blobs.collect` (destructive)
 removes unreferenced blobs and `transforms.cleanup` unused cached transforms, rows first and files after ([10](10-platform.md#removing-files)). `system.reset` clears content and what is
 derived from it or names it (search documents, the event log and consumers' cursors, runs, idempotency keys, content
 migrations' records, which name their changesets, and the sync state in `sync_sources`, `sync_entries` and

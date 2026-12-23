@@ -191,7 +191,9 @@ As built (M6-A):
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
   absolute http(s) without credentials, https outside development, and not a private literal address.
   `Aronia:Webhooks:AllowPrivateTargets` allows private targets; unset, it allows them in development only (where the
-  front end runs on localhost).
+  front end runs on localhost). A webhook from configuration can be allowed one by itself, over http too:
+  `Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets`, for a front end on the host's own network. Webhooks made through the API
+  stay with public targets.
 - **Revalidation payload** (the contract `@aronia-cms/tanstack-start` and the other adapters implement in
   `handleRevalidate(request)`): one message per publish, `{ "type": "aronia.revalidate", "timestamp",
   "data": { "tags": ["e:…", "l:main:article:en", "a:…", "r:main:en", …], "event": { "id", "type", "at" },
@@ -393,7 +395,8 @@ A small scheduler kept in the database, with no external dependency.
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
-  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `blobs.collect` (04:00,
+  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
+  `Aronia:Retention:Runs` ago, 30 days, with their plans), `blobs.collect` (04:00,
   destructive: blobs nothing references, after a day's grace, and their cached transforms), `transforms.cleanup`
   (04:15: cached transforms unused for 30 days, except AVIF preset renders the background job made) and `transforms.avif` (M10-A, every 15 minutes and queued with the
   trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: queued account emails —
@@ -558,7 +561,8 @@ public sealed class NotifySlack : IEventHandler
   - chunking for long rich text;
   - an HNSW index, with the dimension taken from configuration and checked at startup;
   - **hybrid** ranking by reciprocal rank fusion of full-text and vector results.
-- Query API search (`GET /search`) respects site, locale, visibility and preview overlays. Authoring search also
+- Query API search (`GET /search`) respects site, locale, visibility, a listing's `where` (applied before candidates
+  are chosen, in full text and vector search) and preview overlays. Authoring search also
   includes drafts and is filtered by permissions.
 - As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
   published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
@@ -619,7 +623,10 @@ public sealed class NotifySlack : IEventHandler
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
   - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
-    the query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
+    `where` filters the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a
+    filtered search chooses its candidates from those it admits. If the approximate HNSW scan returns fewer chunks
+    than its limit (the iterative scan stops at `hnsw.max_scan_tuples`), the statement ranks every filtered chunk
+    exactly in a second branch instead; the exact branch is skipped when the approximate scan is full. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
     one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
     120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
     text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see
@@ -855,7 +862,8 @@ through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates
   Microsoft recommends against for new code and which has no implicit TLS.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
-development environment, and none otherwise (`Sender: none` forces it); without a sender `users.invite` and recovery are
+development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it
+writes the links to the log); without a sender `users.invite` and recovery are
 `unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
 asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email — an invitation, a recovery link an administrator made, a recovery link someone asked for on `/auth/recover` — is queued in the operation's transaction and sent by the `users.recovery` job after commit, outside any request or transaction: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link for an invitation or administrator recovery link when it sends it (no secret is stored in the queue), and a send that fails fails the job's run and is logged (the administrator invites again or makes a new link, the person asks again); neither `users.invite`'s answer nor a recovery request says, by its answer or its timing, whether an address is a user's. Without jobs (`Aronia:Jobs:Enabled: false`), invitation and recovery emails are `unavailable`/`emailUnavailable`. One message per connection: these are rare.
 

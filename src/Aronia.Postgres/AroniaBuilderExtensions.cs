@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Aronia.Hosting;
 using Aronia.Storage;
 
@@ -20,6 +22,28 @@ public static class AroniaBuilderExtensions
         builder.Services.AddSingleton<PostgresStorage>();
         builder.Services.AddSingleton<IStorage>(sp => sp.GetRequiredService<PostgresStorage>());
         builder.Services.AddSingleton<IWakeSignals, PostgresWakeSignals>();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, PostgresConnections>());
         return builder;
     }
+}
+
+/// <summary>The database's servers, where the connection string doesn't require TLS: <c>Prefer</c>, Npgsql's default, goes on without it.</summary>
+internal sealed class PostgresConnections(PostgresStorageOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(options.ConnectionString);
+        if (connection.SslMode is not (SslMode.Disable or SslMode.Allow or SslMode.Prefer))
+        {
+            return [];
+        }
+        // Several servers are separated by commas, each with a port of its own or none; a path (or @name) is a Unix socket.
+        return (connection.Host ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(h => h[0] is not ('/' or '@'))
+            .Select(h => new UnencryptedConnection("the Postgres connection string's SSL Mode", HostOf(h), SiteOnly: true));
+    }
+
+    private static string HostOf(string server) =>
+        server.StartsWith('[') ? server[1..Math.Max(1, server.IndexOf(']', StringComparison.Ordinal))]
+        : server.IndexOf(':', StringComparison.Ordinal) is > 0 and var colon && colon == server.LastIndexOf(':') ? server[..colon]
+        : server;
 }

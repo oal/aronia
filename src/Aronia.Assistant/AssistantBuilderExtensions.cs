@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Operations.Users;
 using Aronia.Postgres;
 using Aronia.Storage;
 using Aronia.Webhooks;
@@ -41,14 +42,28 @@ public static class AssistantBuilderExtensions
         services.TryAddSingleton<IAdminAssistantInfo>(sp => sp.GetRequiredService<AssistantState>());
         // UsePostgres()'s database, unless the storage provider brings the tables itself.
         services.TryAddSingleton<IAssistantUsageStore>(sp => new AssistantUsageStore(sp.GetRequiredService<PostgresStorageOptions>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, AssistantUserRecords>());
         services.TryAddSingleton<AssistantBudget>();
         services.TryAddSingleton<PendingConfirmations>();
         services.TryAddSingleton<AssistantTools>();
         services.TryAddSingleton<AssistantPrompt>();
         services.TryAddSingleton<AssistantTurn>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, AssistantStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, AssistantConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, AssistantEndpoints>());
         builder.AddJob<AssistantUsagePruneJob>();
         return builder;
     }
+}
+
+/// <summary>The models' endpoints, which get the conversation and a key.</summary>
+internal sealed class AssistantConnections(AssistantOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => options.Models.SelectMany(m => UnencryptedConnection.OfUrl($"{AssistantOptions.Section}:Models:{m.Key}:Endpoint", m.Value.Endpoint));
+}
+
+/// <summary>A deleted user's tokens per day and running turn go with them: both are kept by the user's id, an email address.</summary>
+internal sealed class AssistantUserRecords(IAssistantUsageStore store) : IUserRecords
+{
+    public Task DeleteUserAsync(string userId, CancellationToken cancellationToken) => store.DeleteUserAsync(userId, cancellationToken);
 }

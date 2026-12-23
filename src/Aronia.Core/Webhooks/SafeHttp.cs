@@ -47,6 +47,8 @@ public static class SafeHttp
         },
     };
 
+    private static ReadOnlySpan<byte> Nat64 => [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0];
+
     /// <summary>Whether an address is on the public internet (not private, loopback, link-local, CGNAT, multicast, documentation or reserved).</summary>
     public static bool IsPublic(IPAddress address)
     {
@@ -67,16 +69,18 @@ public static class SafeHttp
         }
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || address.IsIPv6UniqueLocal)
-            {
-                return false;
-            }
-            // 64:ff9b::/96 (NAT64) carries an IPv4 address; 2001:db8::/32 is for documentation.
-            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b)
+            // 64:ff9b::/96 (NAT64) stands for an IPv4 address, and 64:ff9b:1::/48 is a network's own.
+            if (b.AsSpan(0, 12).SequenceEqual(Nat64))
             {
                 return IsPublic(new IPAddress(b[12..16]));
             }
-            return !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8);
+            // 2000::/3 is all of IPv6 that is routed on the internet. In it, 2001::/23 is for protocols (Teredo among them), 2002::/16
+            // (6to4) stands for an IPv4 address behind a relay, and 2001:db8::/32 and 3fff::/20 are for documentation.
+            return (b[0] & 0xe0) == 0x20
+                && !(b[0] == 0x20 && b[1] == 0x01 && b[2] < 0x02)
+                && !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8)
+                && !(b[0] == 0x20 && b[1] == 0x02)
+                && !(b[0] == 0x3f && b[1] == 0xff && b[2] < 0x10);
         }
         return false;
     }

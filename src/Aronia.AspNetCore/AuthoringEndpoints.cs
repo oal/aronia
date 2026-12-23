@@ -231,7 +231,7 @@ internal static partial class AuthoringEndpoints
             // The type's own limit applies as the bytes arrive; this only lifts the server's default cap.
             limit.MaxRequestBodySize = media.MaxAnyBytes + (1024 * 1024);
         }
-        var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.Parse(context.Request.ContentType).Boundary.ToString().Trim('"');
+        var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type) ? type.Boundary.ToString().Trim('"') : "";
         if (boundary.Length == 0)
         {
             throw Fail.Usage(UsageReason.BadUpload, "The multipart body has no boundary.", "Send multipart/form-data with the file in a part named 'file'.");

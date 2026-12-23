@@ -31,11 +31,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         site.RequireRateLimit(RateLimitPolicies.Query);
         site.ExcludeFromDescription();
         site.Map(PreviewRules.Path, Guarded(PreviewRoutes.RouteAsync));
-        site.MapMethods(PreviewRules.Path + "/exit", [HttpMethods.Get], (HttpContext context) =>
-        {
-            PreviewRoutes.Exit(context);
-            return Task.CompletedTask;
-        });
+        site.MapMethods(PreviewRules.Path + "/exit", [HttpMethods.Get], PreviewRoutes.ExitAsync);
         site.MapMethods(PreviewRules.Path + "/stream", [HttpMethods.Get], Guarded(PreviewRoutes.StreamAsync));
         site.MapMethods(EmbeddedScript.Overlay.Path, Read, EmbeddedScript.Overlay.WriteAsync);
         if (StatisticsRoutes.Collector(endpoints.ServiceProvider) is not null)

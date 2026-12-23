@@ -14,6 +14,9 @@ public sealed class RetentionOptions
     /// <summary>Finished job runs (default 30 days).</summary>
     public TimeSpan JobRuns { get; set; } = TimeSpan.FromDays(30);
 
+    /// <summary>Finished runs of long operations, with the plan each was given (default 30 days): <c>runs.prune</c> removes older ones.</summary>
+    public TimeSpan Runs { get; set; } = TimeSpan.FromDays(30);
+
     /// <summary>
     /// Draft checkpoints (default 90 days): <c>versions.prune</c> removes older ones, except the last checkpoint before
     /// each publish (a published version's parent).
@@ -63,6 +66,28 @@ public sealed class VersionPruneJob(RetentionOptions options) : IJob
             }
         }
         return new JsonObject { ["checkpoints"] = removed };
+    }
+}
+
+/// <summary>
+/// <c>runs.prune</c> (destructive, daily): removes runs of long operations (a plan applied in chunks) that finished longer ago than
+/// <see cref="RetentionOptions.Runs"/>, with their input, which is the plan's whole content. Destructive because a failed or cancelled run is
+/// what the same plan resumes from: once it is gone, the plan starts afresh. What the run wrote stays.
+/// </summary>
+public sealed class RunPruneJob(RetentionOptions options) : IJob
+{
+    public static JobDefinition Definition => new("runs.prune", "20 3 * * *")
+    {
+        Destructive = true,
+        Description = "Remove finished runs of long operations past their retention (30 days by default), with the plans they were given.",
+    };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var removed = await session.Operations.PruneRunsAsync(context.Clock.GetUtcNow() - options.Runs, cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new JsonObject { ["runs"] = removed };
     }
 }
 

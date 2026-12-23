@@ -9,8 +9,11 @@ away, and everything else is as in production.
 ## Deploy
 
 1. Point the domains' DNS at the server: `DOMAIN` (the main site, the admin and the APIs) and, when you serve it,
-   `DOCS_DOMAIN` (the second site, the help centre). If another proxy (Caddy, say) terminates TLS in front of Traefik,
-   send them on to Traefik's HTTP port there.
+   `DOCS_DOMAIN` (the second site, the help centre). The site and its sign-in are https only, and the
+   compose file's routers listen on Traefik's HTTP entrypoint (`web`), so **TLS must end in front of Traefik**: a proxy (Caddy, say) or a CDN
+   that sends both domains on to Traefik's HTTP port over a private network, sets `X-Forwarded-Proto` and is trusted by Traefik to
+   (`forwardedHeaders.trustedIPs` on `web`). Where Traefik ends TLS itself, change both routers' `entrypoints` to `websecure` and add
+   `tls.certresolver` with your resolver's name.
 2. In Dokploy, create a Compose service from this repository with the compose path
    `./deploy/kitchensink/docker-compose.yml`. Leave its Domains tab empty: the compose file's labels do the routing.
 3. Set the variables listed at the top of [docker-compose.yml](docker-compose.yml) in the Environment tab, and deploy.
