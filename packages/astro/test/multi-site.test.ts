@@ -2,7 +2,7 @@
 // client to its site (the request's host name, or the preview token's site in preview), and resolvePage reads it.
 import { describe, expect, it } from "vitest";
 import type { APIContext } from "astro";
-import { createClient, createTagCache, type Entry } from "@aronia-cms/client";
+import { createClient, createTagCache, type Entry, type TagCache } from "@aronia-cms/client";
 import { aroniaMiddleware, resolvePage, type AroniaLocals } from "../src/index.js";
 
 type Page = Entry<"landingPage", { heading: string }>;
@@ -16,34 +16,44 @@ const schema = { hash: "sha256:abc", sites: { main: { locales: ["en"], defaultLo
 const token = "arp_abcdefghijklmnop";
 const origins: Record<string, string> = { main: "https://www.example.com", docs: "https://docs.example.org" };
 
-/** A CMS with two sites: resolve answers per site, the preview token is for `docs`. */
-const cms: typeof fetch = async (input, init) => {
-  const request = new Request(input, init);
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api\/query\/v1/, "");
-  const preview = request.headers.get("authorization") === `Bearer ${token}`;
-  if (path === "/preview") {
-    return preview
-      ? Response.json({ kind: "preview", site: "docs", changesets: [], shared: true, expiresAt: null })
-      : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
-  }
-  const site = (id: string) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: origins[id], origins: { en: origins[id] }, indexable: true });
-  if (path === "/sites") return Response.json({ items: [site("main"), site("docs")], meta: { cacheTags: [] } });
-  const one = /^\/sites\/(\w+)$/.exec(path);
-  if (one) return Response.json({ ...site(one[1]!), meta: { cacheTags: [] } });
-  if (path === "/resolve") return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
-  const resolve = /^\/sites\/(\w+)\/resolve$/.exec(path);
-  if (resolve) {
-    const id = resolve[1]!;
-    const heading = `${id === "docs" ? "Docs" : "Main"}${preview ? " draft" : ""}`;
-    return Response.json(
-      { kind: "entry", entry: { id: `0195-${id}`, type: "landingPage", locale: "en", sys: { site: id, url: "/" }, fields: { heading } }, route: { site: id, locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: [`e:0195-${id}`] } },
-      { headers: { "Cache-Tag": `e:0195-${id}` } },
-    );
-  }
-  return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404 });
-};
+/** A site's configured origins, or one origin shared by its locales. */
+type FakeOrigins = Record<string, string | { origin: string | null; origins: Record<string, string> }>;
 
+/** A CMS with two sites: resolve answers per site, the preview token is for `docs`. */
+function fakeCms(bySite: FakeOrigins): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/api\/query\/v1/, "");
+    const preview = request.headers.get("authorization") === `Bearer ${token}`;
+    if (path === "/preview") {
+      return preview
+        ? Response.json({ kind: "preview", site: "docs", changesets: [], shared: true, expiresAt: null })
+        : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+    }
+    const site = (id: string) => {
+      const given = bySite[id]!;
+      const { origin, origins } = typeof given === "string" ? { origin: given, origins: { en: given } } : given;
+      return { id, locales: Object.keys(origins), defaultLocale: Object.keys(origins)[0] ?? "en", urlStrategy: "singleLocale", origin, origins, indexable: true };
+    };
+    if (path === "/sites") return Response.json({ items: [site("main"), site("docs")], meta: { cacheTags: [] } });
+    const one = /^\/sites\/(\w+)$/.exec(path);
+    if (one) return Response.json({ ...site(one[1]!), meta: { cacheTags: [] } });
+    if (path === "/resolve") return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+    const resolve = /^\/sites\/(\w+)\/resolve$/.exec(path);
+    if (resolve) {
+      const id = resolve[1]!;
+      const heading = `${id === "docs" ? "Docs" : "Main"}${preview ? " draft" : ""}`;
+      return Response.json(
+        { kind: "entry", entry: { id: `0195-${id}`, type: "landingPage", locale: "en", sys: { site: id, url: "/" }, fields: { heading } }, route: { site: id, locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: [`e:0195-${id}`] } },
+        { headers: { "Cache-Tag": `e:0195-${id}` } },
+      );
+    }
+    return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404 });
+  };
+}
+
+const cms = fakeCms(origins);
 const client = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: cms });
 
 function contextFor(request: Request): APIContext & { locals: { aronia?: AroniaLocals<Schema> } } {
@@ -150,5 +160,63 @@ describe("an Astro app serving two sites", () => {
     const response = (await middleware(unknown, () => page(unknown))) as Response;
     expect(response.status).toBe(404);
     expect(unknown.locals.aronia?.unknownHost?.reason).toBe("host");
+  });
+
+  const cacheModes: [string, () => TagCache | null][] = [
+    ["with a page cache", () => createTagCache()],
+    ["without a page cache", () => null],
+  ];
+  for (const [label, makeCache] of cacheModes) {
+    it(`${label}: takes a probe Host that is a configured origin, and keeps the first site for another probe Host`, async () => {
+      const probeCms = fakeCms({ main: "https://www.example.com", docs: "http://docs.localhost:3000" });
+      const probeClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: probeCms });
+      const cache = makeCache();
+      const middleware = aroniaMiddleware(probeClient, { baseUrl: "https://cms.example.com", fetch: probeCms, revalidateSecret: "", cache });
+      const get = async (host: string) => {
+        const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+        return (await middleware(context, () => page(context))) as Response;
+      };
+      const docs = await get("docs.localhost:3000");
+      expect(await docs.text()).toBe("<h1>Docs (docs)</h1>");
+      expect(docs.headers.get("Vary")).toBe("Host");
+      expect(docs.headers.get("Aronia-Origin")).toBe("http://docs.localhost:3000");
+      expect(docs.headers.get("Cache-Control")).toContain("public");
+      const other = await get("other.localhost:3000");
+      expect(await other.text()).toBe("<h1>Main (main)</h1>");
+      expect(other.headers.get("Cache-Control")).toContain("public");
+      const again = await get("docs.localhost:3000");
+      expect(again.headers.get("X-Aronia-Cache")).toBe(cache === null ? null : "hit");
+      expect(await again.text()).toBe("<h1>Docs (docs)</h1>");
+    });
+
+    it(`${label}: takes a bare localhost origin whose public port differs from the server's`, async () => {
+      const probeCms = fakeCms({ main: "https://www.example.com", docs: "http://localhost:3000" });
+      const probeClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: probeCms });
+      const cache = makeCache();
+      const middleware = aroniaMiddleware(probeClient, { baseUrl: "https://cms.example.com", fetch: probeCms, revalidateSecret: "", cache });
+      const get = async (host: string) => {
+        const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+        return (await middleware(context, () => page(context))) as Response;
+      };
+      const docs = await get("localhost:3000");
+      expect(await docs.text()).toBe("<h1>Docs (docs)</h1>");
+      expect(docs.headers.get("Vary")).toBe("Host");
+      expect(docs.headers.get("Aronia-Origin")).toBe("http://localhost:3000");
+      const other = await get("localhost:4000");
+      expect(await other.text()).toBe("<h1>Main (main)</h1>");
+    });
+  }
+
+  it("takes a probe Host on a locale's own configured origin", async () => {
+    const probeCms = fakeCms({
+      main: { origin: null, origins: { en: "https://www.example.com", nb: "http://nb.localhost:3000" } },
+      docs: "https://docs.example.org",
+    });
+    const probeClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: probeCms });
+    const middleware = aroniaMiddleware(probeClient, { baseUrl: "https://cms.example.com", fetch: probeCms, revalidateSecret: "", cache: null });
+    const context = contextFor(new Request("http://localhost:4321/", { headers: { host: "nb.localhost:3000" } }));
+    const response = (await middleware(context, () => page(context))) as Response;
+    expect(await response.text()).toBe("<h1>Main (main)</h1>");
+    expect(response.headers.get("Vary")).toBe("Host");
   });
 });

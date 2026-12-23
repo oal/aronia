@@ -15,6 +15,7 @@ import {
   isAroniaError,
   isDevelopment,
   isProbeHost,
+  localeFromHost,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -112,18 +113,27 @@ function tagsOf(value: string | null): string[] {
  * The request's public URL. Astro's Node adapter builds `request.url` from the `Host` header only when
  * `security.allowedDomains` matches it, and otherwise falls back to `localhost`; the `Host` header itself still arrives.
  * When Astro's host is a probe host (`localhost`, an IP address) and `Host` names another host, take the header's host
- * (and port) on Astro's scheme; otherwise keep Astro's URL, which `allowedDomains` has then validated.
+ * (and port) on Astro's scheme unless that host is a probe host that is no configured origin of a served site, when
+ * Astro's URL gives the first site as before; otherwise keep Astro's URL, which `allowedDomains` has then validated.
  */
-function publicUrlOf(request: Request): URL {
+async function publicUrlOf<S extends SchemaShape>(cms: AroniaClient<S>, request: Request): Promise<URL> {
   const url = new URL(request.url);
   const host = request.headers.get("host")?.trim();
   if (host === undefined || host.length === 0 || !isProbeHost(url.hostname) || /[\s/\\?#@,]/.test(host)) return url;
+  let named: URL;
   try {
-    const named = new URL(`${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`);
-    return isProbeHost(named.hostname) ? url : named;
+    named = new URL(`${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`);
   } catch {
     return url;
   }
+  if (!isProbeHost(named.hostname)) return named;
+  // The served sites are kept a minute by the client, so a probe Host costs no CMS call per request.
+  const sites = cms.siteId !== null ? [await cms.site()] : (await cms.sites()).items;
+  const matches = sites.some((site) => {
+    const origins = { ...(site.origins ?? {}), ...(typeof site.origin === "string" && site.origin.length > 0 ? { "": site.origin } : {}) };
+    return localeFromHost(named, { origins }) !== null;
+  });
+  return matches ? named : url;
 }
 
 /**
@@ -204,7 +214,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       );
     }
     const request = context.request;
-    const url = publicUrlOf(request);
+    const url = await publicUrlOf(cms, request);
     // A GET or HEAD has no body, so it can be wrapped with the public URL (the page cache keys on the request's URL). Any
     // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
     const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
