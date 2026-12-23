@@ -18,7 +18,7 @@ every statement. Hence this decision.
 - **Its key** is (changeset, side, site, schema hash): the documents are projected with one model for one site. A name-based UUID
   of the four (version 8, `VersionOverlayBuilder.LayerId`) is its **layer id**, so every host derives the same one, and a preview
   token names it in its details (`versions: { changeset, side, overlay, schemaHash }`).
-- **Its tables** are in the system schema of both providers (Postgres migration 0017, SQLite 0006): `version_overlays` (the key,
+- **Its tables** are in the system schema of both providers: `version_overlays` (the key,
   `built_at`, `last_used_at`; removed with its changeset), `overlay_documents` shaped as `draft_documents` are, with a tree page's
   `sort_key`, and `overlay_routes` (full paths; a null path covers its key). Their indexes lead with the layer id, as a layer's do.
 - **Reads join it through those indexes.** The source is a `StackSource` with no layers and `Versions` set; the engine puts the

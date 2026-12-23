@@ -564,9 +564,8 @@ public sealed class NotifySlack : IEventHandler
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
-  (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; migration
-  0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it; a pass also
-  rebuilds them all when one has no words, as one written by an older host during a rolling deploy would). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+  (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
+  rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -580,9 +579,6 @@ public sealed class NotifySlack : IEventHandler
     entry no longer says, or a field that isn't searched. A move changes only the URLs of the pages below, which keep their texts
     (one the indexer is writing as the page moves is indexed again after it, from the event's `moved`).
   - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave.
-  - **Upgrading.** Migration 0020 (SQLite's 0009) adds the columns empty, and the indexer's first pass after it builds every search document
-    again. Until that pass is done a search finds the same entries with the same snippets, made from the documents, at the speed it had
-    before.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec

@@ -312,7 +312,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `Assert.SkipWhen(SqliteTestStorage.Selected, "why, and where its counterpart is")`. If its rule holds on SQLite too, write the counterpart in `Aronia.Sqlite.Tests`.
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
-  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: Postgres' 0021), after which older versions refuse to start on the database
+  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: a setting of a Postgres function, say), numbered on from the baselines (Postgres' 0021, SQLite's 0009), after which older versions refuse to start on the database
     (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
     is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved, and when many pages of one parent are published; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
@@ -748,10 +748,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **Before every release, measure it on benchy** (`scripts/perf/release.sh <version>`; the `benchy` skill, `.claude/skills/benchy/SKILL.md`, says how and what
   counts as worse): `perf.sh` on a small old machine kept for that, compared with the release before. Commit `docs/perf/releases`; `nuget.yml` publishes no
   version without it, and tags the commit `v<version>` afterwards. `--try <commit>` measures a branch the same way.
-- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
-  with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
-  compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last
-  release's commit too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `v0.1.0-preview.19`, the last
+  release before the migrations were squashed into the baselines, so no earlier commit works as a starting point; before a
+  release, run it from the last release's tag too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
   host and CLI (the seed, then content `upgrade.mjs` makes itself, since the seed's keys change between versions:
   `ownContent`; shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
