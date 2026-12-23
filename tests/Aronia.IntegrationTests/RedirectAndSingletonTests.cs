@@ -255,7 +255,7 @@ public sealed class RedirectTests
         }
         await Entries.CreateAndPublishAsync(host, Redirect("/d", Href("/e\n")));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE path = '/d' AND location = '/e'"));
-        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = '/e\n' WHERE path = '/d'");
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = ' /e\n ' WHERE path = '/d'");
         var stored = await Entries.CreateAsync(host, Redirect("/e", Href("/d")));
         (await host.Authoring.PostJson($"entries/{stored}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
@@ -326,6 +326,30 @@ public sealed class RedirectTests
     [InlineData("/v%25FF", "/v%FF")]
     [InlineData("/rød", "/other%20page", "/other page", "/r%C3%B8d")]
     [InlineData("/r%C3%B8d", "/other page#x", "/other%20page", "/rød?x")]
+    [InlineData("/n", "/x/../n")]
+    [InlineData("/n", "/x/%2e%2E/n?q=1")]
+    [InlineData("/n", "/%2e/n")]
+    [InlineData("/n", "/n/x/.\t.#top")]
+    [InlineData("/n", "\\n")]
+    [InlineData("/n", "/x\\..\\n")]
+    [InlineData("/n", "?a=1")]
+    [InlineData("/n", "?a=..")]
+    [InlineData("/n", "#top")]
+    [InlineData("/n", "n")]
+    [InlineData("/n", "./n")]
+    [InlineData("/n", " /n")]
+    [InlineData("/n", "/n ")]
+    [InlineData("/n", "https:/n")]
+    [InlineData("/n/*", "x")]
+    [InlineData("/n/*", "?a=1")]
+    [InlineData("/n/*", "/n\\a")]
+    [InlineData("/n/m", "m")]
+    [InlineData("/n/m", "../n/m")]
+    [InlineData("/r%C3%B8d", "rød")]
+    [InlineData("/a%3Fb", "?q")]
+    [InlineData("/v%25FF", "#top")]
+    [InlineData("/100%25", "100%")]
+    [InlineData("/p/a", "b", "/p/b", "a")]
     public async Task A_redirect_that_leads_to_its_own_path_written_another_way_is_a_loop(string from, string to, string? through = null, string? back = null)
     {
         await using var host = await Routes.StartAsync();
@@ -430,6 +454,30 @@ public sealed class RedirectTests
         var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/from")!;
         Assert.Equal("fieldInvalid", (string?)error["code"]);
         Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_another_address_is_served_as_it_was_written()
+    {
+        await using var host = await Routes.StartAsync();
+        string[] targets =
+        [
+            "/x/../y", "/a..b", "/v1.0", "/...", "/.well-known/x", "/a./b", "/x/%2e%2ea", "/%252e%252e/x", "/a%5Cb", "/a%2F..%2Fb", "/r%C3%B8d", "/a:b",
+            "/x/", "/", "/x?to=/a/../b\\c", "/x#/../y", "/a b", "guide/intro", "https://example.com/a/../b", "//example.com/a/./b", "mailto:a@example.com",
+            // .NET's Uri throws on this one.
+            "\\\\\u202E",
+        ];
+        for (var i = 0; i < targets.Length; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect($"/from-{i}", Href(targets[i])));
+            Assert.Equal((targets[i], 301), await Routes.RedirectAsync(host, $"/from-{i}"));
+        }
+        // The same path on another host.
+        await Entries.CreateAndPublishAsync(host, Redirect("/moved", Href("//example.com/moved")));
+        Assert.Equal(("//example.com/moved", 301), await Routes.RedirectAsync(host, "/moved"));
+        // The spaces around an address are no part of it, for a browser or here.
+        await Entries.CreateAndPublishAsync(host, Redirect("/spaced", Href(" /land ing ")));
+        Assert.Equal(("/land ing", 301), await Routes.RedirectAsync(host, "/spaced"));
     }
 
     [Fact]
