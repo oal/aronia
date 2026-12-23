@@ -270,7 +270,7 @@ internal sealed partial class PostgresContentStore
         {
             return [];
         }
-        // Without JIT: with statistics from before a large import the lookups are estimated far above what they cost, and
+        // Without JIT: the planner guesses far more rows for the recursion than it has, whatever the statistics, and
         // compiling the statement takes longer than running it. One batch, one round trip.
         await using var batch = await BatchAsync(ct).ConfigureAwait(false);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));

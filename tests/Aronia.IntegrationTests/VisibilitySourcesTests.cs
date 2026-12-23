@@ -22,7 +22,7 @@ public sealed class VisibilitySourcesTests(ITestOutputHelper output)
         var home = Guid.Parse(await Routes.PageAsync(host, "home"));
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
-        // 30,000 pages, each below a page five places earlier: the chosen pages sit about six levels deep.
+        // 30,000 pages, page n below page n / 5: the chosen pages sit seven levels below home.
         await ExecuteAsync(connection, $$"""
             SET search_path = aronia;
             INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
