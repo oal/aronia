@@ -66,25 +66,33 @@ public sealed class SkillGeneratorTests
         var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
         var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
         var root = AroniaCli.Build(context, () => null!);
-        string Fixture(params string[] parts) => File.ReadAllText(Repo.PathOf(parts)).TrimEnd('\n');
-        string Joined(string separator, params string[] paths) => string.Join(separator, paths.Select(path => File.ReadAllText(Repo.PathOf(path.Split('/'))).TrimEnd('\n')));
-        var expected = new Dictionary<SkillFrontEnd, string>
+        string Fixture(params string[] path) => File.ReadAllText(Repo.PathOf(path)).TrimEnd('\n');
+        var examples = new Dictionary<SkillFrontEnd, (string Language, (string Name, string Fixture)[] Files)>
         {
-            [SkillFrontEnd.TanStack] = Fixture("samples", "web", "src", "components", "SkillExample.tsx"),
-            [SkillFrontEnd.Astro] = Joined("\n",
-                "packages/astro/test/skill-example/src/HeroView.astro",
-                "packages/astro/test/skill-example/src/ArticleTemplate.astro",
-                "packages/astro/test/skill-example/src/Layout.astro"),
-            [SkillFrontEnd.Razor] = Joined("\n\n",
-                "tests/Aronia.Razor.Tests/SkillExamples/HeroView.razor",
-                "tests/Aronia.Razor.Tests/SkillExamples/ArticleTemplate.razor",
-                "tests/Aronia.Razor.Tests/SkillExamples/Layout.razor"),
+            [SkillFrontEnd.TanStack] = ("tsx", [("", Fixture("samples", "web", "src", "components", "SkillExample.tsx"))]),
+            [SkillFrontEnd.Astro] = ("astro", [
+                ("HeroView.astro", Fixture("packages", "astro", "test", "skill-example", "src", "HeroView.astro")),
+                ("ArticleTemplate.astro", Fixture("packages", "astro", "test", "skill-example", "src", "ArticleTemplate.astro")),
+                ("Layout.astro", Fixture("packages", "astro", "test", "skill-example", "src", "Layout.astro")),
+            ]),
+            [SkillFrontEnd.Razor] = ("razor", [
+                ("HeroView.razor", Fixture("tests", "Aronia.Razor.Tests", "SkillExamples", "HeroView.razor")),
+                ("ArticleTemplate.razor", Fixture("tests", "Aronia.Razor.Tests", "SkillExamples", "ArticleTemplate.razor")),
+                ("Layout.razor", Fixture("tests", "Aronia.Razor.Tests", "SkillExamples", "Layout.razor")),
+            ]),
         };
-        foreach (var (frontend, fixture) in expected)
+        var blocks = new Regex("(?:`(?<name>[^`]+)`:\\n)?```(?<language>[a-z]+)\\n(?<code>.*?)\\n```", RegexOptions.Singleline);
+        foreach (var (frontend, (language, files)) in examples)
         {
             var skill = SkillGenerator.Generate(root, [], manifest, hasModel: true, frontend).SkillMd;
-            var code = Regex.Match(skill, "```(?:tsx|astro|razor)\n(.*?)\n```", RegexOptions.Singleline).Groups[1].Value.TrimEnd('\n');
-            Assert.Equal(fixture, code);
+            var blocksFound = blocks.Matches(skill);
+            Assert.Equal(files.Length, blocksFound.Count);
+            for (var i = 0; i < files.Length; i++)
+            {
+                Assert.Equal(language, blocksFound[i].Groups["language"].Value);
+                Assert.Equal(files[i].Name, blocksFound[i].Groups["name"].Value);
+                Assert.Equal(files[i].Fixture, blocksFound[i].Groups["code"].Value.TrimEnd('\n'));
+            }
         }
     }
 

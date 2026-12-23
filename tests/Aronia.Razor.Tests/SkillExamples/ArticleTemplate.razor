@@ -1,3 +1,2 @@
 @inherits PageTemplate<Article>
-<h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
-<ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+<h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1><ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />

@@ -1,9 +1,7 @@
 ---
-import { editableFor, type ComponentViews } from "@aronia-cms/astro";
-import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+import { editableFor, type ComponentViews } from "@aronia-cms/astro"; import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
 import type { Article, Hero, Quote } from "./aronia.gen";
 const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
 const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
 ---
-<h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1>
-<ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+<h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />

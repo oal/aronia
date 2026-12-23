@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:617c9f2fddf98b670fc116bdbeaa648b
+aronia-skill-hash: sha256:7f12fd9221f75e79f14fc8e75516a73c
 ---
 # Aronia
 
@@ -45,19 +45,16 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 | C# field type | Kind | Not allowed / use instead |
 |---|---|---|
 | `string`, `Slug` | `text`, `slug` |  |
-| `int`, `long`, `double` | `number` | `long` is accepted within ±2^53; use `decimal` or `string` beyond |
-| `decimal`, `bool` | `decimal`, `boolean` | `decimal` is a string on the wire; `[Range]` compares exactly |
-| `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | never `DateTime`; instants are UTC |
+| `int`, `long`, `double`, `decimal`, `bool` | `number`, `decimal`, `boolean` | `long` is accepted within ±2^53; use `decimal` or `string` beyond; `decimal` is a string on the wire; `[Range]` compares exactly |
+| `DateOnly`, `TimeOnly`, `DateTimeOffset`, `GeoPoint` | `date`, `time`, `instant`, `geo` | never `DateTime`; instants are UTC; geo is `{ lat, lng }` |
 | enum | `enum` | no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values |
-| `GeoPoint` | `geo` |  |
 | `RichText`, `RichText<T>`, `[AllowComponents<…>]` | `richText` |  |
 | `Link` | `link` | a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>` |
 | `Ref<T>`, `Refs<T>` | `ref`, `refs` | `T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>` |
 | `Asset<T>`, `AssetBlob` | `asset`, `blob` | one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type |
 | `Component<T>`, `Components<T>` | `component`, `components` | never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets |
-| plain record, `IReadOnlyList<PlainRecord>` | `object`, `objects` | lists of records get keys; declare list fields `= []`, never nullable |
+| plain record, `IReadOnlyList<PlainRecord>`, `JsonElement` | `object`, `objects`, `json` | lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record |
 | `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
-| `JsonElement` | `json` | escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record |
 
 For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
 

@@ -11,16 +11,6 @@ namespace Aronia.Cli.Skill;
 /// <summary>A generated skill: SKILL.md and reference.md, and the hash both are recorded with.</summary>
 internal sealed record GeneratedSkill(string SkillMd, string ReferenceMd, string Hash);
 
-/// <summary>The project's front end, from its files; <see cref="Unknown"/> keeps the short pointer instead of guessing.</summary>
-internal enum SkillFrontEnd
-{
-    Unknown,
-    None,
-    TanStack,
-    Astro,
-    Razor,
-}
-
 /// <summary>
 /// The agent skill (docs/spec/08-agents.md#skills-and-agent-documentation): a <c>SKILL.md</c> with the rules agents are
 /// given and the CLI's commands, and a <c>reference.md</c> generated from the host's operation catalog and this project's
@@ -55,46 +45,41 @@ internal static class SkillGenerator
         public static readonly IReadOnlyList<FieldTypeRow> Rows =
         [
             new("`string`, `Slug`", ["text", "slug"], ""),
-            new("`int`, `long`, `double`", ["number"], "`long` is accepted within ±2^53; use `decimal` or `string` beyond"),
-            new("`decimal`, `bool`", ["decimal", "boolean"], "`decimal` is a string on the wire; `[Range]` compares exactly"),
-            new("`DateOnly`, `TimeOnly`, `DateTimeOffset`", ["date", "time", "instant"], "never `DateTime`; instants are UTC"),
+            new("`int`, `long`, `double`, `decimal`, `bool`", ["number", "decimal", "boolean"], "`long` is accepted within ±2^53; use `decimal` or `string` beyond; `decimal` is a string on the wire; `[Range]` compares exactly"),
+            new("`DateOnly`, `TimeOnly`, `DateTimeOffset`, `GeoPoint`", ["date", "time", "instant", "geo"], "never `DateTime`; instants are UTC; geo is `{ lat, lng }`"),
             new("enum", ["enum"], "no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values"),
-            new("`GeoPoint`", ["geo"], ""),
             new("`RichText`, `RichText<T>`, `[AllowComponents<…>]`", ["richText"], ""),
             new("`Link`", ["link"], "a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>`"),
             new("`Ref<T>`, `Refs<T>`", ["ref", "refs"], "`T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>`"),
             new("`Asset<T>`, `AssetBlob`", ["asset", "blob"], "one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type"),
             new("`Component<T>`, `Components<T>`", ["component", "components"], "never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets"),
-            new("plain record, `IReadOnlyList<PlainRecord>`", ["object", "objects"], "lists of records get keys; declare list fields `= []`, never nullable"),
+            new("plain record, `IReadOnlyList<PlainRecord>`, `JsonElement`", ["object", "objects", "json"], "lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record"),
             new("`IReadOnlyList<T>` of a primitive", ["list"], "primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null"),
-            new("`JsonElement`", ["json"], "escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record"),
         ];
     }
 
     internal sealed record FieldTypeRow(string CSharp, IReadOnlyList<string> Kinds, string Notes);
 
-    private static string FrontEndExample(SkillFrontEnd frontEnd, SchemaManifest schema)
+    private static string FrontEndExample(SkillFrontEnd frontEnd)
     {
-        _ = schema;
-        if (frontEnd is not (SkillFrontEnd.TanStack or SkillFrontEnd.Astro or SkillFrontEnd.Razor))
-        {
-            return "";
-        }
         var heading = frontEnd switch
         {
             SkillFrontEnd.TanStack => "In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):",
             SkillFrontEnd.Astro => "In this Astro project, for example (made-up types; `ComponentList` gives each view `edit` from `componentEdit`, and `pageOf`/`editableFor` are typed):",
-            _ => "In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):",
+            SkillFrontEnd.Razor => "In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):",
+            _ => "",
         };
-        var language = frontEnd == SkillFrontEnd.TanStack ? "tsx" : frontEnd == SkillFrontEnd.Astro ? "astro" : "razor";
-        var code = frontEnd switch
+        if (heading.Length == 0)
         {
-            SkillFrontEnd.TanStack => ReactExample,
-            SkillFrontEnd.Astro => AstroExample,
-            _ => RazorExample,
-        };
-        return $"{heading}\n\n```{language}\n{code}\n```\n";
+            return "";
+        }
+        return frontEnd == SkillFrontEnd.TanStack
+            ? $"{heading}\n\n```tsx\n{ReactExample}\n```\n"
+            : $"{heading}\n\n" + Blocks(frontEnd == SkillFrontEnd.Astro ? "astro" : "razor", frontEnd == SkillFrontEnd.Astro ? AstroExample : RazorExample);
     }
+
+    private static string Blocks(string language, (string File, string Code)[] files) =>
+        string.Concat(files.Select(file => $"`{file.File}`:\n```{language}\n{file.Code}\n```\n"));
 
     internal const string ReactExample = """
         // Example: made-up types; yours come from ../aronia.gen.
@@ -116,49 +101,52 @@ internal static class SkillGenerator
         });
         """;
 
-    internal const string AstroExample = """
-        ---
-        import { pageOf, type ComponentViewProps } from "@aronia-cms/astro";
-        import type { Hero } from "./aronia.gen";
-        const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
-        ---
-        <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
-        ---
-        import { editableFor, type ComponentViews } from "@aronia-cms/astro";
-        import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
-        import type { Article, Hero, Quote } from "./aronia.gen";
-        const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
-        const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
-        ---
-        <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1>
-        <ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
-        ---
-        const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale;
-        const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
-        ---
-        """;
+    internal static readonly (string File, string Code)[] AstroExample =
+    [
+        ("HeroView.astro", """
+            ---
+            import { pageOf, type ComponentViewProps } from "@aronia-cms/astro"; import type { Hero } from "./aronia.gen";
+            const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
+            ---
+            <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
+            """),
+        ("ArticleTemplate.astro", """
+            ---
+            import { editableFor, type ComponentViews } from "@aronia-cms/astro"; import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+            import type { Article, Hero, Quote } from "./aronia.gen";
+            const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
+            const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+            ---
+            <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+            """),
+        ("Layout.astro", """
+            ---
+            const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale; const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+            ---
+            """),
+    ];
 
-    internal const string RazorExample = """
-        @inherits ComponentView<Hero>
-        <h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
-
-        @inherits PageTemplate<Article>
-        <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
-        <ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
-
-        @using Aronia.Navigation
-        @inherits LayoutComponentBase
-        @inject SiteRequest Request
-        <nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
-        @code {
-            private Menu? _menu; private SiteSettings? _settings;
-            protected override async Task OnInitializedAsync()
-            {
-                _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry;
-                _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry;
+    internal static readonly (string File, string Code)[] RazorExample =
+    [
+        ("HeroView.razor", """
+            @inherits ComponentView<Hero>
+            <h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
+            """),
+        ("ArticleTemplate.razor", """
+            @inherits PageTemplate<Article>
+            <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1><ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+            """),
+        ("Layout.razor", """
+            @using Aronia.Navigation
+            @inherits LayoutComponentBase
+            @inject SiteRequest Request
+            <nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
+            @code {
+                private Menu? _menu; private SiteSettings? _settings;
+                protected override async Task OnInitializedAsync() { _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry; _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry; }
             }
-        }
-        """;
+            """),
+    ];
 
     public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema, bool hasModel = false, SkillFrontEnd frontEnd = SkillFrontEnd.Unknown)
     {
@@ -224,7 +212,7 @@ internal static class SkillGenerator
         text.Append("Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). ");
         text.Append("Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. ");
         text.Append("Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.\n\n");
-        if (FrontEndExample(frontEnd, schema) is { Length: > 0 } example)
+        if (FrontEndExample(frontEnd) is { Length: > 0 } example)
         {
             text.Append(example).Append('\n');
         }

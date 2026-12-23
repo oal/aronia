@@ -1,4 +1,3 @@
 ---
-const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale;
-const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale; const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
 ---

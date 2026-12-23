@@ -1,6 +1,5 @@
 ---
-import { pageOf, type ComponentViewProps } from "@aronia-cms/astro";
-import type { Hero } from "./aronia.gen";
+import { pageOf, type ComponentViewProps } from "@aronia-cms/astro"; import type { Hero } from "./aronia.gen";
 const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
 ---
 <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
