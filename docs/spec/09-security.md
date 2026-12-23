@@ -120,10 +120,13 @@ below). The principles below hold in both.
     verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
     sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
     as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
-    **A recovery link ends the same way**, an administrator's too: once its person has signed in after it was made, they
-    have a way in, and the page says to ask for a new one if it is still needed. An administrator's queued email isn't sent then either.
+    **A recovery link someone asked for themselves ends the same way**: once they have signed in after it was made, they
+    have a way in, and the page says to ask for a new one if it is still needed. **An administrator's doesn't**: it is there to
+    replace the person's ways in, whoever is using them, so it works, and its queued email is sent, whether anyone signs in
+    meanwhile. It ends when it is used, expires, is replaced by another administrator's, or its user is disabled, deleted or linked to a provider.
   - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
-    emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
+    emails to them that are queued, except an administrator's recovery link, which only completing one of an administrator's ends;
+    nor does asking for a link on `/auth/recover`, which anyone can. Disabling a user ends theirs too, so enabling them again brings none back:
     `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
     is still answered, to the user's own address.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and

@@ -175,6 +175,61 @@ public sealed partial class RemoteMcpTests
     }
 
     [Theory]
+    [InlineData("handed")]
+    [InlineData("emailed")]
+    [InlineData("queued")]
+    public async Task An_administrators_recovery_link_works_until_it_is_used(string how)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using var laptop = new SignInBrowser();
+        await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        Uri? link = null;
+        if (how == "handed")
+        {
+            link = new Uri((string)(await host.Authoring.PostConfirmed("users/ola@example.com/recover", new JsonObject { ["delivery"] = "link" })).Expect(HttpStatusCode.OK).Json["link"]!);
+        }
+        else
+        {
+            (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK);
+            if (how == "emailed")
+            {
+                await host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>().RunPendingAsync(Ct);
+                link = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+            }
+        }
+
+        // Someone signs in as usual meanwhile: with what the link is there to replace, perhaps.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await PasskeySignInAsync(setup, laptop);
+        if (how == "queued")
+        {
+            await host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>().RunPendingAsync(Ct);
+            link = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        }
+        // Or asks for a link of their own, which anyone can, and uses it.
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        using var tablet = new SignInBrowser();
+        await tablet.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        var asked = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        Assert.NotEqual(link, asked);
+
+        using var phone = new SignInBrowser();
+        await phone.RegisterPasskeyAsync(link!, cancellationToken: Ct);
+        Assert.Equal(1, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+        await Assert.ThrowsAsync<SignInBrowserException>(() => PasskeySignInAsync(setup, laptop));
+
+        // Used, it ends the rest, and itself.
+        foreach (var ended in new[] { link!, asked })
+        {
+            using var late = new SignInBrowser();
+            Assert.Equal(400, (await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(ended, cancellationToken: Ct))).Status);
+        }
+    }
+
+    [Theory]
     [InlineData("roles", true)]
     [InlineData("disabled", true)]
     [InlineData("invited", true)]

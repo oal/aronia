@@ -427,8 +427,11 @@ public interface IIdentityStore
     /// <summary>Marks a link used, once: true for the one caller that claimed it (unexpired and unused).</summary>
     ValueTask<bool> ClaimLinkAsync(byte[] tokenHash, DateTimeOffset now, CancellationToken ct);
 
-    /// <summary>Removes a user's unused links of a kind (a new invitation replaces the old ones).</summary>
-    ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct);
+    /// <summary>
+    /// Removes a user's unused links of a kind (a new invitation replaces the old ones): all of them, or, with
+    /// <paramref name="askedForOnly"/>, those nobody else made (<see cref="UserLinkRow.CreatedBy"/> is null).
+    /// </summary>
+    ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct, bool askedForOnly = false);
 
     /// <summary>Queues an account email (the <c>users.recovery</c> job handles it outside the request or operation).</summary>
     ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct);

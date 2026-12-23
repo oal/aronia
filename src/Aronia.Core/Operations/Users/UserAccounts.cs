@@ -512,8 +512,8 @@ public sealed partial class UserAccounts(
                     }
                     case AdminRecoveryEmailKind:
                     {
-                        // Signed in since it was asked for: the link would have ended then.
-                        if (user is null || user.DisabledAt is not null || user.LastSignInAt > request.RequestedAt || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
+                        // Sent though they signed in since it was asked for: a sign-in doesn't end an administrator's link.
+                        if (user is null || user.DisabledAt is not null || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
                             break;
                         }
@@ -534,7 +534,8 @@ public sealed partial class UserAccounts(
                     {
                         if (user is { DisabledAt: null } && sender is not null && await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
-                            await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+                            // Anyone can ask for one: it replaces those asked for before, never an administrator's.
+                            await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct, askedForOnly: true).ConfigureAwait(false);
                             var secret = Secret();
                             var expires = now + options.RecoveryLifetime;
                             await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, request.Email, now, expires, null, null), ct).ConfigureAwait(false);
@@ -654,8 +655,9 @@ public sealed partial class UserAccounts(
 
     /// <summary>
     /// A link stops working when what it was sent for has changed: an invitation once its person has signed in, whichever
-    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link once its person has signed in since it
-    /// was made (they found their way in), or when the user was linked to an identity provider since (unless that is allowed).
+    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link the
+    /// person asked for themselves once they have signed in since (they found their way in). One an administrator made stays: it replaces
+    /// the person's ways in, whoever may be using them. Any recovery link stops when the user was linked to an identity provider since (unless that is allowed).
     /// </summary>
     private async ValueTask EnsureStillMeantAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
     {
@@ -663,7 +665,7 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.InvitationDone"));
         }
-        if (link.Kind == RecoveryKind && user.LastSignInAt > link.CreatedAt)
+        if (link is { Kind: RecoveryKind, CreatedBy: null } && user.LastSignInAt > link.CreatedAt)
         {
             throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.RecoveryDone"));
         }
@@ -780,9 +782,11 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
         }
-        // The person has their way in: no recovery link sent to them before, or queued, adds another. (Signing in ends their invitation.)
-        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
-        await store.DeletePendingEmailsAsync(user.Id, PendingEmailKinds, ct).ConfigureAwait(false);
+        // The person has their way in: no recovery link they asked for before adds another. (Signing in ends their invitation.)
+        // An administrator's ends only by being used itself, as at any sign-in.
+        var replaces = recovery && flow.Link.CreatedBy is not null;
+        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct, askedForOnly: !replaces).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(user.Id, replaces ? PendingEmailKinds : InvitationEmailKinds, ct).ConfigureAwait(false);
         var method = credential.Passkey is not null ? "passkey" : "password";
         if (credential.Passkey is { } passkey)
         {

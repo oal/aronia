@@ -629,8 +629,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("UPDATE user_links SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2", ct, Bytes(tokenHash), Sql.Time(now))
             .ConfigureAwait(false) == 1;
 
-    public async ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct) =>
-        await ExecuteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind)).ConfigureAwait(false);
+    public async ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct, bool askedForOnly = false) =>
+        await ExecuteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL" + (askedForOnly ? " AND created_by IS NULL" : ""), ct, Sql.Text(userId), Sql.Text(kind)).ConfigureAwait(false);
 
     public async ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
         await ExecuteAsync("""
