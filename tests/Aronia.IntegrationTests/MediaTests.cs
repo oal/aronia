@@ -8,6 +8,7 @@ using Aronia.Media;
 using Aronia.Media.NetVips;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -183,6 +184,30 @@ public sealed class MediaTests : IDisposable
         (await host.Query.GetJson(url.Replace(sha[..12], "0123456789ab", StringComparison.Ordinal))).Problem(HttpStatusCode.NotFound, "not_found", "asset");
         (await host.Authoring.PostJson($"entries/{asset}/unpublish")).Expect(HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.NotFound, (await GetBytesAsync(host, url)).Status);
+    }
+
+    [Fact]
+    public async Task A_cached_transform_is_marked_used_at_most_once_an_hour()
+    {
+        await using var host = await StartAsync();
+        var (asset, sha) = await PublishedImageAsync(host, Jpeg());
+        var original = $"/api/query/v1/assets/{asset}/Lake-view.jpg?v={sha[..12]}";
+        var card = original + "&preset=card";
+        async Task GetAsync(string url) => Assert.Equal(HttpStatusCode.OK, (await GetBytesAsync(host, url)).Status);
+        async Task<bool> MarkedAsync() => await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache WHERE last_used_at > created_at") == 1;
+        await GetAsync(card);
+        host.Clock.Advance(TimeSpan.FromMinutes(59));
+        await GetAsync(card);
+        Assert.False(await MarkedAsync());
+        if (!SqliteTestStorage.Selected)
+        {
+            // It asks where the transform is, and nothing else that the original doesn't (counted on Postgres; the core decides it for both storages).
+            await GetAsync(original);
+            Assert.Equal(1 + await DerivedDraftRouteTests.RoundTripsAsync(host, () => GetAsync(original)), await DerivedDraftRouteTests.RoundTripsAsync(host, () => GetAsync(card)));
+        }
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        await GetAsync(card);
+        Assert.True(await MarkedAsync());
     }
 
     // Unsigned: a preset or a width bucket, with fmt among the preset's (or avif, webp and jpeg) and dpr up to 2, never larger

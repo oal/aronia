@@ -97,6 +97,17 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
             ORDER BY tx_id, position LIMIT $3
             """, SqliteEventLog.Map, ct, Sql.Long((long)after.TxId), Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
+    public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct) => ValueTask.FromResult(SqliteEventLog.Knows(cursor));
+
+    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT c.name, c.position, c.updated_at,
+                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE e.position > c.position LIMIT $1)),
+                   (SELECT e.at FROM events e WHERE e.position > c.position ORDER BY e.position LIMIT 1)
+            FROM consumers c ORDER BY c.name
+            """, r => new ConsumerLag(r.GetString(0), new EventCursor(0, r.GetInt64(1)), r.GetTime(2), r.GetInt64(3), r.GetTimeOrNull(4)), ct, Sql.Int(countLimit))
+            .ConfigureAwait(false);
+
     public ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {SqliteEventLog.Columns} FROM events WHERE id = $1", SqliteEventLog.Map, ct, Sql.Uuid(id));
 

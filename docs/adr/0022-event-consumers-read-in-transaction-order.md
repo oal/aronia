@@ -296,7 +296,7 @@ No older host may be running meanwhile: a batch it had open would move its curso
 
 If the new server's counter is already past every restored id, the order holds as it is and nothing is changed.
 
-A cursor kept outside the database (a feed reader's, a sync target's) can't be renumbered. `IEventLog.KnowsAsync` refuses it (`badCursor`)
+A cursor kept outside the database (a feed reader's, a sync target's) can't be renumbered. `KnowsAsync` refuses it (`badCursor`)
 instead of answering that nothing is new: its id is ahead of the server's, or isn't the one its event has now. If the event has been
 pruned, a restored event as the last one before it is enough to refuse. A reader that starts over needlessly loses only time.
 

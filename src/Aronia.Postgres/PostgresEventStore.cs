@@ -129,6 +129,21 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
             ORDER BY tx_id, position LIMIT $3
             """, PostgresEventLog.Map, ct, Sql.Xid8(after.TxId), Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
+    public async ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, MovedEventLog.Knows, Sql.Xid8(cursor.TxId), Sql.Long(cursor.Position)).ConfigureAwait(false);
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT c.name, c.tx_id, c.position, c.updated_at,
+                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) LIMIT $1) pending),
+                   (SELECT min(e.at) FROM (SELECT e.at FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) ORDER BY e.tx_id, e.position LIMIT 1) e)
+            FROM consumers c ORDER BY c.name
+            """, r => new ConsumerLag(r.GetString(0), new EventCursor(r.GetFieldValue<ulong>(1), r.GetInt64(2)), r.GetTime(3), r.GetInt64(4), r.GetTimeOrNull(5)),
+            ct, Sql.Int(countLimit)).ConfigureAwait(false);
+
     public async ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken ct) =>
         await SingleAsync($"SELECT {PostgresEventLog.Columns} FROM events WHERE id = $1", PostgresEventLog.Map, ct, Sql.Uuid(id)).ConfigureAwait(false);
 

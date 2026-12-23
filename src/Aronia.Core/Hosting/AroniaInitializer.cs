@@ -42,9 +42,12 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             // Made here, as a site-only host on the same database can't make them, and an operation that had to would need a second connection.
             await storage.Query.GetSystemKeyAsync(key, cancellationToken).ConfigureAwait(false);
         }
-        if (await storage.GetConnectionBudgetAsync(cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)
+        await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);
+            if (await storage.GetConnectionBudgetAsync(read, cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)
+            {
+                LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);
+            }
         }
         foreach (var task in tasks ?? [])
         {

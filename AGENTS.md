@@ -196,6 +196,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
   actors) through `packages/admin/src/model/rights.ts`, never a limit rule of its own; People's limited grants are
   `pages/Grants.tsx`. `M21AFixTests` holds the verification fixes; `E2E_ONLY=m21b` runs its admin flow.
+- An operation reads and writes through `ctx.Session` only: one that waits for another connection of its own pool while it holds its own stops every
+  operation once as many run at once as the pool has connections (#427). The two tests that run every operation do so with one connection
+  (`OneOperationsConnection`), where such a wait fails with "The connection pool has been exhausted" (not for one they
+  only see refused, as the passkeys' are: #441).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the

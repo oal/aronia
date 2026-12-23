@@ -382,6 +382,10 @@ public sealed partial class WebhookSender : IDisposable
             {
                 var now = _clock.GetUtcNow();
                 claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
+                if (claimed.Count == 0)
+                {
+                    return attempted;
+                }
                 webhooks = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(w => w.Id);
                 // A document read with other rights than the webhook's reader's now goes without it: a delivery the
                 // dispatcher inserted after a settings save withheld the queued ones (it read the webhook before the save).
@@ -409,10 +413,6 @@ public sealed partial class WebhookSender : IDisposable
                     claimed = await _documents.AsReadNowAsync(session, webhooks, claimed, now, cancellationToken).ConfigureAwait(false);
                 }
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            if (claimed.Count == 0)
-            {
-                return attempted;
             }
             await Parallel.ForEachAsync(claimed, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken }, async (delivery, ct) =>
             {

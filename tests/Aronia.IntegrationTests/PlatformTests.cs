@@ -8,6 +8,7 @@ using Aronia.Operations.Entries;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
@@ -190,6 +191,16 @@ public sealed class PlatformTests
         Assert.Contains("x:main", JsonAssert.Strings(second["tags"]));
         var deliveries = (await host.Authoring.GetJson($"webhooks/{created["webhook"]!["id"]}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         Assert.All(deliveries, d => Assert.Equal("succeeded", (string?)d!["state"]));
+    }
+
+    [Fact]
+    public async Task A_sender_with_nothing_due_only_asks_for_what_is()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; the order is the core's, for both storages.");
+        await using var host = await StartAsync();
+        var sender = host.Services.GetRequiredService<WebhookSender>();
+        await sender.RunAsync(Ct);
+        Assert.Equal(1, await DerivedDraftRouteTests.RoundTripsAsync(host, () => sender.RunAsync(Ct)));
     }
 
     [Fact]

@@ -259,7 +259,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
     private static string DispositionOf(string name, RenderRequest render) =>
         MediaTypes.ContentDisposition("inline", Path.ChangeExtension(name, render.Format == "jpeg" ? "jpg" : render.Format));
 
-    /// <summary>A render from the transform cache (marked used), or null when it isn't there.</summary>
+    /// <summary>A render from the transform cache (marked used, at most once an hour), or null when it isn't there.</summary>
     private async Task<AssetResponse?> CachedAsync(BlobRow row, RenderRequest render, string hash, string name, string cache, string[] tags, CancellationToken cancellationToken)
     {
         if (_memory?.Find(row.Sha256, hash) is { } bytes)
@@ -268,13 +268,14 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             return Rendered(row, render, hash, bytes, name, cache, tags);
         }
         var now = clock.GetUtcNow();
+        var hourAgo = now - TimeSpan.FromHours(1);
         TransformRow? cached;
         await using (var session = await (_memory is null ? storage.BeginAsync(cancellationToken) : storage.BeginReadAsync(cancellationToken)).ConfigureAwait(false))
         {
             cached = await session.Platform.GetTransformAsync(row.Sha256, hash, cancellationToken).ConfigureAwait(false);
-            if (cached is not null && _memory is null)
+            if (cached is not null && cached.LastUsedAt < hourAgo && _memory is null)
             {
-                await session.Platform.TouchTransformAsync(row.Sha256, hash, now, now - TimeSpan.FromHours(1), cancellationToken).ConfigureAwait(false);
+                await session.Platform.TouchTransformAsync(row.Sha256, hash, now, hourAgo, cancellationToken).ConfigureAwait(false);
             }
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
