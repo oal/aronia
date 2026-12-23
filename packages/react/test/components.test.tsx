@@ -23,7 +23,7 @@ import type { ReactNode } from "react";
 type Quote = Component<"quote", { text: string }>;
 type Hero = Component<"hero", { headline: string; image: { id: string; sys: { title: string | null } } | null }>;
 type Columns = Component<"columns", { items: (Hero | Quote)[] }>;
-type Article = Entry<"article", { heading: string; sections: (Hero | Quote | Columns)[]; box: Quote | null; body: RichTextValue<Quote> }>;
+type Article = Entry<"article", { heading: string; sections: (Hero | Quote | Columns)[]; box: Quote | null; body: RichTextValue<Quote> }, "en">;
 
 const hero = (key: string): Hero => ({ key, type: "hero", sys: { ref: null }, fields: { headline: "Hi", image: null } });
 const quote = (key: string, sys: Quote["sys"] = { ref: null }): Quote => ({ key, type: "quote", sys, fields: { text: "So" } });
@@ -349,7 +349,7 @@ describe("usePage and PageProvider", () => {
   });
 
   it("types the page's entry from the schema's page types", () => {
-    type Landing = Entry<"landingPage", { heading: string }>;
+    type Landing = Entry<"landingPage", { heading: string }, "en">;
     interface TwoPages {
       types: { article: Article; landingPage: Landing };
       pageTypes: "article" | "landingPage";
@@ -357,5 +357,21 @@ describe("usePage and PageProvider", () => {
     }
     expectTypeOf(usePage<TwoPages>).returns.toEqualTypeOf<ResolvedEntry<Article | Landing> | null>();
     expectTypeOf<NonNullable<ReturnType<typeof usePage<TwoPages>>>["entry"]["type"]>().toEqualTypeOf<"article" | "landingPage">();
+  });
+
+  it("types the route, entry and breadcrumb locales from the schema", () => {
+    type Localized = Entry<"landingPage", { heading: string }, "en" | "nb">;
+    interface LocalizedSchema {
+      types: { landingPage: Localized };
+      pageTypes: "landingPage";
+      sites: { main: { locales: "en" | "nb" } };
+    }
+    expectTypeOf(usePage<LocalizedSchema>).returns.toEqualTypeOf<ResolvedEntry<Localized> | null>();
+    type Page = NonNullable<ReturnType<typeof usePage<LocalizedSchema>>>;
+    expectTypeOf<Page["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<Page["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<Page["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | "nb" | null | undefined>();
+    expectTypeOf<TemplateProps<LocalizedSchema, "landingPage">["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<TemplateProps<LocalizedSchema, "landingPage">["page"]["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
   });
 });

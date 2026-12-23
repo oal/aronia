@@ -42,7 +42,7 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
             // sample format, so the decompression-bomb checks run before any decoding.
             using var image = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
             var (width, height) = Oriented(image);
-            var hasLocation = image.GetFields().Any(f => f.StartsWith("exif-ifd3-GPS", StringComparison.Ordinal));
+            var hasLocation = HasLocation(image);
             var frames = image.Contains("n-pages") ? Math.Max(1, (int)image.Get("n-pages")) : 1;
             var bytesPerSample = image.Format switch
             {
@@ -66,25 +66,37 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         {
             // Sequential access decodes rows top to bottom once, so rotating or flipping needs random access instead.
             using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
-            using Image? reopened = Orientation(header) is >= 3 and <= 8
-                ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
+            var animated = mediaType is "image/gif" or "image/webp" && header.Contains("n-pages") && (int)header.Get("n-pages") > 1;
+            if (animated && Orientation(header) > 1)
+            {
+                // The frames lie below each other in one tall image, which can't be turned as a whole.
+                throw new InvalidImageException("an animated image with an orientation can't be turned upright");
+            }
+            using Image? reopened = animated ? Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error, kwargs: new VOption { { "n", -1 } })
+                : Orientation(header) is >= 3 and <= 8 ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
                 : null;
-            using var upright = (reopened ?? header).Autorot();
+            using var turned = animated ? reopened!.Copy() : (reopened ?? header).Autorot();
+            using var upright = turned.Mutate(image => KeepCredits(image, mediaType == "image/png" ? PartedMetadata.PngExif(path) : null));
+            // Without its color profile an image that isn't sRGB would show other colors.
+            const Enums.ForeignKeep Keep = Enums.ForeignKeep.Icc | Enums.ForeignKeep.Exif | Enums.ForeignKeep.Xmp | Enums.ForeignKeep.Iptc;
             switch (mediaType)
             {
                 case "image/jpeg":
-                    upright.Jpegsave(outputPath, q: 92, keep: Enums.ForeignKeep.None);
+                    upright.Jpegsave(outputPath, q: 92, keep: Keep);
                     break;
                 case "image/png":
-                    upright.Pngsave(outputPath, keep: Enums.ForeignKeep.None);
+                    upright.Pngsave(outputPath, keep: Keep);
                     break;
                 case "image/webp":
-                    upright.Webpsave(outputPath, q: 92, keep: Enums.ForeignKeep.None);
+                    upright.Webpsave(outputPath, q: 92, keep: Keep);
+                    break;
+                case "image/avif":
+                    upright.Heifsave(outputPath, q: 80, compression: Enums.ForeignHeifCompression.Av1, effort: _avifEffort, keep: Keep);
                     break;
                 default:
                     // libvips picks the saver by extension.
                     var temp = outputPath + Extension(mediaType);
-                    upright.WriteToFile(temp, new VOption { { "keep", Enums.ForeignKeep.None } });
+                    upright.WriteToFile(temp, new VOption { { "keep", Keep } });
                     File.Move(temp, outputPath, overwrite: true);
                     break;
             }
@@ -95,10 +107,54 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         }
     }
 
+    /// <summary>What isn't metadata about the picture but how it is shown: its colors, and an animation's frames.</summary>
+    private static readonly string[] Shown = ["icc-profile-data", "page-height", "n-pages", "delay", "gif-delay", "loop", "background"];
+
+    /// <summary>Leaves an image how it is shown and its credits (<see cref="CreditMetadata"/>), written anew. libvips doesn't read the EXIF a PNG has behind its picture (<paramref name="later"/>).</summary>
+    private static void KeepCredits(MutableImage image, byte[]? later)
+    {
+        var exif = CreditMetadata.Exif(Block("exif-data") ?? later);
+        var xmp = CreditMetadata.Xmp(Block("xmp-data"));
+        var iptc = CreditMetadata.Iptc(Block("iptc-data"));
+        foreach (var field in image.GetFields().Except(Shown))
+        {
+            image.Remove(field);
+        }
+        if (exif is not null)
+        {
+            // The block only, not its fields: libvips would write those in ASCII.
+            image.Set(GValue.BlobType, "exif-data", exif);
+        }
+        if (xmp is not null)
+        {
+            image.Set(GValue.BlobType, "xmp-data", xmp);
+        }
+        if (iptc is not null)
+        {
+            image.Set(GValue.BlobType, "iptc-data", iptc);
+        }
+
+        byte[]? Block(string name) => image.Contains(name) ? image.Get(name) as byte[] : null;
+    }
+
+    /// <summary>A location in the metadata libvips reads from the header: EXIF's fields and block, and the XMP block.</summary>
+    private static bool HasLocation(Image image)
+    {
+        foreach (var field in image.GetFields())
+        {
+            if (field.StartsWith("exif-ifd", StringComparison.Ordinal) ? image.Get(field) is string value && LocationMetadata.IsCoordinate(field, value)
+                : field is "exif-data" ? LocationMetadata.IsInExif((byte[])image.Get(field))
+                : field is "xmp-data" && LocationMetadata.IsIn((byte[])image.Get(field)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static string Extension(string mediaType) => mediaType switch
     {
         "image/gif" => ".gif",
-        "image/avif" => ".avif",
         "image/heic" => ".heic",
         _ => ".png",
     };

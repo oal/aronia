@@ -157,5 +157,72 @@ public sealed class QueryM4BFixTests
         }
     }
 
+    [Fact]
+    public async Task A_search_where_filters_before_the_newest_candidates_are_chosen()
+    {
+        await using var host = await Hosts.StartAsync();
+        const string old = "00000000-0000-7000-8000-000000000001";
+        await Database.ExecuteAsync(host, TestDb.Either($$$"""
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('{{{old}}}'::uuid, 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}');
+            WITH e AS (
+                INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                SELECT ('01990000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}'
+                FROM generate_series(1, 1100) AS n RETURNING id)
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article',
+                   jsonb_build_object('id', id::text, 'type', 'article', 'locale', 'en', 'sys', jsonb_build_object('title', 'Common words'),
+                       'fields', jsonb_build_object('heading', 'Common words', 'summary', 'Common words', 'publishedOn', '2027-01-01')),
+                   'seed', '2026-01-01T00:00:00.000000Z', 'seed'
+            FROM e;
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            VALUES ('docs', '{{{old}}}'::uuid, 'en', 'article',
+                    '{"id":"{{{old}}}","type":"article","locale":"en","sys":{"title":"Common words"},"fields":{"heading":"Common words","summary":"Common words","publishedOn":"2020-01-01"}}'::jsonb,
+                    'seed', '2026-01-01T00:00:00.000000Z', 'seed');
+            """, $$$"""
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('{{{old}}}', 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}');
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012d', i), 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n;
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article',
+                   json_object('id', id, 'type', 'article', 'locale', 'en', 'sys', json_object('title', 'Common words'),
+                       'fields', json_object('heading', 'Common words', 'summary', 'Common words', 'publishedOn', '2027-01-01')),
+                   'seed', '2026-01-01T00:00:00.000000Z', 'seed'
+            FROM entries WHERE created_by ->> 'id' = 'seed' AND id <> '{{{old}}}';
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            VALUES ('docs', '{{{old}}}', 'en', 'article',
+                    '{"id":"{{{old}}}","type":"article","locale":"en","sys":{"title":"Common words"},"fields":{"heading":"Common words","summary":"Common words","publishedOn":"2020-01-01"}}',
+                    'seed', '2026-01-01T00:00:00.000000Z', 'seed');
+            """));
+        // Bulk seeds write the find keys of what they made, as the store does at commit (they have no parts, so none here).
+        await Database.ExecuteAsync(host, TestDb.Either("SELECT aronia.refresh_entry_find_keys(ARRAY(SELECT id FROM aronia.entries WHERE created_by ->> 'id' = 'seed'), '{}')", "SELECT 1"));
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(TestContext.Current.CancellationToken);
+
+        // Without a where, the oldest match is past the 1,000 candidates the search ranks.
+        var found = 0;
+        var sawOld = false;
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Query.GetJson("search?site=docs&type=article&q=common&limit=500" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)))).Expect(HttpStatusCode.OK).Json;
+            var ids = Ids(page);
+            found += ids.Count;
+            sawOld |= ids.Contains(old);
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.Equal(1000, found);
+        Assert.False(sawOld);
+
+        // The filter is part of choosing the candidates, so the older match isn't lost.
+        var filtered = (await host.Query.GetJson("search?site=docs&type=article&q=common&limit=50&where[publishedOn][lt]=2021-01-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([old], Ids(filtered));
+        var many = (await host.Query.GetJson("search?site=docs&type=article&q=common&limit=50&where[publishedOn][gte]=2027-01-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(50, Ids(many).Count);
+        Assert.DoesNotContain(old, Ids(many));
+    }
+
     private static List<string> Ids(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
 }

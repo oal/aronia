@@ -61,7 +61,7 @@ export function PageProvider<E extends AnyEntry>({ page, children }: { page: Res
  * text value needs `stegaClean` before comparing, cutting or using it as a key.
  */
 export function usePage<S extends SchemaShape = SchemaShape>(): ResolvedEntry<PageEntry<S>> | null {
-  return useContext(PageContext) as ResolvedEntry<PageEntry<S>> | null;
+  return useContext(PageContext) as unknown as ResolvedEntry<PageEntry<S>> | null;
 }
 
 /** Renders the template for the page's entry type, providing the page to `usePage` and the component views under it. */

@@ -142,3 +142,13 @@ internal sealed class RateLimitOptionsValidator : IValidateOptions<Aronia.RateLi
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
+
+/// <summary>Checks <c>Aronia:Media</c> at startup: the key transforms and files are signed with.</summary>
+internal sealed class MediaOptionsValidator : IValidateOptions<Aronia.Media.MediaOptions>
+{
+    public ValidateOptionsResult Validate(string? name, Aronia.Media.MediaOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.SigningKeyProblem is { } problem ? ValidateOptionsResult.Fail(problem) : ValidateOptionsResult.Success;
+    }
+}

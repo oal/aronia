@@ -716,6 +716,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Prefix = operation.Bool(field, "prefix"),
                     Type = types is null ? null : string.Join(",", types),
                     Locale = operation.String(field, "locale"),
+                    Where = WhereOf(operation, field),
                     Limit = operation.Int(field, "first"),
                     Cursor = operation.String(field, "after"),
                     Selection = select,

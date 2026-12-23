@@ -349,6 +349,12 @@ public sealed record SearchQuery(
     /// null to match it as a whole word.
     /// </summary>
     public SearchPrefix.Split? Prefix { get; init; }
+
+    /// <summary>
+    /// A listing's filter, applied to the document before candidates are ranked, in every search mode: a hit outside it
+    /// isn't chosen as a candidate.
+    /// </summary>
+    public Predicate? Where { get; init; }
 }
 
 /// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#search).</summary>

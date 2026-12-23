@@ -537,15 +537,57 @@ public sealed class RedirectTests
     [InlineData("/archive?page=1")]
     [InlineData("/archive#top")]
     [InlineData("/old/*?x=1")]
-    public async Task A_redirect_from_a_query_or_fragment_is_refused(string from)
+    public async Task A_redirect_from_a_query_or_fragment_warns_on_a_draft_and_is_refused_when_published(string from)
     {
         await using var host = await Routes.StartAsync();
-        var redirect = await Entries.CreateAsync(host, Redirect(from, Href("https://example.com")));
+        var created = (await host.Authoring.PostJson("entries", Redirect(from, Href("https://example.com")))).Expect(HttpStatusCode.Created);
+        var redirect = (string)created.Json["entry"]!["id"]!;
+        var warning = Assert.Single(created.Json["warnings"]!.AsArray())!;
+        Assert.Equal("fieldInvalid", (string?)warning["code"]);
+        Assert.Equal("/fields/from", (string?)warning["path"]);
+        Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)warning["message"], StringComparison.Ordinal);
+        Assert.EndsWith("(enforced when publishing)", (string?)warning["message"], StringComparison.Ordinal);
+
+        var updated = (await host.Authoring.PatchJson($"entries/{redirect}", new JsonObject { ["set"] = new JsonObject { ["from"] = from } })).Expect(HttpStatusCode.OK);
+        Assert.Contains(updated.Json["warnings"]!.AsArray(), w => (string?)w!["path"] == "/fields/from");
+
+        var plan = (JsonObject)JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "9b0c6a6c-8f16-4d2f-8c43-7e58b0e1c3a1", "changeset": { "title": "Redirect" },
+              "steps": [ { "create": "redirect", "key": "old", "site": "main", "fields": { "from": "{{from}}", "to": { "kind": "external", "href": "https://example.com" } } } ],
+              "publish": false
+            }
+            """)!;
+        foreach (var dryRun in new[] { true, false })
+        {
+            var applied = (await host.Authoring.PostJson($"plans/apply{(dryRun ? "?dryRun=true" : "")}", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+            var planned = Assert.Single(applied["warnings"]!.AsArray())!;
+            Assert.Equal("fieldInvalid", (string?)planned["code"]);
+            Assert.Equal("/steps/0/fields/from", (string?)planned["path"]);
+            Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)planned["message"], StringComparison.Ordinal);
+        }
 
         var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/from")!;
         Assert.Equal("fieldInvalid", (string?)error["code"]);
         Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_published_redirect_stored_with_a_query_can_be_edited_and_published_without_it()
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        var redirect = await Entries.CreateAndPublishAsync(host, Redirect("/archive", Href("https://example.com/archive")));
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.versions SET data = jsonb_set(data, '{from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+
+        var updated = (await host.Authoring.PatchJson($"entries/{redirect}", new JsonObject { ["set"] = new JsonObject { ["from"] = "/archive" } })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(updated["warnings"]!.AsArray());
+        await Routes.PublishAsync(host, redirect);
+        Assert.Equal(("https://example.com/archive", 301), await Routes.RedirectAsync(host, "/archive"));
     }
 
     [Fact]

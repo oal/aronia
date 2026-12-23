@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Config;
 using Aronia.Cli.Host;
@@ -212,108 +213,206 @@ public sealed class DevCommandTests
     }
 
     [Fact]
-    public async Task Dev_reset_confirmation_declines_changes_nothing_and_accepts()
+    public async Task Dev_reset_in_a_pipe_and_for_an_agent_stops_with_the_command_and_changes_nothing()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-confirm-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            var pipe = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web", "--no-seed");
+            Assert.Equal(6, pipe.Exit);
+            var problem = pipe.Envelope["error"]!.AsObject();
+            Assert.Equal(("needs_confirmation", "confirmTokenRequired"), ((string?)problem["code"], (string?)problem["reason"]));
+            var token = (string?)problem["details"]!["confirmToken"];
+            Assert.StartsWith("arc_", token, StringComparison.Ordinal);
+            Assert.False((bool?)problem["details"]!["dryRun"]!["counted"]);
+            Assert.Equal(12L, (long?)problem["details"]!["dryRun"]!["bytes"]);
+            Assert.Equal($"aronia dev --reset --no-web --no-seed --confirm {token}", (string?)problem["fix"]!["command"]);
+            Assert.Contains("loses all content, local users, passkeys and API tokens", pipe.Error, StringComparison.Ordinal);
+            Assert.Contains($"{database} (12 bytes)", pipe.Error, StringComparison.Ordinal);
+            Assert.Equal("old database", File.ReadAllText(database));
+
+            var agent = await RunDevAsync(project, configDir, terminal: true, input: "y\n", agent: true, "dev", "--reset", "--no-web");
+            Assert.Equal(6, agent.Exit);
+            Assert.Contains("fix:  aronia dev --reset --no-web --confirm arc_", agent.Error, StringComparison.Ordinal);
+            Assert.DoesNotContain("Reset the database? [y/N]", agent.Error, StringComparison.Ordinal);
+            Assert.Equal("old database", File.ReadAllText(database));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dev_reset_fix_command_keeps_options_and_the_token_is_single_use_because_reset_changes_the_state()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-use-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            var first = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web", "--no-seed");
+            var fix = (string?)first.Envelope["error"]!["fix"]!["command"];
+            Assert.NotNull(fix);
+            var args = fix.Split(' ').Skip(1).ToArray();
+            Assert.Equal(["dev", "--reset", "--no-web", "--no-seed", "--confirm"], args[..5]);
+
+            // The fix works and resets the file; the host then can't start here (there is no project to watch), which doesn't undo the reset.
+            _ = await RunDevAsync(project, configDir, terminal: false, input: "", args);
+            Assert.False(File.Exists(database));
+
+            var again = await RunDevAsync(project, configDir, terminal: false, input: "", args);
+            Assert.Equal(5, again.Exit);
+            Assert.Equal(("conflict", "approvalStale"), ((string?)again.Envelope["error"]!["code"], (string?)again.Envelope["error"]!["reason"]));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dev_reset_token_is_refused_after_the_file_changed_for_another_database_and_when_expired()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-token-").FullName;
+        var other = Directory.CreateTempSubdirectory("aronia-dev-other-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            var first = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web");
+            var token = (string?)first.Envelope["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(token);
+            File.WriteAllText(database, "changed");
+            var changed = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--confirm", token, "--no-web");
+            Assert.Equal(5, changed.Exit);
+            Assert.Equal(("conflict", "approvalStale"), ((string?)changed.Envelope["error"]!["code"], (string?)changed.Envelope["error"]!["reason"]));
+            Assert.Equal("changed", File.ReadAllText(database));
+
+            var second = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web");
+            var fresh = (string?)second.Envelope["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(fresh);
+            var otherDatabase = MakeSqliteProject(other);
+            var wrong = await RunDevAsync(other, configDir, terminal: false, input: "", "dev", "--reset", "--confirm", fresh, "--no-web");
+            Assert.Equal(1, wrong.Exit);
+            Assert.Equal(("usage", "badConfirmToken"), ((string?)wrong.Envelope["error"]!["code"], (string?)wrong.Envelope["error"]!["reason"]));
+            Assert.Equal("old database", File.ReadAllText(otherDatabase));
+
+            var facts = await DevReset.ProbeAsync(null, "unused", database, TestContext.Current.CancellationToken);
+            var old = DevReset.IssueToken(facts, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - DevReset.LifetimeSeconds - 1);
+            var expired = Assert.Throws<CliProblemException>(() => DevReset.ValidateToken(old, facts, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            Assert.Equal(("usage", "badConfirmToken"), (expired.Problem.Code, expired.Problem.Reason));
+            Assert.Contains("expired", expired.Problem.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(other, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dev_reset_on_a_terminal_asks_with_the_path_and_size_and_declines_or_accepts()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-terminal-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            var declined = await RunDevAsync(project, configDir, terminal: true, input: "n\n", "dev", "--reset", "--no-web");
+            Assert.Equal(130, declined.Exit);
+            Assert.Contains("error: Not confirmed; nothing changed.", declined.Error, StringComparison.Ordinal);
+            Assert.Contains("Reset the database? [y/N]", declined.Error, StringComparison.Ordinal);
+            Assert.Contains($"{database} (12 bytes)", declined.Error, StringComparison.Ordinal);
+            Assert.Equal("old database", File.ReadAllText(database));
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var yes = Context(project, configDir, terminal: true, input: "y\n", stdout, stderr);
+            var facts = await DevReset.ProbeAsync(null, "unused", database, TestContext.Current.CancellationToken);
+            Assert.Null(await DevReset.AuthorizeAsync(yes, new CliOutput(yes, OutputFormat.Text), CliOutput.Log(yes), facts, dryRun: false, confirm: null,
+                TestContext.Current.CancellationToken));
+            Assert.Contains("Reset the database? [y/N]", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Contains($"{database} (12 bytes)", stderr.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Dev_reset_for_a_missing_sqlite_file_says_so_and_still_requires_confirmation()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-missing-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            File.Delete(database);
+            var run = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web");
+            Assert.Equal(6, run.Exit);
+            Assert.Equal(0L, (long?)run.Envelope["error"]!["details"]!["dryRun"]!["bytes"]);
+            Assert.Contains($"{database} (0 bytes; the file doesn't exist yet)", run.Error, StringComparison.Ordinal);
+            Assert.False(File.Exists(database));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    private sealed record DevRun(int Exit, string Out, string Error)
+    {
+        public JsonObject Envelope => JsonNode.Parse(Out.Trim().Split('\n')[^1])!.AsObject();
+
+        public JsonNode? Data => Envelope["data"];
+    }
+
+    private static async Task<DevRun> RunDevAsync(string project, string configDir, bool terminal, string input, params string[] args) =>
+        await RunDevAsync(project, configDir, terminal, input, agent: false, args);
+
+    private static async Task<DevRun> RunDevAsync(string project, string configDir, bool terminal, string input, bool agent, params string[] args)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var folder = Directory.CreateTempSubdirectory("aronia-dev-confirm-").FullName;
-        try
-        {
-            var context = new CliContext
-            {
-                Out = stdout,
-                Error = stderr,
-                IsTerminal = true,
-                IsInteractive = true,
-                In = new StringReader("n\n"),
-                WorkingDirectory = folder,
-                GetEnvironmentVariable = name => name == "ARONIA_AGENT" ? "0" : null,
-            };
-            var problem = (await Assert.ThrowsAsync<CliProblemException>(() =>
-                DevCommand.ConfirmResetAsync(context, CliOutput.Log(context), TestContext.Current.CancellationToken))).Problem;
-            Assert.Equal("cancelled", problem.Code);
-            Assert.Equal("notConfirmed", problem.Reason);
-            Assert.Contains("nothing changed", problem.Message, StringComparison.Ordinal);
-            Assert.Contains("loses local users", stderr.ToString(), StringComparison.Ordinal);
-            Assert.Equal("", stdout.ToString());
-
-            using var accepted = new StringWriter();
-            var yes = new CliContext
-            {
-                Out = TextWriter.Null,
-                Error = accepted,
-                IsTerminal = true,
-                IsInteractive = true,
-                In = new StringReader("y\n"),
-                WorkingDirectory = folder,
-                GetEnvironmentVariable = name => name == "ARONIA_AGENT" ? "0" : null,
-            };
-            await DevCommand.ConfirmResetAsync(yes, CliOutput.Log(yes), TestContext.Current.CancellationToken);
-            Assert.Contains("loses local users", accepted.ToString(), StringComparison.Ordinal);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+        var context = Context(project, configDir, terminal, input, stdout, stderr, agent);
+        var exit = await AroniaCli.RunAsync(args, context, TestContext.Current.CancellationToken);
+        return new DevRun(exit, stdout.ToString(), stderr.ToString());
     }
 
-    [Fact]
-    public void Dev_reset_with_no_sqlite_file_yet_is_already_empty()
+    private static CliContext Context(string project, string configDir, bool terminal, string input, TextWriter stdout, TextWriter stderr, bool agent = false) => new()
     {
-        var folder = Directory.CreateTempSubdirectory("aronia-dev-missing-").FullName;
-        try
-        {
-            File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "dev": { "host": "Site.Cms" } }""");
-            var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
-            File.WriteAllText(Path.Combine(host, "appsettings.Development.json"), """
-                { "ConnectionStrings": { "aronia": "Data Source=data/aronia.db" } }
-                """);
-            var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
-            var config = ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), context);
+        Out = stdout,
+        Error = stderr,
+        IsTerminal = terminal,
+        IsInteractive = terminal,
+        In = new StringReader(input),
+        WorkingDirectory = project,
+        ProcessPath = "/usr/local/bin/aronia",
+        GetEnvironmentVariable = name => name switch { "ARONIA_CONFIG_DIR" => configDir, "ARONIA_AGENT" => agent ? "1" : "0", _ => null },
+    };
 
-            var file = DevCommand.SqliteDatabasePath(context, config);
-            Assert.Equal(Path.Combine(host, "data", "aronia.db"), file);
-            DevCommand.ResetSqliteFile(CliOutput.Log(context), file);
-            Assert.False(File.Exists(file));
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void Dev_reset_refuses_a_sqlite_file_reached_through_a_symlink_outside_the_project()
+    private static string MakeSqliteProject(string folder)
     {
-        var folder = Directory.CreateTempSubdirectory("aronia-dev-link-").FullName;
-        var outside = Directory.CreateTempSubdirectory("aronia-dev-link-outside-").FullName;
-        try
-        {
-            File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """{ "dev": { "host": "Site.Cms" } }""");
-            var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
-            var data = Directory.CreateDirectory(Path.Combine(host, "data")).FullName;
-            var target = Path.Combine(outside, "real.db");
-            File.WriteAllText(target, "old");
-            File.CreateSymbolicLink(Path.Combine(data, "aronia.db"), target);
-            var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder };
-            var config = ProjectConfig.Load(Path.Combine(folder, ProjectConfig.FileName), context);
-
-            var problem = Assert.Throws<CliProblemException>(() => DevCommand.SqliteDatabasePath(context, config)).Problem;
-            Assert.Equal("badConfig", problem.Reason);
-            Assert.Contains("outside the project", problem.Message, StringComparison.Ordinal);
-            Assert.True(File.Exists(target));
-
-            // A link through a folder that is a link itself.
-            File.Delete(Path.Combine(data, "aronia.db"));
-            Directory.CreateSymbolicLink(Path.Combine(data, "inner"), outside);
-            File.CreateSymbolicLink(Path.Combine(data, "aronia.db"), "inner/real.db");
-            Assert.Contains("outside the project", Assert.Throws<CliProblemException>(() => DevCommand.SqliteDatabasePath(context, config)).Problem.Message, StringComparison.Ordinal);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outside, recursive: true);
-        }
+        File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """
+            { "environments": { "local": { "url": "http://localhost:5180" } }, "dev": { "host": "Site.Cms", "storage": "sqlite" } }
+            """);
+        var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
+        Directory.CreateDirectory(Path.Combine(host, "data"));
+        File.WriteAllText(Path.Combine(host, "appsettings.Development.json"), """
+            { "ConnectionStrings": { "aronia": "Data Source=data/aronia.db" } }
+            """);
+        var file = Path.Combine(host, "data", "aronia.db");
+        File.WriteAllText(file, "old database");
+        return file;
     }
 
     private static string WithHash(string skillMd, string reference)
