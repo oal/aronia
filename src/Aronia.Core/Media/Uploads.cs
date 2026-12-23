@@ -225,7 +225,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                 if (info.HasLocation)
                 {
                     // The location goes before the bytes are stored anywhere: the stripped file is the blob.
-                    var clean = path + ".clean";
+                    var clean = Clean(path);
                     try
                     {
                         await _gate.RunAsync(() => { images.StripMetadata(path, mediaType, clean); return true; }, cancellationToken).ConfigureAwait(false);
@@ -259,6 +259,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             if (!completed)
             {
                 File.Delete(path);
+                File.Delete(Clean(path));
             }
         }
 
@@ -270,6 +271,9 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             return n;
         }
     }
+
+    /// <summary>Where a staged image is written without its metadata, before it replaces it.</summary>
+    private static string Clean(string path) => path + ".clean";
 
     private ProblemException StagingFailed(Exception exception, string path)
     {

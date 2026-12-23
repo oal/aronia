@@ -723,7 +723,7 @@ decompression-bomb checks):
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
   `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), refuses an image made of too many parts (below), reads an image's header (no decoding) and refuses one over
   `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has coordinates (the
-  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). Coordinates are EXIF's GPS latitude and
+  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`; no copy stays behind when that fails partway). Coordinates are EXIF's GPS latitude and
   longitude, XMP's GPS properties (UTF-8 or UTF-16, and the same names in a content credential's JSON or CBOR), and the position of a
   video a phone keeps behind a photo; empty ones don't count. The name of a place (a city, a country, a sublocation) is text someone wrote for the photo, not
   a coordinate, and an image without coordinates is stored byte for byte. Metadata that a file has in parts is put together
