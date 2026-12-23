@@ -757,11 +757,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
   ([09](09-security.md#visibility-m20)). It is checked both ways: publishing the referrer, and narrowing a target that
   live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
-  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
+  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)). A step that makes
+  a reference required (or a retired field holding one writable again) lists the published entries whose reference
+  publishing would then refuse, judging the visibilities as the plan leaves them.
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
   a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
-  lists the published entries whose target isn't live, [04](04-schema.md#schema-migrations); the
+  lists the published entries whose required reference publishing would then refuse: its target isn't live, or has fewer readers
+  than the entry that holds it, [04](04-schema.md#schema-migrations); the
   index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
