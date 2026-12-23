@@ -74,6 +74,15 @@ public sealed record RestoreVersion(int? Slot, int Entry, int Part, int Index) :
 /// </summary>
 public sealed record Discard(int? Slot, int Entry, int? Part) : Command;
 
+/// <summary>
+/// drafts.checkpoint: a version of each draft a layer has of the invariant part and a variant (Part 1: en, 2: nb). It changes
+/// no content.
+/// </summary>
+public sealed record Checkpoint(int? Slot, int Entry, int Part) : Command;
+
+/// <summary>changesets.update: another title, which only a changeset whose content can still change takes.</summary>
+public sealed record RenameChangeset(int Slot) : Command;
+
 /// <summary>changesets.addEntry with move: the shared draft's parts fork into the changeset and the shared draft is discarded.</summary>
 public sealed record MoveIn(int Slot, int Entry) : Command;
 
@@ -142,10 +151,14 @@ public static class Programs
 
     private static readonly Gen<Command> MoveCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveIn(c, e));
 
+    private static readonly Gen<Command> RenameCommand = Slot.Select(c => (Command)new RenameChangeset(c));
+
     /// <summary>Mostly the other editor, so the writer's writes meet their leases; sometimes the writer's user through another client.</summary>
     private static readonly Gen<int> Actor = Gen.Frequency((1, Gen.Const(0)), (3, Gen.Const(1)), (1, Gen.Const(2)));
 
     private static readonly Gen<int> Variant = Gen.Int[1, 2];
+
+    private static readonly Gen<Command> CheckpointCommand = Gen.Select(Layer, Entry, Variant, (c, e, p) => (Command)new Checkpoint(c, e, p));
 
     private static readonly Gen<Command> LeaseCommand = Gen.Select(Actor, Layer, Entry, Variant, Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))))
         .Select(t => (Command)new TakeLease(t.Item1, t.Item2, t.Item3, t.Item4, t.Item5));
@@ -190,6 +203,8 @@ public static class Programs
         (2, Gen.Select(Layer, Entry, Part, Gen.Int[0, 7], (c, e, p, i) => (Command)new RestoreVersion(c, e, p, i))),
         (2, DiscardCommand),
         (2, MoveCommand),
+        (2, CheckpointCommand),
+        (1, RenameCommand),
         (2, Slot.Select(c => (Command)new CreateIn(c))),
         (2, Gen.Select(Slot, Gen.Int[0, 2], Gen.Int[0, Texts.Length - 1], (c, k, t) => (Command)new SharedOnly(c, k, t))),
         (4, LeaseCommand),
@@ -251,9 +266,11 @@ public static class Programs
         (1, Slot.Select(c => (Command)new Unschedule(c))),
         (1, DiscardCommand),
         (1, MoveCommand),
+        (1, CheckpointCommand),
+        (1, RenameCommand),
         (1, Slot.Select(c => (Command)new CreateIn(c))));
 
-    private static bool TouchesSlots(Command c) => c is Schedule or Unschedule or PublishChangeset or AbandonChangeset or RequestReview;
+    private static bool TouchesSlots(Command c) => c is Schedule or Unschedule or PublishChangeset or AbandonChangeset or RequestReview or RenameChangeset;
 
     /// <summary>
     /// A round: two to four commands at once (at most one schedule, so the due order is the order they were sent), a few

@@ -101,6 +101,15 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
         var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i]).ToList();
         var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign, AssistantWriter = assistantWriter };
+        foreach (var e in foreign)
+        {
+            // Their own shared draft, which the writer reads and may do nothing with.
+            await SendAsync(HttpMethod.Patch, $"entries/{entries[e]}", new JsonObject
+            {
+                ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["summary"] = Programs.Texts[0] },
+            }, HttpStatusCode.OK, host.Authoring);
+            model.Set(null, e, 1, "summary", Programs.Texts[0]);
+        }
         var changesets = new Guid[Programs.Changesets];
         for (var c = 0; c < changesets.Length; c++)
         {
@@ -203,6 +212,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
         }
     }
+
+    private static JsonObject CheckpointBody(Checkpoint c) => new() { ["locale"] = NoteModel.PartLocales[c.Part] };
+
+    private static JsonObject RenameBody() => new() { ["title"] = $"Property run {Guid.NewGuid():N}" };
 
     private static JsonObject SetManyBody(SetMany s) => new()
     {
@@ -389,6 +402,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         RestoreIn r => r.Slot,
         Discard d => d.Slot,
         MoveIn m => m.Slot,
+        Checkpoint c => c.Slot,
+        RenameChangeset r => r.Slot,
         CreateIn c => c.Slot,
         _ => null,
     };
@@ -448,6 +463,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
             Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
             MoveIn m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true }),
+            Checkpoint c => (HttpMethod.Post, $"entries/{entries[c.Entry]}/checkpoints", Target(c.Slot, CheckpointBody(c))),
+            RenameChangeset r => (HttpMethod.Patch, $"changesets/{changesets[r.Slot]}", RenameBody()),
             CreateIn c => (HttpMethod.Post, "entries", Scratch(changesets[c.Slot])),
             RunDue or Tick => null,
             ResolveAll r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/conflicts", ResolveBody(r, Conflicted(model, r)!, changesets)),
@@ -494,6 +511,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Discard(d.Slot, d.Entry, d.Part);
             case MoveIn m:
                 return model.MoveIn(m.Slot, m.Entry);
+            case Checkpoint c:
+                return model.Checkpoint(c.Slot, c.Entry, c.Part);
+            case RenameChangeset r:
+                return model.Rename(r.Slot);
             case CreateIn c:
                 return model.CreateIn(c.Slot);
             default:
@@ -616,6 +637,16 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                     reason, leased);
                 break;
             }
+            case Checkpoint c:
+            {
+                var body = CheckpointBody(c);
+                Target(c.Slot, body);
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[c.Entry]}/checkpoints", body, model.Checkpoint(c.Slot, c.Entry, c.Part));
+                break;
+            }
+            case RenameChangeset r:
+                await ExpectAsync(HttpMethod.Patch, $"changesets/{changesets[r.Slot]}", RenameBody(), model.Rename(r.Slot));
+                break;
             case CreateIn c:
                 await ExpectAsync(HttpMethod.Post, "entries", Scratch(changesets[c.Slot]), model.CreateIn(c.Slot));
                 break;
