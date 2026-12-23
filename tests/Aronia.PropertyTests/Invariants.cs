@@ -175,8 +175,8 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     /// The layers' own mounts that differ, either way, from the ones that follow from what each layer drafts. Its mount is the
     /// page its settings point to (as drafted there, else as published), at the path that page has in the layer, and it has a
     /// row unless that is the published mount: the same page at the same path (another page at that path has one, #292).
-    /// Where the page has no path in the layer, or its settings point to none, a row without a path hides a published mount;
-    /// it names the page, else the settings.
+    /// Where the page has no path in the layer (a route without one there says so, #425), or its settings point to none, a row
+    /// without a path hides a published mount, and there is no row where none is published; it names the page, else the settings.
     /// </summary>
     internal const string LayerMountsSql = """
         WITH pointed AS (
@@ -188,10 +188,10 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             LEFT JOIN aronia.published_documents p ON p.entry_id = s.id AND p.locale = k.locale
             WHERE s.type = 'settings'
         ), placed AS (
-            SELECT v.*, coalesce(
+            SELECT v.*, nullif(coalesce(
                 (SELECT r.path FROM aronia.draft_routes r WHERE r.layer_id = v.layer_id AND r.locale = v.locale AND r.site_id = v.site_id AND CAST(r.entry_id AS text) = v.page AND r.kind = 'canonical'
                  ORDER BY r.derived_from IS NOT NULL LIMIT 1),
-                (SELECT r.path FROM aronia.routes r WHERE CAST(r.entry_id AS text) = v.page AND r.locale = v.locale AND r.site_id = v.site_id AND r.kind = 'canonical')) AS path
+                (SELECT r.path FROM aronia.routes r WHERE CAST(r.entry_id AS text) = v.page AND r.locale = v.locale AND r.site_id = v.site_id AND r.kind = 'canonical')), '') AS path
             FROM pointed v
         ), expected AS (
             SELECT w.layer_id, w.site_id, w.locale, coalesce(w.path, '') AS path, coalesce(w.page, w.settings) AS entry, 'mount:settings.newsPage' AS anchor
