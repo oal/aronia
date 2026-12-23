@@ -149,6 +149,7 @@ export function ComparePicker({ entries, selected, onSelect, reviewed, wording =
           options={pageOptions}
         />
       ) : null}
+      {pages === null ? <p className="compare-pages-note muted">{t("compare.pages.loading")}</p> : null}
       <p className="compare-picker-progress muted" data-testid="compare-progress">
         {t(looked ? "compare.looked.progress" : "compare.progress", { done: ticked, count: entries.length })}
       </p>

@@ -67,8 +67,8 @@ async function frameOf(side: "before" | "after"): Promise<HTMLIFrameElement> {
 const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 const sent = (iframe: HTMLIFrameElement, type: string) => siteOf(iframe).postMessage.mock.calls.map((c) => c[0] as { type: string; [key: string]: unknown }).filter((m) => m.type === type);
 
-function fromSite(iframe: HTMLIFrameElement, data: Json) {
-  act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin: SITE_ORIGIN, source: siteOf(iframe) as unknown as Window })));
+function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN) {
+  act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin, source: siteOf(iframe) as unknown as Window })));
 }
 const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare"]): Json => ({ type: "aronia:ready", version: 2, path, features });
 const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 40, height: 100 };
@@ -254,6 +254,193 @@ describe("the compare route", () => {
     await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/approve`)).toBe(true));
     const call = fake.calls.find((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/approve`)!;
     expect(call.body).toEqual({ contentHash: "c0ffee", comment: "Checked on the pages" });
+  });
+});
+
+describe("picking an entry whose pages aren't known yet (#458)", () => {
+  const EVENTS = "https://events.example.org/__aronia/preview?path=/#token={token}";
+  const GARDEN = "/garden-talk-in-april";
+  /** What Board members is here: an entry without a page of its own, shown on Garden talk's page, on none, or on another site's. */
+  type Board = "used" | "nowhere" | "events" | "own";
+  /** The route with Garden talk's page showing in both frames; what is read of the other entries waits for `answer`. */
+  async function openHeld(board: Board = "own") {
+    const review = compareHost(CS);
+    const answers = new Map<string, () => void>();
+    const gates = new Map([ids.board, ids.springHours].map((id): [string, Promise<void>] => [id, new Promise<void>((resolve) => answers.set(id, resolve))]));
+    const site = (id: string, preview: string): Json => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, preview });
+    const fake = fakeHost(async (call) => {
+      const path = pathOf(call);
+      if (path === "/api/authoring/v1/sites") return { status: 200, body: { items: [site("main", PREVIEW), site("events", EVENTS)] } };
+      const read = /^\/api\/authoring\/v1\/entries\/([^/]+)(\/references)?$/.exec(path);
+      // The rail's reads: an entry in the changeset, and where it is used.
+      if (read && gates.has(read[1]!) && (read[2] || call.path.includes("changeset="))) await gates.get(read[1]!);
+      if (read?.[1] === ids.board && board !== "own") {
+        if (!read[2]) return { status: 404, body: { code: "not_found", title: "No entry has that id here.", status: 404, reason: "entryNotFound" } };
+        if (board === "nowhere") return { status: 200, body: { items: [], next: null } };
+        const sys = { title: "Garden talk in April", url: board === "events" ? "/agenda" : GARDEN };
+        const summary = { id: ids.gardenTalk, type: "eventPage", locale: "en", ...sys, status: "published", site: board === "events" ? "events" : "main", locales: ["en"], parent: null, updatedAt: "2026-11-29T10:00:00Z" };
+        const row = { from: { id: ids.gardenTalk, type: "eventPage", sys }, to: { id: ids.board, type: "landingPage", sys: { title: "Board members", url: null } }, locale: "en", path: "host", kind: "reference", required: false, published: true, draft: true, summary };
+        return { status: 200, body: { items: [row], next: null } };
+      }
+      return review(call);
+    });
+    const router = memoryRouter(at());
+    render(
+      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    const before = await frameOf("before");
+    const after = await frameOf("after");
+    fromSite(before, ready(GARDEN));
+    fromSite(after, ready(GARDEN));
+    await waitFor(() => expect(reveals(after)).toEqual([ids.gardenTalk]));
+    return { router, before, after, answer: (id: string) => act(async () => answers.get(id)!()) };
+  }
+  const reveals = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => "entry" in m).map((m) => m["entry"]);
+  const frameNow = (side: "before" | "after") => within(screen.getByTestId(`compare-frame-${side}`)).queryByTestId("preview-frame");
+  const pathOfFrame = async (side: "before" | "after") => new URL((await frameOf(side)).src).searchParams.get("path");
+  const loading = () => within(screen.getByTestId("compare-rail")).queryByText("Finding its pages…");
+  const drawer = () => screen.getByTestId("compare-drawer");
+  const search = (router: ReturnType<typeof memoryRouter>) => router.state.location.search as { entry?: string; path?: string };
+  async function pick(title: string) {
+    const button = screen.getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!;
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute("aria-current")).toBe("true"));
+  }
+
+  it("keeps both frames while they are read, and when the entry is on the page showing", async () => {
+    const { before, after, answer } = await openHeld("used");
+    const src = after.src;
+    await pick("Board members");
+    // Only the rail says it is loading; the drawer (and its tick) is the new entry's already.
+    expect(loading()).toBeTruthy();
+    expect(frameNow("before")).toBe(before);
+    expect(frameNow("after")).toBe(after);
+    expect(drawer().textContent).toContain("Board members");
+    fireEvent.click(within(drawer()).getByRole("checkbox"));
+    const boxes = within(screen.getByTestId("compare-rail")).getAllByRole("checkbox") as HTMLInputElement[];
+    await waitFor(() => expect(boxes.filter((b) => b.checked)).toHaveLength(1));
+    expect(Object.keys(readReviewed("ola@example.com", CS))).toEqual([ids.board]);
+    // Nothing is brought into view until the page is known to be the entry's.
+    expect(reveals(after)).toEqual([ids.gardenTalk]);
+    await answer(ids.board);
+    await waitFor(() => expect(reveals(after)).toEqual([ids.gardenTalk, ids.board]));
+    expect(reveals(before)).toEqual([ids.gardenTalk, ids.board]);
+    expect(loading()).toBeNull();
+    expect(frameNow("before")).toBe(before);
+    expect(frameNow("after")).toBe(after);
+    expect(after.src).toBe(src);
+    expect(after.dataset["ready"]).toBe("true");
+  });
+
+  it("goes to the entry's page once it is known, and brings the entry into view there only", async () => {
+    const { after, answer } = await openHeld();
+    await pick("Board members");
+    expect(await pathOfFrame("after")).toBe(GARDEN);
+    await answer(ids.board);
+    await waitFor(async () => expect(await pathOfFrame("before")).toBe("/board-members"));
+    expect(await pathOfFrame("after")).toBe("/about-us/board-members");
+    expect(reveals(after)).not.toContain(ids.board);
+    const now = await frameOf("after");
+    fromSite(now, ready("/about-us/board-members"));
+    await waitFor(() => expect(reveals(now)).toContain(ids.board));
+  });
+
+  it("ends at the last of quick picks, whatever is answered first", async () => {
+    const { router, after, answer } = await openHeld();
+    await pick("Spring opening hours");
+    await pick("Board members");
+    // The one passed by is answered: the frames stay, and why its page has no Before isn't said.
+    await answer(ids.springHours);
+    expect(loading()).toBeTruthy();
+    expect(frameNow("after")).toBe(after);
+    expect(screen.queryByTestId("compare-placeholder-before")).toBeNull();
+    await answer(ids.board);
+    await waitFor(async () => expect(await pathOfFrame("after")).toBe("/about-us/board-members"));
+    expect(await pathOfFrame("before")).toBe("/board-members");
+    expect(search(router).entry).toBe(ids.board);
+    expect(drawer().textContent).toContain("Board members");
+  });
+
+  it("goes back to an entry picked again while the other's page still loads", async () => {
+    const { answer } = await openHeld();
+    await pick("Board members");
+    await answer(ids.board);
+    await waitFor(async () => expect(await pathOfFrame("after")).toBe("/about-us/board-members"));
+    // The frames haven't said they show it yet.
+    await pick("Garden talk in April");
+    await waitFor(async () => expect(await pathOfFrame("after")).toBe(GARDEN));
+    expect(await pathOfFrame("before")).toBe(GARDEN);
+  });
+
+  it("counts what the frames say meanwhile for the entry picked: the page showing isn't its address, one gone to is", async () => {
+    const { router, after, answer } = await openHeld();
+    await pick("Board members");
+    // The page showing again (its overlay said so once more): not an address for Board members.
+    fromSite(after, ready(GARDEN));
+    expect(search(router)).toEqual({ entry: ids.board });
+    // The person goes to another page in After, and Before follows at once.
+    fromSite(after, ready("/contact"));
+    await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.board, path: "/contact" }));
+    await waitFor(async () => expect(await pathOfFrame("before")).toBe("/contact"));
+    expect(frameNow("after")).toBe(after);
+    // And back: the address follows, and stays there once the entry's pages are known.
+    fromSite(after, ready(GARDEN));
+    await waitFor(() => expect(search(router).path).toBe(GARDEN));
+    await answer(ids.board);
+    await waitFor(() => expect(loading()).toBeNull());
+    expect(search(router)).toMatchObject({ entry: ids.board, path: GARDEN });
+    expect(await pathOfFrame("before")).toBe(GARDEN);
+    expect(frameNow("after")).toBe(after);
+  });
+
+  it("keeps the page the person went to meanwhile when yet another entry is picked", async () => {
+    const { after } = await openHeld();
+    await pick("Board members");
+    fromSite(after, ready("/contact"));
+    await waitFor(async () => expect(await pathOfFrame("before")).toBe("/contact"));
+    await pick("Spring opening hours");
+    expect(loading()).toBeTruthy();
+    expect(await pathOfFrame("before")).toBe("/contact");
+    expect(frameNow("after")).toBe(after);
+  });
+
+  it("selects another entry clicked in a frame meanwhile, on the page showing", async () => {
+    const { router, after } = await openHeld();
+    await pick("Board members");
+    after.focus();
+    fromSite(after, { type: "aronia:focus", version: 2, entry: ids.springHours, locale: "en", path: "title" });
+    await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.springHours, path: GARDEN }));
+    expect(frameNow("after")).toBe(after);
+  });
+
+  it("says an entry is on no page once that is known", async () => {
+    const { after, answer } = await openHeld("nowhere");
+    await pick("Board members");
+    expect(frameNow("after")).toBe(after);
+    await answer(ids.board);
+    expect(await screen.findByText("No page to show")).toBeTruthy();
+    expect(screen.queryByTestId("compare-frame-after")).toBeNull();
+  });
+
+  it("opens a page of another site at that site's preview address, at the page itself", async () => {
+    PREVIEW_SUPPORT.set(supportKey(EVENTS, "events"), "compares");
+    const { router, answer } = await openHeld("events");
+    await pick("Board members");
+    await answer(ids.board);
+    await waitFor(async () => expect(new URL((await frameOf("after")).src).origin).toBe("https://events.example.org"));
+    expect(await pathOfFrame("after")).toBe("/agenda");
+    expect(await pathOfFrame("before")).toBe("/agenda");
+    // Another entry clicked there stays on that site, whatever site its own page is on.
+    const after = await frameOf("after");
+    fromSite(after, ready("/agenda"), "https://events.example.org");
+    after.focus();
+    fromSite(after, { type: "aronia:focus", version: 2, entry: ids.springHours, locale: "en", path: "title" }, "https://events.example.org");
+    await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.springHours, path: "/agenda", site: "events" }));
+    await answer(ids.springHours);
+    await waitFor(() => expect(loading()).toBeNull());
+    expect(frameNow("after")).toBe(after);
   });
 });
 
