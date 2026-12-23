@@ -201,12 +201,12 @@ public static class ReferenceExpander
                     known[id] = loaded.TryGetValue(id, out var entry) ? entry : new ReferencedEntry(id, "", null, null, false, null);
                 }
             }
-            var changed = false;
+            var more = false;
             foreach (var (set, values) in targets)
             {
-                changed |= Replace(schema, set, values, known, options);
+                more |= Replace(schema, set, values, known, options);
             }
-            if (!changed && wanted.Count == 0)
+            if (!more)
             {
                 return;
             }
@@ -265,12 +265,12 @@ public static class ReferenceExpander
         }
     }
 
-    /// <summary>Replaces what can be replaced with what is known. Returns whether anything changed.</summary>
+    /// <summary>Replaces what can be replaced with what is known. Returns whether that brought in a shared component's fields, which may hold references of their own.</summary>
     private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
     {
         // A shared component waits for a round that loads all its fields: a stub may have named its entry before.
         bool Waits(JsonValue shared) => !known.TryGetValue(Guid.Parse(shared.GetValue<string>()), out var entry) || !entry.Whole;
-        var changed = false;
+        var more = false;
         foreach (var site in ValueWalker.Fields(schema, set, values))
         {
             var key = site.Field.Key;
@@ -278,7 +278,6 @@ public static class ReferenceExpander
             {
                 case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value) && known.TryGetValue(Id(site.Value!), out var target):
                     site.Parent[key] = !target.Live && options.DropNotLive ? null : Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options);
-                    changed = true;
                     break;
                 case FieldKind.Refs when site.Value is JsonArray items && items.Any(IsStored):
                 {
@@ -298,14 +297,12 @@ public static class ReferenceExpander
                         }
                     }
                     site.Parent[key] = result;
-                    changed = true;
                     break;
                 }
                 case FieldKind.Link when site.Value is JsonObject link:
                     if ((string?)link["kind"] == "external" && !link.ContainsKey("url"))
                     {
                         site.Parent[key] = new JsonObject { ["kind"] = "external", ["href"] = link["href"]?.DeepClone(), ["url"] = link["href"]?.DeepClone() };
-                        changed = true;
                     }
                     else if ((string?)link["kind"] == "internal" && IsStored(link["ref"]) && known.TryGetValue(Id(link["ref"]!), out var linked))
                     {
@@ -318,7 +315,6 @@ public static class ReferenceExpander
                             ["url"] = LinkUrl(linked, (string?)link["query"], (string?)link["anchor"]),
                             ["locale"] = linked.Url is null ? null : linked.UrlLocale,
                         };
-                        changed = true;
                     }
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
@@ -328,7 +324,6 @@ public static class ReferenceExpander
                         {
                             node["sys"] = StubSys(richTarget);
                             attrs["url"] = LinkUrl(richTarget, (string?)attrs["query"], (string?)attrs["anchor"]);
-                            changed = true;
                         }
                     }
                     // A shared component node gets its entry's fields (or leaves the document when it isn't live).
@@ -348,8 +343,8 @@ public static class ReferenceExpander
                                     var componentType = schema.FindType((string?)attrs["componentType"] ?? "");
                                     attrs["fields"] = component.Fields is null ? null : componentType?.Upgrade(component.Fields) ?? (JsonObject)component.Fields.DeepClone();
                                     attrs["sys"] = SharedSys(component);
+                                    more = true;
                                 }
-                                changed = true;
                             }
                         }
                     }
@@ -359,34 +354,32 @@ public static class ReferenceExpander
                     {
                         break;
                     }
+                    more |= item.ContainsKey("ref");
                     site.Parent[key] = ExpandComponent(schema, item, known, options);
-                    changed = true;
                     break;
                 case FieldKind.Components when site.Value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
                 {
                     var result = new JsonArray();
-                    foreach (var item in items.OfType<JsonObject>())
+                    var stored = items.OfType<JsonObject>().ToList();
+                    items.Clear();
+                    foreach (var item in stored)
                     {
-                        if (!NeedsExpansion(item))
+                        if (!NeedsExpansion(item) || (item["ref"] is JsonValue pending && Waits(pending)))
                         {
-                            result.Add(item.DeepClone());
-                        }
-                        else if (item["ref"] is JsonValue pending && Waits(pending))
-                        {
-                            result.Add(item.DeepClone());
+                            result.Add((JsonNode)item);
                         }
                         else if (ExpandComponent(schema, item, known, options) is { } expanded)
                         {
+                            more |= item.ContainsKey("ref");
                             result.Add((JsonNode)expanded);
                         }
                     }
                     site.Parent[key] = result;
-                    changed = true;
                     break;
                 }
             }
         }
-        return changed;
+        return more;
     }
 
     /// <summary>
@@ -473,12 +466,15 @@ public static class ReferenceExpander
     {
         if (item["ref"] is not JsonValue shared)
         {
+            // Taken, not copied: the item is replaced by what is made of it, and a nested one would be copied once a level.
+            var fields = item["fields"];
+            item.Remove("fields");
             return new JsonObject
             {
                 ["key"] = item["key"]?.DeepClone(),
                 ["type"] = item["type"]?.DeepClone(),
                 ["sys"] = new JsonObject { ["ref"] = null },
-                ["fields"] = item["fields"]?.DeepClone() ?? new JsonObject(),
+                ["fields"] = fields ?? new JsonObject(),
             };
         }
         var id = Guid.Parse(shared.GetValue<string>());
