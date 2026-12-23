@@ -8,7 +8,7 @@ internal static class AroniaGraphQLSchema
 {
     public const string Sdl = """""
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:74aefe7b4595d1f7c89fa5e6aaf7cacd65d9234006ac13d44538341ff6d42d68). The model build writes it; don't edit it by hand.
+# manifest (sha256:295dbcdc9fb3ad22aacbda908c91c722e27245e1faa9af563ffacd0a9c95cf65). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -114,8 +114,14 @@ type Redirect {
   locale: String
 }
 
-"What resolve returns: an entry, or a redirect."
-union ResolveResult = EntryRoute | Redirect
+"A path that is gone for good (410): the front end answers with its not-found page and status 410."
+type Gone {
+  "The locale of the path."
+  locale: String!
+}
+
+"What resolve returns: an entry, a redirect, or gone for good (410)."
+union ResolveResult = EntryRoute | Redirect | Gone
 
 "Where the next page starts (endCursor, given to after) and whether there is one."
 type PageInfo {
@@ -488,7 +494,7 @@ enum SearchMode {
 }
 
 type Query {
-  "The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect."
+  "The catch-all route: the entry published at a path (in locale, required with a host per locale), a redirect, or gone for good (410)."
   resolve(site: String, path: String!, locale: String): ResolveResult
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry

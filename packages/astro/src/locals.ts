@@ -22,6 +22,8 @@ export interface AroniaLocals<S extends SchemaShape> {
    * like any other: `id`, `type` and `locale` are safe to compare, but a text value needs `stegaClean`.
    */
   page: ResolvedEntry<PageEntry<S>, LocaleOf<S>> | null;
+  /** Whether the request's path is gone for good (410): its 404 page mustn't count it as a missing address. */
+  gone?: boolean;
   /** The request's tag collector: every read through `client` adds its cache tags. */
   tags: TagCollector & { readonly tags: readonly string[] };
   /**
@@ -69,4 +71,10 @@ export function pageOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<S>
 export function setPage(locals: object, page: ResolvedEntry<AnyEntry> | null): void {
   const aronia = (locals as { aronia?: { page?: ResolvedEntry<AnyEntry> | null } }).aronia;
   if (aronia) aronia.page = page;
+}
+
+/** Marks the request's path as gone for good (410), so the not-found page doesn't count it as missing. */
+export function setGone(locals: object): void {
+  const aronia = (locals as { aronia?: { gone?: boolean } }).aronia;
+  if (aronia) aronia.gone = true;
 }

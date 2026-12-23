@@ -8,9 +8,9 @@ interface Props {
 }
 
 const { missing = false } = Astro.props;
-const { page, preview } = Astro.locals.aronia ?? { page: null, preview: null };
+const { page, preview, gone } = Astro.locals.aronia ?? { page: null, preview: null };
 ---
-{!preview && (missing ? <aronia-statistics missing /> : page && <aronia-statistics entry={page.entry.id} locale={page.entry.locale} />)}
+{!preview && (missing ? !gone && <aronia-statistics missing /> : page && <aronia-statistics entry={page.entry.id} locale={page.entry.locale} />)}
 
 <script>
   import "@aronia-cms/client/statistics-element";

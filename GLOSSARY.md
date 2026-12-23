@@ -282,10 +282,16 @@ can have it.
 _Avoid_: Blocked URL, system route, reserved slug
 
 **Redirect**:
-A route that sends a path elsewhere: kept from route history when a page's path changes, or declared by an entry of
-the built-in `Redirect` type. A **prefix redirect** sends everything under a path to the same rest under another one
-(what moving an anchor leaves behind).
+A route that sends a path elsewhere or answers that it is gone for good: kept from route history when a page's path
+changes, or declared by an entry of the built-in `Redirect` type. A **prefix redirect** sends everything under a path
+to the same rest under another one (what moving an anchor leaves behind).
 _Avoid_: Rewrite, alias (for the stored record), 301 (as a noun)
+
+**Gone**:
+A path a manual `Redirect` entry declares gone for good with status 410 and no target: `resolve` answers
+`{ kind: "gone", locale }` and a front end answers HTTP 410 with its not-found page. It is not the 404 with reason
+`gone` that route history gives for a page that isn't live any more.
+_Avoid_: Deleted, missing, not found
 
 **Slug**:
 The localized URL segment a page contributes to its route.

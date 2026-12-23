@@ -1646,7 +1646,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     continue;
                 }
                 Expect(resolved.Status == HttpStatusCode.OK, $"Resolving the redirect '{path}' answered {(int)resolved.Status}.");
-                if ((string?)resolved.Json?["kind"] == "entry")
+                if ((string?)resolved.Json?["kind"] is "entry" or "gone")
                 {
                     continue;
                 }

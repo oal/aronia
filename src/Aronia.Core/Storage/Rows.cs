@@ -171,8 +171,14 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>The anchor's full path, for an anchored route.</summary>
     public string? AnchorPath { get; init; }
 
-    /// <summary>A redirect's or fallback route's status (301, 302, …).</summary>
+    /// <summary>The status of a 410 Gone route (a manual redirect with <see cref="RouteRow.GoneStatus"/>).</summary>
+    public const int GoneStatus = 410;
+
+    /// <summary>A redirect's or fallback route's status (301, 302, … or 410 for a manual redirect that is gone).</summary>
     public int? Status { get; init; }
+
+    /// <summary>Whether this is a manual redirect that answers 410 Gone instead of sending visitors elsewhere.</summary>
+    public bool IsGone => SourceEntryId is not null && Status == GoneStatus;
 
     /// <summary>A redirect's target URL when it isn't an entry's current URL.</summary>
     public string? Location { get; init; }

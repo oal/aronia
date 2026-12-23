@@ -255,7 +255,7 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 | `Image`, `Video`, `Audio`, `File` | Asset types |
 | `ITerm<T>` | The interface for taxonomy term types (`Tag`, `Category`, …), with an optional parent term |
 | `Menu` | A site singleton per menu key, holding `Components<MenuItem>` (a `Link`, a label and nested items). Labels are localized like any field. |
-| `Redirect` | A manual redirect: a from-path or pattern, a `Link` target and a status code |
+| `Redirect` | A manual redirect: a from-path or pattern, a `Link` target (unless the status is 410) and a status code (301, 302, 307, 308 or 410) |
 
 ## Validation
 
@@ -542,8 +542,9 @@ it is going.
 - **Rich text:** `[RichText(Allow = RichTextFeatures.Paragraph | RichTextFeatures.Bold | …)]` restricts a field's
   nodes and marks (`RichTextFeatures.Basic` is paragraphs, bold, italic and links); anything else is refused when saved
   (`fieldInvalid`, pointing at the node or mark), and when published, for a document saved before the field allowed less.
-- **Built-in navigation types** (`Aronia.Navigation`): `Redirect` (manual redirects) and `Menu` (a keyed singleton
-  with nested `MenuItem` components) are part of every model with page types, unless it declares a type with their key.
+- **Built-in navigation types** (`Aronia.Navigation`): `Redirect` (manual redirects, including 410 gone with no
+  target) and `Menu` (a keyed singleton with nested `MenuItem` components) are part of every model with page types,
+  unless it declares a type with their key.
 - **Sites** are declared in the model assembly (`[Site("main", "en")] public sealed partial class MainSite : ISite;`),
   so the manifest can list them. The host serves them with `AddSite<MainSite>()`; host names stay in configuration.
 - **The model class:** one per model assembly, `public sealed partial class SiteModel : IContentModel;`. The

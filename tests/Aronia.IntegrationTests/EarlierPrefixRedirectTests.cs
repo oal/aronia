@@ -169,6 +169,27 @@ public sealed class EarlierPrefixRedirectTests
     }
 
     [Fact]
+    public async Task A_gone_redirect_of_an_earlier_prefix_does_not_hide_a_pages_own_old_url()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var product = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var url = await UrlAsync(host, product);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = url[..url.LastIndexOf('/')] + "/*", ["status"] = 410 },
+        });
+        await SetAsync(host, product, "slug", "racer");
+
+        // The page's own URL from before the prefix moved still leads to it; the rest of the old section is gone.
+        Assert.Equal(product, await FollowAsync(host, url));
+        var gone = (await Routes.ResolveAsync(host, url[..url.LastIndexOf('/')] + "/other")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(("gone", "en"), ((string?)gone["kind"], (string?)gone["locale"]));
+    }
+
+    [Fact]
     public async Task A_url_leads_to_the_last_page_there_when_a_prefix_moves_back_over_it()
     {
         await using var host = await Routes.StartAsync();

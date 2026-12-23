@@ -138,7 +138,7 @@ internal static partial class TypeScriptGenerator
         w.Append("}\n");
 
         w.Append('\n');
-        w.Append("/** What `resolve` returns: a page of one of the page types, or a redirect. */\n");
+        w.Append("/** What `resolve` returns: a page of one of the page types, a redirect, or gone for good (410). */\n");
         w.Append("export type ResolveResult = Aronia.ResolveResult<Schema>;\n");
 
         w.Append('\n');

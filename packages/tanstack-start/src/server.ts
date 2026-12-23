@@ -155,7 +155,7 @@ function sessionOfRequest(baseUrl: string, check: () => Promise<CheckedPreview>)
 /**
  * Runs server-side reads for the current request: the client is bound to the request's preview token (from the
  * HttpOnly cookie, checked with the CMS) and a tag collector, and the response gets the collected `Cache-Tag` header
- * (failures included, so a 404 is purged when the page appears) and `Cache-Control` (`private, no-store` in preview).
+ * (failures included, so a 404 or 410 is purged when the page appears) and `Cache-Control` (`private, no-store` in preview).
  * A page whose loaders call several server functions gets the union of their tags (the response's header is the
  * request's one collector), and a `private`/`no-store` Cache-Control set by any of them wins.
  * A failed read is logged and thrown without the CMS's address (`withoutAddress`), except in development.
@@ -175,7 +175,7 @@ export async function withRequest<S extends SchemaShape, T>(
     throw withoutAddress(error, baseUrl);
   });
   const tags = createTagCollector();
-  // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
+  // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect, a not-found or gone is (each
   // tagged, so a publish purges it).
   let failed = false;
   let resolvedSite: string | null = null;
@@ -247,8 +247,9 @@ export interface LoadedPage<E extends AnyEntry> {
  * Resolves the path for the catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route), in a server
  * function: a page comes back typed with the preview session and the site (read beside it); a redirect is thrown as the
  * router's redirect (an absolute location too) and a missing route as its not-found, so the response gets the right status.
- * A page the visitor (`options.visitor`) isn't admitted to throws the client's `RestrictedError` with the response's
- * status set to 401 or 403 (docs/spec/07-frontend.md#members-only-content).
+ * A path gone for good (410) throws the not-found too, with status 410. A page the visitor (`options.visitor`) isn't
+ * admitted to throws the client's `RestrictedError` with the response's status set to 401 or 403
+ * (docs/spec/07-frontend.md#members-only-content).
  */
 export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path: string, options: RequestOptions = {}) {
   return withRequest(
@@ -279,6 +280,10 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
         if (site !== null && site.urlStrategy !== "hostPerLocale" && site.origin !== null) setResponseHeader(ORIGIN_HEADER, site.origin);
         if (result.kind === "redirect") {
           throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
+        }
+        if (result.kind === "gone") {
+          setResponseStatus(410, "Gone");
+          throw notFound({ data: { gone: true } });
         }
         // Which page this is, for the count of what bots fetch: the handler takes it off again.
         setResponseHeader(ENTRY_HEADER, `${result.entry.id};${result.entry.locale}`);

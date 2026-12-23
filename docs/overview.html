@@ -694,7 +694,7 @@ svg text { font-family: var(--font-body); }
   </header>
   <figure>
     <div class="fig-scroll">
-    <svg viewBox="0 0 1100 280" role="img" aria-label="Three route patterns (tree page, collection anchored at a mount page chosen in site settings, product anchored at a prefix taken from its referenced category) are computed at publish into a routes table holding canonical paths, anchors and redirects. Resolve returns an entry, a redirect, or a 404.">
+    <svg viewBox="0 0 1100 280" role="img" aria-label="Three route patterns (tree page, collection anchored at a mount page chosen in site settings, product anchored at a prefix taken from its referenced category) are computed at publish into a routes table holding canonical paths, anchors and redirects. Resolve returns an entry, a redirect, gone (410), or a 404.">
       <rect class="box-a" x="20" y="24" width="340" height="66" rx="8"/>
       <text class="t-sm" x="34" y="44">landingPage · tree page</text><text class="m" x="34" y="64">.Parent().Slug()</text><text class="s" x="34" y="81">URL follows its place in the tree</text>
       <rect class="box-a" x="20" y="106" width="340" height="66" rx="8"/>
@@ -716,7 +716,7 @@ svg text { font-family: var(--font-body); }
       <rect class="box-l" x="790" y="24" width="290" height="66" rx="8"/>
       <text class="m" x="804" y="48">{ kind: "entry" }</text><text class="s" x="804" y="68">typed entry + sys.url + alternates</text>
       <rect class="box" x="790" y="106" width="290" height="66" rx="8"/>
-      <text class="m" x="804" y="130">{ kind: "redirect" }</text><text class="s" x="804" y="150">front end returns the 301</text>
+      <text class="m" x="804" y="130">{ kind: "redirect" | "gone" }</text><text class="s" x="804" y="150">301, or 410 with the 404 page</text>
       <rect class="box-x" x="790" y="188" width="290" height="66" rx="8"/>
       <text class="m" x="804" y="212">404 problem</text><text class="s" x="804" y="232">no route (or gone) for that path and locale</text>
 
@@ -790,7 +790,7 @@ svg text { font-family: var(--font-body); }
     Static builds use <code>/routes</code> and the change feed.</figcaption>
   </figure>
   <div class="facts">
-    <div class="fact l"><h3>One catch-all route</h3><p><code>resolve(path)</code> returns an entry or a redirect, and a typed template registry picks the component by <code>entry.type</code>. A missing template is a type error.</p></div>
+    <div class="fact l"><h3>One catch-all route</h3><p><code>resolve(path)</code> returns an entry, a redirect or gone (410), and a typed template registry picks the component by <code>entry.type</code>. A missing template is a type error.</p></div>
     <div class="fact l"><h3>Batch</h3><p><code>cms.batch({ page, menu, related })</code> loads a page shell in one cacheable <code>GET</code> with merged cache tags. From v1, GraphQL gets the same from one document.</p></div>
     <div class="fact l"><h3>Rich text</h3><p>ProseMirror-shaped JSON under an owned, validated schema. TipTap edits it natively. Pure-JS renderers with typed component maps, no jsdom.</p></div>
     <div class="fact l"><h3>Images</h3><p>Asset stubs carry the size, focal point, alt text and placeholder. Named presets (<code>hero:card</code> in <code>select</code>) and URLs within the transform policy need no signature.</p></div>

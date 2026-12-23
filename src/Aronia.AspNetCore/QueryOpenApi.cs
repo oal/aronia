@@ -172,6 +172,7 @@ public static class QueryOpenApi
             ("indexable", Described(Type("boolean"), "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment.")));
         var redirect = Object(("kind", new JsonObject { ["const"] = "redirect" }), ("location", Type("string")), ("status", Type("integer")));
         redirect["properties"]!["locale"] = Described(Type("string"), "When location is a path of the site: the locale it is a URL of (with a host per locale, put it on that locale's origin).");
+        var gone = Object(("kind", new JsonObject { ["const"] = "gone" }), ("locale", Described(Type("string"), "The locale of the path.")));
         var route = Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")));
         route["properties"]!["canonical"] = Described(Type("string"), "A fallback route served in the canonical mode: the path of the page the content is from, in canonicalLocale.");
         route["properties"]!["canonicalLocale"] = Described(Type("string"), "The locale canonical is a URL of (with a host per locale, put it on that locale's origin).");
@@ -200,7 +201,7 @@ public static class QueryOpenApi
             ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true)),
                 ("locale", Described(Type("string", true), "The locale url is a URL of (with a host per locale, put it on that locale's origin); null without a URL."))))),
             ["TreeItem"] = item,
-            ["Resolved"] = new JsonObject { ["oneOf"] = new JsonArray(withMeta(resolvedEntry), withMeta(redirect)), ["discriminator"] = new JsonObject { ["propertyName"] = "kind" } },
+            ["Resolved"] = new JsonObject { ["oneOf"] = new JsonArray(withMeta(resolvedEntry), withMeta(redirect), withMeta(gone)), ["discriminator"] = new JsonObject { ["propertyName"] = "kind" } },
             ["Site"] = withMeta(site.DeepClone().AsObject()),
             ["SiteList"] = withMeta(Object(("items", Array(site)))),
             ["EntryList"] = withMeta(Object(("items", Array(Ref("EntryItem"))), ("next", Type("string", true)))),

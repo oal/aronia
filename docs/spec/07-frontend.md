@@ -335,7 +335,8 @@ JSON body otherwise; failures throw `AroniaError`, whose `extensions` carry a pr
 Every framework gets the same pattern:
 
 1. A catch-all route calls `cms.resolve(path)`.
-2. On `kind: "redirect"` it returns a redirect. On a 404 it renders the site's not-found page.
+2. On `kind: "redirect"` it returns a redirect. On `kind: "gone"` it answers HTTP 410 with the site's not-found page.
+   On a 404 it renders the site's not-found page.
 3. On `kind: "entry"` it picks the template for `entry.type` from a **template registry** and renders it with the
    typed entry.
 
@@ -380,7 +381,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
   (checked with the CMS, `GET /preview`), resolves with the preview token in preview, throws the router's `redirect`
-  and `notFound()`, and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
+  and `notFound()` (with status 410 for a gone path), and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
   no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
   an error is never cached for a year); otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
   since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
@@ -472,7 +473,8 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, which the middleware renders with that
+  same page and status 410). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
@@ -741,7 +743,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site, the locale, the visitor's groups and a preview token. Groups are trusted as given (the caller has checked the
   visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
   too, so there is one definition of what a token or a group may read.
-- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`). A path that
+- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect`, a `ResolvedGone` (410, with its locale) or a `ResolvedNothing` (with `Gone` for route history's 404). A path that
   is already decoded goes in as a `RequestedPath`, so that a prefix redirect keeps the rest as the visitor wrote it.
   `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
   the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
@@ -884,7 +886,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   indexable, and a page with `noindex` and `no-store` where it isn't; an IP address or `localhost` always gets such a page, for
   health checks. A path that
   isn't found is still in its path's locale, so the 404 page speaks it.
-- **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once) and
+- **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once; a
+  manual redirect's 410 renders it with status 410) and
   `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives
   the 404 page, and so does a list's cursor that no longer works. In development an exception goes to ASP.NET Core's exception
   page; elsewhere the error page is a 500 with `no-store`, or a 503 with `Retry-After` while the database is out of reach. It is in
@@ -897,8 +900,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
-  `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
-  and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
+  `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects,
+  404s and 410s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
   refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
@@ -1147,7 +1150,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
 
 - **What is kept:** the pages of entries that the site tells every shared cache it may keep, for as long as `s-maxage` (else `max-age`) of their `Cache-Control`
   says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
-  site's configured origin are rendered each time; so are redirects, 404s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
+  site's configured origin are rendered each time; so are redirects, 404s, 410s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
   varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
   follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
@@ -2291,7 +2294,8 @@ What a front end does for the optional [statistics module](10-platform.md#statis
 [plan](../plans/statistics.md)). The same in TanStack Start, Astro and Razor:
 
 - **In the browser**, for people. A component on the page (`<AroniaStatistics page={page} />`, `AroniaStatistics.astro`, `<SiteStatistics />`) says which entry
-  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing. A search box uses
+  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing (not on a
+  gone answer, 410, which uses the same page: it isn't a missing address to fix). A search box uses
   `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
   opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
 - **On the server**, for bots. `aroniaHandler`, `aroniaMiddleware` and the Razor site's endpoints see each page's response **outside the page cache**. A page
@@ -2300,7 +2304,8 @@ What a front end does for the optional [statistics module](10-platform.md#statis
 - **To the CMS** in batches, every ten seconds or hundred events, with `ARONIA_STATISTICS_TOKEN` ([09](09-security.md#statistics)). A page never waits for
   it: a batch that fails is dropped, and counting stops for a while when the token is refused. Without a token nothing is sent. A Razor site in the CMS's
   host hands its counts over in process, with no token; one in a host of its own sends them with `Aronia:Statistics:Forward:Url` and `:Token`.
-- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403.
+- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403,
+  redirects and gone answers (410).
 
 A site behind a CDN that caches pages still counts people, not the bots the CDN answers. A site with no server at all can't collect.
 

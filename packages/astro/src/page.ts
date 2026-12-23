@@ -7,7 +7,7 @@ export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<S
 
 /**
  * The catch-all page's result: the page with the preview session and the site (`cms.site()`, for `seoHead`; null when
- * it couldn't be read, which `seoHead` renders `noindex`), or the response to return (a redirect, a 404).
+ * it couldn't be read, which `seoHead` renders `noindex`), or the response to return (a redirect, a 404 or a 410).
  */
 export type PageResult<S extends SchemaShape, X = undefined> =
   | { kind: "page"; page: ResolvedPage<S, X>; preview: PreviewSession | null; site: Site | null; client: AroniaClient<S> }
@@ -61,7 +61,8 @@ export interface PageContext<S extends SchemaShape> {
  * a host that is no locale's origin is resolved by its full URL, so an alias redirects to its origin and an unknown host
  * is a 404 on an indexable site (the default locale's page otherwise), and a redirect to another locale goes to its origin.
  * A redirect comes back as its response (its status and `Location`, absolute or not); a path with nothing published as an empty 404,
- * which Astro renders with `src/pages/404.astro`. `select` picks what comes back, per page type where a template needs
+ * which Astro renders with `src/pages/404.astro`; a path gone for good (410) as an empty 410, which the middleware renders with that
+ * same page and status 410. `select` picks what comes back, per page type where a template needs
  * more than the page's own fields: `{ "*": true, "...post": { authors: { name: true } } }` returns every field of every
  * page, and a post with its authors expanded, in the one request.
  */
@@ -105,6 +106,9 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     if (result.kind === "redirect") {
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
+    }
+    if (result.kind === "gone") {
+      return { kind: "notFound", response: new Response(null, { status: 410 }) };
     }
     const page = result as ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>;
     // Which page this is, for the count of what bots fetch: the middleware takes it off again.

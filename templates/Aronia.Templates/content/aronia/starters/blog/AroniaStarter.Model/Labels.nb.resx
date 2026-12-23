@@ -188,4 +188,16 @@
   <data name="redirect.fromLocale" xml:space="preserve">
     <value>Språk for adressen</value>
   </data>
+  <data name="redirect.from:description" xml:space="preserve">
+    <value>Adressen som skal omdirigeres, eller et prefiks som slutter på /*.</value>
+  </data>
+  <data name="redirect.to:description" xml:space="preserve">
+    <value>Hvor den fører. La stå tom for 410 (borte).</value>
+  </data>
+  <data name="redirect.status:description" xml:space="preserve">
+    <value>301, 302, 307, 308 eller 410 (borte, uten mål).</value>
+  </data>
+  <data name="redirect.fromLocale:description" xml:space="preserve">
+    <value>Språket adressen hører til, på et nettsted med eget vertsnavn per språk.</value>
+  </data>
 </root>

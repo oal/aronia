@@ -1188,7 +1188,7 @@
     "/sites/{site}/resolve": {
       "get": {
         "operationId": "resolve",
-        "summary": "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status, locale }; a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
+        "summary": "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs }, { kind: \"redirect\", location, status, locale } or { kind: \"gone\", locale } for a path gone for good (410); a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
         "parameters": [
           {
             "name": "site",
@@ -1832,6 +1832,55 @@
               "kind",
               "location",
               "status",
+              "meta"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "gone"
+              },
+              "locale": {
+                "type": "string",
+                "description": "The locale of the path."
+              },
+              "meta": {
+                "type": "object",
+                "properties": {
+                  "cacheTags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "cacheTags"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "locale",
               "meta"
             ]
           }

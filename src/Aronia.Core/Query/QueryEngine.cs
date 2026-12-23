@@ -892,10 +892,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <summary>
     /// The catch-all route: <c>{ kind: "entry", entry, route, breadcrumbs }</c> for a page (its canonical route, or a
     /// fallback route in the site's <c>canonical</c> mode, with <c>route.canonical</c>), <c>{ kind: "redirect", location,
-    /// status }</c> for a redirect, or a 404 problem (<c>gone</c> when the path redirects to a page that isn't live any
-    /// more). Resolve is one route lookup plus one for the document (references add one per depth). In a preview stack,
-    /// draft routes come first, and a published path whose page has another path (or none) in the stack redirects (or is
-    /// gone), as it would once the stack is published.
+    /// status, locale }</c> for a redirect, <c>{ kind: "gone", locale }</c> for a manual redirect with status 410, or a
+    /// 404 problem (<c>route</c>, or <c>gone</c> when the path redirects to a page that isn't live any more). Resolve is
+    /// one route lookup plus one for the document (references add one per depth). In a preview stack, draft routes come
+    /// first, and a published path whose page has another path (or none) in the stack redirects (or is gone), as it would
+    /// once the stack is published.
     /// </summary>
     public ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? select, DateTimeOffset now, CancellationToken ct) =>
         ResolveAsync(scope, requested, null, SelectParser.Parse(select), now, ct);
@@ -966,6 +967,19 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }
             default:
             {
+                if (route.IsGone)
+                {
+                    if (route.SourceEntryId is { } goneEntry)
+                    {
+                        tags.Add($"e:{goneEntry}");
+                    }
+                    tags.Add($"r:{site.Id}:{locale}");
+                    if (route.Locale != locale)
+                    {
+                        tags.Add($"r:{site.Id}:{route.Locale}");
+                    }
+                    return Gone(route.Locale, tags);
+                }
                 string? location;
                 // The locale whose URL the location is (a path: on that locale's host with a host per locale); a relative
                 // location stays in the route's locale, an absolute one names none.
@@ -1002,6 +1016,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     tags.Add($"r:{site.Id}:{route.Locale}");
                 }
+                if (route.SourceEntryId is { } source)
+                {
+                    tags.Add($"e:{source}");
+                }
                 return Redirect(location, route.Status ?? 301, tags, targetLocale);
             }
         }
@@ -1025,9 +1043,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// Whether each of many addresses leads somewhere for the reader, by the rules of <see cref="ResolveAsync(ReadScope, string, string?, Selection, DateTimeOffset, CancellationToken)"/>
-    /// but in a constant number of reads: true for a page (one that is restricted to the reader too) and a redirect, false for
-    /// nothing or something gone, and null for what this doesn't decide, which resolve then does: anything in a preview stack, and a
-    /// page of a type this host doesn't know.
+    /// but in a constant number of reads: true for a page (one that is restricted to the reader too), a redirect and a gone answer
+    /// (410), false for nothing or a path whose page is gone from route history, and null for what this doesn't decide, which resolve
+    /// then does: anything in a preview stack, and a page of a type this host doesn't know.
     /// </summary>
     public async ValueTask<IReadOnlyList<bool?>> LeadsSomewhereAsync(ReadScope scope, IReadOnlyList<(string? Locale, string Path)> addresses, DateTimeOffset now, CancellationToken ct)
     {
@@ -1097,8 +1115,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     pages.Add((index, target.Locale, target.EntryId));
                     break;
                 case { } redirect:
-                    leads[index] = ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
-                        : redirect.TargetPrefix is not null || redirect.Route.Location is not null;
+                    leads[index] = redirect.Route.IsGone || (ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
+                        : redirect.TargetPrefix is not null || redirect.Route.Location is not null);
                     break;
             }
         }
@@ -1211,6 +1229,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         return new QueryResult(body, tags, false);
     }
+
+    /// <summary>A manual redirect with status 410: the path is gone for good, in a locale.</summary>
+    private static QueryResult Gone(string locale, List<string> tags) =>
+        new(new JsonObject { ["kind"] = "gone", ["locale"] = locale }, tags, false);
 
     /// <summary>A resolved page: its document shaped like any other entry, the route and the breadcrumbs.</summary>
     private async ValueTask<QueryResult> ResolvedEntryAsync(ReadScope scope, RouteRow route, string requestedLocale, string path, string? canonical, Selection selection,

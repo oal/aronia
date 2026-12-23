@@ -35,7 +35,7 @@ export const redirectTypeDef: Json = {
   titleField: "from",
   fields: [
     { key: "from", kind: "text", label: "From", required: true },
-    { key: "to", kind: "link", label: "To", required: true },
+    { key: "to", kind: "link", label: "To", required: false, nullable: true },
     { key: "status", kind: "number", label: "Status", nullable: true },
     { key: "fromLocale", kind: "text", label: "Language", nullable: true },
   ],
