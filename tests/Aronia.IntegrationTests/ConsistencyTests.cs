@@ -26,7 +26,8 @@ public sealed partial class ConsistencyTests
             .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default)
             .AddStatistics()
             // The sign-in pages and the development email sender, so users.invite has somewhere to send people.
-            .AddIdentity());
+            .AddIdentity()
+            .WithSmallestBudget());
 
     // Docs as tests: catalog completeness.
 
@@ -155,6 +156,7 @@ public sealed partial class ConsistencyTests
         await using var host = await StartAsync();
         var catalog = host.Services.GetRequiredService<OperationCatalog>();
         await using var fixtures = await WriteFixtures.CreateAsync(host);
+        await using var held = await OneOperationsConnection.HoldAsync(host);
         var covered = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (name, setup) in fixtures.Cases)
         {

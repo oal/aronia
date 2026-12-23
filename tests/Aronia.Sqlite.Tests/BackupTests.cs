@@ -138,7 +138,10 @@ public sealed class BackupTests
     {
         await using var host = await SqliteHost.StartAsync();
         var storage = host.Services.GetRequiredService<SqliteStorage>();
-        await host.Storage.GetStatusAsync(Ct);
+        await using (var read = await host.Storage.BeginReadAsync(Ct))
+        {
+            await host.Storage.GetStatusAsync(read, Ct);
+        }
         using var stopped = new CancellationTokenSource();
         var db = storage.Connections.Connect();
         using (db)
