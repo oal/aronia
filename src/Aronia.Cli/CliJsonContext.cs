@@ -16,6 +16,7 @@ namespace Aronia.Cli;
 [JsonSerializable(typeof(SchemaManifest))]
 [JsonSerializable(typeof(CodegenResult))]
 [JsonSerializable(typeof(Host.CredentialFile))]
+[JsonSerializable(typeof(Commands.ResetConfirmTokenFile))]
 [JsonSerializable(typeof(Host.MetaInfo))]
 [JsonSerializable(typeof(Host.CatalogList))]
 [JsonSerializable(typeof(Host.CachedCatalog))]

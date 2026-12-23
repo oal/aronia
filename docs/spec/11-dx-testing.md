@@ -189,15 +189,26 @@ Then the loop is:
   [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
   change that removes or renames them is refused at startup. In development the error says that `aronia dev --reset`
-  starts over with an empty database (staging and production are never told to reset). `--reset` empties the database
+  starts over with an empty database, losing all content, users, passkeys and tokens (staging and production are never
+  told to reset). `--reset` empties the database
   before the host starts: Postgres drops and recreates the project container's `aronia` database, leaving the
   container and volume; SQLite deletes the file the host's configuration names (`ConnectionStrings:aronia` in its
   `appsettings.Development.json`, then `appsettings.json`, or the starter's `Data:Root`/`data/aronia.db`), with its
   `-wal` and `-shm` logs (a missing file is already empty), and refuses a file outside the project (resolving symlinks),
-  naming it. It loses local users, passkeys and tokens, which `aronia reset` keeps, and says so first; on a terminal it
-  asks (before anything is changed, including starting Postgres), and in a pipe or for an agent the flag is the
-  confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
-  watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
+  naming it. It loses all content (entries and drafts), local users, passkeys and API tokens, which `aronia reset`
+  keeps, and says so first: the counts of entries, drafts, users and API tokens are read from the database's own system
+  tables when it can be reached cheaply (for Postgres, its container is running; for SQLite, the file can be read);
+  when it can't (the container is stopped or doesn't exist yet, or the file isn't readable), it says which kinds are
+  lost without counts and still requires the confirmation. On a terminal it asks `y/N` with those facts, before
+  anything is changed or started (including Postgres's container); in a pipe or for an agent, or with `--json`, it
+  stops before changing or starting anything with `needs_confirmation`/`confirmTokenRequired` (exit code 6), whose
+  details carry the facts and the confirm token and whose `fix` is the same command line with `--confirm <token>`;
+  `--dry-run` does the same without failing and returns the token in `meta.confirmToken` with `meta.dryRun`. As with
+  the other destructive commands, the token is single use and lasts 10 minutes; it is kept in the CLI's config folder
+  and bound to the database it described and the state it read (the counts of those system tables and the event log's
+  last position and count), so it is refused for another database (`usage`/`badConfirmToken`) and after the database
+  changed (`conflict`/`approvalStale`). Uploaded files stay (`blobs.collect` removes those nothing refers to later).
+  `aronia dev` also watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
   process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
   mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
@@ -277,7 +288,9 @@ As built (M6-B):
   front end) wired as Aspire does. `--reset` empties the database before the
   host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
   `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
-  touching the container or files; in a pipe or for an agent the flag confirms.
+  touching the container or files; elsewhere it stops before changing or starting anything with what will be lost and a
+  confirm token (`--dry-run` returns the token without failing), and the same command with `--confirm <token>` performs
+  the reset; the token is bound to that database and the state it read, single use and lasts 10 minutes.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
   while it waits for the first start. Before each start of the host it removes
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`

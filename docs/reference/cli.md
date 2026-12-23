@@ -299,7 +299,9 @@ Run the project locally without Aspire: Postgres in a container (persistent volu
 |---|---|
 | `--no-web` | Don't start the front end. |
 | `--no-seed` | Don't apply the seed plan once the host is ready. |
-| `--reset` | Start from an empty database (losing local users, passkeys and tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; in a pipe or for an agent the flag is the confirmation. |
+| `--reset` | Start from an empty database (losing all content, local users, passkeys and API tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; elsewhere it stops with what will be lost and needs --confirm with the token a first call returns. |
+| `--dry-run` | With --reset: show what will be lost and get a confirm token without changing or starting anything. |
+| `--confirm` `<token>` | The confirm token from a --dry-run (or a first --reset call) of the same command; a reset needs one when not asked on a terminal. |
 | `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage. |
 
 ## `aronia discard <ref>`

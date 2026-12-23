@@ -126,6 +126,46 @@ public sealed class DevPostgresTests : IAsyncLifetime
         Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
     }
 
+    [Fact]
+    public async Task Reset_probe_reads_the_system_tables_and_reports_a_stopped_container_without_starting_it()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, """
+            CREATE SCHEMA aronia;
+            CREATE TABLE aronia.entries (id uuid PRIMARY KEY, revision bigint NOT NULL DEFAULT 0);
+            CREATE TABLE aronia.drafts (entry_id uuid, locale text, changeset_id uuid, revision bigint NOT NULL DEFAULT 0);
+            CREATE TABLE aronia.users (id text PRIMARY KEY);
+            CREATE TABLE aronia.passkeys (credential_id bytea PRIMARY KEY);
+            CREATE TABLE aronia.api_tokens (id uuid PRIMARY KEY);
+            CREATE TABLE aronia.events (position bigint PRIMARY KEY);
+            INSERT INTO aronia.entries (id) SELECT gen_random_uuid() FROM generate_series(1, 3);
+            INSERT INTO aronia.drafts (entry_id, locale) SELECT id, '' FROM aronia.entries LIMIT 2;
+            INSERT INTO aronia.users (id) VALUES ('a'), ('b');
+            INSERT INTO aronia.api_tokens (id) SELECT gen_random_uuid() FROM generate_series(1, 4);
+            INSERT INTO aronia.events (position) SELECT generate_series(1, 5);
+            """);
+
+        var facts = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal((3L, 2L, 2L, 4L), (facts.Counts!.Entries, facts.Counts.Drafts, facts.Counts.Users, facts.Counts.ApiTokens));
+        Assert.Null(facts.Unreadable);
+        Assert.Contains("entries=3", facts.State, StringComparison.Ordinal);
+        Assert.Equal(facts.StateHash, (await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken)).StateHash);
+
+        // Content written after the first probe changes the state a confirm token binds to.
+        await ExecuteAsync(port, "INSERT INTO aronia.entries (id) VALUES (gen_random_uuid())");
+        var changed = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.NotEqual(facts.StateHash, changed.StateHash);
+
+        // A stopped container is not started just to count: kinds are still reported, counts are not.
+        await RunAsync("stop", _name);
+        var stopped = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Null(stopped.Counts);
+        Assert.Contains("stopped", stopped.Unreadable, StringComparison.Ordinal);
+        Assert.Equal("false", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+    }
+
     private Task EnsureAsync(int port, string hostNetwork)
     {
         _variables["ARONIA_DEV_HOST_NETWORK"] = hostNetwork;

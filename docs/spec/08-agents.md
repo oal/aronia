@@ -303,7 +303,11 @@ need none. Agents also confirm every destructive operation whatever it changes (
 draft-only entry or recorded in their changeset, and `schema.apply`. `changesets.abandon` is confirmed by everyone, people and
 scripts too, as `system.reset` is: nothing it removes can be restored, so its dry run always issues a token and the call
 without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
-`--confirm` elsewhere). The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
+`--confirm` elsewhere). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
+terminal it asks with what will be lost; elsewhere it stops before changing or starting anything with
+`needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`, and
+`--dry-run` returns the token without failing. The CLI keeps that token for the database it described and the state it
+read (single use, 10 minutes), and refuses another database or a changed one. The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
 `longRunning`, permissions, examples and reasons) is published by `GET /operations` and the OpenAPI document.
 
 ## Plans

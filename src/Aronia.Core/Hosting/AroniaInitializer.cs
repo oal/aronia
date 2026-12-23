@@ -77,7 +77,7 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             var message = $"Aronia can't start: {ex.Problem.Detail} {ex.Problem.Hint}".TrimEnd();
             if (host is { Environment: "development" } && ex.Problem.Code == ProblemCode.Usage && ex.Problem.Reason == "notSupported")
             {
-                message += " In development, `aronia dev --reset` starts over with an empty database.";
+                message += " In development, `aronia dev --reset` starts over with an empty database, losing all content, users, passkeys and tokens.";
             }
             throw new AroniaStartupException(message, ex);
         }

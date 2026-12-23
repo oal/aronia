@@ -27,20 +27,27 @@ internal static class DevCommand
         var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
         var reset = new Option<bool>("--reset")
         {
-            Description = "Start from an empty database (losing local users, passkeys and tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; in a pipe or for an agent the flag is the confirmation.",
+            Description = "Start from an empty database (losing all content, local users, passkeys and API tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; elsewhere it stops with what will be lost and needs --confirm with the token a first call returns.",
+        };
+        var dryRun = new Option<bool>("--dry-run") { Description = "With --reset: show what will be lost and get a confirm token without changing or starting anything." };
+        var confirm = new Option<string?>("--confirm")
+        {
+            Description = "The confirm token from a --dry-run (or a first --reset call) of the same command; a reset needs one when not asked on a terminal.",
+            HelpName = "token",
         };
         var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
         var command = new Command("dev",
             "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
         {
-            noWeb, noSeed, reset, pgPort,
+            noWeb, noSeed, reset, dryRun, confirm, pgPort,
         };
         command.SetAction((parse, cancellationToken) => CliRunner.RunAsync(output(), () =>
-            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(pgPort), cancellationToken), cancellationToken));
+            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(dryRun), parse.GetValue(confirm), parse.GetValue(pgPort), cancellationToken), cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, bool reset, int? pgPortOption, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, bool reset, bool dryRun,
+        string? confirm, int? pgPortOption, CancellationToken cancellationToken)
     {
         // aronia dev is a log for a person whoever runs it (an agent included): its notes and the processes' output go
         // to stderr as text, and only its final result goes to stdout in the output contract.
@@ -51,6 +58,12 @@ internal static class DevCommand
             "aronia.json names no host project for aronia dev.", Hint: "Add \"dev\": { \"host\": \"Example.Cms\", \"web\": \"web\" } to aronia.json."));
         var url = config.Environments.TryGetValue("local", out var local) ? local : throw new CliProblemException(new CliProblem("usage", "badConfig",
             "aronia.json has no local environment, so aronia dev doesn't know the host's URL.", Hint: "Add \"environments\": { \"local\": { \"url\": \"http://localhost:5180\" } }."));
+        if (!reset && (dryRun || confirm is not null))
+        {
+            var flag = dryRun ? "--dry-run" : "--confirm";
+            throw new CliProblemException(new CliProblem("usage", "badInput", $"{flag} only applies with --reset.",
+                Hint: $"Pass --reset too: {Invocation.Prefix} dev --reset."));
+        }
         var web = !noWeb && config.DevWeb is { } w && Directory.Exists(w) ? w : null;
         // SQLite storage is a file the host opens itself: no container, and no runtime to need.
         var runtime = config.Sqlite ? null : ContainerRuntime(context);
@@ -60,6 +73,27 @@ internal static class DevCommand
         var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var secret = "whsec_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var webUrl = $"http://localhost:{config.DevWebPort}";
+
+        // What a reset loses is read and confirmed before anything is changed or started, including the container.
+        string? sqliteFile = null;
+        ResetFacts? resetFacts = null;
+        ResetAuthorization? resetAuthorization = null;
+        if (reset)
+        {
+            if (runtime is null)
+            {
+                sqliteFile = SqliteDatabasePath(context, config);
+            }
+            resetFacts = await DevReset.ProbeAsync(runtime, name, sqliteFile, cancellationToken).ConfigureAwait(false);
+            resetAuthorization = await DevReset.AuthorizeAsync(context, output, log, resetFacts, dryRun, confirm, cancellationToken).ConfigureAwait(false);
+            if (resetAuthorization.DryRun)
+            {
+                output.DryRun = true;
+                output.ConfirmToken = resetAuthorization.ConfirmToken;
+                output.Result(resetFacts.ToJson(), "Reset: dry run; nothing changed or started.");
+                return ExitCodes.Ok;
+            }
+        }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var allChildren = new List<Process>();
@@ -78,24 +112,38 @@ internal static class DevCommand
                 log.Note("Database: the host's SQLite file (no container)");
                 if (reset)
                 {
-                    var file = SqliteDatabasePath(context, config);
-                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
-                    ResetSqliteFile(log, file);
+                    try
+                    {
+                        ResetSqliteFile(log, sqliteFile!);
+                        resetAuthorization!.Complete();
+                    }
+                    catch
+                    {
+                        resetAuthorization!.Release();
+                        throw;
+                    }
                 }
             }
             else
             {
                 log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
-                if (reset)
+                try
                 {
-                    // Ask before touching the container: declining must change nothing, not even start or recreate it.
-                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
+                    await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                    if (reset)
+                    {
+                        await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                        resetAuthorization!.Complete();
+                        log.Note("Database: reset to an empty database.");
+                    }
                 }
-                await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
-                if (reset)
+                catch
                 {
-                    await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
-                    log.Note("Database: reset to an empty database.");
+                    if (reset)
+                    {
+                        resetAuthorization!.Release();
+                    }
+                    throw;
                 }
             }
 
@@ -567,22 +615,6 @@ internal static class DevCommand
     /// <summary>The Postgres port <c>aronia dev</c> uses: <c>--pg-port</c>, else <c>dev.pgPort</c> in aronia.json, else 55432.</summary>
     internal static int ResolvePgPort(int? option, ProjectConfig config) => option ?? config.DevPgPort ?? 55432;
 
-    /// <summary>Prints what a reset loses and asks on a terminal; in a pipe or for an agent the flag is the confirmation.</summary>
-    internal static async Task ConfirmResetAsync(CliContext context, CliOutput log, CancellationToken cancellationToken)
-    {
-        log.Note("Reset: starting from an empty database loses local users, passkeys and tokens; uploaded files stay (blobs.collect removes them later).");
-        if (!context.IsInteractive || context.IsAgent)
-        {
-            return;
-        }
-        context.Error.Write("Reset the database? [y/N] ");
-        var answer = (await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
-        if (answer is not ("y" or "yes"))
-        {
-            throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed."));
-        }
-    }
-
     /// <summary>Drops and recreates the <c>aronia</c> database inside the project's own container, leaving the container and volume.</summary>
     internal static async Task ResetPostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
     {
@@ -1044,7 +1076,7 @@ internal static class DevCommand
         return process;
     }
 
-    private static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    internal static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         var info = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var argument in arguments)
