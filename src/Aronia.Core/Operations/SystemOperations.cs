@@ -29,7 +29,7 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 }
 
 [Operation("system.status", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is).")]
+    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects whose from has a query or fragment.")]
 [HttpEndpoint("GET", "status")]
 [OperationExample("The host's status", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -61,7 +61,18 @@ public sealed record SystemStatus(
 
     /// <summary>The storage provider's findings on its own database (null where it has none to give).</summary>
     public Storage.StorageStatus? Storage { get; init; }
+
+    /// <summary>
+    /// Published manual redirects whose <c>from</c> holds a query or a fragment, stored before publishing refused them: the first
+    /// <see cref="StoredRedirectLimit"/> by entry id. Publishing one again is refused until those characters are left out.
+    /// </summary>
+    public IReadOnlyList<StoredRedirect>? Redirects { get; init; }
+
+    public const int StoredRedirectLimit = 50;
 }
+
+/// <summary>A published manual redirect whose <c>from</c> holds a query or a fragment (docs/spec/03-content-model.md#routes).</summary>
+public sealed record StoredRedirect(Guid Entry, string Site, string From);
 
 /// <summary>
 /// Where sites and the CMS share an address here (docs/spec/03-content-model.md#reserved-addresses-m19), and the published
@@ -261,7 +272,18 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
             Addresses = await Entries.ReservedAddresses.StatusAsync(ctx, ct).ConfigureAwait(false),
             Connections = await storage.GetConnectionBudgetAsync(ctx.Session, ct).ConfigureAwait(false),
             Storage = await storage.GetStatusAsync(ctx.Session, ct).ConfigureAwait(false),
+            Redirects = await StoredRedirectsAsync(ctx, ct).ConfigureAwait(false),
         };
+    }
+
+    private static async ValueTask<IReadOnlyList<StoredRedirect>> StoredRedirectsAsync(OperationContext ctx, CancellationToken ct)
+    {
+        if (ctx.Schema.Types.FirstOrDefault(t => t.IsRedirect) is not { } redirect)
+        {
+            return [];
+        }
+        var found = await ctx.Content.FindRedirectsWithQueryOrFragmentAsync(redirect.Key, SystemStatus.StoredRedirectLimit, ct).ConfigureAwait(false);
+        return [.. found.Select(r => new StoredRedirect(r.Entry, r.Site, r.From))];
     }
 }
 

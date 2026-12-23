@@ -244,4 +244,53 @@ public sealed partial class DocsTests
         Assert.Contains("is published at /admin in 'main' (en)", (string?)page["message"], StringComparison.Ordinal);
         Assert.NotNull(page["fix"]);
     }
+
+    [Fact]
+    public async Task Doctor_lists_published_redirects_whose_from_has_a_query_or_fragment()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        var redirects = new List<(Guid Entry, string From)>();
+        foreach (var from in new[] { "/archive?page=1", "/old#top" })
+        {
+            var created = await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry
+            {
+                Type = "redirect",
+                Site = "main",
+                Fields = new JsonObject
+                {
+                    ["from"] = from[..from.IndexOfAny('?', '#')],
+                    ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/archive" },
+                },
+            });
+            await host.PublishAsync(created.Entry.Id);
+            await using (var db = await TestDb.OpenAsync(host))
+            {
+                await db.ExecuteAsync("UPDATE aronia.versions SET data = jsonb_set(data, '{from}', to_jsonb($1::text)) WHERE entry_id = $2::uuid", from, created.Entry.Id);
+                await db.ExecuteAsync("UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,from}', to_jsonb($1::text)) WHERE entry_id = $2::uuid", from, created.Entry.Id);
+            }
+            redirects.Add((created.Entry.Id, from));
+        }
+
+        using var response = await host.Authoring.GetAsync(new Uri("status", UriKind.Relative), TestContext.Current.CancellationToken);
+        var listed = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["redirects"]!.AsArray();
+        Assert.Equal(redirects.Count, listed.Count);
+        foreach (var (entry, from) in redirects)
+        {
+            var row = Assert.Single(listed, r => (string?)r!["entry"] == entry.ToString())!;
+            Assert.Equal(("main", from), ((string?)row["site"], (string?)row["from"]));
+        }
+
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var findings = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
+        var found = findings.Where(f => (string?)f!["check"] == "redirectFrom").ToList();
+        Assert.Equal(redirects.Count, found.Count);
+        foreach (var (entry, from) in redirects)
+        {
+            var finding = found.Single(f => ((string?)f!["message"])!.Contains(entry.ToString(), StringComparison.Ordinal))!;
+            Assert.Equal("warning", (string?)finding["severity"]);
+            Assert.Contains($"'{from}'", (string?)finding["message"], StringComparison.Ordinal);
+            Assert.Contains("'main'", (string?)finding["message"], StringComparison.Ordinal);
+            Assert.NotNull(finding["fix"]);
+        }
+    }
 }

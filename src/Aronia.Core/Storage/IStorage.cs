@@ -669,6 +669,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Published manual redirects of a type whose <c>from</c> holds a query or a fragment, up to <paramref name="limit"/>: each
+    /// entry, its site and its <c>from</c> as published, by entry id.
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Site, string From)>> FindRedirectsWithQueryOrFragmentAsync(string type, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The stored descendants of a tree page whose path changes from <paramref name="oldPath"/> to
     /// <paramref name="newPath"/>, each with its new full path and the entry outside the subtree whose full-path
     /// canonical route holds it (one query for the whole subtree).

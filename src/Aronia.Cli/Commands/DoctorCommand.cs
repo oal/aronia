@@ -24,7 +24,7 @@ internal static class DoctorCommand
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
         var command = new Command("doctor",
-            "Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs. Each finding has a severity and a fix.");
+            "Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects. Each finding has a severity and a fix.");
         Verb.Local(command, output, async (parse, ct) =>
         {
             var findings = new JsonArray();
@@ -256,6 +256,12 @@ internal static class DoctorCommand
                     add("reservedAddress", "warning",
                         $"The page {page!["entry"]} is published at {page["path"]} in '{page["site"]}' ({page["locale"]}), but {page["address"]} belongs to {((string?)page["address"] == "/__aronia" ? "the site's front end" : "the CMS there")}: visitors don't get the page, and publishing it again is refused.",
                         "give the page another slug and publish it" + ((string?)page["address"] == "/__aronia" ? "" : ", or give the CMS a host name of its own (Aronia:Admin:Origin and Aronia:Identity:Issuer)"), name);
+                }
+                foreach (var redirect in status["redirects"]?.AsArray() ?? [])
+                {
+                    add("redirectFrom", "warning",
+                        $"The redirect {redirect!["entry"]} in '{redirect["site"]}' is from '{redirect["from"]}', which has a query or fragment: a redirect is from a path only, and publishing it again is refused until those characters are left out.",
+                        "edit the redirect's from to the path without the query or fragment and publish it", name);
                 }
                 if (status["connections"] is JsonObject pools)
                 {

@@ -1127,8 +1127,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   a page's current URL, or an external or relative URL; one from a prefix leads to a full URL or a path from the root, as a relative one would mean
   another address at each depth: `fieldInvalid` on `/fields/to`) and `status` (301 by default, 302, 307 or 308). They belong to a
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
-  query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
-  redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
+  query or fragment is warned about on a draft write (`fieldInvalid` on `/fields/from`, as publishing would enforce) and refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a redirect whose route is only worked out again, as by a schema plan, keeps its route). Published redirects stored with one keep their routes and are listed by `system.status` (`redirects`, up to 50: entry, site and `from`) and by `aronia doctor` (`redirectFrom`). Publishing one writes its route;
   one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`. A `from` is from **the path a request
   for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of

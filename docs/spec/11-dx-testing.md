@@ -304,6 +304,7 @@ One command that says what's wrong and what to run:
 - whether the installed skill is current;
 - outbox lag per consumer;
 - whether the scheduler is on, whether the database looks restored, and whether the host's connection pools fit the database's limit;
+- published redirects whose `from` has a query or fragment;
 - the Query API configuration (public or not, CORS), whether preview URLs are configured for the front end, and
   whether each site has an origin.
 
@@ -333,7 +334,9 @@ upgraded ([02](02-architecture.md#rolling-back-aronia)).
 
 As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host
-name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). From `system.status`'s `redirects`: `redirectFrom`, a `warning` for each
+published [manual redirect](03-content-model.md#routes) whose `from` has a query or fragment, naming its entry, site and `from`:
+its route still works, and editing it to leave those characters out and publishing it succeeds.
 
 ## Testing
 

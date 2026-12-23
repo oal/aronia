@@ -509,6 +509,18 @@ internal sealed partial class SqliteContentStore
             """,
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(segments), Sql.Int(limit)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Site, string From)>> FindRedirectsWithQueryOrFragmentAsync(string type, int limit, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT d.entry_id, d.site_id, min(d.doc -> 'fields' ->> 'from')
+            FROM published_documents d JOIN entries e ON e.id = d.entry_id
+            WHERE d.type = $1 AND e.lifecycle = 'active' AND d.site_id IS NOT NULL
+              AND (instr(d.doc -> 'fields' ->> 'from', '?') > 0 OR instr(d.doc -> 'fields' ->> 'from', '#') > 0)
+            GROUP BY d.entry_id, d.site_id
+            ORDER BY d.entry_id LIMIT $2
+            """,
+            r => (r.GetGuid(0), r.GetString(1), r.GetText(2) ?? ""), ct, Sql.Text(type), Sql.Int(limit)).ConfigureAwait(false);
+
     public ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken ct) =>
         ExistsAsync(
             """
