@@ -1019,10 +1019,10 @@ public sealed class ContentSchema
     public IReadOnlyList<string> ReadingChain(SiteDefinition site, string locale) =>
         _readingChains.TryGetValue((site.Id, locale), out var chain) ? chain : [locale];
 
-    /// <summary>The reading chain of a site id (or the first site with the locale, for a shared entry) and a locale.</summary>
+    /// <summary>The reading chain of a site id (or the first site with the locale, for a shared entry or a site the model doesn't know) and a locale.</summary>
     public IReadOnlyList<string> ReadingChain(string? siteId, string locale)
     {
-        var site = siteId is not null ? FindSite(siteId) : Sites.FirstOrDefault(s => s.Locales.Contains(locale));
+        var site = (siteId is not null ? FindSite(siteId) : null) ?? Sites.FirstOrDefault(s => s.Locales.Contains(locale));
         return site is null ? [locale] : ReadingChain(site, locale);
     }
 

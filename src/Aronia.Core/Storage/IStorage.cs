@@ -1389,7 +1389,7 @@ public interface IQueryStore : IStackReads
 
     /// <summary>
     /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> (the
-    /// reading locale's fallback chain) that has one, in the site or shared: what reference stubs and shared components
+    /// reading locale's reading chain) that has one, in the site or shared: what reference stubs and shared components
     /// are expanded from. With <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document
     /// from another locale takes the reading locale's fallback route when it has one the reader may see, else its own
     /// canonical URL in its locale. The documents of <paramref name="whole"/> (null for every id) come whole (or cut by

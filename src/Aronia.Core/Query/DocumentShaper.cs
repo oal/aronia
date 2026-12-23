@@ -83,7 +83,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         public JsonObject Document { get; } = document;
         public Selection Selection { get; } = selection;
 
-        /// <summary>The locale the request reads in: references under the node resolve in its fallback chain, while its own fields are the document's.</summary>
+        /// <summary>The locale the request reads in: references under the node resolve in its reading chain, while its own fields are the document's.</summary>
         public string RequestedLocale { get; } = requestedLocale;
 
         /// <summary>Whether field fallback put another locale's values in <see cref="Fields"/>: then its own document says nothing of them.</summary>
@@ -303,7 +303,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // Stubs, links and shared components: one lookup per round for the whole level, per reading locale's chain.
         var loaded = new Dictionary<(string Locale, Guid Id), ReferencedRow>();
         // References resolve in the locale being read, also from a document served by its fallback chain: the target in
-        // that locale when it is live there, else its fallback. With a host per locale a URL is the reading locale's
+        // that locale when it is live there, else the next of its reading chain. With a host per locale a URL is the reading locale's
         // (its canonical route, else its fallback route, what that locale's host serves) where it has one.
         foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => n.RequestedLocale))
         {
@@ -454,7 +454,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     /// <summary>
     /// Expands the references in several values read in one locale (stubs, links, shared components), keeping the documents
-    /// loaded for them in <paramref name="loaded"/>. Targets resolve in that reading locale's fallback chain, and on a site
+    /// loaded for them in <paramref name="loaded"/>. Targets resolve in that reading locale's reading chain, and on a site
     /// with a host per locale their URLs are that locale's where it has one. The targets of the fields in
     /// <paramref name="expanded"/> (and shared components) are loaded whole, the others as stubs show them.
     /// </summary>
@@ -633,7 +633,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     /// <summary>
-    /// The reading locale's URLs (a site with a host per locale): its fallback chain and what this reader sees, so a URL
+    /// The reading locale's URLs (a site with a host per locale): its reading chain and what this reader sees, so a URL
     /// that serves a document the reader can't see falls back to the target's own. Null where paths name the locale.
     /// </summary>
     private ReadLocaleUrls? UrlsIn(string? locale) =>

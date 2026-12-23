@@ -317,7 +317,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                    CASE WHEN f.path IS NOT NULL THEN $3[1] ELSE d.locale END
             FROM ancestors a
             -- A cycle of moves in a stack's layers (each accepted on its own): every page once. The document is the first
-            -- of the locales that has one (the reading locale's fallback chain).
+            -- of the locales that has one (the reading locale's reading chain).
             JOIN LATERAL (SELECT dv.type, dv.head, dv.visibility, dv.locale FROM {QuerySql.Relation(source)} dv
                           JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = dv.locale
                           WHERE dv.entry_id = a.id AND dv.site_id = $2 ORDER BY chain.n LIMIT 1) d ON true

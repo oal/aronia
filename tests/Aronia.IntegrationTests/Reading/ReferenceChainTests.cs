@@ -263,7 +263,7 @@ public sealed class ReferenceChainTests
         Assert.Contains("r:chains:nn", tags);
         Assert.Contains("l:chains:gallery:nn", tags);
         Assert.Contains($"e:{seed.Source}", tags);
-        // The en target's document is now hidden; the reading chain's first document decides and shadows a later none.
+        // The target's only document, in en, is now hidden: it is left out (ReferenceLocaleTests holds the shadowing).
         var hidden = (await host.Query.GetJson($"entries/{seed.Source}?site=chains&locale=nn&select=related,more")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Null(hidden["related"]);
         Assert.Null(hidden["more"]);

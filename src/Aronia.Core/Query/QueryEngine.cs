@@ -1258,7 +1258,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         shaper.KnowRoutes(route.EntryId, routes);
 
         // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are resolved in the
-        // reading locale's fallback chain (a page served from a fallback's content has its ancestors read in the locale
+        // reading locale's reading chain (a page served from a fallback's content has its ancestors read in the locale
         // being read), each with its own locale's URL, or on a site with a host per locale the URL that locale's host
         // serves. They go with the first read of what the page references.
         IReadOnlyList<string> crumbLocales = Schema.ReadingChain(site, requestedLocale);
