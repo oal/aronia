@@ -49,6 +49,18 @@ export function parseEditableRef(value: string | null | undefined): { entry: str
   return { entry: value.slice(0, first), locale: value.slice(first + 1, second), path: value.slice(second + 1) };
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+const PATH = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*|\[k:[A-Za-z0-9][A-Za-z0-9_-]{0,15}\])*$/;
+
+/**
+ * The command that reads a field (`aronia get <id> --locale <locale> --path <path>`), for a person to paste into a terminal;
+ * null unless each part is what the CMS makes: an entry's id, a locale and a field's path. An address comes from the page.
+ */
+export function getCommand(ref: { entry: string; locale: string; path: string }): string | null {
+  return UUID.test(ref.entry) && LOCALE.test(ref.locale) && PATH.test(ref.path) ? `aronia get ${ref.entry} --locale ${ref.locale} --path ${ref.path}` : null;
+}
+
 /** The attributes for a field of an entry (`editable(entry, "heading")`), when `active`. */
 export function editableAttributes<E extends EditableEntry>(entry: E, path: FieldPath<E>, active: boolean): EditableAttributes {
   return active ? { "data-aronia": editableRef(entry.id, entry.locale, path) } : {};

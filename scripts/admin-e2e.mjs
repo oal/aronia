@@ -388,14 +388,19 @@ try {
   if (runs("statistics")) files.push(...(await statisticsFlow({ browser, host, storageState: state, out: statisticsOut, dev: devToken })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
-  // 10. Sign out from the person's menu: the session ends; the page's token stops working.
+  // 10. Sign out from the person's menu: the session ends; the page's token stops working. A second tab goes with it.
+  const otherTab = await context.newPage();
+  await otherTab.goto(`${host}/admin/changesets`);
+  await otherTab.getByRole("button", { name: /Ola Nordmann/ }).waitFor({ timeout: 15_000 });
   await page.goto(`${host}/admin/`);
   await page.getByRole("button", { name: /Ola Nordmann/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/oauth\/signin|\/auth\/signin/, { timeout: 15_000 });
   const after = await page.evaluate(async () => (await fetch("/auth/session/token", { method: "POST", credentials: "same-origin" })).status);
   if (after !== 401) fail(`the session token endpoint answered ${after} after signing out`);
-  ok("signing out ended the session");
+  await otherTab.waitForURL(/\/oauth\/signin|\/auth\/signin/, { timeout: 15_000 });
+  await otherTab.close();
+  ok("signing out ended the session, and the other tab went to the sign-in page");
   // Signed in again with her first passkey (the device holding the removed Phone one is put away): the session the
   // cross-site pass (after the host's restart) starts from.
   await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: second });

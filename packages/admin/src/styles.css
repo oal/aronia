@@ -2207,6 +2207,21 @@ table.list tbody tr:hover td {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
 }
+/* Where a link goes, after its text. */
+/* A link's text and its address each on their own, so that no direction set in the text turns the address, or what follows, around. */
+.review-link,
+.internal-link {
+  unicode-bidi: isolate;
+}
+.link-note {
+  unicode-bidi: isolate;
+  direction: ltr;
+  font-size: var(--text-sm);
+  font-style: normal;
+  font-weight: normal;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
 .reference .muted {
   font-size: var(--text-sm);
 }
