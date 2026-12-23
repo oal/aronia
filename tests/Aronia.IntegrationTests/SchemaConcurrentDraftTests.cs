@@ -97,6 +97,24 @@ public sealed class SchemaConcurrentDraftTests
         await command.ExecuteNonQueryAsync(Ct);
     }
 
+    /// <summary>Until a plan waits for an entry's lock.</summary>
+    private static async Task WaitsForAsync(AroniaTestHost host, Task applying, string entry)
+    {
+        const string waiting = """
+            SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND ((classid::bigint << 32) | objid::bigint) = $1
+            """;
+        for (var i = 0; i < 1200 && !applying.IsCompleted; i++)
+        {
+            if (await Database.ScalarAsync(host, waiting, LockKey(host, entry)) > 0)
+            {
+                return;
+            }
+            await Task.Delay(25, Ct);
+        }
+        Assert.Fail("the plan didn't wait for the entry's lock" + (applying is { IsFaulted: true } ? ": " + applying.Exception : applying is Task<Reply> { IsCompletedSuccessfully: true } done ? ": " + (await done).Json.ToJsonString() : ""));
+    }
+
     /// <summary>
     /// Applies a plan that removes nothing when it is judged, with <paramref name="made"/> made on a host of the older model once it was: the plan waits first
     /// for an entry it locks to be judged by, then for one made while it did, which it locks before it writes.
@@ -121,19 +139,7 @@ public sealed class SchemaConcurrentDraftTests
         await using var writing = await two.BeginTransactionAsync(Ct);
         await HoldAsync(host, judging, first);
         var applying = host.Authoring.PostJson("schema/apply", apply);
-        async Task WaitsForAsync(string entry)
-        {
-            const string waiting = """
-                SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                AND ((classid::bigint << 32) | objid::bigint) = $1
-                """;
-            for (var i = 0; i < 400 && await Database.ScalarAsync(host, waiting, LockKey(host, entry)) == 0; i++)
-            {
-                await Task.Delay(25, Ct);
-            }
-            Assert.False(applying.IsCompleted, "the plan didn't wait for the entry's lock: " + (applying.IsCompleted ? (await applying).Json.ToJsonString() : ""));
-        }
-        await WaitsForAsync(first);
+        await WaitsForAsync(host, applying, first);
         // Nothing to remove from this one: the plan is judged after it was made.
         var second = await Entries.CreateAsync(replica, between);
         await Database.ExecuteAsync(host, "UPDATE aronia.drafts SET data = data - 'pseudonym' WHERE entry_id = $1", Guid.Parse(second));
@@ -144,7 +150,7 @@ public sealed class SchemaConcurrentDraftTests
         }
         await HoldAsync(host, writing, second);
         await judging.CommitAsync(Ct);
-        await WaitsForAsync(second);
+        await WaitsForAsync(host, applying, second);
         var last = await Entries.CreateAsync(replica, made);
         await writing.CommitAsync(Ct);
         return (await applying, last);
@@ -207,6 +213,120 @@ public sealed class SchemaConcurrentDraftTests
         var (applied, badge) = await ApplyWhileMakingAsync(host, AddBadge, new JsonObject { ["allowDestructive"] = true }, Badge("One"), Badge("Two"), Badge("Three"));
         applied.Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
         Assert.NotEqual(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(badge)));
+    }
+
+    /// <summary>The model as it was when 'hero' was called 'spot', and maybe had a field that nobody used.</summary>
+    private static void SpotForHero(JsonObject manifest, bool unusedField)
+    {
+        if (unusedField)
+        {
+            SchemaPlanTests.Type(manifest, "hero")["fields"]!.AsArray().Add(TextField("overline"));
+        }
+        Rename(manifest);
+
+        static JsonNode? Now(JsonNode? node)
+        {
+            if (node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String && (string?)value == "hero")
+            {
+                return "spot";
+            }
+            if (node is not null and not JsonValue)
+            {
+                Rename(node);
+            }
+            return node;
+        }
+
+        static void Rename(JsonNode node)
+        {
+            if (node is JsonArray items)
+            {
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (Now(items[i]) is { } now && now != items[i])
+                    {
+                        items[i] = now;
+                    }
+                }
+                return;
+            }
+            var obj = (JsonObject)node;
+            foreach (var key in obj.Select(p => p.Key).ToList())
+            {
+                if (Now(obj[key]) is { } now && now != obj[key])
+                {
+                    obj[key] = now;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A host whose plan only reshapes what is stored (a component type's rename, with the removal of a field of it that nobody used, or not) starts beside one of the
+    /// older model that goes on making entries: those are rewritten with the others, in the first go. A second one would wait for the last entry's lock, held until the host is up.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_rename_takes_entries_made_after_the_plan_was_judged_along(bool unusedField)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, OneWriter);
+        await using var host = await StartAsync();
+        await SchemaPlanTests.PretendAppliedAsync(host, m => SpotForHero(m, unusedField));
+        await using var older = await RunningHostTests.Versioned.StartAsync(host, "sha256:older", m => SpotForHero(m, unusedField));
+        async Task<string> NoteAsync(string heading)
+        {
+            var id = await Entries.CreateAsync(older, new JsonObject
+            {
+                ["type"] = "note", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["heading"] = heading, ["sections"] = new JsonArray(new JsonObject { ["type"] = "spot", ["fields"] = new JsonObject { ["headline"] = heading } }) },
+            });
+            await Database.ExecuteAsync(host, "UPDATE aronia.drafts SET data = data #- '{sections,0,fields,overline}' WHERE entry_id = $1", Guid.Parse(id));
+            return id;
+        }
+        await using var one = new NpgsqlConnection(host.ConnectionString);
+        await using var two = new NpgsqlConnection(host.ConnectionString);
+        await using var three = new NpgsqlConnection(host.ConnectionString);
+        await one.OpenAsync(Ct);
+        await two.OpenAsync(Ct);
+        await three.OpenAsync(Ct);
+        await using var judging = await one.BeginTransactionAsync(Ct);
+        await using var writing = await two.BeginTransactionAsync(Ct);
+        await using var again = await three.BeginTransactionAsync(Ct);
+
+        var first = await NoteAsync("One");
+        await HoldAsync(host, judging, first);
+        var starting = RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m => SchemaPlanTests.Type(m, "hero")["renamedFrom"] = new JsonArray("spot"));
+        await WaitsForAsync(host, starting, first);
+        var second = await NoteAsync("Two");
+        await HoldAsync(host, writing, second);
+        await judging.CommitAsync(Ct);
+        await WaitsForAsync(host, starting, second);
+        var last = await NoteAsync("Three");
+        await HoldAsync(host, again, last);
+        await writing.CommitAsync(Ct);
+
+        await using var newer = await starting.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await again.CommitAsync(Ct);
+        foreach (var note in new[] { first, second, last })
+        {
+            Assert.Equal("hero", await Database.ScalarTextAsync(host, "SELECT data #>> '{sections,0,type}' FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(note)));
+        }
+    }
+
+    /// <summary>The plan asks one entry for a removed value as it asks them all.</summary>
+    [Fact]
+    public async Task Stored_values_are_found_in_one_entry()
+    {
+        await using var host = await StartAsync();
+        var with = Guid.Parse(await Entries.CreateAsync(host, Entries.Author("Kari")));
+        var without = Guid.Parse(await Entries.CreateAsync(host, Entries.Author("Ada")));
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
+        const string kari = "$ ? (@.\"name\" == \"Kari\")";
+        Assert.True(await session.Content.HasStoredValuesAsync("author", kari, Ct));
+        Assert.True(await session.Content.HasStoredValuesAsync("author", kari, Ct, with));
+        Assert.True(await session.Content.HasStoredValuesAsync("an earlier key", kari, Ct, with));
+        Assert.False(await session.Content.HasStoredValuesAsync("author", kari, Ct, without));
     }
 
     /// <summary>What a removal says it removed is what it found itself, on both storages: a plan compares it with what it was judged by.</summary>

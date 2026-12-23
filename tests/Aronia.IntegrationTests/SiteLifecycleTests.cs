@@ -655,6 +655,68 @@ public sealed class SiteLifecycleTests
         }
     }
 
+    /// <summary>
+    /// A site is removed at startup without asking only when nothing is stored for it: a token, a grant or a webhook's filter made for it after that was judged counts too.
+    /// </summary>
+    [Theory]
+    [InlineData("token")]
+    [InlineData("grant")]
+    [InlineData("webhook")]
+    public async Task Whatever_is_made_for_the_site_after_the_analysis_waits_to_be_allowed(string made)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Two writers at once: on SQLite the removal is the only writer from its analysis on.");
+        var host = await StartAsync();
+        try
+        {
+            (await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Main", ["site"] = "main" })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson("users", new JsonObject
+            {
+                ["email"] = "main@example.com", ["grants"] = new JsonArray(new JsonObject { ["role"] = "docsEditor", ["site"] = "main" }),
+            })).Expect(HttpStatusCode.Created);
+
+            // The removal is judged, and waits for the lock of tokens before it writes.
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var command = new NpgsqlCommand($"SELECT pg_advisory_xact_lock({PostgresOperationStore.TokensLockKey("aronia")})", connection, transaction))
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+            }
+            WithoutDocs(true);
+            var starting = host.StartReplicaAsync();
+            await WaitForAdvisoryWaitersAsync(host, 1);
+            if (made == "webhook")
+            {
+                (await host.Authoring.PostJson("webhooks", new JsonObject { ["name"] = "docs-only", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.published"), ["sites"] = new JsonArray("docs") }))
+                    .Expect(HttpStatusCode.Created);
+            }
+            else
+            {
+                await using var command = new NpgsqlCommand(made == "token"
+                    ? """INSERT INTO aronia.api_tokens SELECT (jsonb_populate_record(t, jsonb_build_object('id', gen_random_uuid(), 'token_hash', '\\x00ff', 'site_id', 'docs', 'name', 'Docs'))).* FROM aronia.api_tokens t WHERE name = 'Main'"""
+                    : "UPDATE aronia.grants SET site = 'docs' WHERE site = 'main'", connection, transaction);
+                Assert.Equal(1, await command.ExecuteNonQueryAsync(Ct));
+            }
+            await transaction.CommitAsync(Ct);
+
+            // In development the host runs with the plan waiting.
+            await using var newer = await starting;
+            Assert.True((bool)RemoveStep((await newer.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!)["destructive"]!);
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites WHERE id = 'docs'"));
+            Assert.Equal(1, await Database.ScalarAsync(host, made switch
+            {
+                "token" => "SELECT count(*) FROM aronia.api_tokens WHERE site_id = 'docs' AND revoked_at IS NULL",
+                "grant" => "SELECT count(*) FROM aronia.grants WHERE site = 'docs'",
+                _ => "SELECT count(*) FROM aronia.webhooks WHERE name = 'docs-only' AND enabled",
+            }));
+        }
+        finally
+        {
+            WithoutDocs(false);
+            await host.DisposeAsync();
+        }
+    }
+
     private static async Task WaitForAdvisoryWaitersAsync(AroniaTestHost host, int expected)
     {
         var until = DateTime.UtcNow.AddSeconds(10);

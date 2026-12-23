@@ -1076,8 +1076,11 @@ public interface IContentStore
     /// <summary>Whether any draft or version of an entry of the type holds a value under the key.</summary>
     ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects).</summary>
-    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
+    /// <summary>
+    /// Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects), or of the one
+    /// <paramref name="entry"/>, whatever key its type has by now.
+    /// </summary>
+    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken, Guid? entry = null);
 
     /// <summary>Whether the SQL/JSON path finds anything in a document of the type, published or drafted in any layer: computed values are stored nowhere else.</summary>
     ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);

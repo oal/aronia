@@ -340,8 +340,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   steps need `allowDestructive` (and a confirm token from the dry run). Schema actions reshape storage under the
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
   What a step finds stored is asked once the plan's entries are locked (`SchemaApplication.LockAsync`): draft writes don't take the publish lock (`SchemaConcurrentDraftTests`).
-  Entries made after that aren't in the plan's judgement: a step that removes stored values hands the entries it removed them from to `JudgeAgain`, which rolls back and
-  runs the operation again (`ProblemException.RunAgain`). A new step that drops something does the same.
+  Entries made after that aren't in the plan's judgement: a step that removes stored values asks what it removed them from and throws `JudgeAgain`, which rolls back and
+  runs the operation again (`ProblemException.RunAgain`). A new step that drops something does the same, but only for what the analysis would then find
+  (`SchemaAnalysis.HoldsRemovedAsync`), never for a step that only reshapes: a host that goes on making entries would use up the four attempts.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`

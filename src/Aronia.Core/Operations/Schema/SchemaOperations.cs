@@ -219,7 +219,8 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         code.AttachHistory(history);
         // Draft writes don't take the publish lock, so the entries are locked before the analysis too: a draft a host on the
         // older model writes while the plan waits for them is part of what it is judged by.
-        var judged = await SchemaApplication.LockAsync(ctx, plan, ct).ConfigureAwait(false);
+        var locked = await SchemaApplication.LockAsync(ctx, plan, ct).ConfigureAwait(false);
+        var planned = plan;
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
         var blocked = plan.Steps.Where(s => !s.Supported).ToList();
@@ -233,7 +234,8 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(SchemaRules.Bound(plan), AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
-        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens, judged).ConfigureAwait(false);
+        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens,
+            new SchemaApplication.Judgement(locked, SchemaAnalysis.RemovingNothing(planned, plan))).ConfigureAwait(false);
 
         await ctx.Session.Schema.InsertRevisionAsync(new SchemaRevisionRow(
             ctx.NewId(), number, code.Hash, code.Json,

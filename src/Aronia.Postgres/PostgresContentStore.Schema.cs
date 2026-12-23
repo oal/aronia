@@ -41,9 +41,16 @@ internal sealed partial class PostgresContentStore
         return (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct)
+    public async ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct, Guid? entry = null)
     {
-        await using var command = await CommandAsync(ct, 
+        await using var command = entry is { } id
+            ? await CommandAsync(ct,
+                """
+                SELECT EXISTS (SELECT 1 FROM versions WHERE entry_id = $1 AND jsonb_path_exists(data, $2::jsonpath))
+                    OR EXISTS (SELECT 1 FROM drafts WHERE entry_id = $1 AND jsonb_path_exists(data, $2::jsonpath))
+                """,
+                Sql.Uuid(id), Sql.Text(jsonPath))
+            : await CommandAsync(ct,
             """
             SELECT EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE e.type = $1 AND jsonb_path_exists(v.data, $2::jsonpath))
                 OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE e.type = $1 AND jsonb_path_exists(d.data, $2::jsonpath))

@@ -41,7 +41,12 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM entries e CROSS JOIN drafts d ON d.entry_id = e.id WHERE e.type = $1 AND d.data -> $2 IS NOT NULL)
             """, r => r.GetBoolean(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false))[0];
 
-    public ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct) =>
+    public ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct, Guid? entry = null) =>
+        entry is { } id ? ExistsAsync(
+            """
+            EXISTS (SELECT 1 FROM versions WHERE entry_id = $1 AND stored_path_exists(data, $2))
+                OR EXISTS (SELECT 1 FROM drafts WHERE entry_id = $1 AND stored_path_exists(data, $2))
+            """, ct, Sql.Uuid(id), Sql.Text(jsonPath)) :
         ExistsAsync(
             """
             EXISTS (SELECT 1 FROM entries e CROSS JOIN versions v ON v.entry_id = e.id WHERE e.type = $1 AND stored_path_exists(v.data, $2))
