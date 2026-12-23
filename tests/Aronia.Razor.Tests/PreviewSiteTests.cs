@@ -93,6 +93,7 @@ public sealed class PreviewSiteTests
         var page = await host.GetAsync(entered.Header("Location")!, headers: [Cookie(entered), ("Sec-Fetch-Dest", "iframe")]);
 
         Assert.Equal((HttpStatusCode.OK, "private, no-store"), (page.Status, page.Header("Cache-Control")));
+        Assert.Null(page.Header("ETag"));
         Assert.Equal("frame-ancestors 'self' " + Admin, page.Header("Content-Security-Policy"));
         // Text in the body carries its address; the title, the description and a class name are plain.
         var h1 = Regex.Match(page.Text, "<h1 data-aronia=\"([^\"]+)\">(.*?)</h1>");

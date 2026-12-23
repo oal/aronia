@@ -514,7 +514,7 @@ internal static class QueryEndpoints
             body.WriteTo(writer);
         }
         var bytes = buffer.WrittenMemory;
-        var etag = "\"" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes.Span))[..32] + "\"";
+        var etag = ETagOf(bytes.Span);
         response.Headers.CacheControl = cacheControl;
         if (conditional)
         {
@@ -529,7 +529,10 @@ internal static class QueryEndpoints
         await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static bool IfNoneMatch(HttpRequest request, string etag)
+    internal static string ETagOf(ReadOnlySpan<byte> body) => "\"" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body))[..32] + "\"";
+
+    /// <summary>Whether <c>If-None-Match</c> names <paramref name="etag"/> (a strong one), weak or strong, alone, in a list or with <c>*</c>.</summary>
+    internal static bool IfNoneMatch(HttpRequest request, string etag)
     {
         var header = request.Headers.IfNoneMatch.ToString();
         if (header.Length == 0)

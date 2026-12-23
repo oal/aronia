@@ -433,6 +433,12 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             Finish(context, request, response.StatusCode);
         }
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
+        if (request.PageEndpoint is null && IsUnchanged(context, html.Span))
+        {
+            response.StatusCode = StatusCodes.Status304NotModified;
+            response.ContentType = null;
+            return;
+        }
         response.ContentType ??= "text/html; charset=utf-8";
         response.ContentLength = html.Length;
         // In a page endpoint the body goes to the endpoint's buffer, which a HEAD request measures and doesn't send.
@@ -440,6 +446,23 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             await body.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Gives a finished page that may be kept its <c>ETag</c>, and says whether the request has that page already (docs/spec/07-frontend.md#the-razor-front-end-m19).
+    /// The tag is weak: a proxy or the app may compress the page, and a strong one would then name other bytes, so they weaken or drop it.
+    /// </summary>
+    private static bool IsUnchanged(HttpContext context, ReadOnlySpan<byte> html)
+    {
+        var (request, response) = (context.Request, context.Response);
+        if (response.StatusCode != StatusCodes.Status200OK || !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) || response.Headers.ETag.Count > 0
+            || response.Headers.SetCookie.Count > 0 || response.Headers.CacheControl.ToString().Contains("no-store", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var etag = QueryEndpoints.ETagOf(html);
+        response.Headers.ETag = "W/" + etag;
+        return QueryEndpoints.IfNoneMatch(request, etag);
     }
 
     /// <summary>An absolute address on the request's own host as a path, and any other as it is.</summary>
