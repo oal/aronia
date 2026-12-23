@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
@@ -182,6 +184,74 @@ public sealed class SiteTests
             Assert.Equal((target, status, location), (target, int.Parse(head[0].Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture),
                 head.FirstOrDefault(h => h.StartsWith("Location: ", StringComparison.OrdinalIgnoreCase))?["Location: ".Length..]));
         }
+    }
+
+    [Fact]
+    public async Task A_page_a_browser_has_already_is_not_sent_again()
+    {
+        await using var host = await SiteHost.StartAsync(o => o.VisitorGroups = context =>
+        {
+            // An app that sets a cookie on some requests.
+            if (context.Request.Headers.ContainsKey("X-Test-Cookie"))
+            {
+                context.Response.Cookies.Append("seen", "1");
+            }
+            return ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null);
+        }, more: cms => cms.Services.AddResponseCompression(o => o.EnableForHttps = true).AddSingleton<IStartupFilter>(new Compressed())).SeededAsync();
+        var page = await host.GetAsync("/en/jam");
+        var etag = page.Header("ETag")!;
+        // Weak, so it holds for the compressed page too.
+        Assert.Matches("^W/\"[0-9a-f]{32}\"$", etag);
+        var compressed = await host.GetAsync("/en/jam", headers: ("Accept-Encoding", "br"));
+        Assert.Equal(("br", etag), (compressed.Header("Content-Encoding"), compressed.Header("ETag")));
+        Assert.Equal(etag, (await host.GetAsync("/en/jam", HttpMethod.Head)).Header("ETag"));
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            foreach (var has in new[] { etag, etag[2..], $"\"other\", {etag}", "*" })
+            {
+                var same = await host.GetAsync("/en/jam", method, headers: [("If-None-Match", has), ("Accept-Encoding", "br")]);
+                Assert.Equal((has, HttpStatusCode.NotModified, "", etag), (has, same.Status, same.Text, same.Header("ETag")));
+                Assert.Equal((Shared, page.Header("Vary"), page.Header("Cache-Tag")), (same.Header("Cache-Control"), same.Header("Vary")?.Replace(", Accept-Encoding", "", StringComparison.Ordinal), same.Header("Cache-Tag")));
+                Assert.Null(same.Header("Content-Type"));
+            }
+        }
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/en/jam", headers: ("If-None-Match", "W/\"other\""))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/en/relish", headers: ("If-None-Match", etag))).Status);
+
+        // What isn't a page that may be kept has none, and is always sent.
+        foreach (var (what, path, header) in new[]
+        {
+            ("no-store", "/en/search?q=jam", ("X-Test", "1")), ("a 404", "/en/nothing", ("X-Test", "1")), ("a page endpoint", "/en/jam/print", ("X-Test", "1")),
+            ("a cookie", "/en/jam", ("X-Test-Cookie", "1")),
+        })
+        {
+            var sent = await host.GetAsync(path, headers: [header, ("If-None-Match", "*")]);
+            Assert.Equal((what, (string?)null), (what, sent.Header("ETag")));
+            Assert.NotEqual((what, ""), (what, sent.Text));
+        }
+
+        // A member's page is theirs to keep.
+        var member = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "members"));
+        var again = await host.GetAsync("/en/jam", headers: [("X-Test-Groups", "members"), ("If-None-Match", member.Header("ETag")!)]);
+        Assert.Equal((HttpStatusCode.NotModified, "private, max-age=0"), (again.Status, again.Header("Cache-Control")));
+
+        // Published again, it is another page.
+        await host.EditAsync("jam", new JsonObject { ["intro"] = "Boil it longer." });
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync($"entries/{Id("jam")}/publish", new JsonObject())).Status);
+        var changed = await host.GetAsync("/en/jam", headers: ("If-None-Match", etag));
+        Assert.Equal(HttpStatusCode.OK, changed.Status);
+        Assert.Contains("Boil it longer.", changed.Text, StringComparison.Ordinal);
+        Assert.NotEqual(etag, changed.Header("ETag"));
+    }
+
+    private sealed class Compressed : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.UseResponseCompression();
+            next(app);
+        };
     }
 
     [Fact]

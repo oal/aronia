@@ -168,6 +168,8 @@ public sealed class StatisticsTests
         }
         var fetch = new StatisticsEvent { Type = StatisticsEventType.Fetch, Site = "main", Host = "www.example.com", UserAgent = Gpt };
         Assert.Equal([fetch with { Entry = Id("jam"), Locale = "en" }], await AsAsync("/en/jam?utm_source=x"));
+        // Also when the bot has the page already.
+        Assert.Equal([fetch with { Entry = Id("jam"), Locale = "en" }], await AsAsync("/en/jam", headers: ("If-None-Match", "*")));
         Assert.Equal([fetch with { Path = "/en/nothing" }], await AsAsync("/en/nothing?q=secret"));
         // Missing by the template, at an entry's own address.
         Assert.Equal([fetch with { Path = "/en" }], await AsAsync("/en?nothing"));
