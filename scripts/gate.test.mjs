@@ -240,6 +240,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/mcp-claude.mjs", ["e2e-mcp", "e2e-admin", "e2e-aot"]);
   expect("scripts/admin-shots.mjs", ["e2e-admin", "e2e-aot"]);
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
+  expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);

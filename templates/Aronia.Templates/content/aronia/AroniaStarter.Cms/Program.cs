@@ -79,12 +79,24 @@ builder.AddAronia(cms => cms
 //#if (razor)
     .AddAdmin()
     // The site, on every address that isn't the CMS's own (/admin, /api, /mcp and the rest, where no page can be published).
+    .AddRazorSite<App>(site =>
+    {
 //#if (blog)
-    // SiteName is for search engines; visitors see the front page's Name. Change both.
-    .AddRazorSite<App>(site => site.SiteName = "Loose Ends"));
+        // For search engines; visitors see the front page's Name. Change both.
+        site.SiteName = "Loose Ends";
 //#else
-    .AddRazorSite<App>(site => site.SiteName = "AroniaStarter"));
+        site.SiteName = "AroniaStarter";
 //#endif
+        // What the pages may load beyond this site: their Content-Security-Policy. The browser blocks everything else, inline scripts too,
+        // and says so in its console. A script from elsewhere needs its address here, and in Connect too if it sends anything home.
+        // Images over https are always allowed.
+        site.ContentSecurity = new()
+        {
+            Scripts = [], // "https://plausible.io"
+            Connect = [], // "https://plausible.io"
+            Frames = [], // "https://www.youtube-nocookie.com"
+        };
+    }));
 //#else
     .AddAdmin());
 //#endif

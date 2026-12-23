@@ -1424,6 +1424,48 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   which they rank by full text.
 - Problem responses never contain stack traces. `WWW-Authenticate` survives custom error pages.
 
+### A site's pages
+
+What the front ends send with a visitor's page. The three adapters (`aroniaHandler`, `aroniaMiddleware`, `AddRazorSite`) always send, unless the
+app set the header itself:
+
+- `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`, on every answer;
+- `Content-Security-Policy: frame-ancestors 'self'` on every page, error pages included. In the admin's preview pane the admin's origin is added, only as
+  the host confirms it ([07](07-frontend.md#the-admin-preview-pane)). A policy of the app's own stays, and gets the directive when it has none.
+
+**What a page may load** is the option `contentSecurity` (`ContentSecurity` in Razor). The starters and the samples set it, so a new project has a full
+policy; a site without the option gets no more than the above, so upgrading a package blocks nothing on it.
+
+```
+default-src 'self'; script-src 'self' {the page's own inline scripts, by hash}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;
+media-src 'self' https:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
+frame-ancestors 'self'
+```
+
+- **A script from elsewhere is allowed in one place**: its origin in `contentSecurity.scripts` (`web/src/server.ts`, `web/astro.config.mjs` or `Program.cs`), and
+  in `connect` when it sends something home. `styles`, `images`, `media`, `fonts`, `frames` and `forms` are the others. Each is a list of sources; one with a
+  space, comma or semicolon is refused when the site starts. An inline script of the site's own is better in a file.
+- **No nonce reaches a visitor**: a page kept in a shared cache would give everyone the same one. Scripts are allowed by hash, so a page and its header can
+  be cached together. TanStack Start's router writes inline scripts: the adapter renders with a nonce nobody can guess, lists the scripts
+  that carry it by their SHA-256, and takes the nonce out of the HTML. Text that got into a page as markup has no nonce, so its scripts are never listed. Astro
+  hashes the scripts it writes itself (`security.csp`). A Razor site has no inline script.
+- **Structured data** is a data block, which the policy doesn't govern. **The overlay, its stream and the statistics collector** are the site's own address.
+- **Inline styles are allowed**: a focal point is a `style` attribute, and the overlay brings a `<style>`.
+- **Images and media over https** are allowed from anywhere: the public address of the CMS's files (`Aronia:Media:BaseUrl`) isn't known to a JavaScript front
+  end, whose `ARONIA_URL` may be an internal address that shouldn't be published in a header. While the page and `ARONIA_URL` are both on the loopback, the
+  CMS's origin is added, so a production build shows its images on a developer's machine. An installation without TLS lists the CMS's origin in `images`; the
+  Razor site adds an `Aronia:Media:BaseUrl` over http itself.
+- **Development is looser**: inline and evaluated scripts, WebSockets, workers from blobs and images over http are allowed, which hot reload needs. Astro has no
+  policy at all under its dev server. Try a change to the policy in a production build.
+
+What it doesn't cover: files a front end's static server sends before the adapter (stylesheets, scripts, `public/`) don't carry these headers, and nor do pages
+Astro prerenders: their policy is a `<meta>` element, which can't say who may frame them, so the web server in front adds `frame-ancestors` and the rest. In TanStack
+Start an inline script that a route adds to the head only during navigation in the browser isn't in the first page's list and is blocked. HSTS is
+the proxy's, as for the CMS.
+
+The rule is written twice, in `packages/client/src/security.ts` and `Aronia.Razor`'s `SiteHeaders`; both run `tests/fixtures/security/cases.json`. In a browser it is held by
+`scripts/site-browser.mjs`, which `e2e-template.sh` and `e2e-razor.sh` run on every front end.
+
 ### A site and the admin on one host name
 
 A site and `/admin` may share a host name, in production too: with the Razor front end in the host (M19,
@@ -1438,7 +1480,7 @@ other actions that need a step-up still need the person, unless they stepped up 
 - give the CMS its own host name, from the same process (`Aronia:Admin:Origin` and `Aronia:Identity:Issuer`, beside the site's origin): each
   then answers on its own only ([02](02-architecture.md#one-process-two-host-names-m19));
 - run the site in a [site-only host](02-architecture.md#site-only-hosts-m19), with a database user that may only read;
-- send a strict `Content-Security-Policy` on the site's pages and load no third-party script there.
+- keep the starters' `Content-Security-Policy` on [the site's pages](#a-sites-pages) and load no third-party script there.
 
 Two host names under one domain (`www.example.com` and `cms.example.com`) are enough: they are two origins, and the admin's cookies are
 the CMS's host name's alone. `aronia doctor` mentions a shared host name as a note (`info`), never as a warning or an error.

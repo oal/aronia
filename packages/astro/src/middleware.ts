@@ -8,6 +8,7 @@ import {
   ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
+  aroniaUrl,
   budgetTags,
   createRevalidateHandler,
   createTagCache,
@@ -15,7 +16,10 @@ import {
   isAroniaError,
   isDevelopment,
   isProbeHost,
+  localImages,
+  secureHeaders,
   uncachedError,
+  withImagesFrom,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -207,7 +211,17 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
-  const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
+  // Asked when a request is answered: a static build has its client's address, and may have no other.
+  const baseUrl = () => options.baseUrl ?? aroniaUrl();
+  /** The protective headers, on every answer to a page's request: they depend on the request, and the page may come from the cache. */
+  const secured = (rendered: Response, url: URL, adminOrigin: string | null): Response => {
+    const headers = new Headers(rendered.headers);
+    const policy = headers.get("Content-Security-Policy");
+    const local = policy === null ? null : localImages(url, baseUrl());
+    if (policy !== null && local !== null) headers.set("Content-Security-Policy", withImagesFrom(policy, local));
+    secureHeaders(headers, { adminOrigin });
+    return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+  };
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
   const collector = options.statistics === false ? null : createCollector({
@@ -361,8 +375,10 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
     const signedIn = visitor !== null;
     let renderedSite: string | null = options.site ?? cms.siteId;
+    let adminOrigin: string | null = null;
     const render = async (): Promise<Response> => {
       const session = await previewSessionOfRequest(address, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
@@ -443,6 +459,6 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
       collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
     }
-    return capped(originsUnread ? withNoStore(response) : response, renderedSite);
+    return secured(capped(originsUnread ? withNoStore(response) : response, renderedSite), url, adminOrigin);
   };
 }

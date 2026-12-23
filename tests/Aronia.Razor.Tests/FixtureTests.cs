@@ -41,6 +41,38 @@ public sealed class FixtureTests
     };
 
     [Fact]
+    public void Security()
+    {
+        var fixture = Fixture("security/cases.json");
+        foreach (var c in fixture["policies"]!.AsArray())
+        {
+            IReadOnlyList<string> Of(string name) => c!["allow"]![name] is { } list ? Strings(list) : [];
+            var allow = new ContentSecurity
+            {
+                Scripts = Of("scripts"), Styles = Of("styles"), Images = Of("images"), Media = Of("media"), Fonts = Of("fonts"), Connect = Of("connect"), Frames = Of("frames"), Forms = Of("forms"),
+            };
+            Assert.Equal((string?)c!["policy"], SiteHeaders.Policy(allow, (bool)c["development"]!));
+        }
+        foreach (var source in Strings(fixture["refusedSources"]))
+        {
+            Assert.Throws<InvalidOperationException>(() => SiteHeaders.Policy(new ContentSecurity { Scripts = [source] }, development: false));
+        }
+        foreach (var c in fixture["headers"]!.AsArray())
+        {
+            var headers = new Microsoft.AspNetCore.Http.HeaderDictionary();
+            foreach (var (name, value) in c!["headers"]!.AsObject())
+            {
+                headers[name] = (string?)value;
+            }
+            SiteHeaders.Write(headers, ((string?)headers["Content-Type"])!.StartsWith("text/html", StringComparison.Ordinal), (string?)c["policy"], (string?)c["adminOrigin"]);
+            foreach (var (name, value) in c["sent"]!.AsObject())
+            {
+                Assert.True((string?)value == (string?)headers[name], $"{c["name"]}: {name}: {headers[name]}");
+            }
+        }
+    }
+
+    [Fact]
     public void Addresses()
     {
         var fixture = Fixture("addresses/cases.json");

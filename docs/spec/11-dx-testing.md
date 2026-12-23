@@ -93,7 +93,7 @@ Example/
   start no container, and its tests run on SQLite too.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the two local ports where the template
   writes them: `aronia.json` (the local environment's URL and `dev.webPort`), the host's launch profile,
-  `.mcp.json` and the front end's default `ARONIA_URL`. After that `aronia.json` is where they live: `aronia dev` and
+  `.mcp.json` and the front end's `ARONIA_URL` in development. After that `aronia.json` is where they live: `aronia dev` and
   the AppHost both read them there (the AppHost gives the host the local environment's port whatever its launch
   profile says, and the front end `aronia.WebPort`), so moving a port later means `aronia.json`, plus the launch
   profile for a plain `dotnet run`, `.mcp.json` and the `cms.ts` fallback. The Aspire dashboard's ports stay in the

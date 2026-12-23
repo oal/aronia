@@ -43,6 +43,15 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
         site.SiteName = "Halvard Outdoor";
         site.Organization = new JsonObject { ["@type"] = "Organization", ["name"] = "Halvard Outdoor" };
         site.HiddenFromSearch = SearchEngines.HiddenAsync;
+        // What the pages may load beyond this site: their Content-Security-Policy. The browser blocks everything else, inline scripts too,
+        // and says so in its console. A script from elsewhere needs its address here, and in Connect too if it sends anything home.
+        // Images over https are always allowed.
+        site.ContentSecurity = new()
+        {
+            Scripts = [], // "https://plausible.io"
+            Connect = [], // "https://plausible.io"
+            Frames = [], // "https://www.youtube-nocookie.com"
+        };
     }));
 
 var app = builder.Build();

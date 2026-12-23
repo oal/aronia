@@ -10,6 +10,7 @@ import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
 export { ComponentItem, ComponentList, defineTemplates, Image, PageProvider, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePage, usePreview } from "@aronia-cms/react";
 export type { ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViewProps, ComponentViewPropsOption, ComponentViews, Edit, Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export { routerNonce } from "./nonce.js";
 export type { PreviewSession } from "@aronia-cms/preview";
 
 /**

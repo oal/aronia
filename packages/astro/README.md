@@ -18,6 +18,13 @@ import { cms } from "./cms"; // createClient<Schema>(…) from @aronia-cms/clien
 export const onRequest = aroniaMiddleware(cms);
 ```
 
+```js
+// astro.config.mjs: what pages may load beyond the site (their Content-Security-Policy), and a server that starts only with ARONIA_URL
+import { aronia } from "@aronia-cms/astro/integration";
+
+export default defineConfig({ output: "server", integrations: [aronia({ contentSecurity: { scripts: [] } })] });
+```
+
 The quickest start is the project template, which sets up the catch-all page, templates and preview:
 `dotnet new install Aronia.Templates` and `dotnet new aronia --frontend astro`.
 

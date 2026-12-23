@@ -90,6 +90,13 @@ public sealed class RazorSiteOptions
     public string CacheControl { get; set; } = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
 
     /// <summary>
+    /// What pages may load beyond the site itself, sent as their <c>Content-Security-Policy</c> (docs/spec/09-security.md#a-sites-pages):
+    /// <c>new() { Scripts = ["https://plausible.io"] }</c>, or <c>new()</c> for nothing more. Null, the default, says who may frame a page
+    /// and nothing about what it loads. A development host also allows what hot reload needs.
+    /// </summary>
+    public ContentSecurity? ContentSecurity { get; set; }
+
+    /// <summary>
     /// Whether preview's cookies are <c>Secure</c>, which a preview in the admin's pane on another origin needs (browsers
     /// take <c>http://localhost</c> as secure). False only for a development host on plain HTTP under another name.
     /// </summary>
@@ -161,6 +168,11 @@ public static class RazorSiteExtensions
         }
         var options = new RazorSiteOptions(typeof(TApp));
         configure?.Invoke(options);
+        if (options.ContentSecurity is { } allow)
+        {
+            // A source that isn't one fails the start, not the first page.
+            SiteHeaders.Policy(allow, development: false);
+        }
         services.AddSingleton(options);
         services.AddSingleton(new RenderedSite(options.Site));
         services.AddRazorComponents();

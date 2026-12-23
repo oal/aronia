@@ -431,6 +431,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).
   A change to the mark's form or the clean rule is a change to all three and to `tests/fixtures/stega/cases.json`,
   which every suite runs (`StegaFixtureTests`, `stega.test.ts`, `marks.test.ts`).
+- A site's protective headers ([09](docs/spec/09-security.md#a-sites-pages)) are written twice, on purpose: `packages/client/src/security.ts` (the TanStack Start and Astro adapters) and
+  `Aronia.Razor`'s `SiteHeaders`. A change to one is a change to both and to `tests/fixtures/security/cases.json` (`security.test.ts`, `FixtureTests.Security`). The policy is opt-in (`contentSecurity`), and
+  every starter and sample opts in, so nothing they show may need an inline script; no nonce may reach a visitor (pages are cached). `scripts/site-browser.mjs` (`checkSite`) is the browser's proof:
+  `e2e-template.sh` and `e2e-razor.sh` run it on each front end, in development and built; a new starter page joins its list there.
+- An npm version enters `pnpm-lock.yaml` three days after its release at the earliest (`minimumReleaseAge`; a frozen install fails on a newer one): the urgent exception is in
+  [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
 - Where a component's fields are addressed for editing on the page is written three times, on purpose: `StegaMarker` (the engine's
   marks), `ViewOf.ScopeOf` (`Aronia.Razor`) and `componentScope` in `@aronia-cms/preview`'s `editable.ts`. A change to one is a
   change to all three and to `tests/fixtures/addresses/cases.json`, which every suite runs (`AddressFixtureTests`,
@@ -1096,7 +1102,7 @@ its README has the steps). `cms.Dockerfile` pins the SDK image whose runtime the
 move. A new project the host references outside `src/`, or a file a build reads from elsewhere in the repository, needs a
 `COPY` there.
 
-The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180`):
+The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180` in development; a production build doesn't start without it):
 
 ```sh
 pnpm install && pnpm build                       # at the repository root

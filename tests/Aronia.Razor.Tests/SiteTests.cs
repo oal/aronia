@@ -421,6 +421,43 @@ public sealed class SiteTests
         }
     }
 
+    /// <summary>docs/spec/09-security.md#a-sites-pages.</summary>
+    [Fact]
+    public async Task Every_answer_carries_the_protective_headers()
+    {
+        await using var plain = await SiteHost.StartAsync().SeededAsync();
+        // Without ContentSecurity a page says who may frame it, and nothing about what it loads.
+        Assert.Equal("frame-ancestors 'self'", (await plain.GetAsync("/en")).Header("Content-Security-Policy"));
+
+        await using var seeded = await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://stats.example.org"] }).SeededAsync();
+        await using var host = await seeded.RestartAsync(new Dictionary<string, string?>(Public)
+        {
+            ["Aronia:Environment"] = "test", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Media:BaseUrl"] = "http://files.example.org/media", ["Aronia:PageCache:Megabytes"] = "8",
+        });
+        // A page, one from the page cache, a page of the app's own, a missing one and one that failed.
+        foreach (var path in new[] { "/en/jam", "/en/jam", "/en/search?q=jam", "/en/nothing", "/en/nothing?broken" })
+        {
+            var page = await host.GetAsync(path);
+            Assert.Equal((path, "nosniff", "strict-origin-when-cross-origin"), (path, page.Header("X-Content-Type-Options"), page.Header("Referrer-Policy")));
+            var policy = page.Header("Content-Security-Policy")!;
+            Assert.Contains("script-src 'self' https://stats.example.org;", policy, StringComparison.Ordinal);
+            Assert.Contains("img-src 'self' data: https: http://files.example.org;", policy, StringComparison.Ordinal);
+            Assert.EndsWith("; frame-ancestors 'self'", policy, StringComparison.Ordinal);
+        }
+        foreach (var path in new[] { "/sitemap.xml", "/robots.txt", "/en/feed.xml" })
+        {
+            var file = await host.GetAsync(path);
+            Assert.Equal((path, HttpStatusCode.OK, "nosniff", null), (path, file.Status, file.Header("X-Content-Type-Options"), file.Header("Content-Security-Policy")));
+        }
+    }
+
+    [Fact]
+    public async Task What_isnt_one_source_fails_the_start()
+    {
+        var refused = await Assert.ThrowsAnyAsync<Exception>(async () => await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://a.example https://b.example"] }));
+        Assert.Contains("isn't one source", refused.ToString(), StringComparison.Ordinal);
+    }
+
     private static readonly string Cookie = "aronia_preview=arp_" + new string('a', 43);
 
     [Fact]
