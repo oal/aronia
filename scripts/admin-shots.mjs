@@ -4350,6 +4350,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
 
   // 1. The editor's Details tab, in the changeset: Members' corner made members-only; the dry run narrows, so it applies.
   const a = await open({ storageState, working: membersOnly });
+  const refreshes = serverCalls(a.page);
   await a.page.goto(`${host}/admin/entries/${section}?changeset=${membersOnly}&locale=en`);
   await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
   await a.page.getByRole("tab", { name: "Details" }).click();
@@ -4371,6 +4372,8 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   ok("Members' corner made members-only in the changeset from the editor, applied after a narrowing dry run, marked as changed there");
 
   // 2. The tree in the changeset: the section's lock and its "changed" chip, and the lock on each page it covers.
+  // The preview beside the form refreshes after the change: that finishes before the editor goes away (#455).
+  await refreshes.settled("the section's preview after the change");
   await a.page.goto(`${host}/admin/content`);
   const tree = a.page.getByRole("treegrid");
   const row = (title) => tree.getByRole("row", { name: title, exact: true });
@@ -4652,7 +4655,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
-    return { context, page, errors, site: page.frameLocator('[data-testid="preview-frame"]') };
+    return { context, page, errors, refreshes: serverCalls(page), site: page.frameLocator('[data-testid="preview-frame"]') };
   };
   const report = async (page, site) => {
     const admin = await page.evaluate(() => window.__aroniaMessages.slice(-10));
@@ -4690,6 +4693,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   // A link to another page of the site (the breadcrumbs' or the header's).
   const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
   const crumbHref = await crumb.getAttribute("href");
+  await a.refreshes.settled("the page before leaving it");
   await crumb.click();
   await until(async () => `following ${crumbHref} in the frame didn't reach the address (it says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === crumbHref && (await barPath(a.page))?.trim() === crumbHref, 60);
   ok(`a link followed in the frame (${crumbHref}) is in the address and on the bar`);
@@ -4726,6 +4730,8 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await handle.waitFor({ timeout: 5_000 });
   if (!(await handle.evaluate((el) => el === document.activeElement))) fail("folding didn't put the focus on the handle");
   await shoot(a.page, "full-screen-folded-en-light-desktop");
+  // The refresh after the edit on the page finishes before the page goes away (#455).
+  await a.refreshes.settled("the page after the edit on it");
   await a.page.reload();
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
   if ((await a.page.getByRole("toolbar", { name: "Preview" }).count()) !== 0) fail("the bar's fold wasn't remembered across a reload");
@@ -4772,6 +4778,8 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await shoot(a.page, "full-screen-folded-attention-en-light-desktop");
   await axeCheck(a.page, "the folded bar with a refused edit (en, light)");
   await a.page.getByTestId("fs-unfold").click();
+  // The breadcrumb is a plain link (a full-page navigation): the refresh after the last saved edit finishes first (#455).
+  await a.refreshes.settled("the page after the edits on it");
   await crumb.click();
   await until(async () => `following ${crumbHref} with a refused edit didn't reach the address (it says ${addressPath(a.page)})`, async () => addressPath(a.page) === crumbHref, 60);
   const kept = a.page.getByTestId("fs-kept");
@@ -4814,6 +4822,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await until(async () => `Try again in the editor didn't save the edit (the draft has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === refused, 40);
   await unsaved.waitFor({ state: "detached", timeout: 10_000 });
   ok("the bar's link opened the field in the editor with the typed text, asking nothing, and Try again saved it there");
+  await a.refreshes.settled("the editor's preview after the save");
   await a.page.goto(previewUrl);
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
   await cspCheck(a.page, "the full-screen preview (en, light)", a.errors);
@@ -5729,6 +5738,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // 1. From the changeset's page: Compare on pages opens the route with both frames.
   const a = await open({ passkeys, storageState });
+  const refreshesA = serverCalls(a.page);
   await a.page.goto(`${host}/admin/changesets/${cs}`);
   await a.page.getByTestId("changeset-compare").click();
   await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
@@ -5756,6 +5766,9 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // picking the article by its title brings its heading into view.)
   const pick = (page, title) => page.getByTestId("compare-entry-pick").filter({ hasText: title });
   const tickOf = (page, title) => page.getByTestId("compare-entry").filter({ hasText: title }).locator("label.checkbox");
+  // The first pick of an entry loads both frames anew. The changes made just before the route opened may still have them
+  // refreshing, and leaving a page then aborts its loaders, which it logs as an error (#30, #455): let them finish first.
+  await refreshesA.settled("the frames before the first pick");
   await pick(a.page, "The compare walk").click();
   await until("picking the article didn't bring its heading into view", async () => (await scrollY(a.page, "after")) < 400 && (await scrollY(a.page, "before")) < 400);
   await a.page.waitForTimeout(500);
@@ -5899,6 +5912,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // 5. A phone, Norwegian and dark: the rail as two selects above the frame, drawn at a phone's width; flip mode, F flips.
   const b = await open({ lang: "nb", theme: "dark", device: "phone", storageState });
+  const refreshesB = serverCalls(b.page);
   await b.page.goto(`${host}/admin/changesets/${cs}/compare`);
   await b.page.getByTestId("compare").and(b.page.locator('[data-flip="true"]')).waitFor({ timeout: 15_000 }).catch(() => fail("the compare route isn't in flip mode at a phone's width"));
   await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 });
@@ -5909,7 +5923,9 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const tall = b.page.viewportSize().height;
   if (frameTop > tall * 0.6) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen`);
   ok(`on a phone the rail is two selects and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
-  // The author from the entry select: its card comes into view.
+  // The author from the entry select: its card comes into view. The author is the entry selected at first; the article,
+  // below, is the first pick (as above).
+  await refreshesB.settled("the phone's frame before the first pick");
   await b.page.locator(".compare-pick-entry .select-button").click();
   await b.page.getByRole("option", { name: /Hedda Compare/ }).click();
   const phoneView = () =>
@@ -6023,6 +6039,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // Its page lists what it published, with Compare on pages.
   const c = await open({ passkeys, storageState });
+  const refreshesC = serverCalls(c.page);
   await c.page.goto(`${host}/admin/changesets/${pub}`);
   await c.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("a published changeset's page doesn't list its entries"));
   const listed = await c.page.getByTestId("published-entry").count();
@@ -6033,6 +6050,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 });
   await until("the published compare's bar doesn't say when and by whom", async () => /\S/.test((await c.page.getByTestId("compare-published").textContent().catch(() => "")) ?? ""));
   if ((await c.page.getByTestId("compare-approve").count()) !== 0) fail("a published changeset offers Approve");
+  await refreshesC.settled("the published compare's frames before the first pick");
   await pick(c.page, "The compare walk, as published").click();
   for (const side of ["before", "after"]) await frameOf(c.page, side).and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the published compare's ${side} frame didn't load`));
   const tokens = await c.page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/preview-tokens")).length);
