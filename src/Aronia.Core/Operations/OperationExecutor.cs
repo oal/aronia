@@ -315,10 +315,12 @@ public sealed partial class OperationExecutor(
             call.Confirm = row;
         }
 
-        if (!isRead && Preparer(operation.Name) is { } preparer)
+        var preparer = isRead ? null : Preparer(operation.Name);
+        var preparations = 0;
+        if (preparer is not null)
         {
-            // Before the transaction, and once: a retry below runs the handler again on what it prepared.
-            call.Prepared = await preparer.PrepareAsync(input, new PreparationContext(options.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
+            // Before the transaction, and once: a retry below runs the handler again on what it prepared, unless the handler says it is out of date.
+            await PrepareAsync(preparer).ConfigureAwait(false);
         }
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
@@ -336,6 +338,16 @@ public sealed partial class OperationExecutor(
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
+            catch (StalePreparationException ex)
+            {
+                if (preparer is null || preparations >= MaxAttempts)
+                {
+                    throw ex.Problem;
+                }
+                // Rolled back, so nothing is held while it prepares again. Not a deadlock, so not an attempt.
+                attempt--;
+                await PrepareAsync(preparer).ConfigureAwait(false);
+            }
             catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
             {
                 // Not a deadlock, so not an attempt.
@@ -347,6 +359,12 @@ public sealed partial class OperationExecutor(
                 LogOutOfLocks(logger, ex, operation.Name);
                 throw Fail.LockTableFull();
             }
+        }
+
+        async ValueTask PrepareAsync(IOperationPreparer by)
+        {
+            preparations++;
+            call.Prepared = await by.PrepareAsync(input, new PreparationContext(options.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
         }
     }
 
