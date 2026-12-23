@@ -40,7 +40,9 @@ public sealed partial class PageHead : ComponentBase
 
     /// <summary>
     /// The image a link to the page shows (<c>ShareImageOf(Entry.Hero, "card")</c>): <c>og:image</c> with its text alternative and
-    /// size, and a large Twitter card. Its URL is made absolute on the site's origin; without an origin there are no tags.
+    /// size, and a large Twitter card. A relative URL is made absolute on the site's origin; an absolute one (as
+    /// <c>Aronia:Media:BaseUrl</c> gives) is kept, and must be reachable by the public (or a proxy must send
+    /// <c>/api/query/v1/assets</c> to the CMS); without an origin there are no tags.
     /// </summary>
     [Parameter]
     public ShareImage? Image { get; set; }

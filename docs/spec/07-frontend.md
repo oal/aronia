@@ -365,7 +365,7 @@ packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Ima
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex, image })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`; the share image's `og:image`, alt,
-size and `twitter:card`).
+size and `twitter:card`, a relative URL made absolute on the site's origin and an absolute one kept).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -408,8 +408,11 @@ has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, n
 `pageHead` builds the head from it over `entry.sys.title`, cleans its text of stega marks and passes `noIndex`,
 `canonical` and `image` on to `seoHead`; `jsonLd(entry, context)` says what the page is about
 ([structured data](#structured-data)). `image` is `{ url, alt?, width?, height? }` or null: `seoHead` writes it as
-`og:image`, absolute on the site's origin (left out without one), with `og:image:alt`, `og:image:width`,
-`og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is written. `noIndex` only ever
+`og:image` (a relative URL made absolute on the site's origin, an absolute one kept; left out without an origin), with
+`og:image:alt`, `og:image:width`, `og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is
+written. `shareImageOf` gives the asset stub's URL, so `og:image` is on `Aronia:Media:BaseUrl` when it is set, an address
+the public must be able to reach; without it, `og:image` is on the site's origin, where only a proxy sending
+`/api/query/v1/assets` to the CMS serves it. `noIndex` only ever
 adds: a page in preview, or of a site that isn't indexable, stays `noindex` whatever a template says, and a route that
 passes its own preview `noIndex` keeps a template's `true` (`preview !== null || head.noIndex === true`).
 
@@ -642,7 +645,10 @@ app.Run();
   `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
   widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
   A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
-  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
+  height, and `twitter:card`): a relative URL is made absolute on the origin of the page's locale, an absolute one (as
+  `Aronia:Media:BaseUrl` gives) is kept, and there are none for a site without an origin, in development too. A Razor host
+  serves relative asset URLs itself under `/__aronia`; an absolute `Aronia:Media:BaseUrl` must be an address the public can
+  reach (or a proxy must send `/api/query/v1/assets` to the CMS).
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
@@ -2144,7 +2150,10 @@ against it. TipTap's own export format is not the contract.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`
   for the class to land on. Nothing in the browser signs. Asset URLs are relative
-  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL. In production it must be an
+  address the public can reach, since a share image (`og:image`) on a headless front end uses `Aronia:Media:BaseUrl`;
+  without it, `og:image` is on the site's origin, and a proxy must send `/api/query/v1/assets` to the CMS (a Razor host
+  serves it under `/__aronia`).
   `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
   height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
   Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)
