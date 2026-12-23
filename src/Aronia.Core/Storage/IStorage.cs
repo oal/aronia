@@ -321,6 +321,13 @@ public interface IContentStore
     /// <summary>The stored effective visibility of each entry that exists (<see cref="EntryRow.EffectiveVisibility"/>).</summary>
     ValueTask<IReadOnlyDictionary<Guid, string>> GetEffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// These entries and their placed ancestors, with each one's stored type, own visibility (<see cref="EntryRow.Visibility"/>)
+    /// and placement parent: what its effective visibility is computed from when a schema plan is judged as it will leave
+    /// them (a plan may change a type's minimum or rename a visibility group).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Sets (or clears, for a deleted keyed singleton) the key a singleton holds within its site.</summary>
     ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken cancellationToken);
 
@@ -603,9 +610,10 @@ public interface IContentStore
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
     /// rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of an entry in
     /// <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish decides them).
-    /// Returns the entries whose canonical routes moved.
+    /// Returns the entries whose routes moved, and whether each one's was its canonical route: a page that shows a fallback's content there
+    /// has moved too, with no redirect and no document of its own.
     /// </summary>
-    ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
+    ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
     /// <summary>
@@ -756,6 +764,9 @@ public interface IContentStore
 
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
+
+    /// <summary>The shared components the published versions of any of these entries hold, in any locale, each once for the entry that holds it. One statement.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// A page of reference rows to an entry (<see cref="ReferencePageQuery.Incoming"/>) or from it, in key order after the

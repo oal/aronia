@@ -72,6 +72,18 @@ describe("ComponentList", () => {
     expect(renderToStaticMarkup(list)).toBe('<section><h2>Hi</h2><i></i></section><q id="q">So</q><q id="in">So</q>');
   });
 
+  it("leaves out a shared component past what an entry's read expands, which came without fields: in a list, a field and rich text", () => {
+    const left = { key: "l", type: "quote", ref: "shared" } as unknown as Quote;
+    const views = { quote: QuoteView };
+    const body = { ...article.fields.body, content: [{ type: "component", attrs: { key: "l", componentType: "quote", ref: "shared" } }, ...article.fields.body.content] } as RichTextValue<Quote>;
+    const size = (item: Quote) => ({ size: item.fields.text.length });
+    expect(preview(<ComponentList items={[left, quote("q")]} of={article} field="sections" components={views} props={size}>{(view) => <li>{view}</li>}</ComponentList>)).toBe(
+      '<li><q id="q" data-aronia="a1:en:sections[k:q].text">So</q></li>',
+    );
+    expect(preview(<ComponentItem value={left} of={article} field="box" components={views} props={size} />)).toBe("");
+    expect(preview(<RichText value={body} components={views} of={article} field="body" />)).toBe('<q id="r" data-aronia="a1:en:body[k:r].text">So</q>');
+  });
+
   it("renders nothing for no items", () => {
     expect(preview(<ComponentList items={null as Quote[] | null} of={article} field="sections" components={{ quote: QuoteView }} />)).toBe("");
   });

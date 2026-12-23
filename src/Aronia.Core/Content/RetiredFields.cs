@@ -169,7 +169,7 @@ public static class RetiredFields
     private static bool IsEmpty(FieldSchema field, JsonNode? value) => value is null || JsonNode.DeepEquals(value, field.CreateDefault());
 
     /// <summary>Calls <paramref name="visit"/> with each object of fields directly under a value (an object, items, components).</summary>
-    private static void Walk(ContentSchema schema, FieldSchema field, JsonNode value, Action<IFieldSet, JsonObject> visit)
+    internal static void Walk(ContentSchema schema, FieldSchema field, JsonNode value, Action<IFieldSet, JsonObject> visit)
     {
         switch (field.Kind)
         {

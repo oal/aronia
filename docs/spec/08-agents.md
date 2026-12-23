@@ -1126,8 +1126,7 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 - **Leftovers.** **New conversation** with an unpublished changeset that has changes asks whether to keep it or abandon
   it; a closed tab leaves it open. The Changesets list can show the assistant's changesets (a new `changesets.list`
   filter on the authors' client). *As built (M22-B):* `authorClient` (with `author`, that author's writes through the
-  client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through
-  (migration `0011`; writes recorded before have none). Only real clients are recorded (`Actor.AuthorClient`): the
+  client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through. Only real clients are recorded (`Actor.AuthorClient`): the
   assistant, OAuth clients and service clients. A personal token's name is not a client.
 
 *As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
@@ -1176,8 +1175,9 @@ of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` 
 A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
 same rule, and the rest of the reason stays.
 
-Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
-personal data. Members-only content is sent too: it is the site's
+Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs) and slugs may carry
+personal data. A search snippet (`entries.search`) is cut from the other searchable fields: an entry is still found by a
+personal field that is searchable, and the match doesn't show its text. Members-only content is sent too: it is the site's
 own material, which the person can read.
 
 ### Context from the admin

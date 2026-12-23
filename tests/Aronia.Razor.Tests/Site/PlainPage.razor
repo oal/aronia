@@ -5,3 +5,19 @@
 {
     <form method="post" action="/contact"><AntiforgeryToken /></form>
 }
+@if (_found is { } found)
+{
+    <p>@found results</p>
+}
+
+@code {
+    private int? _found;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Entry.Heading == "Search")
+        {
+            _found = (await Site.Search<Story>("jam").ToPageAsync()).Items.Count;
+        }
+    }
+}

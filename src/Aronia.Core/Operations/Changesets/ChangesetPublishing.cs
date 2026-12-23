@@ -232,7 +232,7 @@ internal static class ChangesetPublishing
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-        return Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
+        var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
             plan
                 ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
                 : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
@@ -246,6 +246,8 @@ internal static class ChangesetPublishing
                 ["changeset"] = new JsonObject { ["id"] = changeset.Id.ToString(), ["title"] = changeset.Title, ["kind"] = changeset.Kind, ["owner"] = OwnerJson(changeset.Owner), ["publishAt"] = changeset.PublishAt?.ToString("O", CultureInfo.InvariantCulture) },
                 ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason },
             });
+        // It repeats the problem, so who may read it is the problem's too.
+        return problem.EntrySite is { } site ? Routing.InSite(site, refusal) : refusal;
     }
 
     /// <summary>

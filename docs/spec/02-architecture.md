@@ -190,7 +190,7 @@ preview token used here alone has no "last used", and an image transform that is
 With the [statistics module](10-platform.md#statistics) it sends its counts to the host with the CMS over HTTP, as a JavaScript front end does
 (`Aronia:Statistics:Forward:Url` and `:Token`), and writes none itself; without those settings it counts nothing.
 
-Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
+It reads which content model the database has applied every ten seconds and, with a [page cache](07-frontend.md#the-page-cache), what was published. So the hosts can be deployed in
 either order, the CMS's first being the better one, and the only one when the Aronia version changes:
 
 | The site-only host's model is | Pages |
@@ -583,8 +583,12 @@ again. Until then `aronia doctor` warns (`systemSchema`).
 until it is replaced. If it restarts in the middle of the deploy (a crash, a node drained), it is refused, unless it has the setting: the deploy then goes on
 with the replicas that are left. `aronia doctor` warns of such a replica too.
 
-**Not every upgrade can be a rolling deploy.** Migration 0019 (Postgres) writes the tables of documents anew: stop every host of the older version before it. One that is still running
-can answer a listing that waited for the rewrite as if there were no entries, and caches can keep that answer ([05](05-storage.md#document-heads)).
+**Not every upgrade can be a rolling deploy.** A migration that writes the tables of documents anew needs every host of the older version stopped
+first: one that is still running can answer a listing that waited for the rewrite as if there were no entries, and caches can keep that answer
+([05](05-storage.md#document-heads)). The release notes say when.
+
+**A database from 0.1.0-preview.18 or earlier** goes through 0.1.0-preview.19, the last release with the migrations that the baselines replaced
+([05](05-storage.md)). A later version refuses it and says so, without changing anything.
 
 ## Technology choices
 

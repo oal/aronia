@@ -140,6 +140,13 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     public bool ReadsSite(string? site) =>
         Grants is null || site is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && (g.Limits.Site is null || g.Limits.Site == site));
 
+    /// <summary>
+    /// Whether the actor reads content anywhere (<c>content.read</c>). One that doesn't may still write: what its writes answer
+    /// with leaves out the values and titles of the entries they are about (<see cref="Entries.EntryLoader"/>'s <c>Withhold</c>).
+    /// </summary>
+    [JsonIgnore]
+    public bool ReadsContent => HasPermission(Access.Permissions.ContentRead);
+
     /// <summary>The sites the actor reads, when a site limit narrows them; null for every site.</summary>
     public IReadOnlyList<string>? ReadableSites =>
         Grants is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && g.Limits.Site is null)

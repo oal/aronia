@@ -334,6 +334,71 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// The shared components this publish would leave holding themselves in published content, directly or through others, in any locale: each
+    /// with the one it holds that leads back to it (itself, when direct). Two drafts can each be fine alone (A holds B, B holds A), so it is
+    /// asked of the future state, under the publish lock. Reads nothing when no type published here may hold itself by the model.
+    /// </summary>
+    public static async ValueTask<IReadOnlyDictionary<Guid, Guid>> FindHoldingThemselvesAsync(FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, Guid>();
+        var published = outcomes.Where(o => o.Plan.Publish.Count > 0 && o.After.Type.MayHoldItself).Select(o => o.After.Entry.Id).ToList();
+        if (published.Count == 0)
+        {
+            return found;
+        }
+        var held = await state.SharedComponentsAsync(published, ct).ConfigureAwait(false);
+
+        // Without those that hold none, then those that hold none but these, and so on, so each is looked at once. Nothing is left, or what
+        // holds itself and what holds that.
+        var holders = held.SelectMany(h => h.Value, (h, component) => (Holder: h.Key, Component: component)).ToLookup(h => h.Component, h => h.Holder);
+        var left = held.ToDictionary(h => h.Key, h => h.Value.Count);
+        var ends = new Queue<Guid>(left.Where(l => l.Value == 0).Select(l => l.Key));
+        while (ends.TryDequeue(out var id))
+        {
+            left.Remove(id);
+            foreach (var holder in holders[id].Where(h => --left[h] == 0))
+            {
+                ends.Enqueue(holder);
+            }
+        }
+        foreach (var start in published.Where(left.ContainsKey))
+        {
+            var seen = new HashSet<Guid>();
+            var open = new Queue<(Guid Id, Guid Through)>(held[start].Select(id => (id, id)));
+            while (open.TryDequeue(out var next))
+            {
+                if (next.Id == start)
+                {
+                    found[start] = next.Through;
+                    break;
+                }
+                if (left.ContainsKey(next.Id) && seen.Add(next.Id))
+                {
+                    foreach (var id in held[next.Id])
+                    {
+                        open.Enqueue((id, next.Through));
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /// <summary>The problem with a shared component that would hold itself, at the place that leads to it (<see cref="FindHoldingThemselvesAsync"/>).</summary>
+    public static ProblemException HoldsItself(ContentSchema schema, LoadedEntry after, Guid through)
+    {
+        var id = after.Entry.Id;
+        var (part, at) = after.AllParts.Where(p => p.Published is not null)
+            .SelectMany(p => ValueWalker.References(schema, p.Schema, p.Schema.Upgrade(p.Published!.Data)), (p, r) => (p, r))
+            .First(f => f.r.Kind == ReferenceKind.Component && f.r.Target == through);
+        var message = $"'{at.Path}' holds {(through == id ? "the shared component itself" : $"'{through}', which holds this shared component, directly or through others")}";
+        return Fail.Validation(ValidationReason.FieldInvalid, "The entry can't be published",
+            $"The shared component '{id}' would hold itself in published content: {message}.",
+            "Take the shared component out of one of them, then publish again.",
+            [new ProblemError(at.Pointer, "fieldInvalid", message) { Entry = id, Locale = part.IsInvariant ? null : part.Locale }]);
+    }
+
+    /// <summary>
     /// Refuses <c>[Unique]</c> values another live entry of the type will have in the same site and locale. Runs under
     /// the publish lock, so two publishes can't both take a value. A retired field's value, which nobody can change, isn't checked.
     /// </summary>

@@ -497,7 +497,7 @@ internal static partial class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = json.Length };
             }
             else
             {
@@ -646,12 +646,12 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// An entry's title as a layer has it, in the locale it is summarised in, or null when it isn't the actor's to read there: it was
-    /// created in another changeset, or a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21).
+    /// created in another changeset, a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21), or the actor reads no content.
     /// </summary>
     public static string? TitleIn(OperationContext ctx, EntryInputs input, Guid? layer)
     {
         var entry = input.Entry;
-        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
+        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId) || !ctx.Actor.ReadsContent)
         {
             return null;
         }

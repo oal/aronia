@@ -1,20 +1,18 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Aronia.Query;
-using Aronia.Storage;
 using Aronia.TestStorage;
 using Npgsql;
 
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Migration 0019 on a database with documents in it (docs/spec/05-storage.md#document-heads): each gets its head and is
-/// compressed with LZ4, and what the schema plans made stays. SQLite's counterpart is in Aronia.Sqlite.Tests (MigrationTests).
+/// A stored document's head on Postgres (docs/spec/05-storage.md#document-heads), which the database derives, and what is read from it
+/// alone. SQLite's counterpart is in Aronia.Sqlite.Tests (MigrationTests).
 /// </summary>
-public sealed class DocumentHeadMigrationTests
+public sealed class DocumentHeadTests
 {
-    private const string OnPostgres = "Postgres' own migration; SQLite's counterpart is in Aronia.Sqlite.Tests (MigrationTests).";
+    private const string OnPostgres = "Postgres' own columns; SQLite's counterpart is in Aronia.Sqlite.Tests (MigrationTests).";
 
     /// <summary>What a head must be, written with functions a generated column can't use.</summary>
     private const string Expected = """
@@ -39,17 +37,18 @@ public sealed class DocumentHeadMigrationTests
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private static NpgsqlDataSource Old(string connectionString, string? options = null) =>
-        new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "old", Pooling = false, Options = options }.ConnectionString).Build();
+    private static NpgsqlDataSource Own(string connectionString) =>
+        new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "own", Pooling = false }.ConnectionString).Build();
 
-    /// <summary>The system schema as it was before 0019, in a schema of its own, with documents of a few kinds and sizes.</summary>
-    private static async Task FillAsync(NpgsqlDataSource database)
+    /// <summary>The system schema in a schema of its own, with documents of a few kinds and sizes.</summary>
+    private static async Task FillAsync(NpgsqlDataSource database, bool lz4 = true)
     {
-        await RunAsync(database, "CREATE SCHEMA old; CREATE TABLE old.system_migrations (version integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
-        foreach (var (version, name, sql) in Postgres.Migrator.Migrations.Where(m => m.Version < 19))
+        await RunAsync(database, "CREATE SCHEMA own");
+        foreach (var (_, _, sql) in Postgres.Migrator.Migrations)
         {
-            await RunAsync(database, sql);
-            await RunAsync(database, $"INSERT INTO system_migrations (version, name) VALUES ({version}, '{name}')");
+            const string has = "'lz4' = ANY (enumvals)";
+            Assert.True(lz4 || sql.Contains(has, StringComparison.Ordinal));
+            await RunAsync(database, lz4 ? sql : sql.Replace(has, "'none' = ANY (enumvals)", StringComparison.Ordinal));
         }
         // 1: an asset. 2: no text or file. 3: no fields object. 4: nulls. From 5, long: stored out of line.
         await RunAsync(database, """
@@ -71,10 +70,6 @@ public sealed class DocumentHeadMigrationTests
             SELECT '00000000-0000-0000-0000-000000000000', site_id, entry_id, locale, type, doc, schema_hash, etag FROM published_documents;
             INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, schema_hash, etag)
             SELECT '00000000-0000-7000-8000-00000000000a', 'main', id, 'en', true, 'article', '{}', 'x', 'x' FROM made LIMIT 1;
-            CREATE INDEX "aronia_f_article_n" ON published_documents (site_id, locale, (NULLIF(doc -> 'fields' -> 'n', 'null'::jsonb))) WHERE type = 'article';
-            CREATE TABLE before AS SELECT 'published_documents' AS t, layer, entry_id, doc::text AS doc, etag FROM (
-                SELECT NULL::uuid AS layer, entry_id, doc, etag FROM published_documents) p
-            UNION ALL SELECT 'draft_documents', layer_id, entry_id, doc::text, etag FROM draft_documents;
             """);
     }
 
@@ -84,75 +79,29 @@ public sealed class DocumentHeadMigrationTests
         {
             Assert.Equal("0", await TextAsync(database, $"SELECT count(*) FROM {table} WHERE head IS DISTINCT FROM ({Expected})"));
         }
-        // The documents and their etags are what they were.
-        Assert.Equal("81 0", await TextAsync(database, """
-            SELECT count(*) || ' ' || count(*) FILTER (WHERE b.doc <> coalesce(p.doc, d.doc)::text OR b.etag <> coalesce(p.etag, d.etag)) FROM before b
-            LEFT JOIN published_documents p ON b.t = 'published_documents' AND p.entry_id = b.entry_id
-            LEFT JOIN draft_documents d ON b.t = 'draft_documents' AND d.entry_id = b.entry_id AND d.layer_id = b.layer
-            """));
         Assert.Equal($"{compression} 36, {compression} 36", await TextAsync(database, """
             SELECT string_agg(c || ' ' || n, ', ') FROM (
                 SELECT 1 AS t, pg_column_compression(doc) AS c, count(*) AS n FROM published_documents GROUP BY 2
                 UNION ALL SELECT 2, pg_column_compression(doc), count(*) FROM draft_documents GROUP BY 2) x WHERE c IS NOT NULL
             """));
-        Assert.Contains("(doc -> 'fields'::text) -> 'n'::text", await TextAsync(database, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'old' AND indexname = 'aronia_f_article_n'"), StringComparison.Ordinal);
-        Assert.Contains("head", await TextAsync(database, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'old' AND indexname = 'draft_documents_parent'"), StringComparison.Ordinal);
+        Assert.Contains("head", await TextAsync(database, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'own' AND indexname = 'draft_documents_parent'"), StringComparison.Ordinal);
 
         // A write that leaves the document alone and one that changes it both leave the head right.
         await RunAsync(database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = jsonb_set(doc, '{sys,title}', '\"New\"') WHERE locale = 'en'");
         Assert.Equal("0", await TextAsync(database, $"SELECT count(*) FROM published_documents WHERE head IS DISTINCT FROM ({Expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
     }
 
-    /// <summary>
-    /// How many of the tables were vacuumed (for index-only scans) and analyzed: one written anew is neither, and autovacuum wouldn't come for long.
-    /// </summary>
-    private const string Vacuumed = "SELECT count(*) FROM pg_stat_user_tables WHERE schemaname = 'old' AND relname IN ('published_documents', 'draft_documents', 'overlay_documents') AND last_vacuum IS NOT NULL AND last_analyze IS NOT NULL";
-
-    [Fact]
-    public async Task Documents_there_get_a_head_and_are_compressed_again()
+    /// <summary>With LZ4, and on a server built without it, as far as the schema sees.</summary>
+    [Theory]
+    [InlineData(true, "lz4")]
+    [InlineData(false, "pglz")]
+    public async Task Every_document_has_its_head_and_is_compressed(bool lz4, string compression)
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
         await using var host = await Hosts.StartAsync();
-        await using var database = Old(host.ConnectionString);
-        await FillAsync(database);
-        Assert.StartsWith("pglz", await TextAsync(database, "SELECT max(pg_column_compression(doc)) FROM published_documents"), StringComparison.Ordinal);
-
-        await new Postgres.Migrator(database, "old", new NewerDatabase(), NullLogger.Instance).MigrateAsync(Ct);
-
-        await CheckAsync(database, "lz4");
-        Assert.Equal("3", await TextAsync(database, Vacuumed));
-    }
-
-    /// <summary>Migration 0020: search documents there stay as they are, without a snippet text, and the indexer is told to build them all again (docs/spec/10-platform.md#search).</summary>
-    [Fact]
-    public async Task Search_documents_there_are_kept_and_built_again()
-    {
-        Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
-        await using var host = await Hosts.StartAsync();
-        await using var database = Old(host.ConnectionString);
-        await FillAsync(database);
-        await RunAsync(database, """
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at)
-            SELECT site_id, entry_id, locale, type, visibility, to_tsvector('simple', 'word'), to_tsvector('simple', 'word'), now() FROM published_documents;
-            INSERT INTO system_keys (name, value, created_at) VALUES ('search.fts', 'en=simple', now());
-            """);
-        await new Postgres.Migrator(database, "old", new NewerDatabase(), NullLogger.Instance).MigrateAsync(Ct);
-        Assert.Equal("40 40", await TextAsync(database, "SELECT count(*) FILTER (WHERE tsv @@ 'word') || ' ' || count(*) FILTER (WHERE snippet_text IS NULL AND snippet_etag IS NULL) FROM search_documents"));
-        Assert.Equal("0", await TextAsync(database, "SELECT count(*) FROM system_keys WHERE name = 'search.fts'"));
-    }
-
-    /// <summary>A server built without LZ4, as far as the migration sees: documents stay as they were, with a head.</summary>
-    [Fact]
-    public async Task A_server_without_lz4_gets_the_heads_alone()
-    {
-        Assert.SkipWhen(SqliteTestStorage.Selected, OnPostgres);
-        await using var host = await Hosts.StartAsync();
-        await using var database = Old(host.ConnectionString);
-        await FillAsync(database);
-        var sql = Postgres.Migrator.Migrations.Single(m => m.Version == 19).Sql;
-        Assert.Contains("'lz4' = ANY (enumvals)", sql, StringComparison.Ordinal);
-        await RunAsync(database, $"BEGIN; {sql.Replace("'lz4' = ANY (enumvals)", "'none' = ANY (enumvals)", StringComparison.Ordinal)}; COMMIT");
-        await CheckAsync(database, "pglz");
+        await using var database = Own(host.ConnectionString);
+        await FillAsync(database, lz4);
+        await CheckAsync(database, compression);
     }
 
     /// <summary>
@@ -164,9 +113,8 @@ public sealed class DocumentHeadMigrationTests
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' out-of-line storage; SQLite's cut and sort are written over the same head.");
         await using var host = await Hosts.StartAsync();
-        await using var database = Old(host.ConnectionString);
+        await using var database = Own(host.ConnectionString);
         await FillAsync(database);
-        await new Postgres.Migrator(database, "old", new NewerDatabase(), NullLogger.Instance).MigrateAsync(Ct);
         var article = host.Services.GetRequiredService<QueryEngine>().Schema.FindType("article")!;
 
         async Task<(int Rows, long Blocks)> ListAsync(params string[] keys)
@@ -211,9 +159,8 @@ public sealed class DocumentHeadMigrationTests
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' own plan; SQLite's statement is its own Referenced's, over the same head.");
         await using var host = await Hosts.StartAsync();
-        await using var database = Old(host.ConnectionString);
+        await using var database = Own(host.ConnectionString);
         await FillAsync(database);
-        await new Postgres.Migrator(database, "old", new NewerDatabase(), NullLogger.Instance).MigrateAsync(Ct);
         var stub = Postgres.Referenced.Sql.Replace("$7::uuid[] IS NULL OR e.id = ANY($7::uuid[])", "false", StringComparison.Ordinal)
             .Replace("$1::uuid[]", "ARRAY(SELECT id FROM entries)", StringComparison.Ordinal).Replace("$2::text", "'main'", StringComparison.Ordinal).Replace("$2 ", "'main' ", StringComparison.Ordinal)
             .Replace("$3::text[]", "'{en}'::text[]", StringComparison.Ordinal).Replace("$4::text", "NULL::text", StringComparison.Ordinal)
