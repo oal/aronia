@@ -48,7 +48,7 @@ internal static class SearchSql
     /// published document is matched through its search document (the GIN index); a stack's drafted ones by the weighted
     /// texts sent with the query (computed from them in C#).
     /// </summary>
-    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query, string? stackTextsJson = null)
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query)
     {
         var parameters = new List<NpgsqlParameter>();
         string Param(NpgsqlParameter p)
@@ -63,7 +63,7 @@ internal static class SearchSql
         var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
         var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
-        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, where, candidates, Param, stackTextsJson);
+        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, where, candidates);
         var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, where, Param);
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, priority, rank).
         var from = query.Mode switch
@@ -261,30 +261,26 @@ internal static class SearchSql
     public static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
 
     /// <summary>
-    /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
-    /// its search document (the GIN index); a stack's drafted ones by the weighted texts sent with the query.
+    /// Full-text matches of the source in the site and locale, with their rank. Published documents are matched through
+    /// their search document; a preview stack's drafted documents through the vectors in <c>pg_temp.search_stack_matches</c>
+    /// (built once per draft by <see cref="StackMatchBatch"/> and only for matches); similarly the published and draft
+    /// matches are capped together, newest by entry id, at <see cref="MaxCandidates"/>. A drafted document that has no
+    /// vector in the temp table is excluded explicitly, never matched as empty text.
     /// </summary>
-    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates,
-        Func<NpgsqlParameter, string> param, string? stackTextsJson)
+    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
     {
-        var stackJoin = "";
-        if (query.Source is StackSource)
-        {
-            var texts = param(Sql.Jsonb(stackTextsJson ?? "[]"));
-            stackJoin = $"""
-                LEFT JOIN jsonb_to_recordset({texts}) AS st(site_id text, entry_id uuid, locale text, a text, b text, c text, d text)
-                  ON d.priority > 0 AND st.entry_id = d.entry_id AND st.locale = d.locale AND st.site_id IS NOT DISTINCT FROM d.site_id
-                """;
-        }
+        var draftJoin = query.Source is StackSource
+            ? """
+              LEFT JOIN pg_temp.search_stack_matches m ON d.priority > 0 AND m.entry_id = d.entry_id AND m.locale = d.locale AND m.site_id IS NOT DISTINCT FROM d.site_id
+              """
+            : "";
+        var draftGuard = query.Source is StackSource ? " AND (d.priority = 0 OR m.entry_id IS NOT NULL)" : "";
         var vector = query.Source is PublishedSource
             ? "s.tsv"
-            : $"(CASE WHEN d.priority = 0 THEN s.tsv ELSE {WeightedVector("st", QuerySql.LocaleConfig)} END)";
-        // The words as written only for a prefix search (a stack's drafted documents' computed, as their stems are).
-        var words = query.Prefix is null ? "NULL::tsvector" : query.Source is PublishedSource
-            ? "s.words"
-            : $"(CASE WHEN d.priority = 0 THEN s.words ELSE {WeightedVector("st", Simple)} END)";
-        // Both at once, so neither is looked for in what the other put in.
-        static string Over(string sql, string v, string w) => System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
+            : "(CASE WHEN d.priority = 0 THEN s.tsv ELSE m.v END)";
+        var words = query.Prefix is null
+            ? "NULL::tsvector"
+            : query.Source is PublishedSource ? "s.words" : "(CASE WHEN d.priority = 0 THEN s.words ELSE m.w END)";
         var join = query.Source is PublishedSource ? "JOIN" : "LEFT JOIN";
         // Ranking reads every match's vector, so a word most documents contain would rank the whole site: the newest
         // MaxCandidates matches (ids are UUIDv7, so the order is creation time) are ranked, the rest aren't returned.
@@ -293,12 +289,81 @@ internal static class SearchSql
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
                 FROM {QuerySql.Relation(query.Source)} d
                 {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                {stackJoin}
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)} AND {Over(ts.Where, vector, words)}
+                {draftJoin}
+                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}{draftGuard} AND {Over(ts.Where, vector, words)}
                 ORDER BY d.entry_id DESC
                 LIMIT {candidates}) c)
             """;
     }
+
+    /// <summary>
+    /// One batch of preview-stack drafts' matching texts (built by <see cref="StackMatchBatch"/>): the search vector and,
+    /// for a prefix search, the words as written, are built once per draft in the materialised batch and only matches are
+    /// inserted into the temp table the final search joins with an explicit check.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) StackMatchBatch(SearchQuery query, string textsJson)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var locale = Param(Sql.Text(query.Locale));
+        var ts = TsQuery(query, locale, Param, source: "NULL", keptText: "NULL", keptWords: "NULL");
+        var texts = Param(Sql.Jsonb(textsJson));
+        var config = Config(locale);
+        var words = query.Prefix is null ? "NULL::tsvector" : WeightedVector("st", "'simple'::regconfig");
+        var sql = $"""
+            WITH batch AS MATERIALIZED (
+                SELECT st.site_id, st.entry_id, st.locale,
+                       {WeightedVector("st", config)} AS v,
+                       {words} AS w
+                FROM jsonb_to_recordset({texts}) AS st(site_id text, entry_id uuid, locale text, a text, b text, c text, d text)
+            )
+            INSERT INTO pg_temp.search_stack_matches (site_id, entry_id, locale, v, w)
+            SELECT b.site_id, b.entry_id, b.locale, b.v, b.w
+            FROM batch b
+            WHERE {Over(ts.Where, "b.v", "b.w")}
+            """;
+        return (sql, parameters);
+    }
+
+    /// <summary>
+    /// How many published documents in the stack's source match the search (up to <paramref name="limit"/>), with entry id
+    /// at or above <paramref name="minimumEntryId"/> and the same reader/type/where filters the drafts use: the batching
+    /// stops once this plus the draft matches has reached the candidate cap.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) StackPublishedMatchCount(SearchQuery query, StackSource stack, Guid minimumEntryId, int limit)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var site = Param(Sql.Text(query.SiteId));
+        var locale = Param(Sql.Text(query.Locale));
+        var ts = TsQuery(query, locale, Param, source: "s.tsv", keptText: "NULL", keptWords: "NULL");
+        var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
+        var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
+        var minimum = Param(Sql.Uuid(minimumEntryId));
+        var cap = Param(Sql.Int(limit));
+        var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        var sql = $"""
+            SELECT count(*) FROM (
+                SELECT 1 FROM {QuerySql.Relation(stack)} d
+                JOIN search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
+                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}
+                  AND d.entry_id >= {minimum} AND {Over(ts.Where, "s.tsv", "s.words")}
+                LIMIT {cap}
+            ) x
+            """;
+        return (sql, parameters);
+    }
+
+    private static string Over(string sql, string v, string w) =>
+        System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
 
     /// <summary>
     /// The documents nearest the query's embedding (<c>Aronia.Search.Vector</c>'s <c>vector_chunks</c>): the nearest chunks

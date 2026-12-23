@@ -974,10 +974,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using var transaction = query.Source is StackSource || prelude is not null
             ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false)
             : null;
-        var stackTexts = query.Source is StackSource stack && query.Mode != SearchMode.Semantic
-            ? await StackSearchTextsAsync(connection, transaction, query, stack, ct).ConfigureAwait(false)
-            : null;
-        var (sql, parameters) = SearchSql.Compile(query, stackTexts);
+        if (query.Source is StackSource stack && query.Mode != SearchMode.Semantic)
+        {
+            await StackMatchDraftsAsync(connection, transaction!, query, stack, ct).ConfigureAwait(false);
+        }
+        var (sql, parameters) = SearchSql.Compile(query);
         var items = new List<DocumentHit>();
         var fallback = new List<bool>();
         await using (var batch = new NpgsqlBatch(connection, transaction))
@@ -1053,14 +1054,69 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return new DocumentPage(items, null);
     }
 
+    /// <summary>How many stack drafts are read and matched in one batch.</summary>
+    private const int StackBatch = 200;
+
     /// <summary>
-    /// Reads the stack's own documents (drafts, merged overlays and stored version overlays) in C# and sends their texts per
-    /// weight to <see cref="SearchSql"/>. Only documents the reader's visibility admits and the query's <c>where</c>
-    /// admits, at most the search candidate cap (newest entries first), are read; each is cut to its searchable roots
+    /// Reads the stack's own documents (drafts, merged overlays and stored version overlays) newest first, in bounded
+    /// batches, matches each batch in Postgres and keeps only its matches with the vectors built once for them. The search
+    /// caps its matches at <see cref="SearchSql.MaxCandidates"/>, newest first: the walk stops once the draft matches plus
+    /// the published matches at or above the batch's oldest entry id reach the cap (unread drafts are older, so they cannot
+    /// enter the newest candidates), or when the admitted drafts run out. Only documents the reader's visibility admits
+    /// and the query's type and <c>where</c> admit are read; each is cut to its searchable roots
     /// (<see cref="SearchRules.RootKeys"/>) like the published indexer reads a published document.
     /// </summary>
-    private static async Task<string> StackSearchTextsAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, SearchQuery query, StackSource stack,
+    private static async Task StackMatchDraftsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, SearchQuery query, StackSource stack,
         CancellationToken ct)
+    {
+        await using (var create = new NpgsqlCommand(
+            "CREATE TEMP TABLE search_stack_matches (site_id text, entry_id uuid NOT NULL, locale text NOT NULL, v tsvector NOT NULL, w tsvector) ON COMMIT DROP",
+            connection, transaction))
+        {
+            await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        Guid? before = null;
+        var matches = 0;
+        while (matches < SearchSql.MaxCandidates)
+        {
+            var (textsJson, last, count) = await StackDraftTextsBatchAsync(connection, transaction, query, stack, before, StackBatch, ct).ConfigureAwait(false);
+            if (count == 0)
+            {
+                break;
+            }
+            var (matchSql, matchParameters) = SearchSql.StackMatchBatch(query, textsJson);
+            await using (var match = new NpgsqlCommand(matchSql, connection, transaction))
+            {
+                match.Parameters.AddRange(matchParameters.Select(p => p.Clone()).ToArray());
+                matches += await match.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            if (matches >= SearchSql.MaxCandidates || count < StackBatch)
+            {
+                break;
+            }
+            // Unread drafts have entry ids below the batch's last (smallest). Once as many matches (draft plus published)
+            // as the cap are at or above it, no unread draft can enter the newest MaxCandidates matches.
+            var boundary = last!.Value;
+            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, SearchSql.MaxCandidates - matches);
+            await using (var published = new NpgsqlCommand(countSql, connection, transaction))
+            {
+                published.Parameters.AddRange(countParameters.Select(p => p.Clone()).ToArray());
+                var countPublished = Convert.ToInt32(await published.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+                if (matches + countPublished >= SearchSql.MaxCandidates)
+                {
+                    break;
+                }
+            }
+            before = boundary;
+        }
+    }
+
+    /// <summary>
+    /// One bounded batch of the stack's own admitted documents, newest first (below <paramref name="before"/> when given):
+    /// each is cut to its searchable roots (<see cref="SearchRules.RootKeys"/>) and its texts sent to Postgres by weight.
+    /// </summary>
+    private static async Task<(string Json, Guid? Last, int Count)> StackDraftTextsBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        SearchQuery query, StackSource stack, Guid? before, int take, CancellationToken ct)
     {
         var parameters = new List<NpgsqlParameter>();
         string Param(NpgsqlParameter p)
@@ -1073,16 +1129,18 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var types = query.Types is { Count: > 0 } wanted ? $" AND d.type = ANY({Param(Sql.TextArray(wanted))})" : "";
         var visibility = query.Visibility is { } seen ? SearchSql.VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var where = query.Where is null ? null : " AND " + QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
-        var limit = Param(Sql.Int(SearchSql.MaxCandidates));
+        var older = before is not { } after ? "" : $" AND d.entry_id < {Param(Sql.Uuid(after))}";
+        var limit = Param(Sql.Int(take));
         var cut = new DocumentFieldCut(query.Fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)query.Fields.RootKeys(f.Key), StringComparer.Ordinal));
         var document = DocumentCutSql.Text("x", "x.type", cut, p => Param(p));
         var rows = new JsonArray();
+        Guid? last = null;
         await using var command = new NpgsqlCommand(
             $"""
             SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
             FROM (
                 SELECT d.* FROM {QuerySql.Relation(stack)} d
-                WHERE d.priority > 0 AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{where}
+                WHERE d.priority > 0 AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{where}{older}
                 ORDER BY d.entry_id DESC
                 LIMIT {limit}
             ) x
@@ -1092,6 +1150,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             var (rowSite, entry, rowLocale, type, title) = (reader.GetText(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetText(4));
+            last = entry;
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
@@ -1110,7 +1169,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 ["site_id"] = rowSite, ["entry_id"] = entry.ToString(), ["locale"] = rowLocale, ["a"] = a, ["b"] = b, ["c"] = c, ["d"] = d,
             });
         }
-        return rows.ToJsonString();
+        return (rows.ToJsonString(), last, rows.Count);
     }
 
     /// <summary>How many entries are indexed in one transaction: their texts are held at once, and publishing one of them waits for it.</summary>

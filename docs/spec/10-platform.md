@@ -573,8 +573,8 @@ public sealed class NotifySlack : IEventHandler
   title-only row from `head` until its event indexes the whole document. A document too deep to parse is still indexed
   by its title from `head`, without a kept snippet text. On Postgres the draft search documents have the same etag guard
   and bounded reread; SQLite reads and writes a batch in one single-writer transaction, so no gap exists there. A
-  preview stack's search reads only the candidates the reader may see and the query's filter admits (newest 1 000),
-  cut to their searchable roots, instead of every drafted document whole. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
+  preview stack's search reads its admitted drafts newest first in bounded batches, cut to their searchable roots and
+  matched in Postgres, instead of every drafted document whole; the 1 000 cap is on matches, not on drafts read. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
   `[Searchable]` field at its weight (rich text by its text blocks), and the weighted texts are sent to Postgres per
   weight, where `to_tsvector` in `locales.fts_config` of the document's locale turns them into the search vector and
   words; SQLite runs the same C# definition. Rules are keyed by component/object type and field, never by whole path, so
@@ -591,8 +591,10 @@ public sealed class NotifySlack : IEventHandler
   `Halfword`, not `Half` and `word`, on both storages and also in models without components (Postgres used to join a
   block's text nodes with spaces; SQLite already joined them as written). There is no separate SQL path walk: a document
   without a kept snippet text, and a preview stack's drafted documents, have their text read by the same C# definition
-  (the stack's drafted documents are cut to their searchable roots, filtered by the reader's visibility and `where`, and
-  capped at the search candidate limit before their texts are sent per weight with the query); Postgres only runs
+  (the stack's drafted documents are filtered by the reader's visibility, types and `where`, read newest first in bounded
+  batches, cut to their searchable roots, and each batch matched in Postgres with its vectors built once; the walk stops
+  at the 1,000 candidate matches or when the admitted drafts run out, and published documents match together with them so
+  the newest 1,000 matches are ranked—a draft whose text wasn't read is never matched as empty text); Postgres only runs
   `ts_headline` over the text, in one statement after the search when no kept text is available. Since v1 a search can return snippets (`snippet=true`,
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
