@@ -598,6 +598,37 @@ Publish an entry's shared draft (entries.publish), or some locales of it. Confir
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
+## `aronia redirects`
+
+A site's redirects: list them, and check where an address leads. Create one with aronia create redirect.
+
+Subcommands: `check`, `ls`.
+
+## `aronia redirects check <address>`
+
+Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.
+
+| Option | Description |
+|---|---|
+| `--site` `<site>` | The site (default: the only site, or the one a full URL's host names). |
+| `--locale`, `-l` `<locale>` | The locale a path is in, on a site with a host per locale. |
+| `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
+
+## `aronia redirects ls`
+
+List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).
+
+| Option | Description |
+|---|---|
+| `--site` `<site>` | The site (default: the only site). |
+| `--q`, `-q` `<text>` | Text to look for in the address, and in the title and URL of what it leads to. |
+| `--origin` `<origin>` | Only those people made (manual), or only those moved pages left (moved). |
+| `--status` `<status>` | Only redirect entries with this status: draft, published, changed, scheduled or deleted. |
+| `--edited-by` `<actor>` | Only redirect entries this actor last wrote: me, or an actor's id. |
+| `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
+| `--limit` `<n>` | How many per page (1 to 100, default 50). |
+| `--cursor` `<cursor>` | The next page: meta.next of the previous one. |
+
 ## `aronia refs <ref>`
 
 Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).

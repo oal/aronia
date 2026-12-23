@@ -44,6 +44,29 @@ describe("the demonstration's scenes", () => {
     expect(sceneOf("")).toBeNull();
   });
 
+  it("follows an address through the redirects, and keeps what is made, published and deleted", async () => {
+    expect(sceneOf("?scene=redirects")?.path).toBe("/content/types/redirect");
+    const host = libraryWorld();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["redirects.list", "redirects.check"]));
+    const outcome = async (address: string) => (await ask(host, "GET", `/redirects/check?site=main&address=${encodeURIComponent(address)}`))["outcome"];
+    const froms = async () => ((await ask(host, "GET", "/redirects?site=main"))["items"] as Body[]).map((r) => r["from"]);
+    expect(await outcome("/when-open")).toBe("page");
+    expect(await outcome("/hours")).toBe("nothing");
+    const made = await send(host, "POST", "/entries", { type: "redirect", site: "main", target: "shared", fields: { from: "/hours", to: { kind: "internal", ref: { id: ids.hours, type: "landingPage" } } } });
+    expect(made.status).toBe(201);
+    const id = String((made.body["entry"] as Body)["id"]);
+    expect(await froms()).toContain("/hours");
+    expect(await outcome("/hours")).toBe("nothing");
+    await ask(host, "POST", `/entries/${id}/publish?dryRun=true`, {});
+    expect(await outcome("/hours")).toBe("nothing");
+    await ask(host, "POST", `/entries/${id}/publish`, {});
+    expect(await outcome("/hours")).toBe("page");
+    await ask(host, "POST", `/entries/${id}/delete`, {});
+    expect(await froms()).not.toContain("/hours");
+    // Every one of them opens in the editor.
+    for (const row of (await ask(host, "GET", "/redirects?site=main&origin=manual"))["items"] as Body[]) await ask(host, "GET", `/entries/${String((row["entry"] as Body)["id"])}`);
+  });
+
   it("opens every changeset it lists, each with its own review", async () => {
     const host = libraryWorld();
     for (const id of Object.keys(changesetRecords)) {
