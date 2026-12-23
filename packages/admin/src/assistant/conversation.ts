@@ -341,7 +341,7 @@ export function liveAfter(live: LiveTurn, event: TurnEvent): LiveTurn {
 }
 
 /** The tools that only read: any other may change something (a module's own included). */
-const READ_TOOLS = new Set(["get_entry", "find_entries", "search", "list_tree", "where_used", "get_history", "get_version", "diff_versions", "get_changeset", "validate_changeset"]);
+const READ_TOOLS = new Set(["get_entry", "find_entries", "search", "list_tree", "where_used", "get_history", "get_version", "diff_versions", "get_changeset", "validate_changeset", "list_redirects", "check_address"]);
 
 /**
  * What a turn cut short changed, or may have: its write steps that ended well, and those nobody saw the end of.

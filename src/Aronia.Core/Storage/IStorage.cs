@@ -547,6 +547,13 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A site's redirects from route history that haven't expired, exact and prefix (<see cref="RouteRow.AnchorPath"/> is where a prefix that
+    /// follows an anchor leads now), by locale, path and id, after <paramref name="after"/>. Reads an index range: what <paramref name="limit"/> asks for, and the manual
+    /// redirects between them.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetHistoryRedirectsAsync(string siteId, HistoryRedirectPosition? after, int limit, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when the path stopped being the entry's, then by id).</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
 

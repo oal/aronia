@@ -15,13 +15,14 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { dryRunOutdated } from "../api.js";
-import { useApp, useWorkingIn, type Access } from "../app.js";
+import { mayRun, useApp, useWorkingIn, type Access } from "../app.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { writes, type Rights } from "../model/rights.js";
 import { PublishProblems } from "../pages/changeset/PublishProblems.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 
@@ -37,6 +38,16 @@ export function publishesDirectly(access: Access | undefined, site: string | nul
   const rows = site ? access.sites.filter((s) => s.site === site).flatMap((s) => s.types) : (access.unsited ?? []);
   const own = rows.find((ty) => ty.type === type);
   return own ? own.publishDirectly : access.publishDirectly;
+}
+
+/** What publishing an entry is from where the person works: the changeset's, the entry's own, a review request, or not theirs (null). */
+export type PublishAction = "changeset" | "entry" | "request" | null;
+
+/** Which of them the core's answers (access.mine, and the entry's rights) leave to offer. It names a button only: the dialog's dry run decides. */
+export function publishActionFor(access: Access | undefined, { changeset, site, type, rights }: { changeset: string | null; site: string | null; type: string; rights: Rights }): PublishAction {
+  if (changeset !== null) return mayRun(access, "changesets.publish") ? "changeset" : null;
+  if (publishesDirectly(access, site, type)) return mayRun(access, "entries.publish") && rights.variant.includes("content.publish") ? "entry" : null;
+  return mayRun(access, "changesets.create") && mayRun(access, "changesets.addEntry") && mayRun(access, "entries.update") && writes(rights) ? "request" : null;
 }
 
 /** The top field a change's path is in (`sections[k:7Hq2].headline` is in `sections`). */
@@ -79,8 +90,9 @@ export function PublishEntryDialog({
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  session: EditorSession;
-  target: EditorTarget;
+  /** The open form, whose edits are written before publishing (a list, which has none, leaves it out). */
+  session?: Pick<EditorSession, "flush">;
+  target: Pick<EditorTarget, "entry">;
   model: FormModel;
   type: TypeDef;
   title: string;
@@ -117,7 +129,7 @@ export function PublishEntryDialog({
     setStep({ kind: "checking" });
     void (async () => {
       try {
-        await session.flush();
+        await session?.flush();
         let token: string | null = null;
         const dry = await api.call("entries.publish", { entry: target.entry }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
         if (live()) setStep({ kind: "ready", dry, token });
@@ -183,7 +195,7 @@ export function PublishEntryDialog({
     void (async () => {
       const done = requested.current;
       try {
-        await session.flush();
+        await session?.flush();
         if (done.changeset === null) {
           const created = await api.call("changesets.create", { title: name.trim() }, { idempotencyKey: keys.current.create });
           done.changeset = created.id;
