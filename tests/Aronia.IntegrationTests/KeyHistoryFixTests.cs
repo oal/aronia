@@ -35,14 +35,17 @@ public sealed class KeyHistoryFixTests
     /// <summary>Makes the database believe it applied a chain of manifests, one revision each, with the history folded from them.</summary>
     private static async Task ChainAsync(AroniaTestHost host, params JsonObject[] manifests)
     {
-        await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET number = 1, hash = $1, manifest = $2::jsonb, history = NULL",
-            (string)manifests[0]["hash"]!, manifests[0].ToJsonString());
-        for (var i = 1; i < manifests.Length; i++)
+        var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+        for (var i = 0; i < manifests.Length; i++)
         {
-            await Database.ExecuteAsync(host,
-                "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) " +
-                "SELECT gen_random_uuid(), $1, $2, $3::jsonb, plan, applied_at, applied_by, NULL FROM aronia.schema_revisions WHERE number = 1",
-                i + 1, (string)manifests[i]["hash"]!, manifests[i].ToJsonString());
+            var model = ContentSchema.Parse(manifests[i].ToJsonString());
+            history = SchemaHistory.Fold(history, applied, model, i + 1);
+            applied = model;
+            await Database.ExecuteAsync(host, i == 0
+                ? "UPDATE aronia.schema_revisions SET number = $1, hash = $2, manifest = $3::jsonb, history = $4::jsonb"
+                : "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) " +
+                    "SELECT gen_random_uuid(), $1, $2, $3::jsonb, plan, applied_at, applied_by, $4::jsonb FROM aronia.schema_revisions WHERE number = 1",
+                i + 1, model.Hash, model.Json, new SchemaHistory(history, new Dictionary<string, int>()).Serialize());
         }
     }
 
