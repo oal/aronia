@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { authoringFor, uploaderFor } from "../src/api.js";
 import { parseSessionToken, Session, SignInRequired, signInUrl, type SessionEnvironment } from "../src/session.js";
 import { saveIntent, takeIntent } from "../src/pages/changeset/decision.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
@@ -18,8 +19,8 @@ function env(answers: Response[], now: { t: number }) {
   return { environment, posted, navigated };
 }
 
-const token = (n: number) =>
-  new Response(JSON.stringify({ access_token: `aro_${n}`, expires_in: 900, csrf: "c", user: { id: "u", name: null, email: null }, session: { method: "passkey" } }), { status: 200 });
+const token = (n: number, user = "u") =>
+  new Response(JSON.stringify({ access_token: `aro_${n}`, expires_in: 900, csrf: "c", user: { id: user, name: null, email: null }, session: { method: "passkey" } }), { status: 200 });
 
 describe("Session", () => {
   it("keeps a token until a minute before it expires, then asks for another", async () => {
@@ -74,6 +75,65 @@ describe("Session", () => {
     expect(Object.keys(sessionStorage).filter((k) => k.endsWith("-intent"))).toEqual([]);
     expect(takeIntent("c1", approval.nonce)).toBeNull();
     expect(takeRunIntent(run.nonce)).toBeNull();
+  });
+
+  it("drops the page when the next token is somebody else's, and repeats nothing as them", async () => {
+    for (const send of [
+      (session: Session, host: typeof fetch) => authoringFor(session, host).call("entries.update", { entry: "e1", set: { heading: "Ola's words" } }),
+      (session: Session, host: typeof fetch) => uploaderFor(session, host)(new File(["x"], "a.txt")),
+    ]) {
+      const { environment, navigated } = env([token(1), token(2, "nora"), token(3, "nora")], { t: 0 });
+      const drops: string[] = [];
+      const session = new Session({ ...environment, drop: () => drops.push(navigated.join()) });
+      sessionStorage.setItem("aronia:working-in", "c1");
+      const sent: (string | null)[] = [];
+      const host: typeof fetch = async (_, init) => {
+        sent.push(new Headers(init?.headers).get("authorization"));
+        return new Response(null, { status: 401 });
+      };
+      await expect(send(session, host)).rejects.toBeInstanceOf(SignInRequired);
+      await expect(send(session, host)).rejects.toBeInstanceOf(SignInRequired);
+      expect(sent).toEqual(["Bearer aro_1"]);
+      // The page went first, once, then the same address opens again for whoever is signed in now.
+      expect(drops).toEqual([""]);
+      expect(navigated).toEqual(["/admin/changesets/c1?x=1"]);
+      expect(session.info).toBeNull();
+      expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    }
+  });
+
+  it("goes on when the same person signed in again, and not when somebody else did after the session ended", async () => {
+    const now = { t: 0 };
+    const { environment, navigated } = env([token(1), new Response(null, { status: 401 }), token(2), new Response(null, { status: 401 }), token(3, "nora")], now);
+    const session = new Session(environment);
+    await session.token();
+    await expect(session.refresh()).rejects.toBeInstanceOf(SignInRequired);
+    expect(await session.token()).toBe("aro_2");
+    await expect(session.refresh()).rejects.toBeInstanceOf(SignInRequired);
+    navigated.length = 0;
+    await expect(session.token()).rejects.toBeInstanceOf(SignInRequired);
+    expect(navigated).toEqual(["/admin/changesets/c1?x=1"]);
+  });
+
+  it("tells the browser's other tabs of a sign-out, which drop their page, and only once the host has ended the session", async () => {
+    const tabs = [
+      env([token(1), new Response(null, { status: 503 }), new Response(null, { status: 204 })], { t: 0 }),
+      env([token(2)], { t: 0 }),
+    ];
+    const drops: number[] = [];
+    const [here, other] = tabs.map(({ environment }, i) => new Session({ ...environment, drop: () => drops.push(i) })) as [Session, Session];
+    const stops = [here.followSignOut(), other.followSignOut()];
+    await here.token();
+    await other.token();
+    await expect(here.signOut()).rejects.toThrow("503");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await other.token()).toBe("aro_2");
+    await here.signOut();
+    await expect.poll(() => tabs[1]!.navigated).toEqual(["/auth/signin?return=%2Fadmin%2F"]);
+    expect(drops).toEqual([1]);
+    await expect(other.token()).rejects.toBeInstanceOf(SignInRequired);
+    expect(tabs[1]!.posted).toHaveLength(1);
+    for (const stop of stops) stop();
   });
 
   it("refuses a malformed token answer", () => {

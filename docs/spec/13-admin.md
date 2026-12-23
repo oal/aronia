@@ -105,6 +105,16 @@ and Settings, which only the sheet holds. Left out for want of data the admin ha
 (the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
+### One person per page
+
+A page is one person's from its first token until it is closed. When they sign out, the browser's other tabs hear it (a
+`BroadcastChannel`, once the host has ended the session) and go to the sign-in page. A tab that slept through it finds out at its
+next token: when that is another person's, the call isn't repeated. Either way the page is taken down first, with its open forms, what
+was typed in them and everything it had read, and with what the tab keeps for the person (the changeset it works in, what it kept over
+a step-up, the assistant's conversations); nothing asks about unsaved text, since nobody here can save it. The address then loads again for
+whoever is signed in. The same person signing in again goes on where they were. *As built*: `Session` in `src/session.ts`
+(`followSignOut`, the environment's `drop` in `main.tsx`), `session.test.ts`.
+
 ### Pages that load when opened
 
 Most pages are scripts of their own, loaded when first opened (`lazyPage` in `src/lazyPage.ts`, for every such route in `router.tsx`),
@@ -1284,8 +1294,8 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, and `budge
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser's open tabs, as for the recent entries; a tab another person signs in
-  to drops what it shows and the turn on its way. A duplicated tab starts with a copy (the
+  Signing out forgets every user's in the browser's open tabs, as for the recent entries, and ends the turn on its way
+  ([One person per page](#one-person-per-page)). A duplicated tab starts with a copy (the
   browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
   the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
@@ -1782,13 +1792,25 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
   the placeholders, Looked at, and Norwegian in dark.
 
+#### Where a link goes
+
+A link's text can say anything, so whoever reviews or follows it is told where it goes. In rich text shown for review (a
+changeset's changes, on its page and in the compare route's drawer alike, an entry's history, a conflict) an external link's whole
+address follows its text in parentheses, and an internal link's entry by title with its query and anchor; the link's title too. The
+assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A link that bold or other
+marks split says it once, and one whose text is its address (or, in an answer, its host) says nothing more. Characters nobody sees
+are written percent-encoded. In a diff a link inserted or deleted whole takes its address with it; when only a word of its text
+changed, the address stands beside them, unchanged. *As built*: `model/links.ts` and `components/ReviewText.tsx`; `links.test.tsx`,
+`diff.test.ts`, `field-diff.test.tsx`.
+
 **As built (M24-C).** The ways in and the better diffs.
 
 - **Rich text inline** (`model/diff.ts`'s `diffRichText`, `components/FieldDiff.tsx`'s `RichTextDiff`): one column instead of two
   sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
   removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
-  marks, matched by text alone; kept text takes the after side's marks; a line break is its own token), shown as `<ins>` and `<del>`
+  marks, matched by their text and the link they are in, so a word whose link was added, changed or removed is deleted and inserted;
+  other marks aren't compared, and kept text takes the after side's; a line break is its own token), shown as `<ins>` and `<del>`
   in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or
   added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). It stays linear-ish: the common
   start and end are matched first, and the rest is compared cell by cell only up to `DIFF_LIMITS` (250 000 cells per comparison,

@@ -2,7 +2,7 @@
 // POST /auth/session/token for a short-lived bearer token bound to it, refreshes it before it expires, and signs
 // out through POST /auth/signout with the session's CSRF value. Without a session it goes to /auth/signin?return=.
 import { forgetReviewed } from "./pages/compare/reviewed.js";
-import { forgetConversations } from "./assistant/conversation.js";
+import { forgetConversations, forgetConversationsHere } from "./assistant/conversation.js";
 import { forgetIntents } from "./model/intents.js";
 import { forgetRecent } from "./model/recent.js";
 import { forgetWorkingIn } from "./model/workingIn.js";
@@ -39,6 +39,11 @@ export interface SessionEnvironment {
   location: () => string;
   /** Sends the browser somewhere else. */
   navigate: (url: string) => void;
+  /**
+   * Takes the page down before it goes elsewhere because it is no longer its person's: the forms with what is typed in
+   * them, and everything read. Nothing asks about what isn't saved, since nobody here can save it.
+   */
+  drop?: () => void;
 }
 
 /** The browser's own environment. */
@@ -70,6 +75,9 @@ function str(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** Tells the browser's other tabs that the person signed out (they share the session's cookie). */
+const SIGNED_OUT_CHANNEL = "aronia:signed-out";
+
 /** Reads the token answer defensively. */
 export function parseSessionToken(body: unknown, now: number): SessionToken | null {
   if (typeof body !== "object" || body === null) return null;
@@ -99,11 +107,18 @@ export const REFRESH_MARGIN_MS = 60_000;
 
 /**
  * The page's session: one token at a time, refreshed when it is within a minute of expiring (or when a call answers
- * 401), shared by concurrent callers. Never stored anywhere but memory.
+ * 401), shared by concurrent callers. Never stored anywhere but memory. It is one person's for the page's life: when they
+ * sign out in another tab, or a new token turns out to be somebody else's (the tab slept meanwhile), the page is dropped
+ * and loads again, and nothing it was about to send goes out as the next person.
  */
 export class Session {
   private current: SessionToken | null = null;
   private pending: Promise<SessionToken> | null = null;
+  /** Whose page this is: the first token's user, kept when the session ends. */
+  private owner: string | null = null;
+  /** The page was dropped: no token is given any more. */
+  private over = false;
+  private channel: BroadcastChannel | null = null;
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly env: SessionEnvironment) {}
@@ -134,7 +149,35 @@ export class Session {
     return this.pending;
   }
 
+  /**
+   * Hears another tab's sign-out, and tells the others of this one's; returns the end of it. The page's own session does
+   * (`main.tsx`); without it a tab finds out at its next call.
+   */
+  followSignOut(): () => void {
+    if (typeof BroadcastChannel === "undefined") return () => undefined;
+    const channel = new BroadcastChannel(SIGNED_OUT_CHANNEL);
+    channel.onmessage = () => this.end(signInUrl("/admin/"));
+    this.channel = channel;
+    return () => {
+      channel.close();
+      if (this.channel === channel) this.channel = null;
+    };
+  }
+
+  /** The page is no longer its person's: what this tab keeps for them goes, then the page itself. */
+  private end(url: string): void {
+    if (this.over) return;
+    this.over = true;
+    this.current = null;
+    forgetWorkingIn();
+    forgetIntents();
+    forgetConversationsHere();
+    this.env.drop?.();
+    this.env.navigate(url);
+  }
+
   private async fetchToken(): Promise<SessionToken> {
+    if (this.over) throw new SignInRequired("Signed out.");
     const response = await this.env.fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
     if (response.status === 401) {
       this.current = null;
@@ -143,6 +186,10 @@ export class Session {
     }
     const parsed = response.ok ? parseSessionToken(await response.json(), this.env.now()) : null;
     if (parsed === null) throw new Error(`The session token request answered ${response.status}.`);
+    if (this.owner !== null && parsed.user.id !== this.owner) this.end(this.env.location());
+    // Dropped now, or while the answer was on its way (another tab signed out).
+    if (this.over) throw new SignInRequired("Somebody else signed in.");
+    this.owner = parsed.user.id;
     this.current = parsed;
     for (const listener of this.listeners) listener();
     return parsed;
@@ -166,6 +213,7 @@ export class Session {
       body: JSON.stringify({ csrf }),
     });
     if (!response.ok) throw new Error(`Signing out answered ${response.status}.`);
+    this.channel?.postMessage("signed out");
     this.current = null;
     for (const listener of this.listeners) listener();
     this.env.navigate(signInUrl("/admin/"));

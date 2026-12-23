@@ -255,15 +255,13 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       stopListening();
     };
   }, [clear]);
-  // Another person signed in (from another tab): heard as the session hears it, before a call goes out with their token.
+  // Whose the page is, as the session first hears it. Another person signing in drops the page (session.ts).
   useEffect(
     () =>
       session.subscribe(() => {
-        const now = session.info?.user.id ?? null;
-        if (now !== null && person.current !== null && now !== person.current) clear();
-        if (now !== null) person.current = now;
+        person.current = session.info?.user.id ?? person.current;
       }),
-    [session, clear],
+    [session],
   );
   useEffect(() => {
     // Firefox ends the stream before `pagehide`, so `beforeunload` counts too. The page stayed after all when the person
