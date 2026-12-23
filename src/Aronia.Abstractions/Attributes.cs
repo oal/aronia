@@ -143,7 +143,7 @@ public sealed class AllowComponentsAttribute<T1, T2, T3, T4, T5, T6> : Attribute
     where T1 : IComponent where T2 : IComponent where T3 : IComponent where T4 : IComponent where T5 : IComponent where T6 : IComponent;
 
 /// <summary>
-/// A fallback chain for one of a site's locales: where entries returned by reference or listing fall back to when
+/// A fallback chain for one of a site's locales: where entries read by id, in a listing or as a singleton fall back to when
 /// they aren't live in the locale (<c>[Fallback("nb-NO", "nb", "en")]</c>). Without one, a locale falls back to the
 /// site's default locale.
 /// </summary>

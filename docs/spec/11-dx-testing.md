@@ -549,9 +549,10 @@ its route still works, and editing it to leave those characters out and publishi
   coercion; the committed `aronia.graphql` must equal the schema the host serves. As built (M9-B2):
   `GraphQLProperties` (property tests, CsCheck) draws random selections from the test model (fields of every kind,
   references as stubs or expanded, `Ref<IPage>` as an interface, component unions, plain objects and lists of them,
-  per-type selections on `entries(types:)` and `entry`) with random `where`, `sort` and page sizes, runs each as REST's
-  `select` (a batch) and as a GraphQL document, and requires the same data, order, next cursor and cache tags (or the
-  same problem), over published content and a preview stack (`ARONIA_PROPERTY_ITERATIONS`, `ARONIA_PROPERTY_SEED`);
+  per-type selections on `entries(types:)` and `entry`, locales including `nb` reads of a source in fallback whose
+  target is live in both locales) with random `where`, `sort` and page sizes, runs each as REST's `select` (a batch) and
+  as a GraphQL document, and requires the same data, order, next cursor and cache tags (or the same problem), over
+  published content and a preview stack (`ARONIA_PROPERTY_ITERATIONS`, `ARONIA_PROPERTY_SEED`);
   `GraphQLTrustedDocumentTests` registers documents and runs them by id outside development, and
   `GraphQLFixTests` holds the M9-B1 verification's fixes. In the CLI, `GraphQLCodegenTests` (the introspection module's
   snapshot, extraction, the sample's committed GraphQL outputs current) and `GraphQLCommandTests` (codegen's
@@ -567,7 +568,9 @@ its route still works, and editing it to leave those characters out and publishi
   a parent renamed in their own layer. As of M5-A2 the stack has two changesets over the shared drafts, and either
   changeset may unpublish or delete a page (an unpublished page may be drafted in a higher layer, which puts it back;
   a deleted one may not, since that publish is refused). As of M5-B a localized article in a two-locale site is
-  drafted per part (invariant, en, nb) and unpublished whole or in nb, so the per-locale takedown rule is exercised.
+  drafted per part (invariant, en, nb) and unpublished whole or in nb, so the per-locale takedown rule is exercised;
+  a source in fallback (en only) references that target (live in both locales), read in nb, so references in a
+  fallback document are compared in the preview stack and once published.
   `StackOverlayTests` covers what the generator can't: a delete in a lower layer with a draft above it, the localized
   takedown cases one by one, a mount moved in a lower layer, and the overlay limit's warning.
 - **Markdown parity and bounds (M5-A2):** the shared Markdown fixtures (`tests/fixtures/richtext/markdown`) are run by
@@ -701,7 +704,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     now, an event only says it changed), each with that state (`live`, `deleted`, the published parent of a tree page,
     the invariant part's and each published variant's stored values, the blobs its file names, its own visibility, and
     `firstPublishedAt`, when the entry first published there, outside the three-way check's hash), the environment's
-    identity and the schema hash; `scrub` replaces `[PersonalData]` values before they leave (the field's declared
+    identity and the schema hash; the values are the stored parts with references as ids, not shaped documents, so they
+    have no reading locale and resolve when published and read in whatever locale is read; `scrub` replaces `[PersonalData]` values before they leave (the field's declared
     placeholder, with `{hash}` as 8 hex characters stable per entry and field; else a required text field's with
     `scrubbed-{8 hex}`; else an empty list, the field's default when it can't be null, or null: values that publish,
     which the build checks, ARN0029 in [04](04-schema.md)); `entries` reads given entries again. Pages hold up to

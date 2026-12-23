@@ -39,7 +39,8 @@ public sealed record SyncEnvironment(Guid? Id, string Name, string Kind);
 /// <summary>
 /// An entry's published state as the source has it now: <see cref="Live"/> (some part published), <see cref="Deleted"/>,
 /// its published parent (tree pages), the invariant part's and each published variant's stored values, and the blobs its
-/// file names (so the target can record them for fall-through).
+/// file names (so the target can record them for fall-through). The values are stored parts with references as ids, not
+/// shaped documents: they have no reading locale, and references resolve when the published content is read.
 /// </summary>
 public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, bool Deleted)
 {

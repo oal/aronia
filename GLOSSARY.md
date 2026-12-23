@@ -93,9 +93,14 @@ The admin's way of editing a variant with another locale's value of each localiz
 _Avoid_: Side-by-side view, compare mode
 
 **Fallback chain**:
-The locales a site looks in, in order, for an entry returned by reference or listing that isn't live in the requested
-locale (`nb-NO → nb → en`). Nothing is copied; routes don't fall back.
+The locales a site looks in, in order, when an entry read by id, in a listing or as a singleton isn't live in the
+locale being read. `nb-NO → nb → en`. Nothing is copied; routes don't fall back.
 _Avoid_: Language fallback, master language
+
+**Reading chain**:
+The locales a reference, link, asset, shared component, breadcrumb or count by a reference resolves in: the fallback
+chain of the locale being read, then each of those locales' fallback chains in turn, each locale once (`nn → nb` and
+`nb → en` give `nn, nb, en`). A document served from a fallback locale keeps its own fields in that locale.
 
 **Invariant part**:
 The part of an entry that holds the fields shared by all locales. It is versioned and published like a variant.
