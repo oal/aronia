@@ -155,7 +155,7 @@ As built (M6-A):
   than the event, with the message id `msg_{eventId}` (and `_{part}`), unique per webhook, so a batch processed again
   after a crash adds nothing twice. The delivery loop (the worker role's `WebhookService`, every
   `Aronia:Webhooks:Interval`, default 2 s, or when events commit) claims due deliveries with `FOR UPDATE SKIP LOCKED`
-  under a lease and posts them, eight at a time.
+  under a lease, at most 20 whose payloads come to at most 4 MB together (a larger one alone), and posts them, eight at a time.
 - **Signatures** follow Standard Webhooks: `webhook-id` (the message id, the same on every retry and redelivery),
   `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
   keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
@@ -282,7 +282,9 @@ As built (M18-B):
 - **The delivery.** `data` gains `locale`, `document` (`source`, `layer`: null for published, `shared` or the
   changeset id for drafts, `version`: the document's `sys.version`, the published version's id (null for a draft
   never published), `locale`, `body`) and, when the source has no document, `documentReason`: `documentGone` (nothing
-  in that source and locale when it was dispatched) or `documentWithheld`. A *none* event carries `document: null`
+  in that source and locale when it was dispatched), `documentWithheld` or `documentTooLarge` (its `body` is more than
+  1 000 000 characters of JSON as sent, where a letter outside ASCII is six (`\u00e5`), with what it expands, or expands more than an answer may,
+  [06](06-api.md#paging-selection-filtering); a narrower `select` helps). A *none* event carries `document: null`
   without a reason. With no document to check the `where` against, the event goes out (ids only); with one, an event
   whose document doesn't match isn't delivered. Message ids are `msg_{eventId:N}_{locale}` for webhooks with
   `include`; others keep `msg_{eventId:N}`.
@@ -290,7 +292,8 @@ As built (M18-B):
   query and then the documents in one query per webhook, source, layer, site and locale (two with a `where`: every
   document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
   listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
-  per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
+  per event (a batch whose documents are together more than an answer may expand is read again with half as many events, down to one,
+  and the batches after it grow back), and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
 - **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
   them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
   `payloads` shows a stored document only as the caller may read it (gated fields stripped by the same rule, no document without
