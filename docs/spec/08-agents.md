@@ -1268,7 +1268,8 @@ are built so the provider's prompt cache hits:
 - **Rate limit:** the `assistant` policy counts turns per person.
 - **Storage:** `assistant_usage` (user, day, model, the four token counts, turns), made by the package's startup task
   in plain SQL as `Aronia.Search.Vector` makes its tables ([10](10-platform.md#modules)). The `assistant.usage.prune`
-  job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged,
+  job (destructive, daily) removes rows older than 90 days, and `users.delete` a deleted person's at once (`IUserRecords`, which a
+  module that keeps rows by user registers). No content, prompt or answer is stored or logged,
   except what a provider's own error message repeats: its first 300 characters go to the log, without the key.
 
 *As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`, unless it answers a confirmation:
