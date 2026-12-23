@@ -91,6 +91,7 @@ internal static partial class TypeScriptGenerator
         w.Append('\n');
         w.Append("export type SiteId = ").Append(Union(manifest.Sites.Select(s => Str(s.Id)))).Append(";\n");
         w.Append('\n');
+        w.Append("/** The model's locales. A locale the host serves but the generated types don't know yet still arrives at run time. */\n");
         w.Append("export type Locale = ").Append(Union(manifest.Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal).Select(Str))).Append(";\n");
 
         w.Append('\n');
@@ -167,12 +168,12 @@ internal static partial class TypeScriptGenerator
             {
                 w.Append('\n');
                 w.Append("/** A shared `").Append(type.Key).Append("`: the standalone component as an entry of its own. */\n");
-                w.Append("export type ").Append(EntryName(type)).Append(" = Aronia.Entry<").Append(Str(type.Key)).Append(", ").Append(fieldsName).Append(">;\n");
+                w.Append("export type ").Append(EntryName(type)).Append(" = Aronia.Entry<").Append(Str(type.Key)).Append(", ").Append(fieldsName).Append(", Locale>;\n");
             }
         }
         else
         {
-            w.Append("export type ").Append(type.Name).Append(" = Aronia.Entry<").Append(Str(type.Key)).Append(", ").Append(fieldsName).Append(">;\n");
+            w.Append("export type ").Append(type.Name).Append(" = Aronia.Entry<").Append(Str(type.Key)).Append(", ").Append(fieldsName).Append(", Locale>;\n");
         }
         w.Append('\n');
         w.Append("/** The fields of {@link ").Append(type.Name).Append("}. */\n");

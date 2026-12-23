@@ -1225,6 +1225,21 @@ internal sealed partial class PostgresContentStore
             """,
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(segments), Sql.Int(limit)).ConfigureAwait(false);
 
+    // No join with entries: a deleted entry has no published documents (Publishing.ProjectAsync removes them, and the
+    // property suite checks it). The site filter is in the index published_documents_listing, and applies before LIMIT.
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Site, string From)>> FindRedirectsWithQueryOrFragmentAsync(string type, IReadOnlyCollection<string> sites, int limit,
+        CancellationToken ct) =>
+        sites.Count == 0 ? [] : await ListAsync(
+            """
+            SELECT d.entry_id, d.site_id, min(d.doc -> 'fields' ->> 'from')
+            FROM published_documents d
+            WHERE d.type = $1 AND d.site_id = ANY($2)
+              AND (strpos(d.doc -> 'fields' ->> 'from', '?') > 0 OR strpos(d.doc -> 'fields' ->> 'from', '#') > 0)
+            GROUP BY d.entry_id, d.site_id
+            ORDER BY d.site_id, d.entry_id LIMIT $3
+            """,
+            r => (r.GetGuid(0), r.GetString(1), r.GetText(2) ?? ""), ct, Sql.Text(type), Sql.TextArray(sites), Sql.Int(limit)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
         CancellationToken ct)
     {

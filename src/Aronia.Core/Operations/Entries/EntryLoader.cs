@@ -716,9 +716,18 @@ internal static partial class EntryLoader
         ctx.InStep ? [] : Warnings(ctx, type, fields, await TargetTypesAsync(ctx, FieldValues.DoubtfulTargets(ctx.Schema, type, fields), ct).ConfigureAwait(false));
 
     /// <param name="targetTypes">The types of the values' doubtful targets (<see cref="TargetTypesAsync"/>).</param>
-    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes) =>
-        [.. FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
-            .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields, IReadOnlyDictionary<Guid, string> targetTypes)
+    {
+        var warnings = FieldValues.Check(type, fields, ctx.Schema, ctx.Patterns, targetType: targetTypes.GetValueOrDefault)
+            .Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))
+            .ToList();
+        if (type.IsRedirect && fields["from"] is JsonValue value && value.GetValueKind() == JsonValueKind.String &&
+            Routing.RedirectFromQueryOrFragment(value.GetValue<string>().Trim()) is { } fromProblem)
+        {
+            warnings.Add(new WriteWarning("fieldInvalid", "/fields/from", fromProblem + " (enforced when publishing)"));
+        }
+        return warnings;
+    }
 
     /// <summary>
     /// The types entries have now, under their current keys, for the references whose stored type doesn't settle it
