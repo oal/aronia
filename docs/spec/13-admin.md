@@ -1892,6 +1892,17 @@ when, and a warning that whoever opens it signs in as the person, so it goes onl
 says what was made. When sending by email fails with `emailUnavailable` (no email sender), the admin says so in its own
 words and switches the invitation to the link.
 
+**Confirming it's you.** Inviting (again too), a recovery link, setting roles, enabling and deleting need a recent step-up in
+the session, which is the core's rule ([09](09-security.md#approvals)); revoking an invitation and disabling don't. Each of
+those dialogs says the person may be asked. Refused with `stepUpRequired`, the admin keeps the form as filled in (what was
+typed and chosen; never a link or a confirm token) in the tab's `sessionStorage` under a nonce, and follows the problem's
+`stepUp` link, returning to `/admin/people?resume=<nonce>`. There it opens the same dialog, filled in, with a notice that nothing
+has been done yet: the person finishes it. A deletion's dry run can already be refused so; the dialog then still says what
+goes, and Delete leads to the step-up page. The nonce works once, in this tab, for 15 minutes, and leaves the address at once.
+The round trip is shared with approving and destructive jobs (`src/stepUp.ts`), which act on the way back; People doesn't. For
+all three, what is kept is the person's own (`src/model/intents.ts`): it names their user, so somebody else who signs in on the tab
+gets nothing (no form filled in, nothing approved or run) and it is dropped, and signing out forgets it.
+
 The core added for it:
 - `users.list`'s `q` and `state`, and each invited user's `invitationExpiresAt`;
 - `users.revokeInvitation`;
@@ -2002,8 +2013,8 @@ the dry run answers.
   `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
   the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
-  it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
-  nonce at once. Signing out forgets both pages'.
+  it once, if the nonce is this tab's, the same person's and under 15 minutes old (the approval page's pattern); the address loses the
+  nonce at once. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt, and its parked events (`handlers.failures` with
@@ -2404,7 +2415,8 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
 - *As built (M15-B)*: `m15bFlow` writes to `artifacts/admin-shots/m15-b/`.
   - People: English light and Norwegian dark at desktop width, then phone width. The invite dialog with the email's
     language, setting Kari's roles with her configured editor role read-only, the refusal to remove Ola's own
-    administrator role, and the disable confirmation with its counts.
+    administrator role, and the disable confirmation with its counts. Inviting, enabling and setting roles go through the
+    step-up page, and the form comes back filled in with nothing done (light, dark, and Norwegian).
   - Nora, invited in Norwegian, goes the whole way in Norwegian in an English browser: a passkey from her invitation, a
     changeset, a page made in the tree and edited beside the preview, an upload, and the diff with the file's details
     in Norwegian. She requests review; Ola approves with a step-up and publishes.

@@ -148,6 +148,10 @@ internal static class PlanRuns
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
         new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run.Actor, run), Migration = migration };
 
+    /// <summary>The keyless create entries earlier chunks made, kept in the run's checkpoint so a resumed run doesn't report them.</summary>
+    private static List<Guid> KeylessIn(JsonObject checkpoint) =>
+        [.. (checkpoint["keyless"] as JsonArray ?? []).Select(id => Guid.Parse((string)id!))];
+
     /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
     /// transaction checks the run still belongs to this worker (it is still running, and no other worker has claimed it
@@ -198,9 +202,16 @@ internal static class PlanRuns
                         progress[outcome.Key] = ((int?)progress[outcome.Key] ?? 0) + outcome.Count();
                     }
                     // The checkpoint commits with the chunk's writes: a crash resumes after the last committed chunk.
+                    var keyless = KeylessIn(row.Checkpoint);
+                    keyless.AddRange(results.Where(r => PlanExecutor.IsKeylessCreate(plan.Steps[r.Index])).Select(r => r.Entry));
+                    var checkpoint = new JsonObject { ["next"] = next + results.Count };
+                    if (keyless.Count > 0)
+                    {
+                        checkpoint["keyless"] = new JsonArray([.. keyless.Distinct().Order().Select(id => (JsonNode)id.ToString())]);
+                    }
                     current = row with
                     {
-                        Checkpoint = new JsonObject { ["next"] = next + results.Count },
+                        Checkpoint = checkpoint,
                         Progress = progress,
                         UpdatedAt = ctx.Now,
                         // From now, not ctx.Now: the chunk may have waited and worked for longer than a lease since it began.
@@ -227,8 +238,13 @@ internal static class PlanRuns
                     await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
                     return;
                 }
-                var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 ||
-                    (await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false)).Count > 0;
+                var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
+                var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
+                var resultWarnings = new List<Content.WriteWarning>(warnings);
+                if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)
+                {
+                    resultWarnings.Add(unnamed);
+                }
                 var published = false;
                 if (plan.Publish && hasContent)
                 {
@@ -243,7 +259,7 @@ internal static class PlanRuns
                 var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false)
                 {
                     Migration = migration,
-                    Warnings = PlanExecutor.CapWarnings(warnings),
+                    Warnings = PlanExecutor.CapWarnings(resultWarnings),
                 };
                 current = row with
                 {

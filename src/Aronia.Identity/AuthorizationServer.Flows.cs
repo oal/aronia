@@ -64,6 +64,7 @@ public sealed partial class AuthorizationServer
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             throw new OAuthException("invalid_request", "Too many clients registered from here haven't connected yet. Connect one of them, or try again tomorrow.", 429);
         }
+        await session.Identity.LockRegistrationsAsync(cancellationToken).ConfigureAwait(false);
         if (await session.Identity.CountUnusedClientsAsync(now, cancellationToken).ConfigureAwait(false) >= registration.MaxUnused &&
             !await session.Identity.EvictUnusedClientAsync(now, cancellationToken).ConfigureAwait(false))
         {

@@ -394,6 +394,19 @@ public sealed class QueryProperties
                 nbFields["callToAction"] = articleFields["callToAction"]!.DeepClone();
             }
             await api.AddAndPublishLocaleAsync(article, "nb", nbFields);
+            // A source in fallback (en only) referencing the target (live in both locales, and drafted in the
+            // changesets): reading it in nb resolves the target in nb, in the preview stack and once published alike.
+            var source = await api.CreateAndPublishAsync(new JsonObject
+            {
+                ["type"] = "article", ["site"] = localized, ["parent"] = docsRoot,
+                ["fields"] = new JsonObject
+                {
+                    ["slug"] = "source", ["heading"] = "Source", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor,
+                    ["related"] = new JsonObject { ["id"] = article },
+                    ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = article },
+                    ["body"] = LinkBody(article),
+                },
+            });
             var changesets = new List<string>();
             foreach (var title in new[] { "Lower", "Upper" })
             {
@@ -583,7 +596,7 @@ public sealed class QueryProperties
             var preview = await ReadSiteAsync(api, token);
             var docsToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens",
                 new JsonObject { ["site"] = localized, ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
-            await ReadLocalizedAsync(api, localized, docsToken, preview);
+            await ReadLocalizedAsync(api, localized, source, docsToken, preview);
 
             // Parents before what is below them, and siblings in the order a stack places them.
             foreach (var id in sharedDrafts.OrderBy(d => depths.GetValueOrDefault(d)).ThenBy(d => d, StringComparer.Ordinal)
@@ -594,10 +607,10 @@ public sealed class QueryProperties
             await api.SendAsync(HttpMethod.Post, $"changesets/{changesets[0]}/publish", null, HttpStatusCode.OK);
             // The site as it was just before the upper changeset published: what its version overlay's before side reads.
             var beforeUpper = await ReadSiteAsync(api, null);
-            await ReadLocalizedAsync(api, localized, null, beforeUpper);
+            await ReadLocalizedAsync(api, localized, source, null, beforeUpper);
             await api.SendAsync(HttpMethod.Post, $"changesets/{changesets[1]}/publish", null, HttpStatusCode.OK);
             var published = await ReadSiteAsync(api, null);
-            await ReadLocalizedAsync(api, localized, null, published);
+            await ReadLocalizedAsync(api, localized, source, null, published);
 
             // A version overlay (M24-B, ADR 0037) of the changeset published last: its after side reads as published, and its
             // before side as the site did before it published, while nothing has published since. Pages answer at today's
@@ -612,7 +625,7 @@ public sealed class QueryProperties
                 var mainToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens", new JsonObject { ["site"] = "main", ["versions"] = versions.DeepClone() }, HttpStatusCode.Created))["secret"]!;
                 var overlaid = await ReadSiteAsync(api, mainToken);
                 var localizedToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens", new JsonObject { ["site"] = localized, ["versions"] = versions.DeepClone() }, HttpStatusCode.Created))["secret"]!;
-                await ReadLocalizedAsync(api, localized, localizedToken, overlaid);
+                await ReadLocalizedAsync(api, localized, source, localizedToken, overlaid);
                 var expected = side == "after" ? published : beforeUpper;
                 Assert.True(overlaid.Count == expected.Count, $"{side}: reads differ: {string.Join(", ", overlaid.Keys.Except(expected.Keys))} | {string.Join(", ", expected.Keys.Except(overlaid.Keys))}");
                 foreach (var (name, value) in overlaid)
@@ -655,6 +668,12 @@ public sealed class QueryProperties
         ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = slug, ["publishedOn"] = "2027-03-01" },
     };
 
+    /// <summary>Rich text with one internal link to an entry.</summary>
+    private static JsonObject LinkBody(string target) => JsonNode.Parse($$"""
+        { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
+          { "type": "text", "text": "the target", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{target}}" } } } ] } ] } ] }
+        """)!.AsObject();
+
     /// <summary>
     /// What a front end reads of the site, minus what only a publish sets (version, status, publish times): a sorted and
     /// a filtered listing (paged), the routes, each route resolved, and the tree.
@@ -695,17 +714,20 @@ public sealed class QueryProperties
     /// prefixed paths, in hosts by its one path with each locale, with its reference and link to the en-only page, and
     /// that page's child with its breadcrumbs. And the shared authors in each locale.
     /// </summary>
-    private static async Task ReadLocalizedAsync(Api api, string site, string? token, Dictionary<string, JsonNode?> reads)
+    private static async Task ReadLocalizedAsync(Api api, string site, string source, string? token, Dictionary<string, JsonNode?> reads)
     {
         string[] queries = site == "hosts"
             ? ["path=/x&locale=en&select=heading,publishedOn,related,callToAction", "path=/x&locale=nb&select=heading,publishedOn,related,callToAction",
-               "path=/only/deep&locale=en&select=heading", "path=/only/deep&locale=nb&select=heading"]
+               "path=/only/deep&locale=en&select=heading", "path=/only/deep&locale=nb&select=heading",
+               "path=/source&locale=nb&select=heading,related{heading,slug},callToAction,body"]
             : ["path=/en/x&select=heading,publishedOn", "path=/nb/x&select=heading,publishedOn"];
         foreach (var query in queries)
         {
             var (status, json) = await api.QueryStatusAsync($"sites/{site}/resolve?{query}", token);
             reads[site + " " + query] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
         }
+        reads[$"{site} source nb"] = Strip(await api.QueryAsync(
+            $"entries/{source}?site={site}&locale=nb&select=" + Uri.EscapeDataString("heading,related{heading,slug},callToAction,body"), token));
         foreach (var locale in new[] { "en", "nb" })
         {
             reads[$"{site} authors {locale}"] = await PagedAsync(api, $"entries?site={site}&type=author&locale={locale}&sort=title&select=name,handle,bio", token);

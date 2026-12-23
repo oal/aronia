@@ -128,6 +128,9 @@ internal sealed class CliSession : IDisposable
     /// <summary>How the CLI waits (polling, retries): at once by default.</summary>
     public Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = (_, _) => Task.CompletedTask;
 
+    /// <summary>What the CLI thinks it was started as (a native binary, or the dotnet tool host).</summary>
+    public string ProcessPath { get; set; } = "/usr/local/bin/aronia";
+
     /// <summary>Wraps the host's HTTP handler, so a test can fail or answer one request itself.</summary>
     public Func<HttpMessageHandler, HttpMessageHandler>? WrapHandler { get; set; }
 
@@ -169,7 +172,7 @@ internal sealed class CliSession : IDisposable
         WorkingDirectory = WorkingDirectory,
         CreateHttpHandler = () => new RecordingHandler(WrapHandler is { } wrap ? wrap(_host.CreateHandler()) : _host.CreateHandler(), Requests),
         GetEnvironmentVariable = name => Variables.GetValueOrDefault(name),
-        ProcessPath = "/usr/local/bin/aronia",
+        ProcessPath = ProcessPath,
         Delay = Delay,
         OpenBrowser = Browser,
     };

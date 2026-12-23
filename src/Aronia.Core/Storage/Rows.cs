@@ -268,6 +268,9 @@ public sealed record BreadcrumbRow(Guid EntryId, string Type, string? Title, str
 {
     /// <summary>The ancestor's document visibility: a reader that can't see it doesn't get the crumb.</summary>
     public string Visibility { get; init; } = "public";
+
+    /// <summary>The locale <see cref="Url"/> is in, or null without a URL.</summary>
+    public string? UrlLocale { get; init; }
 }
 
 /// <summary>An entry's identity, as reference checks need it. <see cref="CreatedIn"/> is set while it exists only in a changeset.</summary>
@@ -320,7 +323,7 @@ public sealed record DocumentKey(string? SiteId, string Locale);
 /// <summary>The title and URL a published document carries, to tell when a publish changes what reference stubs show.</summary>
 public sealed record DocumentStub(string? SiteId, string Locale, string? Title, string? Url);
 
-/// <summary>A referenced entry as a read finds it: its type, and its published document in the first live locale of a fallback chain.</summary>
+/// <summary>A referenced entry as a read finds it: its type, and its published document in the first live locale of a reading chain.</summary>
 public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string? DocumentJson)
 {
     /// <summary>
@@ -368,7 +371,7 @@ public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string?
 
 /// <summary>
 /// The locale a read is in on a site with a host per locale, for the URLs of entries served from another locale's
-/// document: its fallback chain (the locale first), and the visibilities the reader sees (null for every one), so a URL
+/// document: its reading chain (the locale first), and the visibilities the reader sees (null for every one), so a URL
 /// that serves a document the reader can't see is never shown.
 /// </summary>
 public sealed record ReadLocaleUrls(string Locale, IReadOnlyList<string> Chain, IReadOnlyCollection<string>? Visibilities);

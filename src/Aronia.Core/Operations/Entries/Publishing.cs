@@ -596,16 +596,17 @@ internal static class Publishing
     /// <summary>
     /// The listing tags (<c>l:{site}:{type}:{locale}</c>, as the query engine and <c>SiteReader</c> tag a list) of the
     /// lists an entry's documents can be in: for each document, its site (every site of the model for a shared entry,
-    /// which every site lists, whichever host serves it) in each locale whose fallback chain reaches the document's
-    /// locale (a list in nb shows an entry live only in en). A type without variants has a document in every locale it
-    /// is live in, so it is tagged in each.
+    /// which every site lists, whichever host serves it) in each locale whose reading chain reaches the document's
+    /// locale (a list in nb shows an entry live only in en; a count or a reference in nn can show one live in en through
+    /// the chain's fallbacks). A type without variants has a document in every locale it is live in, so it is tagged
+    /// in each.
     /// </summary>
     public static IEnumerable<string> ListTags(ContentSchema schema, string type, IEnumerable<DocumentStub> documents)
     {
         IEnumerable<SiteDefinition> Sites(string? siteId) =>
             siteId is null ? schema.Sites : schema.FindSite(siteId) is { } site ? [site] : [];
         return documents
-            .SelectMany(d => Sites(d.SiteId).SelectMany(s => s.Locales.Where(l => s.FallbackChain(l).Contains(d.Locale)).Select(l => $"l:{s.Id}:{type}:{l}")))
+            .SelectMany(d => Sites(d.SiteId).SelectMany(s => s.Locales.Where(l => schema.ReadingChain(s, l).Contains(d.Locale)).Select(l => $"l:{s.Id}:{type}:{l}")))
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
     }
