@@ -182,12 +182,14 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton(sp =>
         {
             // Aronia:GraphQL: the limits, and per site whether ad-hoc documents run with a read token. Introspection and
-            // ad-hoc documents without a token are for development only (docs/spec/06-api.md#graphql).
+            // ad-hoc documents without a token are for development only, where configuration can turn them off too
+            // (docs/spec/06-api.md#graphql).
             var graphql = new Aronia.GraphQL.GraphQLOptions();
-            builder.Configuration.GetSection("Aronia:GraphQL").Bind(graphql);
+            var section = builder.Configuration.GetSection("Aronia:GraphQL");
+            section.Bind(graphql);
             var development = sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.EnvironmentKind == EnvironmentKind.Development;
-            graphql.AdHoc = development;
-            graphql.Introspection = development;
+            graphql.AdHoc = development && section.GetValue("AdHoc", true);
+            graphql.Introspection = development && section.GetValue("Introspection", true);
             return graphql;
         });
         services.TryAddSingleton(sp => new Aronia.GraphQL.GraphQLExecutor(sp.GetRequiredService<Aronia.Query.QueryEngine>(), sp.GetRequiredService<TimeProvider>(),
