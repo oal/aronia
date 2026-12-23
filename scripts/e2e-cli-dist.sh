@@ -26,6 +26,7 @@ cd "$ROOT"
 
 step "Native AOT publish for linux-x64 ($VERSION)"
 for attempt in 1 2 3; do
+  rm -rf src/Aronia.Cli/obj/Release/net10.0/linux-x64/native
   dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$VERSION" -o "$WORK/publish" >"$WORK/publish.log" 2>&1 && break
   grep -q "Internal CLR error" "$WORK/publish.log" && [[ $attempt -lt 3 ]] || { tail -30 "$WORK/publish.log" >&2; fail "the native AOT publish failed"; }
 done

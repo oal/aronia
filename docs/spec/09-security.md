@@ -92,12 +92,22 @@ below). The principles below hold in both.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
     and an unknown address costs the same hashing work. TOTP stays after v1.
+  - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery
+    requests, device codes, registrations) wait for each other to be counted, on both storages, so a limit is the number it
+    says however the attempts arrive. The cap on unused registered clients is held the same way
+    ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)).
   - **Invitations** (`users.invite`, `users.manage`; granting roles with it needs `roles.manage`) create the user and
     queue a link emailed by the `users.recovery` job (`/auth/invitation?token=`, 32 random bytes, only the SHA-256
     stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
-    verified email finds the invited user (with `Provisioning: false` too).
+    verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
+    sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
+    as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
+  - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
+    emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
+    `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
+    is still answered, to the user's own address.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
     email only carries it, so a host without an email sender (or an administrator who would rather pass it on in
     person) gets the link in the operation's result instead: the same single-use link, valid for
@@ -200,7 +210,8 @@ below). The principles below hold in both.
     `oidc:{provider}`, `local`) and when the person signed in, and (M8-B2) when it last stepped up. The cookie is
     `aronia_session`, or `Aronia:Identity:SessionCookie` when set (used as it is, in every environment; blank is unset;
     a `__Host-` or `__Secure-` prefix is refused, since the cookie is Secure over https only, and so is a name of
-    Aronia's other cookies). Browsers keep
+    Aronia's other cookies). "Over https" is the request's scheme or the issuer's: with an https `Aronia:Identity:Issuer` every
+    cookie of these pages is Secure, also where a proxy that ends TLS isn't named in `Aronia:ForwardedHeaders`. Browsers keep
     cookies per host name, not per port, so in development (without the setting) a request on a port other than 80 or
     443 gets the request's port in the name (`aronia_session_5280`): two hosts on one machine (`http://localhost:5280`
     and `http://localhost:5380`) then don't sign each other out. The other identity cookies that aren't per flow (the
@@ -356,7 +367,10 @@ below). The principles below hold in both.
     development, and `users.get` and `users.list` there don't show it; an administrator of that host assigning the role
     again (`users.setRoles`, within their own permissions, as for any new role) makes the grant theirs, and it applies.
     An invitation it sent (`user_links.local_developer`) can't be accepted there (the link's page says to ask for a new
-    invitation); inviting again sends one that can. The host's startup warning lists both. Tokens and service clients
+    invitation); inviting again sends one that can. The host's startup warning lists both. A session it started in
+    development signs nobody in there, and its user id holds no permissions. No identity provider signs anyone in as it
+    either: a subject that is an id Aronia uses itself (`local-developer`, `system`, `system:…`, `service:…`,
+    `deleted-user:…`) never becomes a user's id. Tokens and service clients
     made through a chain of its credentials before M10-C2 stamped them (a token's parent, a service token's or service
     client's own tokens, a client a service registered) were stamped (once, when the stamp was introduced), which also took each existing
     grant's granter from the event log (`user.rolesChanged`). Host code passing an actor to the executor itself is
@@ -811,8 +825,12 @@ so production can't be mistaken for anything else.
   - The same rule (`StepUps` in the core) guards what a session-bound token does that matters as much: changing
     passkeys, a destructive `jobs.run` (M18-C), and, since M18-C's verification, minting a credential that acts without
     a session (`tokens.create`, `clients.create`, `clients.rotateSecret`), so a session can't make a token to run a
-    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. Tokens without a session (the CLI's
-    sign-in minting its agent token, a service's) aren't asked.
+    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. It also guards what gives someone a
+    way in or changes what they may do, and deleting them: `users.invite` and `users.recover` (by email or as a link),
+    `users.setRoles`, `users.enable` and `users.delete`, dry runs included, with a `stepUp` that returns to `/admin/people`.
+    What only takes access away isn't asked, since it can be urgent: `users.disable`, `users.revokeInvitation`,
+    `clients.delete`, `tokens.revoke` and `connections.revoke`. Nor is `preview.createToken`, whose token reads previews
+    and, from a session, lasts at most 15 minutes. Tokens without a session (the CLI's sign-in, a service's) aren't asked.
   - **Step-up** is recorded on the session (`stepped_up_at`, `step_up_method`): signing in with a passkey (user
     verification is always required) is one; so is signing in through an identity provider whose ID token meets the
     provider's rule (`Aronia:Identity:Providers:{name}:StepUpAmr`, default `mfa` in `amr`, or `StepUpAcr`, or
@@ -826,7 +844,8 @@ so production can't be mistaken for anything else.
     are same-origin with a CSRF value derived from the session; a password never steps up.
   - **Providers that say nothing about a second factor.** Some providers send neither `amr` nor `acr` (a Keycloak
     realm without a step-up flow, Dex), so by default **their users can never step up through them, and so can't
-    approve or change their passkeys**; the "Not confirmed" page is all they see. Every way through a provider needs
+    approve, change their passkeys or do in the admin what else needs a step-up** (with built-in users off, an
+    administrator invites people and sets their roles with the CLI); the "Not confirmed" page is all they see. Every way through a provider needs
     its ID token to carry `auth_time` (the freshness rule above isn't relaxed, and `iat` doesn't stand in for it: it
     says when the token was made, not when the person last proved who they are). Where it does, pick one per
     installation: configure the provider to send `mfa` in `amr` (or an `acr`) and name it in `StepUpAmr`/`StepUpAcr`;
@@ -1297,7 +1316,7 @@ lists files finds it: make the asset restricted too).
   they reviewed it as it is now) and Reject (with a comment). Refused for want of a step-up, the page keeps what the
   person asked to approve (the changeset, the hash, the comment and a random nonce) in the tab's `sessionStorage` and
   follows the problem's `stepUp` link, returning with only `?resume=<nonce>`; it approves then only when the nonce is
-  that tab's, for that changeset, under 15 minutes old and used once, and the content hash is still the one stored
+  that tab's and the same person's, for that changeset, under 15 minutes old and used once (signing out forgets it), and the content hash is still the one stored
   (M9-A: a link carrying an approval this browser never started approves nothing). Other refusals (four-eyes, the
   policy, a stale hash) show the problem's reason and hint. The page reads the changeset again after every action and when it
   comes back into view, never trusting an `approved` it saw. `/admin/schema/plans/{hash}` shows a schema plan's steps

@@ -30,7 +30,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
-import { linkRuns, linkSuffix } from "../model/links.js";
+import { addressWithHost, linkRuns, linkSuffix } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -370,7 +370,7 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
     return <ReferenceValue value={value} titles={titles} model={model} />;
   }
   if (kind === "link" && isObject(value)) {
-    if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{value["href"]}</span>;
+    if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{addressWithHost(value["href"])}</span>;
     if (value["kind"] === "internal" && isReference(value["ref"])) {
       const suffix = linkSuffix(value["query"], value["anchor"]);
       return (

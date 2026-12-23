@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Mark, RichText } from "@aronia-cms/richtext";
 import { ReviewText } from "../src/components/ReviewText.js";
 import { I18nProvider } from "../src/i18n/i18n.js";
-import { linkHost, visibleAddress } from "../src/model/links.js";
+import { addressWithHost, linkHost, showsHost, visibleAddress } from "../src/model/links.js";
 
 afterEach(cleanup);
 
@@ -50,6 +50,23 @@ describe("a link's address", () => {
     expect(visibleAddress("https://example.org/a\u202eb\u200bc d\u3164")).toBe("https://example.org/a%E2%80%AEb%E2%80%8Bc%20d%E3%85%A4");
     expect(visibleAddress("https://example.org/blåbær?q=1#a")).toBe("https://example.org/blåbær?q=1#a");
     expect(visibleAddress("https://example.org/\ud800")).toBe("https://example.org/\ud800");
+  });
+});
+
+describe("an address whose host isn't plain", () => {
+  const behind = "https://cms.example.com@example.org/a";
+  const lookalike = "https://ex\u0430mple.com/";
+  it("names the host it goes to", () => {
+    expect(addressWithHost(behind)).toBe(`${behind} → example.org`);
+    expect(addressWithHost(lookalike)).toBe(`${lookalike} → ${linkHost(lookalike)}`);
+    expect(shown([[behind, link(behind)]])).toBe(`${behind} (${behind} → example.org)`);
+    expect(shown([[behind, link(behind)]], "host")).toBe(`${behind} (example.org)`);
+    expect(shown([[lookalike, link(lookalike)]], "host")).toBe(`${lookalike} (${linkHost(lookalike)})`);
+  });
+
+  it("is left alone when it is", () => {
+    for (const plain of ["https://example.org", "HTTPS://Example.org/A?b#c", "//example.org/a", "/admin/people", "mailto:post@example.org", "https://example.org:8443/"]) expect(showsHost(plain), plain).toBe(true);
+    for (const not of [behind, lookalike, "https:\\\\example.org", "https://a@example.org//example.org/"]) expect(showsHost(not), not).toBe(false);
   });
 });
 

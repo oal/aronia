@@ -101,7 +101,7 @@ internal static class Visibilities
         var tags = new List<string> { $"e:{entry}" };
         var live = locales.ToHashSet(StringComparer.Ordinal);
         foreach (var (id, locale) in schema.Sites.Where(s => site is null || s.Id == site)
-            .SelectMany(s => s.Locales.Where(l => s.FallbackChain(l).Any(live.Contains)).Select(l => (s.Id, l))))
+            .SelectMany(s => s.Locales.Where(l => schema.ReadingChain(s, l).Any(live.Contains)).Select(l => (s.Id, l))))
         {
             tags.Add($"l:{id}:{type}:{locale}");
             if (routed)

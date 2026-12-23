@@ -372,7 +372,7 @@
     <value>Confirm it's you</value>
   </data>
   <data name="StepUp.Lede" xml:space="preserve">
-    <value>You are signed in as {0}. Approving changes needs you to confirm it's you again.</value>
+    <value>You are signed in as {0}. To go on, confirm it's you again.</value>
   </data>
   <data name="StepUp.Local" xml:space="preserve">
     <value>Confirm as the local developer</value>
@@ -449,6 +449,9 @@
   <data name="Account.LinkUsedOrExpired" xml:space="preserve">
     <value>This link was used already or has expired.</value>
   </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>You have signed in since this invitation was sent, so it no longer works. Sign in the way you usually do.</value>
+  </data>
   <data name="Account.Disabled" xml:space="preserve">
     <value>This user can't sign in here. Ask an administrator.</value>
   </data>
@@ -499,6 +502,9 @@
   </data>
   <data name="Account.NoUsableKey" xml:space="preserve">
     <value>The identity provider gave no verified email, and its subject looks like an email address, so it can't key a user here. Ask an administrator.</value>
+  </data>
+  <data name="Account.ReservedKey" xml:space="preserve">
+    <value>The identity provider gave no verified email, and its subject is a name Aronia uses itself, so it can't key a user here. Ask an administrator.</value>
   </data>
   <data name="Account.Indistinct" xml:space="preserve">
     <value>This sign-in can't be told apart from the user {0}, who signs in another way. Ask an administrator.</value>

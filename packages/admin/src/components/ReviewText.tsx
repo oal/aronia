@@ -5,7 +5,7 @@ import { isSafeHref, type Mark, type RichText as RichTextValue } from "@aronia-c
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useI18n } from "../i18n/i18n.js";
 import type { LinkMark } from "../model/diff.js";
-import { linkHost, linkSuffix, visibleAddress, withLinkRuns, type LinkRun } from "../model/links.js";
+import { addressWithHost, linkHost, linkSuffix, showsHost, withLinkRuns, type LinkRun } from "../model/links.js";
 
 /** An entry's title by its id, where the page has read it. */
 export type EntryTitles = ReadonlyMap<string, { title: string | null } | null>;
@@ -23,7 +23,7 @@ export function ReviewLink({ mark, children }: { mark: LinkMark; children: React
   }
   if (!isSafeHref(mark.attrs.href)) return <>{children}</>;
   return (
-    <a href={mark.attrs.href} target="_blank" rel="noreferrer noopener">
+    <a className="review-link" href={mark.attrs.href} target="_blank" rel="noreferrer noopener">
       {children}
     </a>
   );
@@ -39,9 +39,8 @@ export function LinkNote({ run, titles, show = "address" }: { run: LinkRun; titl
   const text = run.text.trim();
   const said: string[] = [];
   if (attrs.kind === "external") {
-    const address = visibleAddress(attrs.href);
-    const where = show === "host" ? linkHost(attrs.href) : address;
-    if (text !== where && text !== address) said.push(where);
+    const where = show === "host" ? linkHost(attrs.href) : addressWithHost(attrs.href);
+    if (text !== where && !(text === attrs.href && showsHost(attrs.href))) said.push(where);
   } else {
     const sys = attrs.ref.sys as { title?: string | null } | undefined;
     const title = titles?.get(attrs.ref.id)?.title ?? sys?.title ?? "";

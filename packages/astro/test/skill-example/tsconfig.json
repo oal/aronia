@@ -1,0 +1,11 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@aronia-cms/astro": ["../../src/index.ts"],
+      "@aronia-cms/astro/*": ["../../components/*"]
+    }
+  },
+  "include": ["src"]
+}

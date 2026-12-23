@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { authoringFor, uploaderFor } from "../src/api.js";
+import { forgetIntents, keepIntent, takeKept, type IntentKind } from "../src/model/intents.js";
 import { parseSessionToken, Session, SignInRequired, signInUrl, type SessionEnvironment } from "../src/session.js";
-import { saveIntent, takeIntent } from "../src/pages/changeset/decision.js";
-import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
 
 function env(answers: Response[], now: { t: number }) {
   const posted: { url: string; body: string | null }[] = [];
@@ -67,14 +66,31 @@ describe("Session", () => {
   });
 
   it("forgets what the tab was to do after stepping up when the person signs out", async () => {
+    const kinds: IntentKind[] = ["approve", "run", "people"];
     const session = new Session(env([token(1), new Response(null, { status: 204 })], { t: 0 }).environment);
     await session.token();
-    const approval = saveIntent("c1", "hash", "Looks good");
-    const run = saveRunIntent("demo.report", "{}");
+    const kept = kinds.map((kind) => ({ kind, nonce: keepIntent(kind, "u", { comment: "Looks good" }).nonce }));
+    expect(Object.keys(sessionStorage).filter((k) => k.endsWith("-intent"))).toHaveLength(3);
     await session.signOut();
     expect(Object.keys(sessionStorage).filter((k) => k.endsWith("-intent"))).toEqual([]);
-    expect(takeIntent("c1", approval.nonce)).toBeNull();
-    expect(takeRunIntent(run.nonce)).toBeNull();
+    for (const { kind, nonce } of kept) expect(takeKept(kind, "u", nonce)).toBeNull();
+  });
+
+  it("gives what was kept to its own user only, once, and keeps nothing without one", () => {
+    const kept = () => Object.keys(sessionStorage).filter((k) => k.endsWith("-intent"));
+    for (const other of ["someone-else", "", null]) {
+      const { nonce } = keepIntent("run", "u", { job: "demo.report" });
+      expect(takeKept("run", other, nonce)).toBeNull();
+      expect(takeKept("run", "u", nonce)).toBeNull();
+    }
+    const unowned = keepIntent("run", null, { job: "demo.report" });
+    expect(kept()).toEqual([]);
+    expect(takeKept("run", null, unowned.nonce)).toBeNull();
+    const own = keepIntent("run", "u", { job: "demo.report" });
+    expect(takeKept("run", "u", own.nonce)).toMatchObject({ job: "demo.report", owner: "u" });
+    keepIntent("run", "u", { job: "demo.report" });
+    forgetIntents();
+    expect(kept()).toEqual([]);
   });
 
   it("drops the page when the next token is somebody else's, and repeats nothing as them", async () => {

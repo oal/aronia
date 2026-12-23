@@ -25,6 +25,20 @@ export function linkHost(href: string, page: string = window.location.href): str
   return visibleAddress(href);
 }
 
+/** Whether an address reads as the host it goes to: not behind a user name (`https://a@b/`), nor in letters that only look like others. */
+export function showsHost(href: string): boolean {
+  const host = linkHost(href);
+  const address = visibleAddress(href).toLowerCase();
+  if (host.toLowerCase() === address) return true;
+  const rest = address.replace(/^[a-z][a-z0-9+.-]*:/, "");
+  return rest.startsWith(`//${host}`) && /^(?:$|[/?#])/.test(rest.slice(host.length + 2));
+}
+
+/** An address as a reviewer reads it: whole, and the host it goes to where that isn't plain from it. */
+export function addressWithHost(href: string): string {
+  return showsHost(href) ? visibleAddress(href) : `${visibleAddress(href)} → ${linkHost(href)}`;
+}
+
 /** One link of a text block: the mark, and the whole text it covers (through bold and other marks inside it). */
 export interface LinkRun {
   mark: LinkMark;

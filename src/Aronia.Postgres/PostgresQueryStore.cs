@@ -304,7 +304,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     };
 
     public async ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
-        CancellationToken ct) =>
+        bool hostUrls, CancellationToken ct) =>
         await LookupAsync(source,
             $"""
             WITH RECURSIVE ancestors AS (
@@ -313,23 +313,24 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 SELECT {ParentOf(source, "a.id")}, a.depth + 1, a.seen || a.id FROM ancestors a
                 WHERE a.id IS NOT NULL AND a.depth < 64 AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             )
-            SELECT a.id, d.type, d.head -> 'sys' ->> 'title', coalesce(r.path, f.path), d.visibility
+            SELECT a.id, d.type, d.head -> 'sys' ->> 'title', coalesce(f.path, u.path), d.visibility,
+                   CASE WHEN f.path IS NOT NULL THEN $3[1] ELSE d.locale END
             FROM ancestors a
             -- A cycle of moves in a stack's layers (each accepted on its own): every page once. The document is the first
-            -- of the locales that has one (with a host per locale, an ancestor served from its fallback's content).
+            -- of the locales that has one (the reading locale's reading chain).
             JOIN LATERAL (SELECT dv.type, dv.head, dv.visibility, dv.locale FROM {QuerySql.Relation(source)} dv
                           JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = dv.locale
                           WHERE dv.entry_id = a.id AND dv.site_id = $2 ORDER BY chain.n LIMIT 1) d ON true
             LEFT JOIN LATERAL (SELECT rv.path FROM {RouteSql.Effective(source)} rv
-                               WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = $3[1] AND d.locale = $3[1] LIMIT 1) r ON true
-            -- Its URL in the first locale: its canonical route there, else (from a fallback's content) its fallback route.
-            -- Either serves d, so the caller's visibility check on d covers the URL too (a hidden ancestor is left out).
-            LEFT JOIN LATERAL ({RouteSql.Fallback("a.id", "$2", "$3[1]")} AND d.locale <> $3[1] LIMIT 1) f ON true
+                               WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = d.locale LIMIT 1) u ON true
+            -- On a site with a host per locale a document from a fallback locale has its fallback route in the reading
+            -- locale; elsewhere it keeps its own canonical URL and locale.
+            LEFT JOIN LATERAL ({RouteSql.Fallback("a.id", "$2", "$3[1]")} AND $5 AND d.locale <> $3[1] LIMIT 1) f ON true
             WHERE a.id IS NOT NULL AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             ORDER BY a.depth DESC
             """,
-            r => new BreadcrumbRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3)) { Visibility = r.GetString(4) },
-            ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), Sql.Bool(includeSelf)).ConfigureAwait(false);
+            r => new BreadcrumbRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3)) { Visibility = r.GetString(4), UrlLocale = r.GetText(5) },
+            ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), Sql.Bool(includeSelf), Sql.Bool(hostUrls)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct, DocumentFieldCut? fields = null)
@@ -340,7 +341,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         var parameters = new List<NpgsqlParameter>
         {
-            Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urls?.Locale), urls is null ? Sql.NullTextArray() : Sql.TextArray(urls.Chain),
+            Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urls?.Locale),
             urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray(), whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole),
         };
         var sql = Referenced.SqlFor(source, fields, p =>

@@ -106,6 +106,17 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// <summary>The user id of the local developer identity.</summary>
     public const string LocalDeveloperId = "local-developer";
 
+    /// <summary>
+    /// Whether an id is one Aronia gives itself (the local developer, the system, the site's own code, a service, a deleted
+    /// user's pseudonym): nobody signing in through an identity provider becomes a user with it.
+    /// </summary>
+    public static bool IsReservedId(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        return id is LocalDeveloperId or "system" || id.StartsWith(CodePrefix, StringComparison.Ordinal) || id.StartsWith("service:", StringComparison.Ordinal) ||
+            id.StartsWith("deleted-user:", StringComparison.Ordinal);
+    }
+
     public bool HasScope(string scope) => Scopes.Contains("*") || Scopes.Contains(scope) || (scope != "" && Scopes.Contains(Operations.Scopes.Admin));
 
     /// <summary>

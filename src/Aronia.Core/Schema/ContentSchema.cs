@@ -892,6 +892,7 @@ public sealed class ContentSchema
     private readonly Dictionary<string, ContentTypeSchema> _types;
     private readonly Dictionary<string, ObjectSchema> _objects;
     private readonly Dictionary<string, SiteDefinition> _sites;
+    private readonly Dictionary<(string Site, string Locale), IReadOnlyList<string>> _readingChains;
 
     private ContentSchema(ManifestDocument manifest, string json)
     {
@@ -968,6 +969,14 @@ public sealed class ContentSchema
             FieldFallback = s.FieldFallback,
         })];
         _sites = Sites.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        _readingChains = [];
+        foreach (var site in Sites)
+        {
+            foreach (var locale in site.Locales)
+            {
+                _readingChains[(site.Id, locale)] = ReadingChainOf(site, locale);
+            }
+        }
         _nestedRenames = Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0)) || Types.Any(t => t.IsComponent && t.Fields.Any(f => f.RenamedFrom.Count > 0));
         foreach (var type in Types)
         {
@@ -982,6 +991,39 @@ public sealed class ContentSchema
             }
         }
         _typeAliases = TypeAliases(SchemaHistory.Empty);
+    }
+
+    /// <summary>
+    /// The locales a reference is resolved in when reading <paramref name="locale"/>: its fallback chain, then the
+    /// fallbacks of each locale in turn, until none is new, in first-seen order and without repeats. Cycles end when
+    /// every locale of the site is in the list.
+    /// </summary>
+    private static IReadOnlyList<string> ReadingChainOf(SiteDefinition site, string locale)
+    {
+        var chain = new List<string> { locale };
+        var seen = new HashSet<string>(StringComparer.Ordinal) { locale };
+        for (var i = 0; i < chain.Count; i++)
+        {
+            foreach (var fallback in site.Fallbacks(chain[i]))
+            {
+                if (seen.Add(fallback))
+                {
+                    chain.Add(fallback);
+                }
+            }
+        }
+        return chain;
+    }
+
+    /// <summary>The reading chain of a site and locale, worked out once when the schema is parsed.</summary>
+    public IReadOnlyList<string> ReadingChain(SiteDefinition site, string locale) =>
+        _readingChains.TryGetValue((site.Id, locale), out var chain) ? chain : [locale];
+
+    /// <summary>The reading chain of a site id (or the first site with the locale, for a shared entry or a site the model doesn't know) and a locale.</summary>
+    public IReadOnlyList<string> ReadingChain(string? siteId, string locale)
+    {
+        var site = (siteId is not null ? FindSite(siteId) : null) ?? Sites.FirstOrDefault(s => s.Locales.Contains(locale));
+        return site is null ? [locale] : ReadingChain(site, locale);
     }
 
     private bool MayHoldItself(ContentTypeSchema type)

@@ -220,7 +220,7 @@ public sealed class KeptPlansTests
                 await store.FindRouteAsync("main", "en", "/nothing", DateTimeOffset.UnixEpoch, Ct),
                 await store.FindRedirectsAsync("main", ["en"], "/nothing", DateTimeOffset.UnixEpoch, Ct),
                 await store.GetCanonicalRoutesAsync(ReadSource.Published, "main", ids, Ct),
-                await store.GetBreadcrumbsAsync(ReadSource.Published, "main", ["en"], ids[0], true, Ct),
+                await store.GetBreadcrumbsAsync(ReadSource.Published, "main", ["en"], ids[0], true, false, Ct),
                 await store.GetReferencedAsync(ReadSource.Published, "main", ["en"], ids, null, urls, Ct),
                 await store.GetUrlsInLocaleAsync(ReadSource.Published, "main", ids, urls, Ct),
                 (await store.GetFeedStatesAsync(ReadSource.Published, "main", ids, ["en"], Ct)).Values.OrderBy(s => s.EntryId).Select(s => new { s.EntryId, s.Type }),

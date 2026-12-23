@@ -2,7 +2,10 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { explainProblem } from "../src/api.js";
-import { INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent } from "../src/pages/ChangesetReview.js";
+import { saveIntent, takeIntent } from "../src/pages/ChangesetReview.js";
+import { INTENT_LIFETIME_MS } from "../src/model/intents.js";
+import { stepUpWithResume } from "../src/stepUp.js";
+import type { SignedIn } from "../testing/fakeHost.js";
 import { accessOf, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
@@ -11,6 +14,7 @@ afterEach(() => {
 });
 
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01";
+const OLA = "ola@example.com";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02";
 const p = (text: string): Json => ({ type: "paragraph", content: [{ type: "text", text }] });
 const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
@@ -29,7 +33,7 @@ function review(state: string, hash: string, approved = false, extra: { [key: st
   };
 }
 
-function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json } = {}) {
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json } = {}, signedIn: SignedIn = {}) {
   let state = options.state ?? "in_review";
   let hash = options.hash ?? "sha256:one";
   const fake = fakeHost((call) => {
@@ -85,7 +89,7 @@ function host(options: { state?: string; hash?: string; approve?: (call: Call) =
       return { status: 200, body: { id: ID, state: "open" } };
     }
     return undefined;
-  });
+  }, signedIn);
   return Object.assign(fake, { setHash: (next: string) => (hash = next) });
 }
 
@@ -232,7 +236,7 @@ describe("the changeset review page", () => {
 
   it("back from the step-up page, approves once what this tab asked to, if the content is still that", async () => {
     const fake = host();
-    const intent = saveIntent(ID, "sha256:one", "Looks good");
+    const intent = saveIntent(OLA, ID, "sha256:one", "Looks good");
     renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
     expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
     const approvals = fake.calls.filter((c) => c.path.endsWith("/approve"));
@@ -243,7 +247,7 @@ describe("the changeset review page", () => {
 
   it("back from the step-up page, approves nothing when the content changed meanwhile", async () => {
     const fake = host({ hash: "sha256:two" });
-    const intent = saveIntent(ID, "sha256:one", "");
+    const intent = saveIntent(OLA, ID, "sha256:one", "");
     renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
     expect(await screen.findByText("Changeset modified during verification")).toBeTruthy();
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
@@ -269,19 +273,32 @@ describe("the changeset review page", () => {
   });
 
   it("does nothing for another tab's nonce, another changeset's intent, or a stale one", async () => {
-    const other = saveIntent("0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9eff", "sha256:one", "");
+    const other = saveIntent(OLA, "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9eff", "sha256:one", "");
     const fake = host();
     renderAt(`/admin/changesets/${ID}?resume=${other.nonce}`, fake);
     expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
 
-    const stale = saveIntent(ID, "sha256:one", "", Date.now() - INTENT_LIFETIME_MS - 1);
-    expect(takeIntent(ID, stale.nonce)).toBeNull();
-    const fresh = saveIntent(ID, "sha256:one", "");
-    expect(takeIntent(ID, "f".repeat(32))).toBeNull();
+    const stale = saveIntent(OLA, ID, "sha256:one", "", Date.now() - INTENT_LIFETIME_MS - 1);
+    expect(takeIntent(OLA, ID, stale.nonce)).toBeNull();
+    const fresh = saveIntent(OLA, ID, "sha256:one", "");
+    expect(takeIntent(OLA, ID, "f".repeat(32))).toBeNull();
     // Taking clears it: a nonce acts once.
-    expect(takeIntent(ID, fresh.nonce)).toBeNull();
+    expect(takeIntent(OLA, ID, fresh.nonce)).toBeNull();
+  });
+
+  it("approves nothing for somebody else who signed in on the tab, and keeps it for nobody", async () => {
+    const intent = saveIntent(OLA, ID, "sha256:one", "Looks good");
+    const fake = host({}, { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } });
+    renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
+    const button = (await screen.findByRole("button", { name: "Approve" })) as HTMLButtonElement;
+    // An ordinary review: Approve is theirs to press, and the comment isn't filled in.
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await waitFor(() => expect(sessionStorage.getItem("aronia:approve-intent")).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect((screen.getByLabelText(/Comment/) as HTMLTextAreaElement).value).toBe("");
+    expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
   });
 
   it("keeps the hash the person opened: a refetch that brings other content needs a second look before Approve", async () => {

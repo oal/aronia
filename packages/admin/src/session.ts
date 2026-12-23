@@ -197,7 +197,7 @@ export class Session {
 
   /**
    * Signs out: what this browser remembers for the person goes first (the palette's recent entries, the compare route's Reviewed ticks, the changeset the
-   * tab works in, what it was to do after stepping up, the assistant's conversations), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
+   * tab works in, what it kept over a step-up, the assistant's conversations), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
    */
   async signOut(): Promise<void> {
     forgetRecent();
