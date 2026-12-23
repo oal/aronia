@@ -190,7 +190,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the shared choke points (`EntryWrites.SaveDraftAsync`, creates, `entries.move`, `Publisher`, `ChangesetPublishing`,
   approvals, recorded deletes and restores, discards, forks, removing and abandoning); a new way to write, move, publish
   or decide on entries goes through one of them or calls `EntryLimits` itself, and does nothing for actors without a
-  limited grant (`EntryLimits.Unlimited`). A limited grant never gives a platform permission (`Permissions.Platform`).
+  limited grant (`EntryLimits.Unlimited`). A check over many entries reads their chains together (`ChainReads.PrefetchAsync`), never one by one. A limited grant never gives a platform permission (`Permissions.Platform`).
   The checks: `GrantLimitTests`, the matrix's limited actors, and the property suite's own-entries writer
   (`NoteModel.Foreign`) and subtree mover (`LimitedMove`). M21-B: the admin reads what the core says the actor may change per
   entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
@@ -340,6 +340,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   steps need `allowDestructive` (and a confirm token from the dry run). Schema actions reshape storage under the
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
   What a step finds stored is asked once the plan's entries are locked (`SchemaApplication.LockAsync`): draft writes don't take the publish lock (`SchemaConcurrentDraftTests`).
+  Entries made after that aren't in the plan's judgement: a step that removes stored values hands the entries it removed them from to `JudgeAgain`, which rolls back and
+  runs the operation again (`ProblemException.RunAgain`). A new step that drops something does the same.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
