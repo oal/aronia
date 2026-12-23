@@ -1,9 +1,9 @@
-import { ENTRY_HEADER, ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { ENTRY_HEADER, ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type LocaleOf, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
 import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
 /** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
-export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>;
 
 /**
  * The catch-all page's result: the page with the preview session and the site (`cms.site()`, for `seoHead`; null when
@@ -85,10 +85,12 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       byPath: (locale) =>
         aronia.client.resolve(path, {
           ...(options.select === undefined ? {} : { select: options.select }),
-          ...(locale === undefined ? {} : { locale }),
-        } as Parameters<AroniaClient<S>["resolve"]>[1]),
+          ...(locale === undefined ? {} : { locale: locale as LocaleOf<S> }),
+        }),
       byUrl: (url) =>
-        aronia.client.resolveUrl(url, (options.select === undefined ? {} : { select: options.select }) as Parameters<AroniaClient<S>["resolveUrl"]>[1]),
+        aronia.client.resolveUrl(url, {
+          ...(options.select === undefined ? {} : { select: options.select }),
+        }),
     });
     // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page for a
     // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of
@@ -104,10 +106,10 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
-    const page = result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+    const page = result as ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>;
     // Which page this is, for the count of what bots fetch: the middleware takes it off again.
     aronia.responseHeaders?.set(ENTRY_HEADER, `${result.entry.id};${result.entry.locale}`);
-    aronia.page = page as unknown as ResolvedEntry<PageEntry<S>>;
+    aronia.page = page as unknown as ResolvedEntry<PageEntry<S>, LocaleOf<S>>;
     return {
       kind: "page",
       page,

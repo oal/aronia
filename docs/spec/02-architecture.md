@@ -296,7 +296,8 @@ search.
 #### Where the file lives
 
 Give the database a folder of its own, on a local disk, outside the web root. Beside `aronia.db` come `aronia.db-wal` (the log: the newest commits are in it),
-`-shm`, `-lock`, `-before-upgrade-…` and `backups/`. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
+`-shm`, `-lock`, `-before-upgrade-…` and `backups/`. The files are readable by the host's user only (mode 0600 outside Windows), also a database
+put there from a copy, which loses other users' access when the host starts. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
 
 In a container, **mount the folder, not the file** (a file mounted alone is refused), keep the uploads in it too, and run one container:
 

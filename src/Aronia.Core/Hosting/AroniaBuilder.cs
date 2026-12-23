@@ -224,6 +224,8 @@ public sealed class AroniaBuilder
             : NoBlobFallthrough.Instance);
         Services.TryAddSingleton<Sync.FetchSyncFilesPreparer>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.FetchSyncFilesPreparer>(sp => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.SyncPullPreparer>(sp =>
+            new Sync.SyncPullPreparer(sp.GetRequiredService<Sync.ISyncSourceClient>(), sp.GetRequiredService<Sync.SyncOptions>())));
         Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
         Services.TryAddSingleton<Webhooks.WebhookSender>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Media.UploadPreparer>(sp => new Media.UploadPreparer(sp.GetRequiredService<Media.BlobUploads>())));

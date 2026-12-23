@@ -6158,6 +6158,12 @@ export interface SystemStatusResult {
       fix: string | null;
     })[];
   } | null;
+  redirects?: ({
+    entry: string;
+    site: string;
+    from: string;
+  })[] | null;
+  redirectsTruncated?: boolean | null;
 }
 
 export interface TokensCreateInput {
@@ -7103,7 +7109,7 @@ export interface AuthoringOperations {
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };
   /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run. */
   "system.reset": { input: SystemResetInput; result: SystemResetResult };
-  /** The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is). */
+  /** The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50). */
   "system.status": { input: SystemStatusInput; result: SystemStatusResult };
   /** Create a token: a personal access token (aru_) for yourself, or, with tokens.manage, a service token (ars_) or a Query API read token (arr_). The secret is returned once; only its hash is stored. A token's scopes can't exceed the creating token's. */
   "tokens.create": { input: TokensCreateInput; result: TokensCreateResult };

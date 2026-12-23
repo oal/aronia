@@ -84,7 +84,9 @@ public sealed class StartupReportTests
                 ["Aronia:Identity:Issuer"] = "https://cms.example.com",
                 ["Aronia:RateLimits:Window"] = "abc",
                 ["Aronia:RateLimits:ExemptNetworks:0"] = "10.0.0.0/33",
+                ["Aronia:Media:SigningKey"] = "c2hvcnQ=",
             }));
+        Assert.Contains("Aronia:Media:SigningKey is 5 bytes; it must be at least 32", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Failed to convert configuration value 'abc' at 'Aronia:RateLimits:Window'", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Aronia:RateLimits:ExemptNetworks has '10.0.0.0/33'", refused.Message, StringComparison.Ordinal);
         Assert.Null(refused.InnerException);

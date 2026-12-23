@@ -55,6 +55,13 @@ public sealed class TemplateMapTests
         Assert.Contains("<img ", unplaced, StringComparison.Ordinal);
         Assert.DoesNotContain("og:image", unplaced, StringComparison.Ordinal);
         Assert.DoesNotContain("twitter:card", unplaced, StringComparison.Ordinal);
+
+        // With Aronia:Media:BaseUrl the asset URL is already absolute on that host, and the head keeps it as it is.
+        await using var media = await SiteHost.StartAsync(configuration: new Dictionary<string, string?>(Public) { ["Aronia:Media:BaseUrl"] = "https://media.example.com" }).SeededAsync();
+        await media.PictureAsync("jam");
+        var mediaPage = (await media.GetAsync("/en/jam")).Text;
+        var mediaUrl = Regex.Match(mediaPage[..mediaPage.IndexOf("</head>", StringComparison.Ordinal)], "property=\"og:image\" content=\"([^\"]+)\"").Groups[1].Value;
+        Assert.Matches("^https://media\\.example\\.com/api/query/v1/assets/.+&amp;preset=card&amp;fmt=jpeg$", mediaUrl);
     }
 
     [Fact]

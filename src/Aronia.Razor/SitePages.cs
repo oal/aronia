@@ -552,14 +552,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// <summary>
     /// What keeps a finished page once its response has started; null for a page that isn't kept. A page is, if any shared cache may keep it, for as
     /// long as its <c>Cache-Control</c> says, and nothing it read was purged meanwhile. Not one that sets a cookie, has a <c>nonce</c> (the header
-    /// that names it is new in every answer), varies by something its key doesn't have, or shows search results (the search index follows a
-    /// publish later than its purge does).
+    /// that names it is new in every answer), varies by something its key doesn't have, shows search results (the search index follows a
+    /// publish later than its purge does), or where a read threw.
     /// </summary>
     private Action? Keepable(HttpContext context, SiteRequest request, PageKeeping keeping, ReadOnlyMemory<byte> html, string varies)
     {
         var headers = context.Response.Headers;
         var before = keeping.Before.TryGetValue("Vary", out var early) ? early.ToString() : "";
-        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || !PageCache.CoversVary(varies, before)
+        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || request.Site.Failed || !PageCache.CoversVary(varies, before)
             || Lifetime(headers) is null || request.Site.CacheTags is not { Count: > 0 } tags || PageCache.HasNonce(html.Span))
         {
             return null;
@@ -638,11 +638,16 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>
     /// How an answer may be kept. A page, a redirect and a not-found are until a tag purges them, so only with one; an error and
-    /// what a made-up host name got never are. What the app or the template set as <c>private</c> or <c>no-store</c> stays.
+    /// what a made-up host name got never are. A page where a read threw is <c>no-store</c>. What the app or the template set as
+    /// <c>private</c> or <c>no-store</c> stays.
     /// </summary>
     private string CacheControlOf(HttpResponse response, SiteRequest request, int status, bool tagged)
     {
         var own = response.Headers.CacheControl.ToString();
+        if (request.Site.Failed && !KeptFromOthers(own))
+        {
+            return "no-store";
+        }
         if (request.OffOrigin || registry.IsOutdated || status is not (200 or (>= 300 and <= 308) or 404 or 410))
         {
             return status < 500 && KeptFromOthers(own) ? own : "no-store";

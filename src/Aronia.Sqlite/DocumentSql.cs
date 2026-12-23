@@ -5,6 +5,9 @@ internal static class DocumentSql
 {
     public static string Literal(string identifier) => "'" + identifier.Replace("'", "''", StringComparison.Ordinal) + "'";
 
+    /// <summary>A name as a quoted SQL identifier.</summary>
+    public static string Identifier(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
     /// <summary>A field's value as JSON text (<c>null</c> when it is JSON null, NULL when it is missing).</summary>
     public static string Field(string key, string document = "d.doc") => $"({document} -> 'fields' -> {Literal(key)})";
 
