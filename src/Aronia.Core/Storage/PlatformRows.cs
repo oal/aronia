@@ -375,8 +375,9 @@ public interface IPlatformStore
     /// <summary>Records deliveries as given: pending ones to send, or one already sent (a webhook's test) with what its attempt got. One the webhook already has (its message id) stays as it is.</summary>
     ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct);
 
-    /// <summary>Claims due deliveries (pending, or sending with an expired lease) with <c>FOR UPDATE SKIP LOCKED</c>: they become sending under a lease, attempts up by one.</summary>
-    ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, CancellationToken ct);
+    /// <summary>Claims due deliveries (pending, or sending with an expired lease) with <c>FOR UPDATE SKIP LOCKED</c>: they become sending under a lease, attempts up by one.
+    /// At most <paramref name="limit"/>, in the order they are due, whose payloads come to at most <paramref name="size"/> bytes of JSON; the first is claimed whatever its size.</summary>
+    ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, long size, CancellationToken ct);
 
     /// <summary>Records an attempt's outcome, fenced by its attempts: succeeded, dead, or pending again at <paramref name="nextAttemptAt"/>.</summary>
     ValueTask<bool> CompleteDeliveryAsync(Guid id, int attempts, string state, int? status, string? response, string? error, DateTimeOffset nextAttemptAt, DateTimeOffset? deliveredAt, CancellationToken ct);

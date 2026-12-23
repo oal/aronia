@@ -84,7 +84,8 @@ interface Context {
 }
 
 function component(node: ComponentNode<ComponentLike>, context: Context, key: number): ReactNode {
-  const Component = context.components ? viewFor(context.components, node.attrs.componentType) : null;
+  // A shared component past what an entry's read expands is left as stored, without fields, and out of the page.
+  const Component = context.components && node.attrs.fields ? viewFor(context.components, node.attrs.componentType) : null;
   return Component ? createElement(Component, { key: node.attrs.key || key, fields: node.attrs.fields, componentKey: node.attrs.key, edit: context.edit(node), node }) : null;
 }
 

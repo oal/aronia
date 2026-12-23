@@ -17,6 +17,8 @@ internal static class TreeCycles
 
     private const string Pages = "pages";
 
+    private const string EntrySite = "entrySite";
+
     /// <summary>
     /// The refusal of a page whose new ancestors, from its parent up, lead back to it. <paramref name="publishing"/> is a changeset's
     /// publish: the changeset's moves and the tree they publish into make the loop together, though each move was fine where it was
@@ -55,7 +57,8 @@ internal static class TreeCycles
 
     /// <summary>
     /// A problem as it is kept (a failed changeset's, a run's): without its pages' titles, which were read with the rights of whoever
-    /// it stopped, while others read it later with their own. The ids stay.
+    /// it stopped, while others read it later with their own. The ids stay, and the site of the entry it is about is kept with it
+    /// (<see cref="Shown"/>).
     /// </summary>
     public static JsonObject ToStored(Problem problem)
     {
@@ -64,7 +67,26 @@ internal static class TreeCycles
         {
             page.Remove("title");
         }
+        if (problem.EntrySite is { } site)
+        {
+            stored[EntrySite] = site;
+        }
         return stored;
+    }
+
+    /// <summary>A kept problem as the actor gets it: whole, or without what it says of an entry in a site they don't read.</summary>
+    public static JsonObject? Shown(Actor actor, JsonObject? stored)
+    {
+        if (stored?[EntrySite] is not { } site)
+        {
+            return stored;
+        }
+        var shown = (JsonObject)stored.DeepClone();
+        shown.Remove(EntrySite);
+        return actor.ReadsSite((string?)site)
+            ? shown
+            : (JsonObject)JsonSerializer.SerializeToNode(
+                EntryLoader.WithholdSite(actor, shown.Deserialize(AroniaJson.Context.Problem)! with { EntrySite = (string?)site }), AroniaJson.Context.Problem)!;
     }
 
     /// <summary>The pages a problem's extensions name, if any.</summary>

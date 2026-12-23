@@ -57,11 +57,25 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             start[key] = type.FindField(key)?.UpgradeValue(value?.DeepClone()) ?? value?.DeepClone();
         }
-        foreach (var (key, value) in from?.CurrentFields ?? start)
+        foreach (var (key, value) in start)
         {
             view[key] = value?.DeepClone();
         }
         var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        IReadOnlyList<string> notCopied = [];
+        if (from is not null)
+        {
+            // Copying writes the fields: those the actor may not change, and those nobody can, stay as a new variant has them.
+            var held = (JsonObject)view.DeepClone();
+            var copied = from.CurrentFields;
+            notCopied = rights.LeaveOutOfCopy(copied);
+            UnknownFields.StripRetired(ctx.Schema, type, copied);
+            foreach (var (key, value) in copied)
+            {
+                view[key] = value?.DeepClone();
+            }
+            EntryWrites.CheckFieldWrites(ctx, type, held, view, copied.Select(f => f.Key));
+        }
         var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, rights, ct, stored).ConfigureAwait(false);
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -106,7 +120,9 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             Target = target.ToResult(),
             Draft = draft is null ? null : new DraftInfo(revision, draft.ChangedFields, []),
             Changes = outcome.Changes,
-            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes,
+                .. notCopied.Where(f => !(op.Fields ?? []).Any(p => EntryWrites.TopField(p.Key) == f)).Select(f => new WriteWarning("fieldNotCopied", "/fields/" + f,
+                    $"'{f}' holds a value that {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have the permission to set, so it isn't copied from '{op.From}'"))],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,

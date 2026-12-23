@@ -7,16 +7,14 @@ namespace Aronia.Postgres;
 
 /// <summary>
 /// Applies the embedded, numbered SQL migrations of the system schema at startup. Forward-only; each runs in its
-/// own transaction; a session-level advisory lock lets many replicas start at once. A database with a migration this build
+/// own transaction; a session-level advisory lock lets many replicas start at once. The first is a baseline: it makes a new database, and one
+/// that has what it was squashed from has its number recorded already. A database with a migration this build
 /// doesn't know was upgraded by a newer version: <see cref="NewerDatabase"/> says whether to start on it. Under the same lock, an
 /// event log from another server gets ids this one can go on from (<see cref="MovedEventLog"/>).
 /// </summary>
 internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schema, NewerDatabase newer, ILogger logger)
 {
     private const string Prefix = "Aronia.Postgres.Migrations.";
-
-    /// <summary>The migration that writes the tables of documents anew (<c>0019_document_heads</c>).</summary>
-    private const int DocumentHeads = 19;
 
     public static IReadOnlyList<(int Version, string Name, string Sql)> Migrations { get; } = Load();
 
@@ -57,11 +55,6 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
                 }
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
-            // Not in a new database: statistics taken of empty tables would plan for empty ones.
-            if (applied.Count > 0 && !applied.ContainsKey(DocumentHeads))
-            {
-                await VacuumDocumentsAsync(connection, cancellationToken).ConfigureAwait(false);
-            }
             if (await MovedEventLog.RenumberAsync(connection, cancellationToken).ConfigureAwait(false) is { } moved)
             {
                 LogMoved(logger, schema, moved.Events, moved.Consumers);
@@ -72,26 +65,6 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
             await ExecuteAsync(connection, null, $"SELECT pg_advisory_unlock({lockKey})", CancellationToken.None).ConfigureAwait(false);
         }
     }
-
-    /// <summary>
-    /// A table written anew has no visibility map, which index-only scans (the tree's) need, and its new column no statistics, and
-    /// autovacuum, which counts changes since, wouldn't come for long. It can't run in the migration's transaction. Reads are right without it, so
-    /// one that fails doesn't keep the host down.
-    /// </summary>
-    private async Task VacuumDocumentsAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await ExecuteAsync(connection, null, $"VACUUM (ANALYZE) \"{schema}\".published_documents, \"{schema}\".draft_documents, \"{schema}\".overlay_documents", cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex)
-        {
-            LogNoVacuum(logger, schema, ex);
-        }
-    }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The upgrade is done, but VACUUM (ANALYZE) of published_documents, draft_documents and overlay_documents in schema {Schema} failed. Run it yourself: reads may be slow until then")]
-    private static partial void LogNoVacuum(ILogger logger, string schema, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The event log in schema {Schema} came from another Postgres server. Its {Events} events were numbered again, and its {Consumers} consumers go on where they were")]
     private static partial void LogMoved(ILogger logger, string schema, long events, long consumers);
@@ -118,10 +91,15 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
         {
             newer.Check(connection.Database, unknown, Migrations[^1].Name);
         }
+        else if (applied.Count > 0 && !applied.ContainsKey(Migrations[0].Version))
+        {
+            throw NewerDatabase.TooOld(connection.Database, applied.Last().Value, Migrations[0].Name);
+        }
     }
 
+    /// <summary>What a newer version applied. Those before the baseline are what it was squashed from.</summary>
     private static List<string> Unknown(SortedDictionary<int, string> applied) =>
-        [.. applied.Where(a => Migrations.All(m => m.Version != a.Key)).Select(a => a.Value)];
+        [.. applied.Where(a => a.Key > Migrations[0].Version && Migrations.All(m => m.Version != a.Key)).Select(a => a.Value)];
 
     /// <summary>The migrations the database has recorded, by version; none where it has no system schema yet.</summary>
     private async Task<SortedDictionary<int, string>> AppliedAsync(NpgsqlConnection connection, CancellationToken cancellationToken)

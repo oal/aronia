@@ -33,6 +33,12 @@ public sealed record Problem
     /// <summary>The entry type its fields are of, where one entry's fields are the problem: what finds the field's rules. Not on the wire.</summary>
     internal string? EntryType { get; init; }
 
+    /// <summary>
+    /// The site of the entry the problem is about, where publishing names one: an actor who doesn't read the site gets the problem
+    /// without what it says of the entry (<c>EntryLoader.Withhold</c>). Null for an entry of no site. Not on the wire.
+    /// </summary>
+    internal string? EntrySite { get; init; }
+
     /// <summary>The HTTP status: the code's (<see cref="ProblemCodeExtensions.HttpStatus"/>) unless a surface sets a more
     /// specific one (405 for a <c>usage</c> problem about the method).</summary>
     [JsonIgnore]

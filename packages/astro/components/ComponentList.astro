@@ -10,6 +10,6 @@ type Props<C extends EditableComponent, O extends EditableEntry | Edit, P extend
 
 const { items, of, field, components, props } = Astro.props;
 const extra = (item: EditableComponent) => (typeof props === "function" ? props(item as never) : props) ?? {};
-const views = (items ?? []).map((item) => viewOf(components, item, of, field, item.key, isPreview(Astro.locals), extra(item)));
+const views = (items ?? []).filter((item) => item.fields).map((item) => viewOf(components, item, of, field, item.key, isPreview(Astro.locals), extra(item)));
 ---
 {views.map(({ Component, props }) => Component && <Component {...props} />)}

@@ -98,11 +98,13 @@ internal static partial class StatisticsRoutes
             }
             var html = context.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true;
             var fetch = new StatisticsEvent { Type = StatisticsEventType.Fetch, Site = known ? site.Site.Scope.Site.Id : null, Host = HostOf(url), UserAgent = userAgent };
+            (Guid Entry, string Locale)? page = site.Kept is { } kept ? (kept.Entry, kept.Locale)
+                : site is { Page: { } shown, PageEndpoint: null } ? (shown.Page.Id, shown.Page.Locale) : null;
             switch (context.Response.StatusCode)
             {
-                case StatusCodes.Status200OK when html && site is { Page: not null, PageEndpoint: null }:
-                case StatusCodes.Status304NotModified when site is { Page: not null, PageEndpoint: null }:
-                    collector.Add(fetch with { Entry = site.Page.Page.Id, Locale = site.Page.Page.Locale });
+                case StatusCodes.Status200OK when html && page is not null:
+                case StatusCodes.Status304NotModified when page is not null:
+                    collector.Add(fetch with { Entry = page.Value.Entry, Locale = page.Value.Locale });
                     break;
                 case StatusCodes.Status404NotFound when html && url.AbsolutePath.Length <= StatisticsEventJson.MaxPath:
                     collector.Add(fetch with { Path = url.AbsolutePath });

@@ -197,6 +197,25 @@ internal sealed partial class SqliteContentStore
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
             r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
+    /// <summary>
+    /// The stored type, own visibility and placement parent of these entries and every placed ancestor, one lookup per row,
+    /// carrying the type and visibility along so no table is scanned for the rows of the chain.
+    /// </summary>
+    internal const string VisibilitySourcesSql =
+        """
+        WITH RECURSIVE chain (id, type, visibility, parent_id) AS (
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.id IN (SELECT value FROM json_each($1))
+            UNION
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM chain c JOIN entries e ON e.id = c.parent_id LEFT JOIN placements p ON p.entry_id = e.id
+        )
+        SELECT id, type, visibility, parent_id FROM chain
+        """;
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync(
+            VisibilitySourcesSql,
+            r => (r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetUuid(3)), ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {
         // Read by type at commit, when the entries have the new one.

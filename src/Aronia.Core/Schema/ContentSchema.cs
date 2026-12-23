@@ -728,6 +728,12 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>A component type that may also exist as a shared entry.</summary>
     public bool Standalone => Manifest.Standalone;
 
+    /// <summary>
+    /// Whether the model lets a shared entry of this component type hold itself: a field allows the type, its own or one of a component or
+    /// object in it, at any depth. Publishing refuses content that does (<c>Publishing.FindHoldingThemselvesAsync</c>).
+    /// </summary>
+    public bool MayHoldItself { get; internal set; }
+
     /// <summary>Whether entries of this type can exist: pages, entries, assets and standalone component types.</summary>
     public bool CanBeEntry => Kind != ContentTypeKind.Component || Standalone;
 
@@ -966,6 +972,7 @@ public sealed class ContentSchema
         foreach (var type in Types)
         {
             type.Schema = this;
+            type.MayHoldItself = type is { IsComponent: true, Standalone: true } && MayHoldItself(type);
         }
         foreach (var set in Types.Concat<IFieldSet>(Objects))
         {
@@ -975,6 +982,27 @@ public sealed class ContentSchema
             }
         }
         _typeAliases = TypeAliases(SchemaHistory.Empty);
+    }
+
+    private bool MayHoldItself(ContentTypeSchema type)
+    {
+        var seen = new HashSet<IFieldSet>();
+        var open = new Stack<IFieldSet>([type]);
+        while (open.TryPop(out var set))
+        {
+            foreach (var inner in set.Fields.SelectMany(f => f.Components.Select(key => (IFieldSet?)_types[key]).Append(f.Object)).OfType<IFieldSet>())
+            {
+                if (inner == type)
+                {
+                    return true;
+                }
+                if (seen.Add(inner))
+                {
+                    open.Push(inner);
+                }
+            }
+        }
+        return false;
     }
 
     private volatile Dictionary<string, ContentTypeSchema> _typeAliases;

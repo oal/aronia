@@ -117,7 +117,7 @@ internal static partial class AuthoringEndpoints
             }
         }
 
-        var value = await executor.BindInputAsync(operation, input, context.RequestAborted).ConfigureAwait(false);
+        var value = await executor.BindInputAsync(operation, input, actor, context.RequestAborted).ConfigureAwait(false);
         if (value is Aronia.Media.IUploadInput && multipart)
         {
             // The file streams to disk and is probed before the executor runs, so the scope and permissions are checked first.

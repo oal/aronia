@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
-using Aronia.TestStorage;
-using Npgsql;
 
 namespace Aronia.IntegrationTests;
 
@@ -59,29 +57,6 @@ public sealed class SummaryLocaleTests
         found = (await host.Authoring.GetJson("entries?type=article&sort=title")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         AssertSummary(found, live, "en", "Open", "unpublished");
         Assert.Equal([english, live, draft], found.Select(i => (string)i!["id"]!).Where(id => id != root));
-    }
-
-    [Fact]
-    public async Task The_migration_derives_the_title_keys_of_entries_without_the_default_locale_again()
-    {
-        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres migration from before SQLite storage.");
-        await using var host = await Hosts.StartAsync();
-        var (author, root) = await Entries.DocsRootAsync(host);
-        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
-        (await host.Authoring.PostJson($"entries/{root}/publish")).Expect(HttpStatusCode.OK);
-        var live = await Entries.CreateAndPublishAsync(host, Norwegian("fjell", "Fjell", author, root));
-        // As a database from before has them.
-        await Database.ExecuteAsync(host, "UPDATE aronia.entry_find_keys SET default_title_key = NULL WHERE entry_id = $1::uuid", Guid.Parse(live));
-
-        var assembly = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Aronia.Postgres");
-        await using var stream = assembly.GetManifestResourceStream("Aronia.Postgres.Migrations.0012_summary_locale.sql")!;
-        using var reader = new StreamReader(stream);
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand("SET search_path = aronia; " + await reader.ReadToEndAsync(TestContext.Current.CancellationToken), connection);
-        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entry_find_keys WHERE entry_id = $1::uuid AND default_title_key IS DISTINCT FROM 'fjell'", Guid.Parse(live)));
     }
 
     private static JsonObject Norwegian(string slug, string heading, string author, string parent)

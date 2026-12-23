@@ -8,7 +8,7 @@ import { isPreview, viewOf, type CheckedComponentViewExtras, type ComponentItemP
 type Props<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras & CheckedComponentViewExtras<P> = {}> = ComponentItemProps<C, O, P>;
 
 const { value, of, field, components, props } = Astro.props;
-const extra = value ? (typeof props === "function" ? props(value as never) : props) ?? {} : {};
+const extra = value?.fields ? (typeof props === "function" ? props(value as never) : props) ?? {} : {};
 const view = value ? viewOf(components, value, of, field, null, isPreview(Astro.locals), extra) : null;
 ---
 {view?.Component && <view.Component {...view.props} />}

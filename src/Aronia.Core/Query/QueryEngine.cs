@@ -99,6 +99,9 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     /// <summary>The request's reference cache: stubs and expansions loaded once per request, across a batch's sub-queries.</summary>
     public QueryCache Cache { get; init; } = new();
 
+    /// <summary>What the reads of one request may expand together (a batch's, a GraphQL operation's). Null gives each read its own.</summary>
+    public ExpansionBudget? Budget { get; init; }
+
     /// <summary>
     /// What the request was counted against by the rate limits (its read or preview token, or its network), when it was:
     /// a vector search that needs a new query embedding also counts against the <c>search</c> policy with them.
@@ -1271,6 +1274,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         await shaper.ReadWaitingAsync().ConfigureAwait(false);
         // Ancestors the reader can't see are left out, like references it can't see.
         var crumbs = breadcrumbs.Where(c => scope.Reader.Sees(c.Visibility)).ToList();
+        // Their titles are in the answer: renaming one purges the pages below it.
+        tags.AddRange(crumbs.Select(c => $"e:{c.EntryId}"));
+        if (crumbs.Count < breadcrumbs.Count)
+        {
+            // One is left out: when more may see it, its event purges the locale's routes. Its own tag would tell its id.
+            tags.Add($"r:{site.Id}:{crumbLocales[0]}");
+        }
         var restricted = shaper.Restricted || crumbs.Any(c => c.Visibility != Reader.PublicVisibility);
         var routeJson = new JsonObject { ["site"] = site.Id, ["locale"] = requestedLocale, ["path"] = path };
         if (canonical is not null)
@@ -1292,7 +1302,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             })]),
         };
         tags.AddRange(shaper.Tags);
-        return new QueryResult(body, tags, restricted);
+        return new QueryResult(body, tags.Distinct(StringComparer.Ordinal).ToList(), restricted);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -1432,9 +1442,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
     /// <remarks>Fields with a visibility are never indexed (M20-B): a search can't find a public entry by a hidden value.</remarks>
-    public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema) =>
+    /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values.</param>
+    public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema, bool personal = true) =>
         schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
-            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null && f.Visibility is null).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
+            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null && f.Visibility is null && (personal || !t.IsPersonal(f.Key))).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
             StringComparer.Ordinal);
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -1469,6 +1480,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }
         }
         var cache = new QueryCache();
+        var budget = new ExpansionBudget(options.MaxExpandedSize);
         // At most BatchConcurrency sub-queries at once, so one batch can't take most of the connection pool.
         using var gate = new SemaphoreSlim(Math.Max(1, options.BatchConcurrency));
         var tasks = batch.Select(async pair =>
@@ -1480,7 +1492,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 var (kind, args) = BatchArguments(pair.Key, pair.Value);
                 // resolveUrl has no site: the URL's host names it.
                 var target = kind == "resolveUrl" ? UrlTargets.Match(urlSites, Text(args, "url")) : null;
-                scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
+                scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache, Budget = budget };
                 var result = target is not null
                     ? target.Redirect is { } redirect ? new QueryResult(redirect, [], false)
                         : await ResolveAsync(scope, target.Path, target.Locale, SelectParser.Parse(Text(args, "select")), now, ct).ConfigureAwait(false)
@@ -1496,7 +1508,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 gate.Release();
             }
         }).ToList();
-        return await Task.WhenAll(tasks).ConfigureAwait(false);
+        var items = await Task.WhenAll(tasks).ConfigureAwait(false);
+        // Together they are one answer: refused whole, as which of them went over it depends on which ran first.
+        return budget.Exceeded ? throw budget.Refusal() : items;
     }
 
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)

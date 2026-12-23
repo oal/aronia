@@ -1082,7 +1082,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
+    public async ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // Postgres does this in one statement whose parts write; here each part is a statement, over the rows the first one finds.
@@ -1100,16 +1100,16 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix)).ConfigureAwait(false);
         // A tree path names every page down to the entry itself.
         var excluded = excludingSubtrees.Select(id => id.ToString()).ToHashSet(StringComparer.Ordinal);
-        var moved = new List<Guid>();
+        var moved = new List<(Guid Entry, bool Canonical)>();
         foreach (var row in rows.Where(r => excluded.Count == 0 || !r.TreePath.Split('/').Any(excluded.Contains)))
         {
             var path = newPrefix + row.Path[oldPrefix.Length..];
             await WriteAsync("UPDATE routes SET path = $2 WHERE id = $1", ct, Sql.Uuid(row.Id), Sql.Text(path)).ConfigureAwait(false);
+            moved.Add((row.Entry, row.Kind == RouteRow.Canonical));
             if (row.Kind != RouteRow.Canonical)
             {
                 continue;
             }
-            moved.Add(row.Entry);
             // The text snippets are excerpted from is still this document's: only its URL changes.
             await WriteAsync(
                 """

@@ -227,6 +227,11 @@ public sealed class QueryFixTests
         var anonymous = (await host.Query.GetJson("sites/docs/resolve?path=/en/section/leaf")).Expect(HttpStatusCode.OK);
         Assert.Equal([root], anonymous.Json["breadcrumbs"]!.AsArray().Select(c => (string)c!["id"]!));
         Assert.True(anonymous.Response.Headers.CacheControl!.Public);
+        // The one left out is named by the locale's routes, which its visibility change purges, never by its id.
+        var tags = anonymous.Json["meta"]!["cacheTags"]!.AsArray().Select(t => (string)t!).ToList();
+        Assert.Contains($"e:{root}", tags);
+        Assert.Contains("r:docs:en", tags);
+        Assert.DoesNotContain($"e:{section}", tags);
         var home = (await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK);
         Assert.Empty(home.Json["entry"]!["sys"]!["alternates"]!.AsObject());
 

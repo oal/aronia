@@ -249,7 +249,7 @@ else null (the CMS then goes by `host`). A path over 1 024 characters isn't sent
 - **Astro** (`aroniaMiddleware`): the same order and points. `resolvePage` puts `ENTRY_HEADER` in `aronia.responseHeaders`, `render()` merges it as
   it does `SITE_HEADER`, including in the branch without tags. Prerendered pages pass no header and count no fetch. An empty 404 is what Astro shows
   `404.astro` for, in a second pass through the middleware or (prerendered) without one: the first pass counts it as the page it becomes, once.
-- **Razor** (`SitePages.PageAsync`): after the answer, from what was resolved, not a header. There is no page cache there; an app that puts output
+- **Razor** (`SitePages.PageAsync`): after the answer, from what was resolved, not a header. A page from its page cache ([07](../spec/07-frontend.md#the-page-cache)) is counted too; an app that puts output
   caching in front of `MapAronia` hides those requests from it (documented).
 
 A test holds that no response to a client ever carries `ENTRY_HEADER`, cached, uncached, HEAD or error.
