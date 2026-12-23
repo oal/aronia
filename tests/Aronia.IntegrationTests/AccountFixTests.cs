@@ -217,6 +217,65 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(400, (await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(recovery, cancellationToken: Ct))).Status);
     }
 
+    [Theory]
+    [InlineData("local-developer")]
+    [InlineData("system")]
+    [InlineData("system:nightly")]
+    [InlineData("service:0190a8c4-7c1e-7a4d-9b2f-3e5d6c7b8a91")]
+    [InlineData("deleted-user:0190a8c47c1e7a4d")]
+    public async Task A_providers_subject_that_is_an_id_of_Aronias_own_makes_no_user(string subject)
+    {
+        await using var setup = await StartAsync();
+        var accounts = setup.Host.Services.GetRequiredService<UserAccounts>();
+        var signIn = new ExternalSignIn("test", "https://id.example.com", subject, null, null, "Someone");
+        Assert.Equal("notInvited", (await Assert.ThrowsAsync<UserAccountException>(() => accounts.ExternalSignInAsync(signIn, Ct))).Reason);
+        Assert.Equal(0, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.users WHERE name = 'Someone'"));
+
+        // With a trusted email the person is that address, whatever the provider calls them.
+        Assert.Equal("someone@example.com", (await accounts.ExternalSignInAsync(signIn with { Email = "Someone@example.com", EmailVerified = true }, Ct)).User.Id);
+        Assert.Equal("someone@example.com", (await accounts.ExternalSignInAsync(signIn, Ct)).User.Id);
+    }
+
+    [Fact]
+    public async Task A_provider_linked_to_the_local_developer_signs_nobody_in()
+    {
+        await using var setup = await StartAsync();
+        var accounts = setup.Host.Services.GetRequiredService<UserAccounts>();
+        await accounts.LocalDeveloperSignedInAsync(Ct);
+        await using (var session = await setup.Host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Identity.LinkLoginAsync("https://id.example.com", "one", Actor.LocalDeveloperId, setup.Host.Clock.GetUtcNow(), Ct);
+            await session.CommitAsync(Ct);
+        }
+        await Assert.ThrowsAsync<UserAccountException>(() => accounts.ExternalSignInAsync(new ExternalSignIn("test", "https://id.example.com", "one", null, null, null), Ct));
+    }
+
+    [Fact]
+    public async Task The_local_developers_sessions_and_rights_are_developments_only()
+    {
+        await using var setup = await StartAsync();
+        var accounts = setup.Host.Services.GetRequiredService<UserAccounts>();
+        var signedIn = await accounts.LocalDeveloperSignedInAsync(Ct);
+        Assert.NotNull(await accounts.GetSessionAsync(signedIn.SessionSecret, Ct));
+        Assert.True((await accounts.AccessOfAsync(Actor.LocalDeveloperId, Ct)).Any);
+
+        // The same database on a host outside development.
+        var elsewhere = ActivatorUtilities.CreateInstance<UserAccounts>(setup.Host.Services,
+            new AccessOptions());
+        Assert.Null(await elsewhere.GetSessionAsync(signedIn.SessionSecret, Ct));
+        Assert.False((await elsewhere.AccessOfAsync(Actor.LocalDeveloperId, Ct)).Any);
+        await Assert.ThrowsAsync<UserAccountException>(() => elsewhere.LocalDeveloperSignedInAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_passkey_steps_nobody_up_where_built_in_users_are_off()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Identity:BuiltInUsers"] = "false" });
+        var refused = await Assert.ThrowsAsync<UserAccountException>(() => setup.Host.Services.GetRequiredService<UserAccounts>()
+            .PasskeySteppedUpAsync(Guid.CreateVersion7(), "ola@example.com", [1], 1, false, Ct));
+        Assert.Equal("unavailable", refused.Reason);
+    }
+
     private static async Task<(HttpStatusCode Status, string Text)> PostJsonAsync(HttpClient http, Uri url, string body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

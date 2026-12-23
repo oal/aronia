@@ -942,7 +942,7 @@ public sealed partial class UserAccounts(
     /// provider's subject is linked to; the user whose id is the provider's trusted email (verified, or trusted by the
     /// provider's <c>TrustEmailWithoutVerification</c>) when that user has no way to sign in yet (invited, or created for a
     /// configured grant), or whatever way they sign in when the provider links by email (<c>LinkByEmail</c>); or, with just-in-time provisioning, a new user keyed by that email (or by
-    /// the subject without one, when it isn't email-shaped). A bare subject never finds an existing user (another
+    /// the subject without one, when it isn't email-shaped or an id of Aronia's own). A bare subject never finds an existing user (another
     /// provider's user can have the same id), so a new subject-keyed user whose id is taken is refused. Without
     /// provisioning an unknown person is refused. Disabled users are refused. A provider that maps roles replaces that
     /// provider's grants with what the claims map to now.
@@ -957,14 +957,20 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var linked = await store.FindLoginAsync(signIn.Issuer, signIn.Subject, ct).ConfigureAwait(false);
-        // Without a trusted email the subject is the key of a new user, but never an email-shaped one: a subject that
-        // looks like an address could otherwise become (or sign in as) the user that address is.
-        var subjectKey = UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
+        // Without a trusted email the subject is the key of a new user, but never an email-shaped one (a subject that
+        // looks like an address could otherwise become, or sign in as, the user that address is), nor an id Aronia gives itself.
+        var reserved = Actor.IsReservedId(signIn.Subject);
+        var subjectKey = !reserved && UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
         // An existing user is found by the link (this provider's subject, linked before) or by a trusted email, never by a
         // bare subject: another provider's user with the same id is someone else (subjects are unique per provider only).
         var user = linked is not null ? await store.LockUserAsync(linked, ct).ConfigureAwait(false)
             : email is not null ? await store.LockUserAsync(email, ct).ConfigureAwait(false)
             : null;
+        if (user?.Id == Actor.LocalDeveloperId)
+        {
+            // The local developer signs in over loopback in development, never through a provider.
+            throw new UserAccountException("notInvited", new HostMessage("Account.ReservedKey"));
+        }
         if (user is null)
         {
             if (!signIn.Provisioning)
@@ -973,7 +979,7 @@ public sealed partial class UserAccounts(
             }
             if ((email ?? subjectKey) is not { } id)
             {
-                throw new UserAccountException("notInvited", new HostMessage("Account.NoUsableKey"));
+                throw new UserAccountException("notInvited", new HostMessage(reserved ? "Account.ReservedKey" : "Account.NoUsableKey"));
             }
             user = new UserRow(id, email, name, now, null);
             if (!await store.InsertUserAsync(user, ct).ConfigureAwait(false))
@@ -1039,6 +1045,10 @@ public sealed partial class UserAccounts(
 
     private async Task<SignedIn> StartSessionAsync(IIdentityStore store, UserRow user, string method, DateTimeOffset now, CancellationToken ct, DateTimeOffset? stepUpAt = null)
     {
+        if (!MaySignIn(user))
+        {
+            throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
+        }
         var secret = Secret();
         // A passkey sign-in (user verification is required) and the local developer (development only) are step-ups
         // themselves, now; an identity provider's sign-in is when it meets the provider's step-up rule (amr/acr) and the
@@ -1068,8 +1078,11 @@ public sealed partial class UserAccounts(
             return null;
         }
         var user = await session.Identity.GetUserAsync(row.UserId, ct).ConfigureAwait(false);
-        return user is null || user.DisabledAt is not null ? null : new SessionInfo(user, row);
+        return user is null || user.DisabledAt is not null || !MaySignIn(user) ? null : new SessionInfo(user, row);
     }
+
+    /// <summary>The local developer has sessions on a development host only (docs/spec/09-security.md#identity): a copied database's are nobody's elsewhere.</summary>
+    private bool MaySignIn(UserRow user) => user.Id != Actor.LocalDeveloperId || access.LocalDeveloperAllowed;
 
     /// <summary>
     /// Signs a session out (the host's pages' sign-out): the session ends and the session-bound tokens issued for it (and
@@ -1109,6 +1122,10 @@ public sealed partial class UserAccounts(
     /// </summary>
     public async Task<bool> PasskeySteppedUpAsync(Guid sessionId, string userId, byte[] credentialId, long signCount, bool backedUp, CancellationToken ct)
     {
+        if (!options.BuiltInUsers)
+        {
+            throw new UserAccountException("unavailable", new HostMessage("Passkey.NotUsed"));
+        }
         var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;

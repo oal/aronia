@@ -365,7 +365,10 @@ below). The principles below hold in both.
     development, and `users.get` and `users.list` there don't show it; an administrator of that host assigning the role
     again (`users.setRoles`, within their own permissions, as for any new role) makes the grant theirs, and it applies.
     An invitation it sent (`user_links.local_developer`) can't be accepted there (the link's page says to ask for a new
-    invitation); inviting again sends one that can. The host's startup warning lists both. Tokens and service clients
+    invitation); inviting again sends one that can. The host's startup warning lists both. A session it started in
+    development signs nobody in there, and its user id holds no permissions. No identity provider signs anyone in as it
+    either: a subject that is an id Aronia uses itself (`local-developer`, `system`, `system:…`, `service:…`,
+    `deleted-user:…`) never becomes a user's id. Tokens and service clients
     made through a chain of its credentials before M10-C2 stamped them (a token's parent, a service token's or service
     client's own tokens, a client a service registered) were stamped (once, when the stamp was introduced), which also took each existing
     grant's granter from the event log (`user.rolesChanged`). Host code passing an actor to the executor itself is
