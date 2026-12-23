@@ -41,9 +41,16 @@ internal sealed partial class PostgresContentStore
         return (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct)
+    public async ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct, Guid? entry = null)
     {
-        await using var command = await CommandAsync(ct, 
+        await using var command = entry is { } id
+            ? await CommandAsync(ct,
+                """
+                SELECT EXISTS (SELECT 1 FROM versions WHERE entry_id = $1 AND jsonb_path_exists(data, $2::jsonpath))
+                    OR EXISTS (SELECT 1 FROM drafts WHERE entry_id = $1 AND jsonb_path_exists(data, $2::jsonpath))
+                """,
+                Sql.Uuid(id), Sql.Text(jsonPath))
+            : await CommandAsync(ct,
             """
             SELECT EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE e.type = $1 AND jsonb_path_exists(v.data, $2::jsonpath))
                 OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE e.type = $1 AND jsonb_path_exists(d.data, $2::jsonpath))
@@ -311,25 +318,27 @@ internal sealed partial class PostgresContentStore
         }
     }
 
-    public async ValueTask PruneFieldAsync(string type, string key, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> PruneFieldAsync(string type, string key, CancellationToken ct)
     {
         TouchFindKeyType(type);
-        await WriteAsync(
+        var pruned = await ListAsync(
             """
             UPDATE drafts d SET data = d.data - $2, changed_fields = array_remove(d.changed_fields, $2), bases = d.bases - $2,
                    field_revisions = CASE WHEN d.field_revisions IS NULL THEN NULL ELSE d.field_revisions - $2 END
             FROM entries e WHERE e.id = d.entry_id AND e.type = $1 AND (d.data ? $2 OR $2 = ANY(d.changed_fields))
+            RETURNING d.entry_id
             """,
-            ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
         await WriteAsync(
             """
             DELETE FROM reference_index x USING entries e
             WHERE e.id = x.from_entry_id AND e.type = $1 AND (x.field_path = $2 OR x.field_path LIKE $2 || '.%' OR x.field_path LIKE $2 || '[%')
             """,
             ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+        return pruned;
     }
 
-    public async ValueTask PruneTypeAsync(string type, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> PruneTypeAsync(string type, CancellationToken ct)
     {
         TouchFindKeyType(type);
         foreach (var sql in new[]
@@ -337,11 +346,12 @@ internal sealed partial class PostgresContentStore
             "DELETE FROM published_documents WHERE type = $1",
             "DELETE FROM draft_documents WHERE type = $1",
             "DELETE FROM draft_routes x USING entries e WHERE e.id = x.entry_id AND e.type = $1",
-            "DELETE FROM drafts x USING entries e WHERE e.id = x.entry_id AND e.type = $1",
         })
         {
             await WriteAsync(sql, ct, Sql.Text(type)).ConfigureAwait(false);
         }
+        return await ListAsync("DELETE FROM drafts x USING entries e WHERE e.id = x.entry_id AND e.type = $1 RETURNING x.entry_id", r => r.GetGuid(0), ct, Sql.Text(type))
+            .ConfigureAwait(false);
     }
 
     public async ValueTask SetSingletonKeysAsync(IReadOnlyList<Guid> entries, IReadOnlyList<string?> keys, CancellationToken ct) =>

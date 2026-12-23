@@ -63,10 +63,19 @@ internal static class ChangeRecording
 {
     /// <summary>
     /// Whether a structural change goes into a changeset: one is named, or the policy sends the actor's writes to its
-    /// per-client changeset (agents) and <c>target: "shared"</c> doesn't override it.
+    /// per-client changeset (agents) and <c>target: "shared"</c> doesn't override it. A change made now instead is outside
+    /// every changeset, so an actor confined to one is refused here (<see cref="ChangesetRules.EnsureWithin"/>), whatever
+    /// the change turns out to do; a recorded one is asked about where its target is resolved.
     /// </summary>
-    public static bool Recorded(OperationContext ctx, Guid? changeset, string? target) =>
-        changeset is not null || (target != "shared" && ctx.ChangesetPolicy.WritesToClientChangeset(ctx.Actor));
+    public static bool Recorded(OperationContext ctx, Guid? changeset, string? target)
+    {
+        if (changeset is not null || (target != "shared" && ctx.ChangesetPolicy.WritesToClientChangeset(ctx.Actor)))
+        {
+            return true;
+        }
+        ChangesetRules.EnsureWithin(ctx.Actor, null);
+        return false;
+    }
 
     public static async ValueTask<EntryWriteResult> RecordAsync(OperationContext ctx, Guid? changesetId, string? target, EntryRef reference, string kind, IReadOnlyList<string>? locales,
         CancellationToken ct)
