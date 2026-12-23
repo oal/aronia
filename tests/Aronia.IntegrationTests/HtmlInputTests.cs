@@ -126,5 +126,98 @@ public sealed class HtmlInputTests
         (await host.Authoring.PostJson("plans/apply", Plan("@word"))).Expect(HttpStatusCode.OK);
         var plain = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
         Assert.Equal("@word", (string?)plain["content"]![0]!["content"]![0]!["text"]);
+        // HTML has no backslash escape: a literal file-reference-looking path is written as an entity (or inside markup),
+        // while a leading backslash stays text.
+        (await host.Authoring.PostJson("plans/apply", Plan("&#64;notes.html"))).Expect(HttpStatusCode.OK);
+        var entity = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
+        Assert.Equal("@notes.html", (string?)entity["content"]![0]!["content"]![0]!["text"]);
+        (await host.Authoring.PostJson("plans/apply", Plan("\\@notes.html"))).Expect(HttpStatusCode.OK);
+        var backslash = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
+        Assert.Equal("\\@notes.html", (string?)backslash["content"]![0]!["content"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_plan_forwards_html_and_markdown_conversion_warnings_with_the_step_path()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var plan = JsonNode.Parse("""
+            {
+              "version": 1, "namespace": "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b15", "changeset": { "title": "Warnings" }, "publish": false,
+              "steps": [
+                { "create": "landingPage", "key": "warn", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "warn", "heading": "Warn", "publishedOn": "2027-03-01",
+                              "body": { "$html": "<p>ok <span>lost</span><img src=\"x\"></p>" } } },
+                { "set": { "$key": "warn" }, "fields": { "body": { "$markdown": "Raw <b>html</b>." } } }
+              ]
+            }
+            """)!;
+        foreach (var (suffix, expectedStatus) in new[] { ("?dryRun=true", System.Net.HttpStatusCode.OK), ("", System.Net.HttpStatusCode.OK) })
+        {
+            var reply = (await host.Authoring.PostJson("plans/apply" + suffix, new JsonObject { ["plan"] = plan.DeepClone() })).Expect(expectedStatus).Json;
+            var warnings = reply["warnings"]!.AsArray();
+            Assert.Contains(warnings, w => (string?)w!["code"] == "htmlUnsupported"
+                && (string?)w["path"] == "/steps/0/fields/body/content/0"
+                && ((string?)w["message"])!.StartsWith("Step 0 (create 'warn'):", StringComparison.Ordinal)
+                && ((string?)w["message"])!.Contains("element span", StringComparison.Ordinal));
+            Assert.Contains(warnings, w => (string?)w!["code"] == "htmlUnsupported"
+                && ((string?)w["message"])!.Contains("image img", StringComparison.Ordinal));
+            Assert.Contains(warnings, w => (string?)w!["code"] == "markdownUnsupported"
+                && ((string?)w["path"])!.StartsWith("/steps/1/fields/body/", StringComparison.Ordinal)
+                && ((string?)w["message"])!.StartsWith("Step 1 (set 'warn'):", StringComparison.Ordinal));
+        }
+
+        // Many conversion warnings in one plan are bounded, with the count of the rest.
+        var attrs = string.Concat(Enumerable.Range(0, 60).Select(i => $"on{i}=\"x\" "));
+        var attrs2 = string.Concat(Enumerable.Range(60, 60).Select(i => $"on{i}=\"x\" "));
+        var bounded = new JsonObject
+        {
+            ["plan"] = JsonNode.Parse("""
+                {
+                  "version": 1, "namespace": "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b16", "changeset": { "title": "Many" }, "publish": false,
+                  "steps": [
+                    { "create": "landingPage", "key": "many", "site": "main", "parent": { "path": "/" },
+                      "fields": { "slug": "many", "heading": "Many", "publishedOn": "2027-03-01", "body": { "$html": "" } } },
+                    { "set": { "$key": "many" }, "fields": { "body": { "$html": "" } } }
+                  ]
+                }
+                """)!,
+        };
+        bounded["plan"]!["steps"]![0]!["fields"]!["body"]!["$html"] = $"<p {attrs}>one</p>";
+        bounded["plan"]!["steps"]![1]!["fields"]!["body"]!["$html"] = $"<p {attrs2}>two</p>";
+        var many = (await host.Authoring.PostJson("plans/apply?dryRun=true", bounded)).Expect(HttpStatusCode.OK).Json["warnings"]!.AsArray();
+        Assert.Equal(101, many.Count);
+        Assert.All(many.Take(100), w => Assert.Equal("htmlUnsupported", (string?)w!["code"]));
+        Assert.Equal("moreWarnings", (string?)many[100]!["code"]);
+        Assert.Equal(20, (int)many[100]!["count"]!);
+    }
+
+    [Fact]
+    public async Task Chunked_plan_runs_keep_html_conversion_warnings()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "1",
+            ["Aronia:Plans:ChunkSize"] = "1",
+        });
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var plan = JsonNode.Parse("""
+            {
+              "version": 1, "namespace": "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b17", "changeset": { "title": "Run" }, "publish": false,
+              "steps": [
+                { "create": "landingPage", "key": "first", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "first", "heading": "First", "publishedOn": "2027-03-01", "body": { "$html": "<p>one <span>x</span></p>" } } },
+                { "create": "landingPage", "key": "second", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "second", "heading": "Second", "publishedOn": "2027-03-01", "body": { "$html": "<p>two <img src=\"x\"></p>" } } }
+              ]
+            }
+            """)!;
+        var run = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.Accepted).Json["run"]!;
+        await host.Services.GetRequiredService<Aronia.Plans.RunProcessor>().RunPendingAsync(TestContext.Current.CancellationToken);
+        var done = (await host.Authoring.GetJson($"runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)done["state"]);
+        var warnings = done["result"]!["warnings"]!.AsArray();
+        Assert.Contains(warnings, w => (string?)w!["code"] == "htmlUnsupported" && (string?)w["path"] == "/steps/0/fields/body/content/0");
+        Assert.Contains(warnings, w => (string?)w!["code"] == "htmlUnsupported" && (string?)w["path"] == "/steps/1/fields/body/content/0");
     }
 }

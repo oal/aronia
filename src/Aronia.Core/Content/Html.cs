@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,8 +17,11 @@ public sealed record HtmlIssue(string Kind, string Name, int Line, int Column, i
 /// <param name="Unsupported">One entry per kind of construct kept as text or dropped, sorted: <c>attribute</c>, <c>comment</c>, <c>disallowed</c>, <c>element</c>, <c>image</c>, <c>nesting</c>, <c>newTab</c>, <c>script</c>, <c>style</c>, <c>unsafeLink</c>.</param>
 public sealed record HtmlResult(JsonObject Document, IReadOnlyList<string> Unsupported)
 {
-    /// <summary>Each unsupported construct with its place in the source (at most <see cref="Html.MaxIssues"/>).</summary>
+    /// <summary>Each unsupported construct with its place in the source (at most <see cref="Html.MaxIssues"/>, the most severe first, then in source order).</summary>
     public IReadOnlyList<HtmlIssue> Issues { get; init; } = [];
+
+    /// <summary>How many further issues were left out of <see cref="Issues"/>.</summary>
+    public int OmittedIssues { get; init; }
 }
 
 /// <summary>The rich-text nodes and marks a field allows, for <see cref="Html.ToRichText"/>: a null list allows every one.</summary>
@@ -35,20 +39,20 @@ public sealed class HtmlTooLargeException(string message) : Exception(message)
 }
 
 /// <summary>
-/// HTML into the rich-text AST (docs/spec/07-frontend.md#rich-text, ADR 0007): the subset that maps onto the schema, the same
-/// conversion as <c>fromHtml</c> in <c>@aronia-cms/richtext</c>, so <c>{ "$html": "…" }</c> input (06, 08) gives the same
-/// document a front end's conversion would. Paragraphs, headings, lists, block quotes, preformatted text, tables, rules,
-/// breaks, bold, italic, underline, strike, code, sub- and superscript and links (always external; a safe scheme or relative
-/// path, never <c>newTab</c>); script, style and comments give no text, images are skipped, unsupported elements and marks
-/// are unwrapped or dropped, and what the field doesn't allow is unwrapped the way pasted HTML in the admin is. Everything
-/// dropped or unwrapped is reported. tests/fixtures/richtext/html-input holds the cases both implementations run.
+/// HTML into the rich-text AST (docs/spec/07-frontend.md#rich-text, ADR 0007): the subset that maps onto the schema, so
+/// <c>{ "$html": "…" }</c> input (06, 08) gives a document. Paragraphs, headings, lists, block quotes, preformatted text,
+/// tables, rules, breaks, bold, italic, underline, strike, code, sub- and superscript and links (always external; a safe
+/// scheme or relative path, never <c>newTab</c>); script, style, template, title, comments, svg and math give no text,
+/// images are skipped, unsupported elements and marks are unwrapped or dropped, and what the field doesn't allow is
+/// unwrapped the way pasted HTML in the admin is. Everything dropped or unwrapped is reported.
+/// tests/fixtures/richtext/html-input holds the cases.
 /// </summary>
 /// <remarks>
 /// Input can't drive the time or the size: the tokenizer reads its input once, the DOM is bounded in depth (64) and in size
-/// by the input, conversion walks it without getting past the validator's depth (<c>MaxDepth</c>, 20),
-/// and the document may not grow past its node limit (<see cref="DefaultMaxNodes"/> unless the caller passes the host's) or
-/// <see cref="MaxOutput"/> (<see cref="HtmlTooLargeException"/>, as soon as either is passed). There are no regexes over the
-/// input, and whitespace is one explicit class (<see cref="IsSpace"/>).
+/// by the input, conversion walks it without getting past the validator's depth (<c>MaxDepth</c>, 20), and the document may
+/// not grow past its node limit (<see cref="DefaultMaxNodes"/> unless the caller passes the host's) or <see cref="MaxOutput"/>
+/// (<see cref="HtmlTooLargeException"/>, as soon as either is passed). There are no regexes over the input, and whitespace is
+/// one explicit class (<see cref="IsSpace"/>).
 /// </remarks>
 public static class Html
 {
@@ -67,11 +71,76 @@ public static class Html
     /// <summary>The deepest element tree parsed; deeper start tags are dropped and reported (<c>nesting</c>).</summary>
     private const int MaxDomDepth = 64;
 
-    /// <summary>The validator's depth limit (<c>MaxDepth</c>); conversion keeps documents within it.</summary>
+    /// <summary>The validator's depth limit (<c>RichTextValidator.MaxDepth</c>); conversion keeps documents within it.</summary>
     private const int MaxDepth = 20;
+
+    /// <summary>The longest element, mark or attribute name an issue keeps.</summary>
+    private const int MaxName = 64;
 
     /// <summary>HTML's whitespace: space, tab, line feed, form feed, carriage return.</summary>
     private static bool IsSpace(char ch) => ch is ' ' or '\t' or '\n' or '\r' or '\f';
+
+    private static readonly HashSet<string> VoidTags = new(StringComparer.Ordinal)
+    {
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+    };
+
+    /// <summary>Elements whose content gives no text, as the spec says (script, style, template, title, svg, math); a self-closed one ends there.</summary>
+    private static readonly HashSet<string> ExcludedTags = new(StringComparer.Ordinal)
+    {
+        "script", "style", "title", "template", "svg", "math",
+    };
+
+    private static readonly HashSet<string> HeadOnlyTags = new(StringComparer.Ordinal)
+    {
+        "base", "basefont", "bgsound", "link", "meta", "title", "style", "script", "template", "noscript", "noframes",
+    };
+
+    private static readonly HashSet<string> FormattingTags = new(StringComparer.Ordinal)
+    {
+        "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u", "del",
+    };
+
+    private static readonly HashSet<string> LegacyNoSemicolon = new(StringComparer.Ordinal)
+    {
+        "nbsp", "amp", "lt", "gt", "quot", "copy", "reg",
+    };
+
+    private static readonly HashSet<string> BlockTags = new(StringComparer.Ordinal)
+    {
+        "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "table", "thead", "tbody",
+        "tfoot", "tr", "td", "th", "caption", "colgroup", "div", "section", "article", "main", "header", "footer", "nav",
+        "aside", "figure", "figcaption", "address", "details", "summary", "dialog", "center", "dir", "menu", "dl", "dt",
+        "dd", "form", "fieldset", "legend", "hgroup", "html", "body", "col",
+        "noscript", "textarea", "select", "optgroup", "option", "object", "video", "audio", "canvas", "iframe",
+        "noembed", "noframes", "xmp", "datalist",
+    };
+
+    private static readonly HashSet<string> ClosesParagraph = new(StringComparer.Ordinal)
+    {
+        "address", "article", "aside", "blockquote", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption",
+        "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav",
+        "ol", "p", "pre", "section", "table", "ul",
+    };
+
+    private static readonly string[] MarkOrder = ["link", "bold", "italic", "underline", "strike", "code", "subscript", "superscript"];
+
+    private static int MarkIndex(string type)
+    {
+        var i = Array.IndexOf(MarkOrder, type);
+        return i < 0 ? MarkOrder.Length : i;
+    }
+
+    private static string Shorten(string name) =>
+        name.Length <= MaxName ? name : name[..(MaxName - 1)] + "…";
+
+    private static int IssuePriority(string kind) => kind switch
+    {
+        "image" or "script" or "style" => 0,
+        "disallowed" or "comment" or "unsafeLink" or "element" or "nesting" => 1,
+        "newTab" or "attribute" => 3,
+        _ => 2,
+    };
 
     /// <summary>
     /// Parses HTML into a rich-text document of at most <paramref name="maxNodes"/> nodes. With <paramref name="allow"/>,
@@ -84,7 +153,118 @@ public static class Html
         var parser = new Parser(maxNodes, allow);
         var root = parser.Parse(normalized);
         var document = parser.Convert(root);
-        return new HtmlResult(document, [.. parser.Unsupported]) { Issues = parser.Issues };
+        return new HtmlResult(document, [.. parser.Unsupported]) { Issues = parser.OrderedIssues, OmittedIssues = parser.OmittedIssues };
+    }
+
+    private static bool RelevantAttribute(string name) =>
+        name is "href" or "title" or "name" or "id" or "style" or "class" or "start" or "colspan" or "rowspan" or "target"
+        || (name.Length > 2 && name.StartsWith("on", StringComparison.Ordinal));
+
+    private static bool TryDecodeEntity(string text, int at, out string decoded, out int consumed)
+    {
+        decoded = "";
+        consumed = 0;
+        if (at + 1 >= text.Length)
+        {
+            return false;
+        }
+        if (text[at + 1] == '#')
+        {
+            var i = at + 2;
+            var hex = false;
+            if (i < text.Length && text[i] is 'x' or 'X')
+            {
+                hex = true;
+                i++;
+            }
+            var digits = 0;
+            while (i < text.Length && digits < 8)
+            {
+                var ch = text[i];
+                var d = hex ? (ch is >= '0' and <= '9' ? ch - '0' : ch is >= 'a' and <= 'f' ? ch - 'a' + 10 : ch is >= 'A' and <= 'F' ? ch - 'A' + 10 : -1)
+                    : (ch is >= '0' and <= '9' ? ch - '0' : -1);
+                if (d < 0)
+                {
+                    break;
+                }
+                i++;
+                digits++;
+            }
+            if (digits == 0)
+            {
+                return false;
+            }
+            var semi = i < text.Length && text[i] == ';';
+            var end = semi ? i + 1 : i;
+            var token = text[at..end];
+            var value = WebUtility.HtmlDecode(semi ? token : token + ";");
+            if (value == token || value == token + ";")
+            {
+                return false;
+            }
+            decoded = value.Replace('\0', '\uFFFD');
+            consumed = end - at;
+            return true;
+        }
+        var start = at + 1;
+        var j = start;
+        while (j < text.Length && char.IsAsciiLetterOrDigit(text[j]) && j - start < 32)
+        {
+            j++;
+        }
+        if (j == start)
+        {
+            return false;
+        }
+        if (j < text.Length && text[j] == ';')
+        {
+            var token = text[at..(j + 1)];
+            var value = WebUtility.HtmlDecode(token);
+            if (value == token)
+            {
+                return false;
+            }
+            decoded = value.Replace('\0', '\uFFFD');
+            consumed = token.Length;
+            return true;
+        }
+        var run = text[start..j];
+        if (!LegacyNoSemicolon.Contains(run) || (j < text.Length && text[j] == '='))
+        {
+            return false;
+        }
+        var legacyToken = "&" + run + ";";
+        var legacy = WebUtility.HtmlDecode(legacyToken);
+        if (legacy == legacyToken)
+        {
+            return false;
+        }
+        decoded = legacy.Replace('\0', '\uFFFD');
+        consumed = run.Length + 1;
+        return true;
+    }
+
+    private static string DecodeEntities(string raw)
+    {
+        if (raw.IndexOf('&') < 0)
+        {
+            return raw.Replace('\0', '\uFFFD');
+        }
+        var sb = new StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length;)
+        {
+            if (raw[i] == '&' && TryDecodeEntity(raw, i, out var decoded, out var consumed))
+            {
+                sb.Append(decoded);
+                i += consumed;
+            }
+            else
+            {
+                sb.Append(raw[i] == '\0' ? '\uFFFD' : raw[i]);
+                i++;
+            }
+        }
+        return sb.ToString();
     }
 
     private abstract class DomNode(int line, int column)
@@ -123,57 +303,49 @@ public static class Html
         public string Name { get; } = name;
     }
 
-    private static readonly HashSet<string> VoidTags = new(StringComparer.Ordinal)
-    {
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
-    };
-
-    private static readonly HashSet<string> RawSkipTags = new(StringComparer.Ordinal)
-    {
-        "script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript", "template",
-        "svg", "math", "canvas", "audio", "video", "object", "head", "select",
-    };
-
-    private static readonly HashSet<string> BlockTags = new(StringComparer.Ordinal)
-    {
-        "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "hr", "table", "thead", "tbody",
-        "tfoot", "tr", "td", "th", "caption", "colgroup", "div", "section", "article", "main", "header", "footer", "nav",
-        "aside", "figure", "figcaption", "address", "details", "summary", "dialog", "center", "dir", "menu", "dl", "dt",
-        "dd", "form", "fieldset", "legend", "hgroup", "html", "body", "col",
-    };
-
-    private static readonly HashSet<string> ClosesParagraph = new(StringComparer.Ordinal)
-    {
-        "address", "article", "aside", "blockquote", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption",
-        "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav",
-        "ol", "p", "pre", "section", "table", "ul",
-    };
-
-    private static readonly string[] MarkOrder = ["link", "bold", "italic", "underline", "strike", "code", "subscript", "superscript"];
-
-    private static int MarkIndex(string type)
-    {
-        var i = Array.IndexOf(MarkOrder, type);
-        return i < 0 ? MarkOrder.Length : i;
-    }
-
     private sealed record Mark(string Type, string? Href = null, string? Title = null);
 
     private sealed class Parser(int maxNodes, HtmlAllow? allow)
     {
         public SortedSet<string> Unsupported { get; } = new(StringComparer.Ordinal);
-        public List<HtmlIssue> Issues { get; } = [];
-
+        private readonly List<(HtmlIssue Issue, int Priority, long Seq)> _issues = [];
+        private long _issueSeq;
+        private int _issueTotal;
         private long _spent;
         private long _nodes = 1; // the document itself
         private int _topBlock;
 
+        public IReadOnlyList<HtmlIssue> OrderedIssues => [.. _issues.OrderBy(i => i.Seq).Select(i => i.Issue)];
+        public int OmittedIssues => _issueTotal - _issues.Count;
+
         public void Report(string kind, string name, int line, int column)
         {
             Unsupported.Add(kind);
-            if (Issues.Count < MaxIssues)
+            _issueTotal++;
+            var seq = ++_issueSeq;
+            var priority = IssuePriority(kind);
+            var issue = new HtmlIssue(kind, Shorten(name ?? ""), line, column, _topBlock);
+            if (_issues.Count < MaxIssues)
             {
-                Issues.Add(new HtmlIssue(kind, name, line, column, _topBlock));
+                _issues.Add((issue, priority, seq));
+                return;
+            }
+            var worst = -1;
+            var worstPriority = -1;
+            var worstSeq = -1L;
+            for (var i = 0; i < _issues.Count; i++)
+            {
+                var (_, p, s) = _issues[i];
+                if (p > worstPriority || (p == worstPriority && s > worstSeq))
+                {
+                    worst = i;
+                    worstPriority = p;
+                    worstSeq = s;
+                }
+            }
+            if (priority < worstPriority)
+            {
+                _issues[worst] = (issue, priority, seq);
             }
         }
 
@@ -214,6 +386,7 @@ public static class Html
             var line = 1;
             var column = 1;
             var length = input.Length;
+            var inHead = false;
 
             void AdvanceTo(int target)
             {
@@ -247,6 +420,36 @@ public static class Html
                 }
                 Current().Children.Add(node);
             }
+
+            void SkipTag()
+            {
+                AdvanceTo(pos + 1);
+                while (pos < length)
+                {
+                    var ch = input[pos];
+                    if (ch is '"' or '\'')
+                    {
+                        AdvanceTo(pos + 1);
+                        while (pos < length && input[pos] != ch)
+                        {
+                            AdvanceTo(pos + 1);
+                        }
+                        if (pos < length)
+                        {
+                            AdvanceTo(pos + 1);
+                        }
+                        continue;
+                    }
+                    AdvanceTo(pos + 1);
+                    if (ch == '>')
+                    {
+                        return;
+                    }
+                }
+            }
+
+            static bool IsTagNameStart(char ch) => char.IsAsciiLetter(ch);
+            static bool IsTagNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '-' or ':' or '_';
 
             void CloseForOpen(string tag)
             {
@@ -301,61 +504,123 @@ public static class Html
             {
                 for (var i = stack.Count - 1; i >= 1; i--)
                 {
-                    if (stack[i].Tag == tag)
+                    if (stack[i].Tag != tag)
                     {
-                        stack.RemoveRange(i, stack.Count - i);
-                        return;
+                        continue;
                     }
-                }
-            }
-
-            static bool IsTagNameStart(char ch) => char.IsAsciiLetter(ch);
-            static bool IsTagNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '-' or ':' or '_';
-
-            string DecodeEntities(string raw)
-            {
-                if (raw.IndexOf('&') < 0)
-                {
-                    return raw.Replace('\0', '\uFFFD');
-                }
-                var sb = new StringBuilder(raw.Length);
-                for (var i = 0; i < raw.Length;)
-                {
-                    if (raw[i] == '&' && TryDecodeEntity(raw, i, out var decoded, out var consumed))
+                    var reopen = new List<DomElement>();
+                    if (FormattingTags.Contains(tag))
                     {
-                        sb.Append(decoded);
-                        i += consumed;
+                        for (var j = i + 1; j < stack.Count; j++)
+                        {
+                            if (FormattingTags.Contains(stack[j].Tag))
+                            {
+                                reopen.Add(stack[j]);
+                            }
+                        }
                     }
-                    else
+                    stack.RemoveRange(i, stack.Count - i);
+                    foreach (var old in reopen)
                     {
-                        sb.Append(raw[i] == '\0' ? '\uFFFD' : raw[i]);
-                        i++;
+                        var copy = new DomElement(old.Tag, [.. old.Attrs], old.Line, old.Column);
+                        Current().Children.Add(copy);
+                        if (stack.Count - 1 < MaxDomDepth)
+                        {
+                            stack.Add(copy);
+                        }
                     }
+                    return;
                 }
-                return sb.ToString();
             }
 
             while (pos < length)
             {
-                var lt = input.IndexOf('<', pos);
-                if (lt < 0)
+                if (inHead)
+                {
+                    if (input[pos] != '<')
+                    {
+                        var lt = input.IndexOf('<', pos);
+                        var stop = lt < 0 ? length : lt;
+                        var text = DecodeEntities(input[pos..stop]);
+                        if (text.All(IsSpace))
+                        {
+                            AdvanceTo(stop);
+                            continue;
+                        }
+                        inHead = false;
+                    }
+                    else if (pos + 1 < length && input[pos + 1] == '/')
+                    {
+                        var p = pos + 2;
+                        while (p < length && IsSpace(input[p]))
+                        {
+                            p++;
+                        }
+                        var ns = p;
+                        while (p < length && IsTagNameChar(input[p]))
+                        {
+                            p++;
+                        }
+                        var name = input[ns..p].ToLowerInvariant();
+                        var gt = input.IndexOf('>', p);
+                        AdvanceTo(gt < 0 ? length : gt + 1);
+                        if (name == "head")
+                        {
+                            inHead = false;
+                        }
+                        continue;
+                    }
+                    else if (pos + 1 < length && IsTagNameStart(input[pos + 1]))
+                    {
+                        var p = pos + 1;
+                        while (p < length && IsTagNameChar(input[p]))
+                        {
+                            p++;
+                        }
+                        var name = input[(pos + 1)..p].ToLowerInvariant();
+                        if (name == "head" || name == "base" || name == "basefont" || name == "bgsound" || name == "link" || name == "meta")
+                        {
+                            SkipTag();
+                            continue;
+                        }
+                        if (name is "title" or "style" or "script" or "template")
+                        {
+                            // Falls through to the normal open-tag path, which skips its content and stays in head.
+                        }
+                        else
+                        {
+                            inHead = false;
+                        }
+                    }
+                    else if (input[pos..].StartsWith("<!--", StringComparison.Ordinal) || (pos + 1 < length && input[pos + 1] is '!' or '?'))
+                    {
+                        // A comment or declaration stays in head; the normal path handles it.
+                    }
+                    else
+                    {
+                        inHead = false;
+                    }
+                }
+
+                var ltPos = input.IndexOf('<', pos);
+                if (ltPos < 0)
                 {
                     AddText(new DomText(DecodeEntities(input[pos..]), line, column));
                     AdvanceTo(length);
                     break;
                 }
-                if (lt > pos)
+                if (ltPos > pos)
                 {
-                    AddText(new DomText(DecodeEntities(input[pos..lt]), line, column));
-                    AdvanceTo(lt);
+                    AddText(new DomText(DecodeEntities(input[pos..ltPos]), line, column));
+                    AdvanceTo(ltPos);
                 }
 
-                var startLine = line;
-                var startColumn = column;
+                var startLine2 = line;
+                var startColumn2 = column;
                 var startPos = pos;
                 if (pos + 1 >= length)
                 {
-                    AddText(new DomText("<", startLine, startColumn));
+                    AddText(new DomText("<", startLine2, startColumn2));
                     AdvanceTo(pos + 1);
                     break;
                 }
@@ -366,13 +631,16 @@ public static class Html
                     {
                         var end = input.IndexOf("-->", pos + 4, StringComparison.Ordinal);
                         var stop = end < 0 ? length : end + 3;
-                        AddText(new DomOpaque("comment", "", startLine, startColumn));
+                        AddText(new DomOpaque("comment", "", startLine2, startColumn2));
                         AdvanceTo(stop);
                         continue;
                     }
                     if (string.CompareOrdinal(input, pos, "<![CDATA[", 0, 9) == 0)
                     {
-                        var end = input.IndexOf("]]>", pos + 9, StringComparison.Ordinal);
+                        var contentStart = pos + 9;
+                        var end = input.IndexOf("]]>", contentStart, StringComparison.Ordinal);
+                        var contentEnd = end < 0 ? length : end;
+                        AddText(new DomText(input[contentStart..contentEnd].Replace('\0', '\uFFFD'), startLine2, startColumn2));
                         AdvanceTo(end < 0 ? length : end + 3);
                         continue;
                     }
@@ -409,7 +677,7 @@ public static class Html
                 }
                 if (!IsTagNameStart(next))
                 {
-                    AddText(new DomText("<", startLine, startColumn));
+                    AddText(new DomText("<", startLine2, startColumn2));
                     AdvanceTo(pos + 1);
                     continue;
                 }
@@ -423,6 +691,7 @@ public static class Html
                 }
                 var tagName = input[nameFrom..pos].ToLowerInvariant();
                 var attrs = new List<(string Name, string Value)>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
                 var selfClosing = false;
                 var closed = false;
                 while (pos < length)
@@ -474,6 +743,7 @@ public static class Html
                     {
                         AdvanceTo(pos + 1);
                     }
+                    var relevant = RelevantAttribute(attrName);
                     var attrValue = "";
                     if (pos < length && input[pos] == '=')
                     {
@@ -491,7 +761,10 @@ public static class Html
                             {
                                 AdvanceTo(pos + 1);
                             }
-                            attrValue = DecodeEntities(input[valueFrom..pos]);
+                            if (relevant)
+                            {
+                                attrValue = DecodeEntities(input[valueFrom..pos]);
+                            }
                             if (pos < length)
                             {
                                 AdvanceTo(pos + 1);
@@ -509,31 +782,46 @@ public static class Html
                                 }
                                 AdvanceTo(pos + 1);
                             }
-                            attrValue = DecodeEntities(input[valueFrom..pos]);
+                            if (relevant)
+                            {
+                                attrValue = DecodeEntities(input[valueFrom..pos]);
+                            }
                         }
                     }
-                    if (!attrs.Any(a => a.Name == attrName))
+                    if (relevant && seen.Add(attrName))
                     {
                         attrs.Add((attrName, attrValue));
                     }
                 }
                 if (!closed)
                 {
-                    AddText(new DomText(DecodeEntities(input[startPos..]), startLine, startColumn));
+                    AddText(new DomText(DecodeEntities(input[startPos..]), startLine2, startColumn2));
                     AdvanceTo(length);
                     break;
                 }
 
+                if (tagName == "head")
+                {
+                    if (!selfClosing)
+                    {
+                        inHead = true;
+                    }
+                    continue;
+                }
                 if (tagName == "plaintext")
                 {
-                    AddText(new DomOpaque("element", tagName, startLine, startColumn));
+                    AddText(new DomOpaque("element", tagName, startLine2, startColumn2));
+                    AddText(new DomText(input[pos..].Replace('\0', '\uFFFD'), line, column));
                     AdvanceTo(length);
                     break;
                 }
-
-                if (RawSkipTags.Contains(tagName))
+                if (tagName == "textarea" && !selfClosing)
                 {
                     var close = FindRawClose(input, pos, tagName);
+                    var contentEnd = close < 0 ? length : close;
+                    var element = new DomElement(tagName, attrs, startLine2, startColumn2);
+                    element.Children.Add(new DomText(DecodeEntities(input[pos..contentEnd]), startLine2, startColumn2));
+                    Current().Children.Add(element);
                     if (close < 0)
                     {
                         AdvanceTo(length);
@@ -543,22 +831,39 @@ public static class Html
                         var gt = input.IndexOf('>', close);
                         AdvanceTo(gt < 0 ? length : gt + 1);
                     }
+                    continue;
+                }
+                if (ExcludedTags.Contains(tagName))
+                {
                     var kind = tagName is "script" or "style" ? tagName : "element";
-                    AddText(new DomOpaque(kind, tagName, startLine, startColumn));
+                    if (!selfClosing)
+                    {
+                        var close = FindRawClose(input, pos, tagName);
+                        if (close < 0)
+                        {
+                            AdvanceTo(length);
+                        }
+                        else
+                        {
+                            var gt = input.IndexOf('>', close);
+                            AdvanceTo(gt < 0 ? length : gt + 1);
+                        }
+                    }
+                    AddText(new DomOpaque(kind, tagName, startLine2, startColumn2));
                     continue;
                 }
 
                 CloseForOpen(tagName);
                 if (!VoidTags.Contains(tagName) && stack.Count - 1 >= MaxDomDepth)
                 {
-                    AddText(new DomOpaque("nesting", tagName, startLine, startColumn));
+                    AddText(new DomOpaque("nesting", tagName, startLine2, startColumn2));
                     continue;
                 }
-                var element = new DomElement(tagName, attrs, startLine, startColumn);
-                Current().Children.Add(element);
+                var elementNode = new DomElement(tagName, attrs, startLine2, startColumn2);
+                Current().Children.Add(elementNode);
                 if (!VoidTags.Contains(tagName) && !selfClosing)
                 {
-                    stack.Add(element);
+                    stack.Add(elementNode);
                 }
             }
             return root;
@@ -589,131 +894,6 @@ public static class Html
         }
 
         // -------------------------------------------------------------------------------------------------------
-        // Entities: numeric and a compact table of common named references; unknown ones stay literal.
-        // -------------------------------------------------------------------------------------------------------
-
-        private static readonly Dictionary<string, string> NamedEntities = new(StringComparer.Ordinal)
-        {
-            ["amp"] = "&", ["AMP"] = "&", ["lt"] = "<", ["LT"] = "<", ["gt"] = ">", ["GT"] = ">", ["quot"] = "\"", ["QUOT"] = "\"",
-            ["apos"] = "'", ["nbsp"] = "\u00A0", ["ensp"] = "\u2002", ["emsp"] = "\u2003", ["thinsp"] = "\u2009",
-            ["ndash"] = "\u2013", ["mdash"] = "\u2014", ["hellip"] = "\u2026", ["lsquo"] = "\u2018", ["rsquo"] = "\u2019",
-            ["sbquo"] = "\u201A", ["ldquo"] = "\u201C", ["rdquo"] = "\u201D", ["bdquo"] = "\u201E", ["middot"] = "\u00B7",
-            ["bull"] = "\u2022", ["copy"] = "\u00A9", ["reg"] = "\u00AE", ["trade"] = "\u2122", ["deg"] = "\u00B0",
-            ["plusmn"] = "\u00B1", ["times"] = "\u00D7", ["divide"] = "\u00F7", ["frac12"] = "\u00BD", ["frac14"] = "\u00BC",
-            ["frac34"] = "\u00BE", ["sup1"] = "\u00B9", ["sup2"] = "\u00B2", ["sup3"] = "\u00B3", ["micro"] = "\u00B5",
-            ["pound"] = "\u00A3", ["euro"] = "\u20AC", ["yen"] = "\u00A5", ["cent"] = "\u00A2", ["sect"] = "\u00A7",
-            ["para"] = "\u00B6", ["laquo"] = "\u00AB", ["raquo"] = "\u00BB", ["lsaquo"] = "\u2039", ["rsaquo"] = "\u203A",
-            ["iexcl"] = "\u00A1", ["iquest"] = "\u00BF", ["shy"] = "\u00AD", ["zwnj"] = "\u200C", ["zwj"] = "\u200D",
-            ["lrm"] = "\u200E", ["rlm"] = "\u200F", ["larr"] = "\u2190", ["uarr"] = "\u2191", ["rarr"] = "\u2192", ["darr"] = "\u2193",
-            ["harr"] = "\u2194", ["crarr"] = "\u21B5", ["le"] = "\u2264", ["ge"] = "\u2265", ["ne"] = "\u2260", ["asymp"] = "\u2248",
-            ["equiv"] = "\u2261", ["infin"] = "\u221E", ["minus"] = "\u2212", ["lowast"] = "\u2217", ["radic"] = "\u221A",
-            ["sum"] = "\u2211", ["prod"] = "\u220F", ["part"] = "\u2202", ["nabla"] = "\u2207", ["empty"] = "\u2205",
-            ["isin"] = "\u2208", ["notin"] = "\u2209", ["cap"] = "\u2229", ["cup"] = "\u222A", ["int"] = "\u222B",
-            ["there4"] = "\u2234", ["sim"] = "\u223C", ["cong"] = "\u2245", ["sub"] = "\u2282", ["sup"] = "\u2283",
-            ["nsub"] = "\u2284", ["sube"] = "\u2286", ["supe"] = "\u2287", ["oplus"] = "\u2295", ["otimes"] = "\u2297",
-            ["perp"] = "\u22A5", ["sdot"] = "\u22C5", ["alpha"] = "\u03B1", ["beta"] = "\u03B2", ["gamma"] = "\u03B3",
-            ["delta"] = "\u03B4", ["epsilon"] = "\u03B5", ["zeta"] = "\u03B6", ["eta"] = "\u03B7", ["theta"] = "\u03B8",
-            ["iota"] = "\u03B9", ["kappa"] = "\u03BA", ["lambda"] = "\u03BB", ["mu"] = "\u03BC", ["nu"] = "\u03BD",
-            ["xi"] = "\u03BE", ["omicron"] = "\u03BF", ["pi"] = "\u03C0", ["rho"] = "\u03C1", ["sigma"] = "\u03C3",
-            ["sigmaf"] = "\u03C2", ["tau"] = "\u03C4", ["upsilon"] = "\u03C5", ["phi"] = "\u03C6", ["chi"] = "\u03C7",
-            ["psi"] = "\u03C8", ["omega"] = "\u03C9", ["Alpha"] = "\u0391", ["Beta"] = "\u0392", ["Gamma"] = "\u0393",
-            ["Delta"] = "\u0394", ["Epsilon"] = "\u0395", ["Zeta"] = "\u0396", ["Eta"] = "\u0397", ["Theta"] = "\u0398",
-            ["Iota"] = "\u0399", ["Kappa"] = "\u039A", ["Lambda"] = "\u039B", ["Mu"] = "\u039C", ["Nu"] = "\u039D",
-            ["Xi"] = "\u039E", ["Omicron"] = "\u039F", ["Pi"] = "\u03A0", ["Rho"] = "\u03A1", ["Sigma"] = "\u03A3",
-            ["Tau"] = "\u03A4", ["Upsilon"] = "\u03A5", ["Phi"] = "\u03A6", ["Chi"] = "\u03A7", ["Psi"] = "\u03A8",
-            ["Omega"] = "\u03A9", ["acirc"] = "\u00E2", ["aacute"] = "\u00E1", ["agrave"] = "\u00E0", ["auml"] = "\u00E4",
-            ["aring"] = "\u00E5", ["atilde"] = "\u00E3", ["aelig"] = "\u00E6", ["ccedil"] = "\u00E7", ["eacute"] = "\u00E9",
-            ["egrave"] = "\u00E8", ["ecirc"] = "\u00EA", ["euml"] = "\u00EB", ["iacute"] = "\u00ED", ["igrave"] = "\u00EC",
-            ["icirc"] = "\u00EE", ["iuml"] = "\u00EF", ["ntilde"] = "\u00F1", ["oacute"] = "\u00F3", ["ograve"] = "\u00F2",
-            ["ocirc"] = "\u00F4", ["ouml"] = "\u00F6", ["otilde"] = "\u00F5", ["oslash"] = "\u00F8", ["uacute"] = "\u00FA",
-            ["ugrave"] = "\u00F9", ["ucirc"] = "\u00FB", ["uuml"] = "\u00FC", ["yacute"] = "\u00FD", ["yuml"] = "\u00FF",
-            ["szlig"] = "\u00DF", ["Acirc"] = "\u00C2", ["Aacute"] = "\u00C1", ["Agrave"] = "\u00C0", ["Auml"] = "\u00C4",
-            ["Aring"] = "\u00C5", ["Atilde"] = "\u00C3", ["AElig"] = "\u00C6", ["Ccedil"] = "\u00C7", ["Eacute"] = "\u00C9",
-            ["Egrave"] = "\u00C8", ["Ecirc"] = "\u00CA", ["Euml"] = "\u00CB", ["Iacute"] = "\u00CD", ["Igrave"] = "\u00CC",
-            ["Icirc"] = "\u00CE", ["Iuml"] = "\u00CF", ["Ntilde"] = "\u00D1", ["Oacute"] = "\u00D3", ["Ograve"] = "\u00D2",
-            ["Ocirc"] = "\u00D4", ["Ouml"] = "\u00D6", ["Otilde"] = "\u00D5", ["Oslash"] = "\u00D8", ["Uacute"] = "\u00DA",
-            ["Ugrave"] = "\u00D9", ["Ucirc"] = "\u00DB", ["Uuml"] = "\u00DC", ["Yacute"] = "\u00DD",
-        };
-
-        /// <summary>Decodes one entity starting at <paramref name="at"/> (an <c>&amp;</c>) when it is complete; unknown or incomplete stays literal.</summary>
-        private static bool TryDecodeEntity(string text, int at, out string decoded, out int consumed)
-        {
-            decoded = "";
-            consumed = 0;
-            var i = at + 1;
-            if (i >= text.Length)
-            {
-                return false;
-            }
-            if (text[i] == '#')
-            {
-                i++;
-                var hex = false;
-                if (i < text.Length && text[i] is 'x' or 'X')
-                {
-                    hex = true;
-                    i++;
-                }
-                var digits = 0;
-                var value = 0;
-                while (i < text.Length && digits < 8)
-                {
-                    var ch = text[i];
-                    var d = hex ? (ch is >= '0' and <= '9' ? ch - '0' : ch is >= 'a' and <= 'f' ? ch - 'a' + 10 : ch is >= 'A' and <= 'F' ? ch - 'A' + 10 : -1)
-                        : (ch is >= '0' and <= '9' ? ch - '0' : -1);
-                    if (d < 0)
-                    {
-                        break;
-                    }
-                    if (value <= 0x10FFFF)
-                    {
-                        value = value * (hex ? 16 : 10) + d;
-                    }
-                    digits++;
-                    i++;
-                }
-                if (digits == 0 || i >= text.Length || text[i] != ';')
-                {
-                    return false;
-                }
-                i++;
-                string result;
-                if (value == 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
-                {
-                    result = "\uFFFD";
-                }
-                else if (value is '\r' or '\n' or '\f' or '\t')
-                {
-                    result = "";
-                }
-                else
-                {
-                    result = char.ConvertFromUtf32(value);
-                }
-                decoded = result;
-                consumed = i - at;
-                return true;
-            }
-            var nameFrom = i;
-            while (i < text.Length && char.IsAsciiLetterOrDigit(text[i]) && i - nameFrom < 32)
-            {
-                i++;
-            }
-            if (i == nameFrom || i >= text.Length || text[i] != ';')
-            {
-                return false;
-            }
-            var name = text[nameFrom..i];
-            if (!NamedEntities.TryGetValue(name, out var named))
-            {
-                return false;
-            }
-            decoded = named;
-            consumed = i + 1 - at;
-            return true;
-        }
-
-        // -------------------------------------------------------------------------------------------------------
         // Conversion to rich text: marks, blocks, node budget and issues.
         // -------------------------------------------------------------------------------------------------------
 
@@ -727,6 +907,8 @@ public static class Html
             public List<Mark> PendingMarks { get; set; } = [];
             public bool HasContent { get; set; }
         }
+
+        private static bool HasFlowContent(Flow flow) => flow.Items.Count > 0 || flow.HasText;
 
         public JsonObject Convert(DomElement root)
         {
@@ -742,10 +924,10 @@ public static class Html
             };
         }
 
-        private void EmitFlow(List<DomNode> children, int depth, List<Mark> marks, JsonArray blocks)
+        private void EmitFlow(List<DomNode> children, int depth, List<Mark> marks, JsonArray blocks, bool top)
         {
             var flow = new Flow();
-            EmitChildren(children, depth, marks, blocks, false, flow);
+            EmitChildren(children, depth, marks, blocks, top, flow);
             FlushFlow(flow, blocks);
         }
 
@@ -769,24 +951,37 @@ public static class Html
                         if (BlockTags.Contains(element.Tag))
                         {
                             FlushFlow(flow, blocks);
-                            EmitBlock(element, depth, marks, blocks);
+                            if (top)
+                            {
+                                _topBlock = blocks.Count;
+                            }
+                            EmitBlock(element, depth, marks, blocks, top);
                         }
                         else
                         {
-                            ProcessInlineElement(element, marks, flow);
+                            EmitContainerElement(element, depth, marks, blocks, top, flow);
                         }
                         break;
                 }
             }
         }
 
-        private void ProcessInlineNodes(List<DomNode> nodes, List<Mark> marks, Flow flow)
+        private void EmitInlineNodes(List<DomNode> nodes, List<Mark> marks, Flow flow)
         {
+            var pending = false;
             foreach (var node in nodes)
             {
                 switch (node)
                 {
                     case DomText text:
+                        if (pending)
+                        {
+                            if (HasFlowContent(flow))
+                            {
+                                AddInlineSeparator(flow, marks);
+                            }
+                            pending = false;
+                        }
                         AppendInlineText(flow, text.Text, marks);
                         break;
                     case DomOpaque opaque:
@@ -795,15 +990,48 @@ public static class Html
                     case DomElement element:
                         if (BlockTags.Contains(element.Tag))
                         {
-                            // Illegal inside a heading or paragraph: its text stays inline.
-                            ProcessInlineNodes(element.Children, marks, flow);
+                            if (HasFlowContent(flow))
+                            {
+                                AddInlineSeparator(flow, marks);
+                            }
+                            pending = false;
+                            Report("element", element.Tag, element.Line, element.Column);
+                            EmitInlineNodes(element.Children, marks, flow);
+                            pending = true;
                         }
                         else
                         {
-                            ProcessInlineElement(element, marks, flow);
+                            if (pending)
+                            {
+                                if (HasFlowContent(flow))
+                                {
+                                    AddInlineSeparator(flow, marks);
+                                }
+                                pending = false;
+                            }
+                            EmitInlineElement(element, marks, flow);
                         }
                         break;
                 }
+            }
+        }
+
+        private void AddInlineSeparator(Flow flow, List<Mark> marks)
+        {
+            if (allow?.AllowsNode("hardBreak") ?? true)
+            {
+                FlushText(flow);
+                flow.PendingSpace = false;
+                flow.PendingMarks = [];
+                Count(1);
+                Spend(16);
+                flow.Items.Add(new JsonObject { ["type"] = "hardBreak" });
+                flow.HasContent = false;
+            }
+            else if (flow.HasContent && !flow.PendingSpace)
+            {
+                flow.PendingSpace = true;
+                flow.PendingMarks = marks;
             }
         }
 
@@ -826,7 +1054,50 @@ public static class Html
             }
         }
 
-        private void ProcessInlineElement(DomElement element, List<Mark> marks, Flow flow)
+        private static bool BoldDisabled(DomElement element)
+        {
+            if (element.Tag is not ("b" or "strong") || element.Attr("style") is not { } style)
+            {
+                return false;
+            }
+            foreach (var part in style.Split(';'))
+            {
+                var colon = part.IndexOf(':');
+                if (colon < 0)
+                {
+                    continue;
+                }
+                var name = part[..colon].Trim().ToLowerInvariant();
+                if (name != "font-weight")
+                {
+                    continue;
+                }
+                var value = part[(colon + 1)..].Trim().ToLowerInvariant();
+                var bang = value.IndexOf('!');
+                if (bang >= 0)
+                {
+                    value = value[..bang].Trim();
+                }
+                if (value is "normal" or "400" or "lighter")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private List<Mark> WithMark(List<Mark> marks, string type)
+        {
+            if (marks.Any(m => m.Type == type))
+            {
+                return marks;
+            }
+            var next = new List<Mark>(marks) { new(type) };
+            next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
+            return next;
+        }
+
+        private void EmitContainerElement(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool top, Flow flow)
         {
             CheckAttributes(element);
             switch (element.Tag)
@@ -839,78 +1110,79 @@ public static class Html
                     return;
                 case "b":
                 case "strong":
-                    EnterMark(element, marks, "bold", flow);
+                    EnterMarkContainer(element, depth, marks, "bold", blocks, top, flow, BoldDisabled(element));
                     return;
                 case "i":
                 case "em":
-                    EnterMark(element, marks, "italic", flow);
+                    EnterMarkContainer(element, depth, marks, "italic", blocks, top, flow);
                     return;
                 case "u":
-                    EnterMark(element, marks, "underline", flow);
+                    EnterMarkContainer(element, depth, marks, "underline", blocks, top, flow);
                     return;
                 case "s":
                 case "strike":
                 case "del":
-                    EnterMark(element, marks, "strike", flow);
+                    EnterMarkContainer(element, depth, marks, "strike", blocks, top, flow);
                     return;
                 case "sub":
-                    EnterMark(element, marks, "subscript", flow);
+                    EnterMarkContainer(element, depth, marks, "subscript", blocks, top, flow);
                     return;
                 case "sup":
-                    EnterMark(element, marks, "superscript", flow);
+                    EnterMarkContainer(element, depth, marks, "superscript", blocks, top, flow);
                     return;
                 case "code":
                 case "kbd":
                 case "samp":
-                    EnterMark(element, marks, "code", flow);
+                    EnterMarkContainer(element, depth, marks, "code", blocks, top, flow);
                     return;
                 case "a":
-                    EnterLink(element, marks, flow);
+                    EnterLinkContainer(element, depth, marks, blocks, top, flow);
                     return;
                 default:
                     Report("element", element.Tag, element.Line, element.Column);
-                    ProcessInlineNodes(element.Children, marks, flow);
+                    EmitChildren(element.Children, depth, marks, blocks, top, flow);
                     return;
             }
         }
 
-        private void EnterMark(DomElement element, List<Mark> marks, string type, Flow flow)
+        private void EnterMarkContainer(DomElement element, int depth, List<Mark> marks, string type, JsonArray blocks, bool top, Flow flow, bool disabled = false)
         {
+            if (disabled)
+            {
+                EmitChildren(element.Children, depth, marks, blocks, top, flow);
+                return;
+            }
             if (allow is not null && !allow.AllowsMark(type))
             {
                 Report("disallowed", type, element.Line, element.Column);
-                ProcessInlineNodes(element.Children, marks, flow);
+                EmitChildren(element.Children, depth, marks, blocks, top, flow);
                 return;
             }
-            if (marks.Any(m => m.Type == type))
-            {
-                ProcessInlineNodes(element.Children, marks, flow);
-                return;
-            }
-            var next = new List<Mark>(marks) { new(type) };
-            next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
-            ProcessInlineNodes(element.Children, next, flow);
+            EmitChildren(element.Children, depth, WithMark(marks, type), blocks, top, flow);
         }
 
-        private void EnterLink(DomElement element, List<Mark> marks, Flow flow)
+        private void EnterLinkContainer(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool top, Flow flow)
         {
-            if (!(allow?.AllowsMark("link") ?? true))
-            {
-                Report("disallowed", "link", element.Line, element.Column);
-                ProcessInlineNodes(element.Children, marks, flow);
-                return;
-            }
-            if (marks.Any(m => m.Type == "link"))
-            {
-                ProcessInlineNodes(element.Children, marks, flow);
-                return;
-            }
             var raw = element.Attr("href");
-            var href = raw?.Trim() ?? "";
+            if (raw is null)
+            {
+                EmitChildren(element.Children, depth, marks, blocks, top, flow);
+                return;
+            }
+            if ((allow is not null && !allow.AllowsMark("link")) || marks.Any(m => m.Type == "link"))
+            {
+                if (allow is not null && !allow.AllowsMark("link"))
+                {
+                    Report("disallowed", "link", element.Line, element.Column);
+                }
+                EmitChildren(element.Children, depth, marks, blocks, top, flow);
+                return;
+            }
+            var href = raw.Trim();
             if (href.Length == 0 || !Markdown.IsSafeHref(href))
             {
                 Report("unsafeLink", "a", element.Line, element.Column);
-                ProcessInlineNodes(element.Children, marks, flow);
+                EmitChildren(element.Children, depth, marks, blocks, top, flow);
                 return;
             }
             var title = element.Attr("title");
@@ -920,7 +1192,105 @@ public static class Html
             }
             var next = new List<Mark>(marks) { new("link", href, title) };
             next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
-            ProcessInlineNodes(element.Children, next, flow);
+            EmitChildren(element.Children, depth, next, blocks, top, flow);
+        }
+
+        private void EmitInlineElement(DomElement element, List<Mark> marks, Flow flow)
+        {
+            CheckAttributes(element);
+            switch (element.Tag)
+            {
+                case "br":
+                    AddBreak(flow, marks, element);
+                    return;
+                case "img":
+                    Report("image", "img", element.Line, element.Column);
+                    return;
+                case "b":
+                case "strong":
+                    EnterMarkInline(element, marks, "bold", flow, BoldDisabled(element));
+                    return;
+                case "i":
+                case "em":
+                    EnterMarkInline(element, marks, "italic", flow);
+                    return;
+                case "u":
+                    EnterMarkInline(element, marks, "underline", flow);
+                    return;
+                case "s":
+                case "strike":
+                case "del":
+                    EnterMarkInline(element, marks, "strike", flow);
+                    return;
+                case "sub":
+                    EnterMarkInline(element, marks, "subscript", flow);
+                    return;
+                case "sup":
+                    EnterMarkInline(element, marks, "superscript", flow);
+                    return;
+                case "code":
+                case "kbd":
+                case "samp":
+                    EnterMarkInline(element, marks, "code", flow);
+                    return;
+                case "a":
+                    EnterLinkInline(element, marks, flow);
+                    return;
+                default:
+                    Report("element", element.Tag, element.Line, element.Column);
+                    EmitInlineNodes(element.Children, marks, flow);
+                    return;
+            }
+        }
+
+        private void EnterMarkInline(DomElement element, List<Mark> marks, string type, Flow flow, bool disabled = false)
+        {
+            if (disabled)
+            {
+                EmitInlineNodes(element.Children, marks, flow);
+                return;
+            }
+            if (allow is not null && !allow.AllowsMark(type))
+            {
+                Report("disallowed", type, element.Line, element.Column);
+                EmitInlineNodes(element.Children, marks, flow);
+                return;
+            }
+            EmitInlineNodes(element.Children, WithMark(marks, type), flow);
+        }
+
+        private void EnterLinkInline(DomElement element, List<Mark> marks, Flow flow)
+        {
+            var raw = element.Attr("href");
+            if (raw is null)
+            {
+                EmitInlineNodes(element.Children, marks, flow);
+                return;
+            }
+            if ((allow is not null && !allow.AllowsMark("link")) || marks.Any(m => m.Type == "link"))
+            {
+                if (allow is not null && !allow.AllowsMark("link"))
+                {
+                    Report("disallowed", "link", element.Line, element.Column);
+                }
+                EmitInlineNodes(element.Children, marks, flow);
+                return;
+            }
+            var href = raw.Trim();
+            if (href.Length == 0 || !Markdown.IsSafeHref(href))
+            {
+                Report("unsafeLink", "a", element.Line, element.Column);
+                EmitInlineNodes(element.Children, marks, flow);
+                return;
+            }
+            var title = element.Attr("title");
+            if (title is { Length: 0 })
+            {
+                title = null;
+            }
+            var next = new List<Mark>(marks) { new("link", href, title) };
+            next.Sort((a, b) => MarkIndex(a.Type).CompareTo(MarkIndex(b.Type)));
+            EmitInlineNodes(element.Children, next, flow);
         }
 
         private void AddBreak(Flow flow, List<Mark> marks, DomElement element)
@@ -941,6 +1311,38 @@ public static class Html
             Count(1);
             Spend(16);
             flow.Items.Add(new JsonObject { ["type"] = "hardBreak" });
+            flow.HasContent = false;
+        }
+
+        private void AppendText(Flow flow, string value, List<Mark> marks)
+        {
+            if (value.Length == 0)
+            {
+                return;
+            }
+            if (flow.HasText && SameMarks(flow.Marks, marks))
+            {
+                Spend(value.Length);
+                flow.Text!.Append(value);
+                flow.HasContent = true;
+                return;
+            }
+            FlushText(flow);
+            Count(1);
+            var markCost = 0L;
+            foreach (var mark in marks)
+            {
+                markCost += 16;
+                if (mark.Type == "link")
+                {
+                    markCost += mark.Href?.Length ?? 0;
+                    markCost += mark.Title?.Length ?? 0;
+                }
+            }
+            Spend(markCost + value.Length);
+            flow.Marks = marks;
+            flow.Text = new StringBuilder(value);
+            flow.HasText = true;
             flow.HasContent = true;
         }
 
@@ -982,38 +1384,6 @@ public static class Html
             {
                 AppendText(flow, chunk.ToString(), marks);
             }
-        }
-
-        private void AppendText(Flow flow, string value, List<Mark> marks)
-        {
-            if (value.Length == 0)
-            {
-                return;
-            }
-            if (flow.HasText && SameMarks(flow.Marks, marks))
-            {
-                Spend(value.Length);
-                flow.Text!.Append(value);
-                flow.HasContent = true;
-                return;
-            }
-            FlushText(flow);
-            Count(1);
-            var markCost = 0L;
-            foreach (var mark in marks)
-            {
-                markCost += 16;
-                if (mark.Type == "link")
-                {
-                    markCost += mark.Href?.Length ?? 0;
-                    markCost += mark.Title?.Length ?? 0;
-                }
-            }
-            Spend(markCost + value.Length);
-            flow.Marks = marks;
-            flow.Text = new StringBuilder(value);
-            flow.HasText = true;
-            flow.HasContent = true;
         }
 
         private static bool SameMarks(List<Mark> a, List<Mark> b)
@@ -1112,13 +1482,13 @@ public static class Html
             return node;
         }
 
-        private void EmitBlock(DomElement element, int depth, List<Mark> marks, JsonArray blocks)
+        private void EmitBlock(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool top)
         {
             CheckAttributes(element);
             switch (element.Tag)
             {
                 case "p":
-                    EmitParagraph(element, depth, marks, blocks);
+                    EmitParagraph(element, marks, blocks);
                     return;
                 case "h1":
                 case "h2":
@@ -1153,17 +1523,17 @@ public static class Html
                         {
                             Report("nesting", element.Tag, element.Line, element.Column);
                         }
-                        EmitFlow(element.Children, depth, marks, blocks);
+                        EmitFlow(element.Children, depth, marks, blocks, top);
                     }
                     return;
                 case "ul":
-                    EmitList(element, depth, marks, blocks, bullet: true);
+                    EmitList(element, depth, marks, blocks, top, bullet: true);
                     return;
                 case "ol":
-                    EmitList(element, depth, marks, blocks, bullet: false);
+                    EmitList(element, depth, marks, blocks, top, bullet: false);
                     return;
                 case "table":
-                    EmitTable(element, depth, marks, blocks);
+                    EmitTable(element, depth, marks, blocks, top);
                     return;
                 case "hr":
                     if (allow?.AllowsNode("horizontalRule") ?? true)
@@ -1177,11 +1547,11 @@ public static class Html
                     return;
                 case "html":
                 case "body":
-                    EmitFlow(element.Children, depth, marks, blocks);
+                    EmitFlow(element.Children, depth, marks, blocks, top);
                     return;
                 default:
                     Report("element", element.Tag, element.Line, element.Column);
-                    EmitFlow(element.Children, depth, marks, blocks);
+                    EmitFlow(element.Children, depth, marks, blocks, top);
                     return;
             }
         }
@@ -1189,17 +1559,18 @@ public static class Html
         /// <summary>Converts children into in-place blocks (a list item, a cell, a block quote); true when any block was made.</summary>
         private bool ConvertContainer(List<DomNode> children, int depth, List<Mark> marks, JsonArray blocks)
         {
+            var before = blocks.Count;
             var flow = new Flow();
             EmitChildren(children, depth, marks, blocks, false, flow);
             FlushFlow(flow, blocks);
-            return blocks.Count > 0;
+            return blocks.Count > before;
         }
 
-        private void EmitParagraph(DomElement element, int depth, List<Mark> marks, JsonArray blocks)
+        private void EmitParagraph(DomElement element, List<Mark> marks, JsonArray blocks)
         {
             var node = NewNode("paragraph");
             var flow = new Flow();
-            ProcessInlineNodes(element.Children, marks, flow);
+            EmitInlineNodes(element.Children, marks, flow);
             flow.PendingSpace = false;
             FlushText(flow);
             if (flow.Items.Count > 0)
@@ -1221,7 +1592,7 @@ public static class Html
                 }
                 node["attrs"] = attrs;
                 var flow = new Flow();
-                ProcessInlineNodes(element.Children, marks, flow);
+                EmitInlineNodes(element.Children, marks, flow);
                 flow.PendingSpace = false;
                 FlushText(flow);
                 if (flow.Items.Count > 0)
@@ -1240,14 +1611,14 @@ public static class Html
                 {
                     Report("nesting", element.Tag, element.Line, element.Column);
                 }
-                EmitParagraph(element, depth, marks, blocks);
+                EmitParagraph(element, marks, blocks);
             }
         }
 
         private void EmitCodeBlock(DomElement element, int depth, List<Mark> marks, JsonArray blocks)
         {
             var language = LanguageOf(element);
-            var text = PreText(element, report: true);
+            var text = PreText(element);
             if (text.StartsWith('\n'))
             {
                 text = text[1..];
@@ -1287,8 +1658,9 @@ public static class Html
                             Spend(16);
                             FlushText(flow);
                             flow.PendingSpace = false;
+                            flow.PendingMarks = [];
                             flow.Items.Add(new JsonObject { ["type"] = "hardBreak" });
-                            flow.HasContent = true;
+                            flow.HasContent = false;
                         }
                         else if (flow.HasContent && !flow.PendingSpace)
                         {
@@ -1350,49 +1722,108 @@ public static class Html
             return null;
         }
 
-        private string PreText(DomElement element, bool report)
+        private string PreText(DomElement element)
         {
-            var sb = new StringBuilder();
             var codeWrapper = element.Children.OfType<DomElement>().FirstOrDefault(e => e.Tag == "code");
+            var parts = new List<(string Text, bool Block)>();
             foreach (var child in element.Children)
             {
-                CollectPreText(child, sb, child == codeWrapper, report);
+                CollectPreParts(child, child == codeWrapper, parts);
+            }
+            return JoinPreParts(parts);
+        }
+
+        private static string JoinPreParts(List<(string Text, bool Block)> parts)
+        {
+            var sb = new StringBuilder();
+            var previousBlock = false;
+            var any = false;
+            foreach (var (text, block) in parts)
+            {
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+                if (any && (previousBlock || block))
+                {
+                    sb.Append('\n');
+                }
+                sb.Append(text);
+                previousBlock = block;
+                any = true;
             }
             return sb.ToString();
         }
 
-        private void CollectPreText(DomNode node, StringBuilder sb, bool wrapper, bool report)
+        private void CollectPreParts(DomNode node, bool codeWrapper, List<(string Text, bool Block)> parts)
         {
             switch (node)
             {
                 case DomText text:
-                    sb.Append(text.Text);
+                    parts.Add((text.Text, false));
                     break;
                 case DomOpaque opaque:
-                    if (report)
-                    {
-                        Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
-                    }
+                    Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
                     break;
                 case DomElement element:
                     if (element.Tag == "br")
                     {
-                        sb.Append('\n');
+                        parts.Add(("\n", false));
                         return;
                     }
-                    if (!wrapper && report)
+                    if (!codeWrapper)
                     {
                         Report("element", element.Tag, element.Line, element.Column);
                     }
+                    var inner = new List<(string Text, bool Block)>();
                     foreach (var child in element.Children)
                     {
-                        CollectPreText(child, sb, false, report);
+                        CollectPreParts(child, false, inner);
+                    }
+                    var textValue = JoinPreParts(inner);
+                    var isBlock = !codeWrapper && BlockTags.Contains(element.Tag);
+                    if (textValue.Length > 0)
+                    {
+                        parts.Add((textValue, isBlock || inner.Any(p => p.Block)));
                     }
                     break;
             }
         }
 
-        private void EmitList(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool bullet)
+        private static void MoveBlocks(JsonArray source, JsonArray target)
+        {
+            while (source.Count > 0)
+            {
+                var moved = source[0]!.DeepClone();
+                source.RemoveAt(0);
+                target.Add((JsonNode)moved);
+            }
+        }
+
+        private JsonObject ListItem(DomElement li, int depth, List<Mark> marks)
+        {
+            var item = NewNode("listItem");
+            var content = new JsonArray();
+            if (!ConvertContainer(li.Children, depth, marks, content))
+            {
+                content.Add((JsonNode)NewNode("paragraph"));
+            }
+            item["content"] = content;
+            return item;
+        }
+
+        private JsonObject ListItemFrom(JsonArray blocks)
+        {
+            var item = NewNode("listItem");
+            if (blocks.Count == 0)
+            {
+                blocks.Add((JsonNode)NewNode("paragraph"));
+            }
+            item["content"] = blocks;
+            return item;
+        }
+
+        private void EmitList(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool top, bool bullet)
         {
             var type = bullet ? "bulletList" : "orderedList";
             if ((allow?.AllowsNode(type) ?? true) && depth <= MaxDepth - 3)
@@ -1403,47 +1834,69 @@ public static class Html
                     node["attrs"] = new JsonObject { ["start"] = start };
                 }
                 var items = new JsonArray();
+                JsonObject? lastItem = null;
                 foreach (var child in element.Children)
                 {
                     if (child is DomElement li && li.Tag == "li")
                     {
                         var item = ListItem(li, depth + 2, marks);
                         items.Add((JsonNode)item);
+                        lastItem = item;
                     }
                     else if (child is DomText txt && txt.Text.All(IsSpace))
                     {
                         // Whitespace between items.
                     }
+                    else if (child is DomOpaque opaque)
+                    {
+                        Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
+                    }
+                    else if (child is DomElement nested && nested.Tag is "ul" or "ol")
+                    {
+                        var temp = new JsonArray();
+                        EmitBlock(nested, depth + 2, marks, temp, top: false);
+                        if (temp.Count > 0)
+                        {
+                            if (lastItem is not null)
+                            {
+                                var content = (JsonArray)lastItem["content"]!;
+                                MoveBlocks(temp, content);
+                            }
+                            else
+                            {
+                                var item = ListItemFrom(temp);
+                                items.Add((JsonNode)item);
+                                lastItem = item;
+                            }
+                        }
+                    }
                     else
                     {
-                        var synthetic = new JsonArray();
-                        var flow = new Flow();
+                        var temp = new JsonArray();
                         if (child is DomElement el)
                         {
                             if (BlockTags.Contains(el.Tag))
                             {
-                                EmitBlock(el, depth + 2, marks, synthetic);
+                                EmitBlock(el, depth + 2, marks, temp, top: false);
                             }
                             else
                             {
-                                ProcessInlineElement(el, marks, flow);
+                                var flow = new Flow();
+                                EmitContainerElement(el, depth + 2, marks, temp, false, flow);
+                                FlushFlow(flow, temp);
                             }
                         }
                         else if (child is DomText textNode)
                         {
+                            var flow = new Flow();
                             AppendInlineText(flow, textNode.Text, marks);
+                            FlushFlow(flow, temp);
                         }
-                        else if (child is DomOpaque opaque)
+                        if (temp.Count > 0)
                         {
-                            Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
-                        }
-                        FlushFlow(flow, synthetic);
-                        foreach (var block in synthetic)
-                        {
-                            if (block is JsonNode b)
-                            {
-                                items.Add((JsonNode)WrapListItem(b));
-                            }
+                            var item = ListItemFrom(temp);
+                            items.Add((JsonNode)item);
+                            lastItem = item;
                         }
                     }
                 }
@@ -1469,135 +1922,23 @@ public static class Html
                 {
                     if (child is DomElement li && li.Tag == "li")
                     {
-                        EmitFlow(li.Children, depth, marks, blocks);
+                        EmitFlow(li.Children, depth, marks, blocks, top);
                     }
                     else
                     {
-                        EmitFlow([child], depth, marks, blocks);
+                        EmitFlow([child], depth, marks, blocks, top);
                     }
                 }
             }
         }
 
-        private JsonObject ListItem(DomElement li, int depth, List<Mark> marks)
+        private void EmitTable(DomElement element, int depth, List<Mark> marks, JsonArray blocks, bool top)
         {
-            var item = NewNode("listItem");
-            var content = new JsonArray();
-            if (!ConvertContainer(li.Children, depth, marks, content))
+            var allowsTable = allow?.AllowsNode("table") ?? true;
+            var allowed = allowsTable && depth <= MaxDepth - 4;
+            if (!allowed)
             {
-                content.Add((JsonNode)NewNode("paragraph"));
-            }
-            item["content"] = content;
-            return item;
-        }
-
-        private JsonObject WrapListItem(JsonNode block)
-        {
-            var item = NewNode("listItem");
-            item["content"] = new JsonArray(block);
-            return item;
-        }
-
-        private IEnumerable<DomElement> TableRows(DomElement element)
-        {
-            foreach (var child in element.Children)
-            {
-                if (child is not DomElement row)
-                {
-                    continue;
-                }
-                if (row.Tag == "tr")
-                {
-                    yield return row;
-                }
-                else if (row.Tag is "thead" or "tbody" or "tfoot")
-                {
-                    foreach (var inner in row.Children)
-                    {
-                        if (inner is DomElement tr && tr.Tag == "tr")
-                        {
-                            yield return tr;
-                        }
-                        else if (inner is DomElement other)
-                        {
-                            Report("element", other.Tag, other.Line, other.Column);
-                        }
-                    }
-                }
-                else if (row.Tag is not ("caption" or "colgroup"))
-                {
-                    Report("element", row.Tag, row.Line, row.Column);
-                }
-                else
-                {
-                    Report("element", row.Tag, row.Line, row.Column);
-                }
-            }
-        }
-
-        private void EmitTable(DomElement element, int depth, List<Mark> marks, JsonArray blocks)
-        {
-            if ((allow?.AllowsNode("table") ?? true) && depth <= MaxDepth - 4)
-            {
-                var rows = new JsonArray();
-                foreach (var row in TableRows(element))
-                {
-                    JsonArray? cells = null;
-                    foreach (var child in row.Children)
-                    {
-                        if (child is DomElement cell && cell.Tag is "th" or "td")
-                        {
-                            cells ??= new JsonArray();
-                            var node = NewNode(cell.Tag == "th" ? "tableHeader" : "tableCell");
-                            var attrs = new JsonObject();
-                            if (cell.Attr("colspan") is { } colspanText && WholeNumber(colspanText, 1, 1000) is { } colspan && colspan != 1)
-                            {
-                                attrs["colspan"] = colspan;
-                            }
-                            if (cell.Attr("rowspan") is { } rowspanText && WholeNumber(rowspanText, 1, 1000) is { } rowspan && rowspan != 1)
-                            {
-                                attrs["rowspan"] = rowspan;
-                            }
-                            if (attrs.Count > 0)
-                            {
-                                node["attrs"] = attrs;
-                            }
-                            var content = new JsonArray();
-                            if (!ConvertContainer(cell.Children, depth + 3, marks, content))
-                            {
-                                content.Add((JsonNode)NewNode("paragraph"));
-                            }
-                            node["content"] = content;
-                            cells!.Add((JsonNode)node);
-                        }
-                        else if (child is DomText txt && txt.Text.All(IsSpace))
-                        {
-                            // Whitespace between cells.
-                        }
-                        else if (child is DomElement el)
-                        {
-                            Report("element", el.Tag, el.Line, el.Column);
-                        }
-                    }
-                    if (cells is { Count: > 0 })
-                    {
-                        var tableRow = NewNode("tableRow");
-                        tableRow["content"] = cells;
-                        rows.Add((JsonNode)tableRow);
-                    }
-                }
-                if (rows.Count == 0)
-                {
-                    Report("element", element.Tag, element.Line, element.Column);
-                    return;
-                }
-                var table = NewNode("table");
-                table["content"] = rows;
-                blocks.Add((JsonNode)table);
-            }
-            else
-            {
-                if (!(allow?.AllowsNode("table") ?? true))
+                if (!allowsTable)
                 {
                     Report("disallowed", "table", element.Line, element.Column);
                 }
@@ -1605,42 +1946,177 @@ public static class Html
                 {
                     Report("nesting", element.Tag, element.Line, element.Column);
                 }
-                foreach (var row in TableRowsUnchecked(element))
+            }
+            if (top)
+            {
+                _topBlock = blocks.Count;
+            }
+            var rows = new JsonArray();
+            ProcessTableChildren(element.Children, depth, marks, blocks, top, rows, allowed);
+            if (allowed)
+            {
+                if (rows.Count == 0)
                 {
-                    foreach (var child in row.Children)
-                    {
-                        if (child is DomElement cell && cell.Tag is "th" or "td")
+                    Report("element", element.Tag, element.Line, element.Column);
+                    return;
+                }
+                var table = NewNode("table");
+                table["content"] = rows;
+                if (top)
+                {
+                    _topBlock = blocks.Count;
+                }
+                blocks.Add((JsonNode)table);
+            }
+        }
+
+        private void ProcessTableChildren(List<DomNode> nodes, int depth, List<Mark> marks, JsonArray blocks, bool top, JsonArray rows, bool allowed)
+        {
+            foreach (var node in nodes)
+            {
+                if (node is DomText txt && txt.Text.All(IsSpace))
+                {
+                    continue;
+                }
+                if (top)
+                {
+                    _topBlock = blocks.Count;
+                }
+                switch (node)
+                {
+                    case DomText text:
+                        EmitFlow([text], depth, marks, blocks, top);
+                        break;
+                    case DomOpaque opaque:
+                        Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
+                        break;
+                    case DomElement child:
+                        if (child.Tag is "thead" or "tbody" or "tfoot")
                         {
-                            EmitFlow(cell.Children, depth, marks, blocks);
+                            ProcessTableChildren(child.Children, depth, marks, blocks, top, rows, allowed);
                         }
-                    }
+                        else if (child.Tag == "caption")
+                        {
+                            if (top)
+                            {
+                                _topBlock = blocks.Count;
+                            }
+                            Report("element", "caption", child.Line, child.Column);
+                            EmitFlow(child.Children, depth, marks, blocks, top);
+                        }
+                        else if (child.Tag == "tr")
+                        {
+                            ProcessTableRow(child, depth, marks, blocks, top, rows, allowed);
+                        }
+                        else if (child.Tag is "colgroup" or "col")
+                        {
+                            Report("element", child.Tag, child.Line, child.Column);
+                        }
+                        else
+                        {
+                            EmitTableExtra(child, depth, marks, blocks, top);
+                        }
+                        break;
                 }
             }
         }
 
-        private static IEnumerable<DomElement> TableRowsUnchecked(DomElement element)
+        private void ProcessTableRow(DomElement row, int depth, List<Mark> marks, JsonArray blocks, bool top, JsonArray rows, bool allowed)
         {
-            foreach (var child in element.Children)
+            var cells = new JsonArray();
+            var any = false;
+            foreach (var child in row.Children)
             {
-                if (child is not DomElement row)
+                if (child is DomText txt && txt.Text.All(IsSpace))
                 {
                     continue;
                 }
-                if (row.Tag == "tr")
+                if (top)
                 {
-                    yield return row;
+                    _topBlock = blocks.Count;
                 }
-                else if (row.Tag is "thead" or "tbody" or "tfoot")
+                if (child is DomElement cell && cell.Tag is "th" or "td")
                 {
-                    foreach (var inner in row.Children)
+                    any = true;
+                    if (allowed)
                     {
-                        if (inner is DomElement tr && tr.Tag == "tr")
+                        var node = NewNode(cell.Tag == "th" ? "tableHeader" : "tableCell");
+                        var attrs = new JsonObject();
+                        if (cell.Attr("colspan") is { } colspanText && WholeNumber(colspanText, 1, 1000) is { } colspan && colspan != 1)
                         {
-                            yield return tr;
+                            attrs["colspan"] = colspan;
                         }
+                        if (cell.Attr("rowspan") is { } rowspanText && WholeNumber(rowspanText, 1, 1000) is { } rowspan && rowspan != 1)
+                        {
+                            attrs["rowspan"] = rowspan;
+                        }
+                        if (attrs.Count > 0)
+                        {
+                            node["attrs"] = attrs;
+                        }
+                        var content = new JsonArray();
+                        if (!ConvertContainer(cell.Children, depth + 3, marks, content))
+                        {
+                            content.Add((JsonNode)NewNode("paragraph"));
+                        }
+                        node["content"] = content;
+                        cells.Add((JsonNode)node);
+                    }
+                    else
+                    {
+                        EmitFlow(cell.Children, depth, marks, blocks, top);
                     }
                 }
+                else if (child is DomOpaque opaque)
+                {
+                    Report(opaque.Kind, opaque.Name, opaque.Line, opaque.Column);
+                }
+                else if (child is DomElement other)
+                {
+                    EmitTableExtra(other, depth, marks, blocks, top);
+                }
+                else if (child is DomText text)
+                {
+                    EmitFlow([text], depth, marks, blocks, top);
+                }
             }
+            if (allowed && any)
+            {
+                var tableRow = NewNode("tableRow");
+                tableRow["content"] = cells;
+                rows.Add((JsonNode)tableRow);
+            }
+        }
+
+        private void EmitTableExtra(DomElement child, int depth, List<Mark> marks, JsonArray blocks, bool top)
+        {
+            if (top)
+            {
+                _topBlock = blocks.Count;
+            }
+            if (child.Tag == "p")
+            {
+                EmitBlock(child, depth, marks, blocks, top);
+                return;
+            }
+            if (child.Tag is "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "ul" or "ol" or "blockquote" or "pre" or "hr" or "table")
+            {
+                EmitBlock(child, depth, marks, blocks, top);
+                return;
+            }
+            if (child.Tag == "caption")
+            {
+                Report("element", "caption", child.Line, child.Column);
+                EmitFlow(child.Children, depth, marks, blocks, top);
+                return;
+            }
+            if (BlockTags.Contains(child.Tag))
+            {
+                Report("element", child.Tag, child.Line, child.Column);
+                EmitFlow(child.Children, depth, marks, blocks, top);
+                return;
+            }
+            EmitFlow([child], depth, marks, blocks, top);
         }
 
         private static int? WholeNumber(string text, int min, int max)

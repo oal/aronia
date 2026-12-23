@@ -479,10 +479,15 @@ internal static class PlanExecutor
     {
         void Warn(EntryWriteResult updated)
         {
-            // Only what the plan's author should act on: a locale given to a step that sets invariant fields only.
-            foreach (var warning in updated.Warnings.Where(w => w.Code == "invariantFields"))
+            // What the plan's author should act on: a locale given to a step that sets invariant fields only, and the
+            // notes of a rich-text conversion (Markdown or HTML) at the step's path.
+            foreach (var warning in updated.Warnings.Where(w => w.Code is "invariantFields" or "markdownUnsupported" or "htmlUnsupported"))
             {
-                warnings.Add(warning with { Path = $"/steps/{index}", Message = $"{names.Describe(step, index)}: {warning.Message}" });
+                warnings.Add(warning with
+                {
+                    Path = $"/steps/{index}{(warning.Path ?? "")}",
+                    Message = $"{names.Describe(step, index)}: {warning.Message}",
+                });
             }
             // The final state's field warnings are read once all the plan's steps have run.
             if (tracking is not null && (updated.Changes.Count > 0 || (!updated.Unchanged && step.Action == "create")))
@@ -528,6 +533,7 @@ internal static class PlanExecutor
                         throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}' to update.");
                     }
                     var entry = await CreateAsync(ctx, step, id, fields, changeset, idOf, ct).ConfigureAwait(false);
+                    Warn(entry);
                     tracking?.Wrote(entry.Entry.Id, entry.Entry.Locale, step, index);
                     return new PlanStepResult(index, "create", entry.Entry.Id, "created");
                 }

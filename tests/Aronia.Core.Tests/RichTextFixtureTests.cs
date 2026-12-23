@@ -46,13 +46,13 @@ public sealed class RichTextFixtureTests
     }
 
     /// <summary>
-    /// <c>html-input/*.json</c> is <c>{ description, html, doc, unsupported, issues?, allow? }</c>: the server's HTML
-    /// conversion gives exactly the document <c>fromHtml</c> in <c>@aronia-cms/richtext</c> does, and the validator accepts it.
+    /// <c>html-input/*.json</c> is <c>{ description, html, doc, unsupported, issues?, omittedIssues?, allow? }</c>: the core's
+    /// HTML conversion gives exactly the document and issues, and the validator accepts it.
     /// <c>allow</c> (nodes and marks) is the field's allow-list; what it doesn't allow is unwrapped or dropped and reported.
     /// </summary>
     [Theory]
     [MemberData(nameof(HtmlCases))]
-    public void Parses_the_html_fixture_like_the_front_end(string name)
+    public void Parses_the_html_fixture(string name)
     {
         var fixture = Load("html-input", name);
         HtmlAllow? allow = fixture["allow"] is JsonObject rules
@@ -61,6 +61,10 @@ public sealed class RichTextFixtureTests
         var result = Html.ToRichText((string)fixture["html"]!, allow: allow);
         Assert.True(JsonNode.DeepEquals(fixture["doc"], result.Document), $"{name}:\nexpected {fixture["doc"]!.ToJsonString()}\nactual   {result.Document.ToJsonString()}");
         Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
+        if (fixture["omittedIssues"] is JsonValue omitted)
+        {
+            Assert.Equal((int)omitted, result.OmittedIssues);
+        }
         if (fixture["issues"] is JsonArray issues)
         {
             Assert.Equal(issues.Select(i => new HtmlIssue((string)i!["kind"]!, (string)i["name"]!, (int)i["line"]!, (int)i["column"]!, (int)i["block"]!)), result.Issues);
@@ -275,8 +279,16 @@ public sealed class RichTextFixtureTests
     {
         var fixtures = Load("html-input/adversarial", "cases");
         var fixture = fixtures["cases"]!.AsArray().Single(c => (string)c!["name"]! == name)!;
-        string Build(int divisor) => string.Concat(fixture["parts"]!.AsArray().Select(p =>
-            string.Concat(Enumerable.Repeat((string)p![0]!, Math.Max(1, (int)p[1]! / divisor)))));
+        string Build(int divisor)
+        {
+            if (fixture["attributes"] is JsonValue attributes)
+            {
+                var count = Math.Max(1, (int)attributes / divisor);
+                return "<p " + string.Concat(Enumerable.Range(0, count).Select(i => $"on{i}=\"x\" ")) + ">text</p>";
+            }
+            return string.Concat(fixture["parts"]!.AsArray().Select(p =>
+                string.Concat(Enumerable.Repeat((string)p![0]!, Math.Max(1, (int)p[1]! / divisor)))));
+        }
         var input = Build(1);
         var quarter = Build(4);
         Assert.True(input.Length <= Html.MaxLength, $"{name} is {input.Length} characters");

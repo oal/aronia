@@ -1,0 +1,67 @@
+{
+  "description": "When the field does not allow a table, every part of it becomes paragraphs in source order instead of being lost.",
+  "html": "<table><caption>Cap</caption> direct <tr><td>cell</td><div>loose</div></tr> tail</table>",
+  "allow": {
+    "nodes": [
+      "paragraph"
+    ],
+    "marks": []
+  },
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Cap"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "direct"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "cell"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "loose"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "tail"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "disallowed",
+    "element"
+  ]
+}

@@ -587,13 +587,17 @@ plan apply (M5-B) reads the files and sends their content. A `$markdown` value i
 `@`, then a relative path without whitespace ending in `.md` or `.markdown` (`@texts/hello.md`); anything else is
 inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that is exactly such a path is written with
 a backslash (`\@notes.md`). A `$html` value is a file reference only as `@` and a relative path without whitespace
-ending in `.html` or `.htm` (`@texts/page.html`); anything else is inline HTML, and a value that is exactly such a
-path is written with a backslash (`\@notes.html`). Every step goes through its operation's handler in the plan's
+ending in `.html` or `.htm` (`@texts/page.html`); anything else is inline HTML. HTML has no backslash escape: a leading
+backslash is stored as a backslash, so to send the literal text `@texts/page.html` write `&#64;texts/page.html` (which
+HTML decodes to `@texts/page.html`), or wrap it in an element such as `<p>@texts/page.html</p>`. Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
 plan again finds its entries by id: steps whose values match report `unchanged` and change no content (nor the
 revision a read gives), an empty changeset isn't published, and drifted values are written back. A plan's values are compared
 with what its changeset shows ([03](03-content-model.md#as-built-m2-b)), so values that only the shared draft has are
-changes. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
+changes. A plan forwards the notes of a rich-text conversion (`markdownUnsupported` and `htmlUnsupported`) from its
+create and set steps, at the step's path (`/steps/0/fields/body/content/1`) and with the step named in the message, on
+dry runs before the confirm token, in runs' chunks and their result, and in `aronia apply`'s warnings and text output;
+like all plan warnings, at most 100 are returned, with a closing `moreWarnings` warning carrying the count of the rest. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
 already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
 keeps its changeset either way). The entries a plan names are

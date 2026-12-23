@@ -101,6 +101,16 @@ public sealed class McpStdioTests
         Assert.Null(updated["entry"]!["fields"]);
         Assert.Equal(id, (string?)updated["entry"]!["id"]);
         Assert.Equal("heading", (string?)updated["changes"]!.AsArray().Single(c => (string?)c!["path"] == "body")!["after"]!["content"]![0]!["type"]);
+        // HTML works the same way and its warnings come back with the write.
+        var htmlUpdate = await mcp.CallAsync("update_entry", new JsonObject
+        {
+            ["entry"] = id,
+            ["set"] = new JsonObject
+            {
+                ["body"] = new JsonObject { ["$html"] = "<h2>Updated</h2><p>Now edited by an <strong>agent</strong> through MCP.</p><img src=\"x\">" },
+            },
+        }, ct);
+        Assert.Contains(htmlUpdate["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported" && ((string?)w["message"])!.Contains("image img", StringComparison.Ordinal));
         // The revision read before is the shared draft's: the refusal's fix is get_entry's input in the changeset.
         JsonObject Again(JsonNode revision) => new() { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Rewritten again by a coding agent." }, ["baseRevision"] = revision.DeepClone() };
         var stale = (await mcp.CallAsync("update_entry", Again(read["sys"]!["revision"]!), ct, expectError: true))["error"]!;

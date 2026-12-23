@@ -198,6 +198,11 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                         Notes.Add(new WriteWarning("htmlUnsupported", $"{pointer}/content/{issue.First().Block}",
                             $"The HTML had what rich text can't express ({what}, at {places}); it was kept as text or left out."));
                     }
+                    if (html.OmittedIssues > 0)
+                    {
+                        Notes.Add(new WriteWarning("htmlUnsupported", pointer,
+                            $"{html.OmittedIssues:N0} more HTML construct(s) were not reported; only the {Html.MaxIssues} most important are named."));
+                    }
                     value = html.Document;
                 }
                 // Each internal link's first place in the Markdown, by id, for the problems that name it.

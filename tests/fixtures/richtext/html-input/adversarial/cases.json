@@ -280,6 +280,16 @@
       "blocks": 1,
       "depth": 3,
       "unsupported": []
+    },
+    {
+      "name": "many-unique-attributes",
+      "description": "Fifteen thousand unique attributes on one tag scan linearly and stay bounded.",
+      "attributes": 15000,
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": [
+        "attribute"
+      ]
     }
   ]
 }

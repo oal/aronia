@@ -2057,14 +2057,8 @@ against it. TipTap's own export format is not the contract.
   - `<RichText value={entry.fields.body} components={{ hero: Hero }} />` in React, Vue, Svelte and Astro.
   - Overrides per node and mark are typed, and the `components` map must cover every component type the field
     allows.
-  - `toHtml`, `toPlainText` and `toMarkdown` are framework-free. `fromMarkdown` and `fromHtml` serve agents and imports.
-    As built (M5-A), `@aronia-cms/richtext` has all of them, with no dependencies. `fromHtml(html, { maxNodes, allow })`
-    is the same conversion as the server's `Aronia.Content.Html` (`{ "$html": "…" }`, [06](06-api.md#field-patches)):
-    the supported HTML subset (headings, paragraphs, lists, quotes, preformatted text, tables, breaks, all marks,
-    links with a safe scheme or relative path; script, style and comments give no text, images are skipped with a
-    warning, unsupported elements unwrap, what `allow` doesn't allow unwraps or drops) and the same bounded parsing
-    and warnings; `tests/fixtures/richtext/html-input` and its `adversarial/cases.json` are run by both. A link from HTML
-    is always external and never sets `newTab` (`target="_blank"` is ignored and reported). The Markdown is a GFM subset that maps onto
+  - `toHtml`, `toPlainText` and `toMarkdown` are framework-free. `fromMarkdown` serves agents and imports.
+    As built (M5-A), `@aronia-cms/richtext` has all four, with no dependencies. The Markdown is a GFM subset that maps onto
     the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
     space), bullet and ordered lists (nested, with a start), block quotes, fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
