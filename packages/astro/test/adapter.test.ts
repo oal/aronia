@@ -631,13 +631,19 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { ...pageHead<Schema>(indexable, home), noIndex: true }).noIndex).toBe(true);
   });
 
-  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+  it("writes the share image on the site's origin, keeps an absolute one, leaves it out without an origin, and cleans its text", () => {
     const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
     expect(seoHead(home, { site: origin, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).image).toEqual({
       url: "https://www.example.com/share.jpg",
       alt: "A lake",
       width: 1200,
       height: 800,
+    });
+    expect(seoHead(home, { site: origin, image: { url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12", alt: "A lake" } }).image).toEqual({
+      url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12",
+      alt: "A lake",
+      width: null,
+      height: null,
     });
     expect(seoHead(home, { image: { url: "/share.jpg", alt: "A lake" } }).image).toBeUndefined();
     expect(seoHead(home, { site: { origin: null, origins: {} }, image: { url: "/share.jpg" } }).image).toBeUndefined();

@@ -16,13 +16,16 @@ export interface AroniaHead {
   noIndex: boolean;
   canonical: string | null;
   alternates: { hreflang: string; href: string }[];
-  /** The share image, absolute on the site's origin (left out without one). */
+  /**
+   * The share image: a relative URL is made absolute on the site's origin, an absolute one is kept (left out without
+   * an origin). That address must be reachable by the public, or a proxy must send `/api/query/v1/assets` to the CMS.
+   */
   image?: AroniaHeadImage | null;
   /** The page's structured data (docs/spec/07-frontend.md#structured-data). */
   jsonLd?: JsonLdGraph | null;
 }
 
-/** A URL on the site's origin; an absolute URL as it is. */
+/** A relative URL made absolute on the origin; an absolute URL is kept. */
 function onOrigin(url: string, origin: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   return origin.replace(/\/+$/, "") + (url.startsWith("/") ? url : `/${url}`);
@@ -55,7 +58,11 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
-    /** The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`. */
+    /**
+     * The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`.
+     * A relative URL is made absolute on the site's origin and an absolute one is kept, and that address must be
+     * reachable by the public (or a proxy must send `/api/query/v1/assets` to the CMS).
+     */
     image?: ShareImage | null;
     /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;
