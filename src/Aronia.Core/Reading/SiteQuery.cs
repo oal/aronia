@@ -76,7 +76,7 @@ public sealed class SiteQuery<T> where T : class
 {
     private readonly SiteReader _reader;
     private readonly IReadOnlyList<ContentTypeSchema> _types;
-    private readonly List<(string Key, bool System, string Operator, JsonNode? Operand)> _where = [];
+    private readonly TypedWhere _where;
     private readonly List<(string Key, bool System, bool Descending)> _sort = [];
     private readonly List<IReadOnlyList<string>> _include = [];
     private int? _limit;
@@ -87,13 +87,18 @@ public sealed class SiteQuery<T> where T : class
     {
         _reader = reader;
         _types = types;
+        _where = new TypedWhere(reader, types);
     }
 
     /// <summary>Entries whose field is the value; null finds those without one.</summary>
     public SiteQuery<T> Where<TValue>(Expression<Func<T, TValue>> field, TValue value) => Where(field, Is.EqualTo, value);
 
     /// <summary>Entries whose field compares with the value: <c>.Where(a =&gt; a.PublishedOn, Is.AtLeast, from)</c>.</summary>
-    public SiteQuery<T> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value) => Add(PlanValues.KeyOf(field), false, comparison, value);
+    public SiteQuery<T> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, comparison, value);
+        return this;
+    }
 
     /// <summary>Entries whose system field is the value: <c>.Where("parent", id)</c>.</summary>
     public SiteQuery<T> Where(string systemField, object value) => Where(systemField, Is.EqualTo, value);
@@ -103,17 +108,30 @@ public sealed class SiteQuery<T> where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(systemField);
         ArgumentNullException.ThrowIfNull(value);
-        return Add(systemField, true, comparison, value);
+        _where.Add(systemField, true, comparison, value);
+        return this;
     }
 
     /// <summary>Entries whose field is one of the values (at most 100).</summary>
-    public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), false, "in", values);
+    public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, "in", values);
+        return this;
+    }
 
     /// <summary>Entries whose <c>id</c> or <c>parent</c> is one of the ids (at most 100): <c>.WhereIn("id", ids)</c>.</summary>
-    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<Guid> ids) => Add(SystemIn(systemField, "id", "parent"), true, "in", ids);
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<Guid> ids)
+    {
+        _where.Add(SystemIn(systemField, "id", "parent"), true, "in", ids);
+        return this;
+    }
 
     /// <summary>Entries whose <c>type</c> or <c>locale</c> is one of the values: <c>.WhereIn("locale", "nb", "nn")</c>.</summary>
-    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<string> values) => Add(SystemIn(systemField, "type", "locale"), true, "in", values);
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<string> values)
+    {
+        _where.Add(SystemIn(systemField, "type", "locale"), true, "in", values);
+        return this;
+    }
 
     private static string SystemIn(string systemField, params string[] allowed)
     {
@@ -123,12 +141,16 @@ public sealed class SiteQuery<T> where T : class
     }
 
     /// <summary>Entries whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
-    public SiteQuery<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values) => Add(PlanValues.KeyOf(field), false, "contains", values);
+    public SiteQuery<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, "contains", values);
+        return this;
+    }
 
     /// <summary>Entries whose field has a value, or with <paramref name="exists"/> false, none.</summary>
     public SiteQuery<T> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
     {
-        _where.Add((PlanValues.KeyOf(field), false, "exists", JsonValue.Create(exists)));
+        _where.Exists(PlanValues.KeyOf(field), false, exists);
         return this;
     }
 
@@ -243,7 +265,7 @@ public sealed class SiteQuery<T> where T : class
     private EntriesRequest Request(List<string> types) => new()
     {
         Type = string.Join(",", types),
-        Where = WhereOf(),
+        Where = _where.WhereOf(),
         Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
         Limit = _limit,
         Cursor = _cursor,
@@ -292,7 +314,7 @@ public sealed class SiteQuery<T> where T : class
             {
                 return new ValueCounts<TValue>([], false);
             }
-            var body = await _reader.CountsAsync(new CountsRequest { Type = string.Join(",", types), By = Key(field, false), Where = WhereOf(), Limit = limit }, cancellationToken).ConfigureAwait(false);
+            var body = await _reader.CountsAsync(new CountsRequest { Type = string.Join(",", types), By = Key(field, false), Where = _where.WhereOf(), Limit = limit }, cancellationToken).ConfigureAwait(false);
             var items = new List<ValueCount<TValue>>();
             foreach (var item in body["items"]!.AsArray())
             {
@@ -320,49 +342,6 @@ public sealed class SiteQuery<T> where T : class
 
     private string Key(string key, bool system) =>
         system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
-
-    private JsonObject? WhereOf()
-    {
-        var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
-        return where.Count switch { 0 => null, 1 => where[0], _ => new JsonObject { ["and"] = new JsonArray([.. where]) } };
-    }
-
-    private SiteQuery<T> Add(string key, bool system, Is comparison, object? value)
-    {
-        if (value is null && comparison is Is.EqualTo or Is.NotEqualTo)
-        {
-            _where.Add((key, system, "exists", JsonValue.Create(comparison == Is.NotEqualTo)));
-            return this;
-        }
-        ArgumentNullException.ThrowIfNull(value);
-        _where.Add((key, system, comparison switch
-        {
-            Is.EqualTo => "eq",
-            Is.NotEqualTo => "ne",
-            Is.GreaterThan => "gt",
-            Is.AtLeast => "gte",
-            Is.LessThan => "lt",
-            Is.AtMost => "lte",
-            Is.StartingWith => "startsWith",
-            _ => throw new ArgumentOutOfRangeException(nameof(comparison), comparison, null),
-        }, ToJson(value)));
-        return this;
-    }
-
-    private SiteQuery<T> Add<TValue>(string key, bool system, string op, IEnumerable<TValue> values)
-    {
-        ArgumentNullException.ThrowIfNull(values);
-        _where.Add((key, system, op, new JsonArray([.. values.Select(v => ToJson(v))])));
-        return this;
-    }
-
-    private JsonNode? ToJson(object? value) => value switch
-    {
-        // A system field compares by id.
-        Guid id => JsonValue.Create(id.ToString()),
-        IEntryReference reference => JsonValue.Create(reference.Id.ToString()),
-        _ => PlanValues.ToJson(value, _reader.Registry.Model),
-    };
 
     private SiteQuery<T> Sort(string key, bool system, bool descending)
     {
