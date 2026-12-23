@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Mcp;
 using Aronia.Operations.Changesets;
 using Aronia.Plans;
 using Aronia.TestStorage;
@@ -325,5 +326,26 @@ public sealed partial class RemoteMcpTests
         var types = (await EventsAsync(setup)).Select(e => (string?)e["type"]).ToList();
         Assert.Contains("user.passkeyAdded", types);
         Assert.Equal(2, types.Count(t => t == "user.passkeyRemoved"));
+    }
+
+    [Fact]
+    public async Task A_passkey_is_added_with_one_connection_for_operations()
+    {
+        // #441: the ceremony read users and passkeys on a second connection while its operation held one.
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Access:Grants:ola@example.com:Roles:0"] = "editor" }, configure: cms => cms.AddMcp().WithSmallestBudget());
+        var host = setup.Host;
+        using var browser = await ReviewerAsync(setup);
+        using var ola = await SessionClientAsync(setup, browser);
+        var origin = host.Address!.GetLeftPart(UriPartial.Authority);
+        ola.DefaultRequestHeaders.Add("Origin", origin);
+        await using var held = await OneOperationsConnection.HoldAsync(host);
+
+        using var phone = new SoftwarePasskey();
+        var options = (await ola.PostJson("passkeys/options")).Expect(HttpStatusCode.OK).Json["options"]!;
+        // The browser is told which passkeys she has.
+        Assert.Single(options["excludeCredentials"]!.AsArray());
+        (await ola.PostJson("passkeys", new JsonObject { ["credential"] = phone.Create(options.ToJsonString(), origin), ["name"] = "Phone" })).Expect(HttpStatusCode.Created);
+        // The page beside it, which has no operation, still reads on its own.
+        await browser.StepUpAsync(new Uri(host.Address!, "/auth/step-up?return=%2Fadmin%2F"), cancellationToken: Ct);
     }
 }

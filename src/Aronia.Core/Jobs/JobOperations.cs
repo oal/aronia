@@ -119,7 +119,7 @@ internal sealed class ListJobsHandler(JobScheduler scheduler, HostInfo? host = n
     {
         var schedules = await ctx.Platform.GetJobSchedulesAsync(ct).ConfigureAwait(false);
         var latest = await ctx.Platform.GetLatestJobRunsAsync(ct).ConfigureAwait(false);
-        var restored = environment is not null && !await environment.AllowsOutboundAsync(ct).ConfigureAwait(false);
+        var restored = environment is not null && !await environment.AllowsOutboundAsync(ctx.Session, ct).ConfigureAwait(false);
         return new JobList([.. scheduler.Jobs.OrderBy(j => j.Definition.Name, StringComparer.Ordinal).Select(j => JobViews.View(j, schedules, latest.GetValueOrDefault(j.Definition.Name)))],
             scheduler.Options.Enabled && (host?.Roles ?? ["worker"]).Contains("worker", StringComparer.Ordinal), restored);
     }

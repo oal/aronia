@@ -10,15 +10,15 @@ namespace Aronia.Operations.Users;
 /// <summary>
 /// The WebAuthn half of registering a passkey, which needs the request (its origin) and a WebAuthn library:
 /// <c>Aronia.Identity</c> implements it on ASP.NET Core Identity's passkey handler. Without it (no <c>AddIdentity()</c>)
-/// the passkey operations that register answer <c>usage</c>/<c>notSupported</c>.
+/// the passkey operations that register answer <c>usage</c>/<c>notSupported</c>. It reads users and passkeys through the operation's session.
 /// </summary>
 public interface IPasskeyCeremonies
 {
     /// <summary>Creation options for a new passkey of <paramref name="user"/> (JSON, as the browser's <c>navigator.credentials.create</c> takes them) and the state to check the answer with.</summary>
-    Task<(string OptionsJson, string State)> CreationOptionsAsync(UserRow user, CancellationToken cancellationToken);
+    Task<(string OptionsJson, string State)> CreationOptionsAsync(IStorageSession session, UserRow user, CancellationToken cancellationToken);
 
     /// <summary>Checks the browser's answer to the creation options; throws <see cref="UserAccountException"/> when it isn't good.</summary>
-    Task<PasskeyRow> AttestAsync(UserRow user, string credentialJson, string state, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<PasskeyRow> AttestAsync(IStorageSession session, UserRow user, string credentialJson, string state, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>A passkey as the API shows it: never its key material. <c>id</c> is the credential id, base64url.</summary>
@@ -163,7 +163,7 @@ internal sealed class BeginPasskeyRegistrationHandler(IPasskeyCeremonies? ceremo
         var passkeys = PasskeyRules.Ceremonies(ceremonies);
         var methods = await ctx.Session.Identity.GetSignInMethodsAsync(ctx.Actor.Id, ct).ConfigureAwait(false);
         var (session, user) = await PasskeyRules.RequireSessionAsync(ctx, methods.Passkeys, ct).ConfigureAwait(false);
-        var (options, state) = await passkeys.CreationOptionsAsync(user, ct).ConfigureAwait(false);
+        var (options, state) = await passkeys.CreationOptionsAsync(ctx.Session, user, ct).ConfigureAwait(false);
         // Kept on the session (never in the browser) until the answer comes, and used once.
         await ctx.Session.Identity.SetSessionCeremonyAsync(session.Id, PasskeyRules.State(state), ct).ConfigureAwait(false);
         return new PasskeyCreationOptions(JsonNode.Parse(options) as JsonObject ?? []);
@@ -184,7 +184,7 @@ internal sealed class RegisterPasskeyHandler(IPasskeyCeremonies? ceremonies = nu
         PasskeyRow passkey;
         try
         {
-            passkey = await passkeys.AttestAsync(user, op.Credential, state, ctx.Now, ct).ConfigureAwait(false);
+            passkey = await passkeys.AttestAsync(ctx.Session, user, op.Credential, state, ctx.Now, ct).ConfigureAwait(false);
         }
         catch (UserAccountException ex)
         {

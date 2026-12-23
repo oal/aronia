@@ -66,7 +66,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
 
     public async ValueTask<StatisticsCollecting> CollectingAsync(OperationContext ctx, SiteDefinition site, StatisticsCollected collected, CancellationToken ct)
     {
-        var on = await state.IsOnAsync(ct).ConfigureAwait(false);
+        var on = await state.IsOnAsync(ctx.Session, ct).ConfigureAwait(false);
         return new StatisticsCollecting(on, on ? null : state.Enabled ? "restored" : "disabled",
             new StatisticsPart(Options.People, collected.PeopleSince, collected.PeopleLast),
             new StatisticsPart(Options.Search, collected.SearchSince, collected.SearchLast),

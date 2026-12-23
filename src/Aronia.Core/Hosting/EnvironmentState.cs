@@ -93,6 +93,13 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
         return OutboundAllowed;
     }
 
+    /// <summary>
+    /// The same inside an operation, read with its session: another one would wait for a second connection of the pool the operation holds one of.
+    /// What it reads isn't kept, since the session may show what was there before an adoption this process already knows of.
+    /// </summary>
+    public async ValueTask<bool> AllowsOutboundAsync(IStorageSession session, CancellationToken cancellationToken) =>
+        OutboundAllowed || (await session.Platform.GetEnvironmentAsync(cancellationToken).ConfigureAwait(false) is { } stored && !IsAnother(stored));
+
     /// <summary>Reads the database's identity again (what <c>system.status</c> reports: another replica may have adopted it).</summary>
     public async ValueTask RefreshAsync(IStorageSession read, CancellationToken cancellationToken)
     {
@@ -122,8 +129,10 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
     internal void Set(EnvironmentRow stored)
     {
         Stored = stored;
-        Restored = host is not null && (stored.Name != host.Name || stored.Kind != host.Environment);
+        Restored = IsAnother(stored);
     }
+
+    private bool IsAnother(EnvironmentRow stored) => host is not null && (stored.Name != host.Name || stored.Kind != host.Environment);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "This database belongs to another environment ({StoredName}, {StoredKind}, {StoredId}); this host is {Name} ({Kind}). It runs in restored mode: {Consequence}.")]
     private static partial void LogRestored(ILogger logger, string storedName, string storedKind, Guid storedId, string name, string kind, string consequence);

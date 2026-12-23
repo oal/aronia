@@ -2,6 +2,7 @@ using System.Data.Common;
 using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Storage;
 
 namespace Aronia.Statistics;
 
@@ -27,6 +28,9 @@ internal sealed class StatisticsState(StatisticsOptions options, IOptions<Aronia
     /// readers aren't part of.
     /// </summary>
     public async ValueTask<bool> IsOnAsync(CancellationToken ct) => Enabled && await environment.AllowsOutboundAsync(ct).ConfigureAwait(false);
+
+    /// <summary>The same inside an operation, read with its session.</summary>
+    public async ValueTask<bool> IsOnAsync(IStorageSession session, CancellationToken ct) => Enabled && await environment.AllowsOutboundAsync(session, ct).ConfigureAwait(false);
 
     /// <summary>What a failure is called in a log: its type and the database's code, since its message can have a value in it.</summary>
     internal static string Name(Exception ex) => ex is DbException { SqlState: { Length: > 0 } state } ? $"{ex.GetType().Name} {state}" : ex.GetType().Name;

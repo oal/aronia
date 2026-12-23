@@ -35,31 +35,34 @@ internal sealed class AroniaUserStore(IStorage storage) : IUserStore<AroniaIdent
 
     public Task<string?> GetUserNameAsync(AroniaIdentityUser user, CancellationToken cancellationToken) => Task.FromResult<string?>(user.Email ?? user.Id);
 
-    public async Task<AroniaIdentityUser?> FindByIdAsync(string userId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The session of the operation whose ceremony this request runs, which it reads through: a session of its own would wait for a second
+    /// connection of the pool the operation holds one of (#441). Null on the sign-in, invitation and recovery pages, which hold none.
+    /// </summary>
+    public IStorageSession? Session { get; set; }
+
+    private async Task<T> ReadAsync<T>(Func<IIdentityStore, Task<T>> read, CancellationToken cancellationToken)
     {
+        if (Session is { } open)
+        {
+            return await read(open.Identity).ConfigureAwait(false);
+        }
         await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        return await session.Identity.GetUserAsync(userId, cancellationToken).ConfigureAwait(false) is { } user ? AroniaIdentityUser.From(user) : null;
+        return await read(session.Identity).ConfigureAwait(false);
     }
 
-    public async Task<IList<UserPasskeyInfo>> GetPasskeysAsync(AroniaIdentityUser user, CancellationToken cancellationToken)
-    {
-        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        return [.. (await session.Identity.GetPasskeysAsync(user.Id, cancellationToken).ConfigureAwait(false)).Select(Passkeys.ToInfo)];
-    }
+    public Task<AroniaIdentityUser?> FindByIdAsync(string userId, CancellationToken cancellationToken) => ReadAsync(async identity =>
+        await identity.GetUserAsync(userId, cancellationToken).ConfigureAwait(false) is { } user ? AroniaIdentityUser.From(user) : null, cancellationToken);
 
-    public async Task<AroniaIdentityUser?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken)
-    {
-        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        var passkey = await session.Identity.FindPasskeyAsync(credentialId, cancellationToken).ConfigureAwait(false);
-        return passkey is not null && await session.Identity.GetUserAsync(passkey.UserId, cancellationToken).ConfigureAwait(false) is { } user ? AroniaIdentityUser.From(user) : null;
-    }
+    public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(AroniaIdentityUser user, CancellationToken cancellationToken) => ReadAsync<IList<UserPasskeyInfo>>(async identity =>
+        [.. (await identity.GetPasskeysAsync(user.Id, cancellationToken).ConfigureAwait(false)).Select(Passkeys.ToInfo)], cancellationToken);
 
-    public async Task<UserPasskeyInfo?> FindPasskeyAsync(AroniaIdentityUser user, byte[] credentialId, CancellationToken cancellationToken)
-    {
-        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        return await session.Identity.FindPasskeyAsync(credentialId, cancellationToken).ConfigureAwait(false) is { } passkey && passkey.UserId == user.Id
-            ? Passkeys.ToInfo(passkey) : null;
-    }
+    public Task<AroniaIdentityUser?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken) => ReadAsync(async identity =>
+        await identity.FindPasskeyAsync(credentialId, cancellationToken).ConfigureAwait(false) is { } passkey
+            && await identity.GetUserAsync(passkey.UserId, cancellationToken).ConfigureAwait(false) is { } user ? AroniaIdentityUser.From(user) : null, cancellationToken);
+
+    public Task<UserPasskeyInfo?> FindPasskeyAsync(AroniaIdentityUser user, byte[] credentialId, CancellationToken cancellationToken) => ReadAsync(async identity =>
+        await identity.FindPasskeyAsync(credentialId, cancellationToken).ConfigureAwait(false) is { } passkey && passkey.UserId == user.Id ? Passkeys.ToInfo(passkey) : null, cancellationToken);
 
     // Writes go through the domain core, never through Identity's UserManager.
 
@@ -210,8 +213,25 @@ internal sealed class HttpPasskeyCeremonies(IHttpContextAccessor accessor, IOpti
             ? accessor.HttpContext ?? throw Aronia.Problems.Fail.Usage(Aronia.Problems.UsageReason.NotSupported, "Passkeys are registered from a browser, on the host's pages.")
             : throw Aronia.Problems.Fail.Usage(Aronia.Problems.UsageReason.NotSupported, "This host has no built-in users (Aronia:Identity:BuiltInUsers), so nobody registers passkeys here.");
 
-    public Task<(string OptionsJson, string State)> CreationOptionsAsync(UserRow user, CancellationToken cancellationToken) => Passkeys.CreationOptionsAsync(Context, user);
+    public Task<(string OptionsJson, string State)> CreationOptionsAsync(IStorageSession session, UserRow user, CancellationToken cancellationToken) =>
+        RunAsync(session, context => Passkeys.CreationOptionsAsync(context, user));
 
-    public Task<PasskeyRow> AttestAsync(UserRow user, string credentialJson, string state, DateTimeOffset now, CancellationToken cancellationToken) =>
-        Passkeys.AttestAsync(Context, user, credentialJson, state, now);
+    public Task<PasskeyRow> AttestAsync(IStorageSession session, UserRow user, string credentialJson, string state, DateTimeOffset now, CancellationToken cancellationToken) =>
+        RunAsync(session, context => Passkeys.AttestAsync(context, user, credentialJson, state, now));
+
+    /// <summary>Runs a ceremony with the request's user store (the one the passkey handler gets too) reading through the operation's session.</summary>
+    private async Task<T> RunAsync<T>(IStorageSession session, Func<HttpContext, Task<T>> ceremony)
+    {
+        var context = Context;
+        var store = (AroniaUserStore)context.RequestServices.GetRequiredService<IUserStore<AroniaIdentityUser>>();
+        store.Session = session;
+        try
+        {
+            return await ceremony(context).ConfigureAwait(false);
+        }
+        finally
+        {
+            store.Session = null;
+        }
+    }
 }

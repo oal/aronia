@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Aronia.Hosting;
 using Aronia.Jobs;
 using Aronia.Operations;
+using Aronia.Statistics;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -236,6 +237,41 @@ public sealed class RestoredModeTests
             Assert.Equal("no", (await host.ExecuteAsync(new GetSystemStatus())).Restored);
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhooks WHERE enabled"));
             Assert.NotEqual("failed", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.job_runs WHERE id = $1", run.Id));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Operations_on_a_restored_database_read_its_environment_on_their_own_connection()
+    {
+        // #441: jobs.list, handlers.list and the statistics waited for a second connection to see whether the database was adopted meanwhile.
+        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics().WithSmallestBudget(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Statistics:Enabled"] = "true" });
+        try
+        {
+            await RestoreFromProductionAsync(host, Guid.CreateVersion7());
+            host = await host.RestartAsync();
+            await using (await OneOperationsConnection.HoldAsync(host))
+            {
+                foreach (var path in new[] { "jobs", "handlers" })
+                {
+                    // Each reads it when it is due again.
+                    host.Clock.Advance(TimeSpan.FromMinutes(1));
+                    Assert.True((bool)(await host.Authoring.GetJson(path)).Expect(HttpStatusCode.OK).Json["restored"]!);
+                }
+                foreach (var path in new[] { "statistics/site?site=main", "statistics/findings?site=main" })
+                {
+                    host.Clock.Advance(TimeSpan.FromMinutes(1));
+                    Assert.Equal("restored", (string?)(await host.Authoring.GetJson(path)).Expect(HttpStatusCode.OK).Json["collecting"]!["off"]);
+                }
+            }
+
+            // Another replica adopts the database: an operation says so at once.
+            await Database.ExecuteAsync(host, "UPDATE aronia.environment SET name = 'development', kind = 'development'");
+            Assert.False((bool)(await host.Authoring.GetJson("jobs")).Expect(HttpStatusCode.OK).Json["restored"]!);
         }
         finally
         {
