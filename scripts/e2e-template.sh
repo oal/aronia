@@ -409,7 +409,9 @@ razor_pass() {
   sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$project/Acme.Web.Model/StarterModel.cs"
   sed -i 's/site: main/site: shop/g' "$project/seed/plan.yaml"
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
-  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --text) >"$WORK/dev-razor-reset.log" 2>&1 &
+  reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
+  [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
+  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --confirm "$reset_token" --text) >"$WORK/dev-razor-reset.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
     curl -fsS -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
@@ -828,7 +830,9 @@ sed -i 's/Types = \["page"\]/Types = ["article"]/' "$PROJECT/Example.Cms/Reactio
 sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
 sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
 for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
-(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --text) >"$WORK/dev-reset.log" 2>&1 &
+reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --dry-run --json) | json '$.meta.confirmToken')"
+[[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token"
+(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
   curl -fsS -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
