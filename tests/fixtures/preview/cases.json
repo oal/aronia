@@ -115,6 +115,10 @@
       "path": "/.well-known/a..b/...?c=/../d#/./e"
     },
     {
+      "value": "/a#/../b",
+      "path": "/a#/../b"
+    },
+    {
       "value": "/å?b=c#d",
       "path": "/å?b=c#d"
     }

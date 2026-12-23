@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using Aronia.Mcp;
 using Aronia.Testing;
 
@@ -195,31 +198,152 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
-    public async Task A_session_with_a_request_running_is_never_ended_for_another()
+    public async Task A_session_with_only_an_event_stream_open_makes_room_after_the_idle_ones()
     {
-        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "2" });
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "3" });
         var token = await TokenOfAsync(setup);
-        var (first, second) = (await SessionAsync(setup, token), await SessionAsync(setup, token));
+        var (first, second, idle) = (await SessionAsync(setup, token), await SessionAsync(setup, token), await SessionAsync(setup, token));
         using var http = new HttpClient();
-
-        // Each client listens on its session's event stream.
         var listening = new List<HttpResponseMessage>();
         foreach (var session in new[] { first, second })
         {
             listening.Add(await http.SendAsync(McpRequest(setup, token, null, session, HttpMethod.Get), HttpCompletionOption.ResponseHeadersRead, Ct));
             Assert.Equal(HttpStatusCode.OK, listening[^1].StatusCode);
         }
+
+        // The idle one first, though it was used last.
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, idle));
+        var third = await SessionAsync(setup, token);
+        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, token, idle));
+        listening.Add(await http.SendAsync(McpRequest(setup, token, null, third, HttpMethod.Get), HttpCompletionOption.ResponseHeadersRead, Ct));
+
+        // Then the one with a stream that was used longest ago: its client may be long gone.
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, first));
+        var fourth = await SessionAsync(setup, token);
+        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, token, second));
+        foreach (var session in new[] { first, third, fourth })
+        {
+            Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, session));
+        }
+        listening.ForEach(l => l.Dispose());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_session_that_waits_for_the_persons_answer_is_never_ended_for_another(bool dropped)
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:MaxSessionsPerPerson"] = "1" }, configure: cms => cms.AddMcp(mcp => mcp.WithTools<AskingTools>()));
+        var token = await TokenOfAsync(setup);
+        var session = (await McpAsync(setup, token, Initialize(capabilities: """{"elicitation":{"form":{}}}"""))).Session!;
+        using var http = new HttpClient();
+        using var listening = await http.SendAsync(McpRequest(setup, token, null, session, HttpMethod.Get), HttpCompletionOption.ResponseHeadersRead, Ct);
+        using var asking = await http.SendAsync(McpRequest(setup, token, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{}}}""", session), HttpCompletionOption.ResponseHeadersRead, Ct);
+        using var reader = new StreamReader(await asking.Content.ReadAsStreamAsync(Ct));
+        string? line;
+        do
+        {
+            line = await reader.ReadLineAsync(Ct);
+            Assert.NotNull(line);
+        }
+        while (!line.Contains("elicitation/create", StringComparison.Ordinal));
+        if (dropped)
+        {
+            // The call's connection is lost; the call still waits for the answer, which comes in a message of its own.
+            asking.Dispose();
+            await Task.Delay(300, Ct);
+        }
+
         var refused = await McpAsync(setup, token, Initialize());
         Assert.Equal((HttpStatusCode.TooManyRequests, null), (refused.Status, refused.Session));
         Assert.Equal("tooManySessions", (string?)JsonNode.Parse(refused.Text)!["reason"]);
-        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, first));
 
-        // The first client goes away without a word: its session is idle once the host sees that, and makes room.
-        listening[0].Dispose();
+        var id = JsonNode.Parse(line["data: ".Length..])!["id"]!.ToJsonString();
+        Assert.Equal(HttpStatusCode.Accepted, (await McpAsync(setup, token, $$$$$"""{"jsonrpc":"2.0","id":{{{{{id}}}}},"result":{"action":"decline"}}""", session)).Status);
+        // Answered: nothing of it runs, so it makes room.
         await UntilAsync(async () => (await McpAsync(setup, token, Initialize())).Status == HttpStatusCode.OK);
-        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, token, first));
-        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, second));
-        listening[1].Dispose();
+        Assert.Equal(HttpStatusCode.NotFound, await PingAsync(setup, token, session));
+    }
+
+    [Fact]
+    public async Task Only_the_callers_own_session_takes_a_large_message()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Access:Grants:ola@example.com:Roles:0"] = "viewer" });
+        var kari = await TokenOfAsync(setup);
+        setup.Oidc.User = new FakeOidcUser("ola-0001", "ola@example.com", "Ola Nordmann");
+        var ola = await TokenOfAsync(setup);
+        var (own, ended) = (await SessionAsync(setup, kari), await SessionAsync(setup, kari));
+        Assert.Equal(HttpStatusCode.OK, (await McpAsync(setup, kari, null, ended, HttpMethod.Delete)).Status);
+
+        // Answered by the length alone, before anything of the message arrives; with the 404 that has a client start a new session.
+        Assert.StartsWith("HTTP/1.1 404", await AnnounceAsync(setup, kari, ended), StringComparison.Ordinal);
+        Assert.StartsWith("HTTP/1.1 404", await AnnounceAsync(setup, kari, "made-up"), StringComparison.Ordinal);
+        Assert.StartsWith("HTTP/1.1 404", await AnnounceAsync(setup, ola, own), StringComparison.Ordinal);
+        Assert.StartsWith("HTTP/1.1 400", await AnnounceAsync(setup, kari, null), StringComparison.Ordinal);
+        Assert.Null(await AnnounceAsync(setup, kari, own, seconds: 2));
+
+        // Without a length, once it is over the small limit.
+        var large = $$$$$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{"a":"{{{{{new string('x', Envelope)}}}}}"}}}""";
+        var gone = await McpAsync(setup, kari, large, ended, chunked: true);
+        Assert.Equal((HttpStatusCode.NotFound, -32001), (gone.Status, (int?)JsonNode.Parse(gone.Text)!["error"]!["code"]));
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, kari, own));
+    }
+
+    /// <summary>The status line that answers a message of which only the headers (16 MiB announced) and one byte are sent; null when there is none yet.</summary>
+    private static async Task<string?> AnnounceAsync(Setup setup, string token, string? session, int seconds = 20)
+    {
+        var address = setup.Host.Address!;
+        using var client = new System.Net.Sockets.TcpClient();
+        await client.ConnectAsync(address.Host, address.Port, Ct);
+        var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"POST /mcp HTTP/1.1\r\nHost: {address.Authority}\r\nAuthorization: Bearer {token}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n" +
+            (session is null ? "" : $"Mcp-Session-Id: {session}\r\n") + $"Content-Length: {16 * 1024 * 1024}\r\n\r\n{{"), Ct);
+        using var reader = new StreamReader(stream);
+        var line = reader.ReadLineAsync(Ct).AsTask();
+        return await Task.WhenAny(line, Task.Delay(TimeSpan.FromSeconds(seconds), Ct)) == line ? await line : null;
+    }
+
+    [Fact]
+    public async Task A_message_takes_the_memory_of_what_has_arrived_of_it()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Headers["Mcp-Session-Id"] = "own";
+        context.Request.ContentLength = 16 * 1024 * 1024;
+        var body = new OneByte();
+        context.Request.Body = body;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        await Assert.ThrowsAsync<IOException>(() => McpMessages.CheckAsync(context, 32 * 1024 * 1024, own: true));
+        Assert.InRange(body.Allocated - before, 0, 1024 * 1024);
+    }
+
+    /// <summary>A body whose client sends one byte and goes; notes what had been allocated by then.</summary>
+    private sealed class OneByte : MemoryStream
+    {
+        private bool _sent;
+
+        public long Allocated { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_sent)
+            {
+                Allocated = GC.GetAllocatedBytesForCurrentThread();
+                throw new IOException("The client is gone.");
+            }
+            _sent = true;
+            buffer.Span[0] = (byte)'{';
+            return ValueTask.FromResult(1);
+        }
+    }
+
+    [McpServerToolType]
+    public sealed class AskingTools
+    {
+        [McpServerTool(Name = "ask")]
+        public static async Task<string> AskAsync(McpServer server, CancellationToken cancellationToken) =>
+            (await server.ElicitAsync(new ElicitRequestParams { Message = "Go on?", RequestedSchema = new ElicitRequestParams.RequestSchema() }, cancellationToken)).Action;
     }
 
     [Fact]

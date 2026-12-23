@@ -15,4 +15,7 @@
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
 </Project>

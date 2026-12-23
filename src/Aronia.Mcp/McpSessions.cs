@@ -6,7 +6,7 @@ using Aronia.Problems;
 
 namespace Aronia.Mcp;
 
-/// <summary>One MCP session: whose it is and whether a request of it runs. Changed under <see cref="McpSessions"/>' lock only.</summary>
+/// <summary>One MCP session: whose it is and what of it runs. Changed under <see cref="McpSessions"/>' lock only.</summary>
 internal sealed class McpSession(string person, string user, ClaimsPrincipal principal)
 {
     public string Person { get; } = person;
@@ -18,10 +18,16 @@ internal sealed class McpSession(string person, string user, ClaimsPrincipal pri
 
     public string? Id { get; set; }
 
-    /// <summary>The requests of it that run now, an open event stream included, as the SDK counts them.</summary>
+    /// <summary>
+    /// The requests and tool calls of it that run now. A call goes on, and may wait for the person's answer, after its request's
+    /// connection is lost, so it counts by itself too.
+    /// </summary>
     public int Running { get; set; }
 
-    /// <summary>When it was last used, as a count of uses.</summary>
+    /// <summary>Its open event streams (<c>GET</c>): they say that a client was there, not that it still is.</summary>
+    public int Streams { get; set; }
+
+    /// <summary>When it was last used, as a count of uses; a stream counts when it opens.</summary>
     public long LastUsed { get; set; }
 
     /// <summary>Completes once it has ended to make room for another; null while it goes on.</summary>
@@ -31,7 +37,8 @@ internal sealed class McpSession(string person, string user, ClaimsPrincipal pri
 /// <summary>
 /// The MCP sessions of this process by person (docs/spec/08-agents.md#sessions): each has at most
 /// <see cref="AroniaMcpOptions.MaxSessionsPerPerson"/>, over all their clients. One more ends the person's own that was idle
-/// longest, never one with a request running and never another person's. The SDK keeps the sessions and ends idle ones by
+/// longest, else the one used longest ago that has only an event stream open; never one with a request or a tool call running,
+/// and never another person's. The SDK keeps the sessions and ends idle ones by
 /// itself; one that is ended here goes as a client's own <c>DELETE</c> does, so its id is then answered 404.
 /// </summary>
 internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
@@ -48,9 +55,9 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
 
     /// <summary>
     /// Counts a request of a session as running, until <see cref="Leave"/>. A session that is being ended is waited for, so the
-    /// SDK then says that it is gone. An id that isn't the caller's session is the SDK's to answer.
+    /// SDK then says that it is gone. False for an id that isn't the caller's session, which is the SDK's to answer.
     /// </summary>
-    public async Task EnterAsync(HttpContext context, string user)
+    public async Task<bool> EnterAsync(HttpContext context, string user)
     {
         var id = context.Request.Headers["Mcp-Session-Id"].ToString();
         Task? ending;
@@ -58,18 +65,56 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
         {
             if (id.Length == 0 || !_byId.TryGetValue(id, out var session) || session.User != user)
             {
-                return;
+                return false;
             }
             ending = session.Ending?.Task;
             if (ending is null)
             {
-                Use(session);
+                if (HttpMethods.IsGet(context.Request.Method))
+                {
+                    session.Streams++;
+                    session.LastUsed = ++_uses;
+                }
+                else
+                {
+                    Use(session);
+                }
                 context.Items[Item] = session;
+                return true;
             }
         }
-        if (ending is not null)
+        await ending.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+        return false;
+    }
+
+    /// <summary>Counts a tool call of a session as running until it is done, whatever becomes of its request.</summary>
+    public async ValueTask<T> CallAsync<T>(string? id, Func<ValueTask<T>> call)
+    {
+        McpSession? session;
+        lock (_gate)
         {
-            await ending.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+            if (id is not null && _byId.TryGetValue(id, out session))
+            {
+                Use(session);
+            }
+            else
+            {
+                session = null;
+            }
+        }
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                lock (_gate)
+                {
+                    Done(session);
+                }
+            }
         }
     }
 
@@ -80,8 +125,15 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
         {
             lock (_gate)
             {
-                session.Running--;
-                session.LastUsed = ++_uses;
+                if (HttpMethods.IsGet(context.Request.Method))
+                {
+                    // Not a use: a stream often closes because its client has been gone for a while.
+                    session.Streams--;
+                }
+                else
+                {
+                    Done(session);
+                }
                 if (session.Id is null)
                 {
                     Remove(session);
@@ -92,7 +144,8 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
 
     /// <summary>
     /// Takes a place for the session the request starts, which the SDK is about to make. At the limit the person's own idle
-    /// session used longest ago ends first; with none idle the new one is refused.
+    /// session used longest ago ends first, then the one with only an event stream open; with a request running in each the new
+    /// one is refused.
     /// </summary>
     public async Task StartAsync(HttpContext context, string person, string user)
     {
@@ -112,7 +165,7 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
                     context.Items[Item] = session;
                     return;
                 }
-                oldest = own.Where(s => s is { Running: 0, Ending: null }).MinBy(s => s.LastUsed);
+                oldest = own.Where(s => s is { Running: 0, Ending: null }).MinBy(s => (s.Streams > 0, s.LastUsed));
                 if (oldest is not null)
                 {
                     oldest.Ending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -133,8 +186,8 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
             else
             {
                 throw Fail.RateLimited(RateLimitedReason.TooManySessions,
-                    $"You have {limit} MCP sessions, each with a request running or its event stream open (Aronia:Mcp:MaxSessionsPerPerson).",
-                    "Close an assistant you don't use, then connect again.");
+                    $"You have {limit} MCP sessions, each with a request running (Aronia:Mcp:MaxSessionsPerPerson).",
+                    "Wait for one to finish or answer what it asks, then connect again.");
             }
         }
     }
@@ -196,6 +249,12 @@ internal sealed class McpSessions(IOptions<AroniaMcpOptions> options)
     private void Use(McpSession session)
     {
         session.Running++;
+        session.LastUsed = ++_uses;
+    }
+
+    private void Done(McpSession session)
+    {
+        session.Running--;
         session.LastUsed = ++_uses;
     }
 

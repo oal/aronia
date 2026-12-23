@@ -17,22 +17,25 @@ internal static class McpMessages
 
     /// <summary>
     /// Refuses a message larger than <paramref name="most"/>, or one with more than <see cref="MaxEnvelopeBytes"/> beside a tool
-    /// call's arguments. The request's body is read into memory only where its size doesn't already say it is small.
+    /// call's arguments. Only the caller's own session (<paramref name="own"/>) takes a larger one than that: false for one that
+    /// names another, which is as good as gone. The body is read into memory only where its size doesn't already say it is
+    /// small, and takes the memory of what has arrived, never of what was announced.
     /// </summary>
-    public static async Task CheckAsync(HttpContext context, int most)
+    public static async Task<bool> CheckAsync(HttpContext context, int most, bool own)
     {
         var request = context.Request;
         if (!HttpMethods.IsPost(request.Method) || request.ContentLength <= MaxEnvelopeBytes)
         {
-            return;
+            return true;
         }
-        // Only a call in a session may be larger: without one the message can only start one.
-        var limit = request.Headers["Mcp-Session-Id"].Count == 0 ? MaxEnvelopeBytes : most;
+        var limit = own ? most : MaxEnvelopeBytes;
+        // Without a session the message can only start one.
+        var gone = !own && request.Headers["Mcp-Session-Id"].ToString().Length > 0;
         if (request.ContentLength > limit)
         {
-            throw TooLarge(limit);
+            return gone ? false : throw TooLarge(limit);
         }
-        var body = new MemoryStream((int)(request.ContentLength ?? 0));
+        var body = new MemoryStream();
         context.Response.RegisterForDispose(body);
         var chunk = new byte[16 * 1024];
         int read;
@@ -41,7 +44,7 @@ internal static class McpMessages
             body.Write(chunk, 0, read);
             if (body.Length > limit)
             {
-                throw TooLarge(limit);
+                return gone ? false : throw TooLarge(limit);
             }
         }
         if (body.Length > MaxEnvelopeBytes && body.Length - ArgumentBytes(body.GetBuffer().AsSpan(0, (int)body.Length)) > MaxEnvelopeBytes)
@@ -51,6 +54,7 @@ internal static class McpMessages
         }
         body.Position = 0;
         request.Body = body;
+        return true;
     }
 
     /// <summary>The bytes of a tool call's <c>params.arguments</c>; 0 for any other message, and for one that isn't well formed, which the SDK refuses.</summary>

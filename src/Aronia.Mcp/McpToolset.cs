@@ -29,8 +29,8 @@ public sealed class AroniaMcpOptions
     public TimeSpan SessionIdleTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>
-    /// How many sessions one person may have, over all their clients. One more ends their own that was idle longest; where none is
-    /// idle, it is refused (429, <c>tooManySessions</c>).
+    /// How many sessions one person may have, over all their clients. One more ends their own that was idle longest, else one
+    /// with only an event stream open; with a request running in each, it is refused (429, <c>tooManySessions</c>).
     /// </summary>
     public int MaxSessionsPerPerson { get; set; } = 50;
 }

@@ -103,7 +103,7 @@ public static class McpBuilderExtensions
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => (request, cancellationToken) =>
                 request.Items.TryGetValue(MalformedItem, out var problem)
                     ? ValueTask.FromResult(McpToolset.BadInput((string)problem!))
-                    : next(request, cancellationToken)))
+                    : request.Services!.GetRequiredService<McpSessions>().CallAsync(request.Server.SessionId, () => next(request, cancellationToken))))
             .WithListToolsHandler((request, _) =>
                 ValueTask.FromResult(new ListToolsResult { Tools = [.. request.Services!.GetRequiredService<McpToolset>().Tools] }))
             .WithCallToolHandler(async (request, cancellationToken) =>
@@ -264,8 +264,15 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         var sessions = context.RequestServices.GetRequiredService<McpSessions>();
         try
         {
-            await McpMessages.CheckAsync(context, context.RequestServices.GetRequiredService<McpToolset>().MaxMessageBytes).ConfigureAwait(false);
-            await sessions.EnterAsync(context, UserOf(actor)).ConfigureAwait(false);
+            var own = await sessions.EnterAsync(context, UserOf(actor)).ConfigureAwait(false);
+            if (!await McpMessages.CheckAsync(context, context.RequestServices.GetRequiredService<McpToolset>().MaxMessageBytes, own).ConfigureAwait(false))
+            {
+                // As the SDK answers a small message to a session that has ended, so the client starts a new one.
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync("""{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Session not found"}}""", context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
             await inner(context).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!context.Response.HasStarted)
