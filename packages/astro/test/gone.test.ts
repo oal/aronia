@@ -94,6 +94,7 @@ describe("a static Astro build with a prerendered 404 page", () => {
       expect(after).not.toContain("ERROR");
       expect(after).not.toContain("Unexpectedly unable");
       expect(after).not.toContain("Call rewriting");
+      expect(after).not.toContain("the 404 page failed");
     } finally {
       await stop(child);
     }
