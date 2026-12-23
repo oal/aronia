@@ -295,8 +295,9 @@ internal static class Publisher
 
         await Publishing.CheckUniqueAsync(ctx, state, after, ct).ConfigureAwait(false);
         await Publishing.CheckTermParentAsync(state, after, ct).ConfigureAwait(false);
-        await Publishing.CheckRequiredReferencesAsync(ctx, state, after, ct).ConfigureAwait(false);
-        await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, ct).ConfigureAwait(false);
+        var required = Publishing.RequiredReferences(ctx, after, state.LiveKeys(after));
+        await Publishing.CheckRequiredReferencesAsync(ctx, state, after, required, ct).ConfigureAwait(false);
+        await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);
 
         var liveBefore = state.LiveKeys(before);
         var liveAfter = state.LiveKeys(after);

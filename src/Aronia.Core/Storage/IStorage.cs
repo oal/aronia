@@ -354,7 +354,7 @@ public interface IContentStore
     /// <summary>Removes a part's lease row in a layer.</summary>
     ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
 
-    /// <summary>Every draft in a changeset, by entry and locale.</summary>
+    /// <summary>Every draft in a changeset, by entry and locale. <c>Data</c> has only the fields it changes (<c>ChangedFields</c>).</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken cancellationToken);
 
     ValueTask<IReadOnlyList<VersionRow>> GetVersionsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
@@ -871,7 +871,7 @@ public interface IContentStore
     /// <summary>The review histories of several changesets (a list's page: one query), each oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
 
-    /// <summary>The drafts of several changesets (a list's page: one query), by changeset, entry and locale.</summary>
+    /// <summary>The drafts of several changesets (a list's page: one query), by changeset, entry and locale, with only the fields each changes.</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
 
     /// <summary>The structural changes of several changesets (a list's page: one query).</summary>

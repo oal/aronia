@@ -72,9 +72,9 @@ internal static class Sql
     public static DateTimeOffset? GetTimeOrNull(this NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
 
-    public static JsonObject GetObject(this NpgsqlDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsObject();
+    public static JsonObject GetObject(this NpgsqlDataReader reader, int ordinal) => JsonNode.Parse(reader.GetFieldValue<byte[]>(ordinal))!.AsObject();
 
-    public static JsonArray GetArray(this NpgsqlDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsArray();
+    public static JsonArray GetArray(this NpgsqlDataReader reader, int ordinal) => JsonNode.Parse(reader.GetFieldValue<byte[]>(ordinal))!.AsArray();
 
     public static ActorRef GetActor(this NpgsqlDataReader reader, int ordinal) =>
         JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.ActorRef)!;
