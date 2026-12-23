@@ -339,7 +339,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         var type = loaded.Type;
         var entry = loaded.Entry;
         var readLocale = locale ?? EntryLoader.DefaultLocale(ctx.Schema, entry.SiteId);
-        var url = type.IsPage && entry.SiteId is { } siteId ? routes.FirstOrDefault(r => r.SiteId == siteId && r.Locale == readLocale)?.Path : null;
+        var path = type.IsPage && entry.SiteId is { } siteId ? routes.FirstOrDefault(r => r.SiteId == siteId && r.Locale == readLocale)?.Path : null;
+        var url = path == DraftProjection.NoPath ? null : path;
         var locales = loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Order(StringComparer.Ordinal).ToList();
         IReadOnlyList<EntryLocaleStatus> statuses = type.HasVariants
             ? [.. locales.Select(l => new EntryLocaleStatus(l, StatusIn(loaded, l)))]

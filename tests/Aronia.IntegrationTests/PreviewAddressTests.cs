@@ -23,6 +23,10 @@ public sealed class PreviewAddressTests
         return reply.Status == HttpStatusCode.OK && (string?)reply.Json["kind"] == "entry" ? (string?)reply.Json["entry"]!["id"] : null;
     }
 
+    /// <summary>A page's own <c>sys.url</c> in the layer's preview.</summary>
+    private static async Task<string?> UrlAsync(AroniaTestHost host, string token, string page) =>
+        (string?)(await host.Query.GetJson($"entries/{page}?site=main", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["sys"]!["url"];
+
     private static async Task<string?> LayerAsync(AroniaTestHost host, bool shared) => shared ? null : await Cs.CreateAsync(host);
 
     private static JsonObject In(JsonObject body, string? changeset) => changeset is null ? body : body.With("changeset", changeset);
@@ -32,6 +36,95 @@ public sealed class PreviewAddressTests
         (how == "undo" ? await Cs.PatchAsync(host, entry, layer, undo)
             : layer is null ? await host.Authoring.PostConfirmed($"entries/{entry}/drafts/discard", new JsonObject { ["target"] = "shared" })
             : await host.Authoring.PostJson($"entries/{entry}/drafts/discard", new JsonObject { ["changeset"] = layer })).Expect(HttpStatusCode.OK);
+
+    /// <summary>A page whose slug a layer clears has no address there, and nor has any page below it, until it has a slug again (#425).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_without_a_slug_in_a_layer_has_no_address_there_nor_have_those_below_it(bool shared)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var setup = await Routes.PageAsync(host, "setup", guides);
+        await Routes.SettingsAsync(host, setup);
+        var layer = await LayerAsync(host, shared);
+        var child = await Entries.CreateAsync(host, In(Entries.LandingPage("child", "Child", "main", guides), layer));
+        var deeper = await Entries.CreateAsync(host, In(Entries.LandingPage("deeper", "Deeper", "main", setup), layer));
+        var pages = new[] { (guides, ""), (setup, "/setup"), (child, "/child"), (deeper, "/setup/deeper") };
+        // What the preview's tree, a reference to a page in it (the settings' to setup) and the admin's tree say of the addresses.
+        async Task<Dictionary<string, string?>> TreeAsync(string token) =>
+            (await host.Query.GetJson("sites/main/tree?depth=3", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+                .ToDictionary(i => (string)i!["id"]!, i => (string?)i!["sys"]!["url"]);
+        async Task<string?> StubAsync(string token) =>
+            (string?)(await host.Query.GetJson("sites/main/singletons/settings", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["fields"]!["newsPage"]!["sys"]!["url"];
+        async Task<Dictionary<string, string?>> AdminTreeAsync() =>
+            (await host.Authoring.GetJson("sites/main/tree?depth=3" + (layer is null ? "" : $"&changeset={layer}"))).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+                .ToDictionary(i => (string)i!["id"]!, i => (string?)i!["url"]);
+
+        (await Cs.PatchAsync(host, guides, layer, new JsonObject { ["slug"] = null })).Expect(HttpStatusCode.OK);
+
+        var above = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, guides, above, new JsonObject { ["heading"] = "Above" })).Expect(HttpStatusCode.OK);
+        var stack = layer is null ? await PreviewTests.PreviewTokenAsync(host, "main", shared: true, above) : await PreviewTests.PreviewTokenAsync(host, "main", shared: false, layer, above);
+        foreach (var token in new[] { await TokenAsync(host, layer), stack })
+        {
+            foreach (var (page, below) in pages)
+            {
+                Assert.Null(await AtAsync(host, token, "/guides" + below));
+            }
+            var tree = await TreeAsync(token);
+            foreach (var (page, _) in pages)
+            {
+                Assert.Null(await UrlAsync(host, token, page));
+                Assert.Null(tree[page]);
+            }
+            Assert.Null(await StubAsync(token));
+        }
+        var admin = await AdminTreeAsync();
+        Assert.All(pages, p => Assert.Null(admin[p.Item1]));
+        // Published, nothing changed.
+        Assert.Equal("/guides/setup", (string?)(await host.Query.GetJson($"entries/{setup}?site=main")).Json["sys"]!["url"]);
+
+        (await Routes.SlugAsync(host, guides, "manuals", layer)).Expect(HttpStatusCode.OK);
+        foreach (var token in new[] { await TokenAsync(host, layer), stack })
+        {
+            foreach (var (page, below) in pages)
+            {
+                Assert.Equal(page, await AtAsync(host, token, "/manuals" + below));
+            }
+            Assert.Equal("/manuals/setup", await StubAsync(token));
+        }
+        admin = await AdminTreeAsync();
+        Assert.All(pages, p => Assert.Equal("/manuals" + p.Item2, admin[p.Item1]));
+    }
+
+    /// <summary>
+    /// A page one layer moves out from below a page whose slug another clears keeps its address in a stack of both, and so do the
+    /// pages below it that neither drafts, whichever layer is on top (#425).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pages_moved_out_from_below_one_without_a_slug_keep_their_addresses_in_a_stack(bool clearOnTop)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var other = await Routes.PageAsync(host, "other", root);
+        var setup = await Routes.PageAsync(host, "setup", guides);
+        var deep = await Routes.PageAsync(host, "deep", setup);
+        var move = await Cs.CreateAsync(host);
+        var clear = await Cs.CreateAsync(host);
+        (await Routes.MoveAsync(host, setup, new JsonObject { ["parent"] = other, ["changeset"] = move })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, guides, clear, new JsonObject { ["slug"] = null })).Expect(HttpStatusCode.OK);
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, clearOnTop ? [move, clear] : [clear, move]);
+        Assert.Equal(setup, await AtAsync(host, token, "/other/setup"));
+        Assert.Equal(deep, await AtAsync(host, token, "/other/setup/deep"));
+        Assert.Equal("/other/setup/deep", await UrlAsync(host, token, deep));
+        Assert.Null(await UrlAsync(host, token, guides));
+    }
 
     [Theory]
     [InlineData(true, "discard")]
@@ -123,6 +216,10 @@ public sealed class PreviewAddressTests
         Assert.Null(await AtAsync(host, token, "/news/2027/told"));
         Assert.Null(await AtAsync(host, token, "/news/2027/drafted"));
         Assert.Null(await AtAsync(host, token, "/news/2027/later"));
+        // Nor does their own URL say they have (#439).
+        Assert.Null(await UrlAsync(host, token, story));
+        Assert.Null(await UrlAsync(host, token, drafted));
+        Assert.Equal("/news", await UrlAsync(host, token, news));
         // Published, nothing changed.
         Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/2027/told"));
 

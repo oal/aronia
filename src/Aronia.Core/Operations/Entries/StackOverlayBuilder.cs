@@ -93,7 +93,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         /// <summary>The parents, in the stack, of the pages looked at that the overlay doesn't merge.</summary>
         private readonly Dictionary<Guid, Guid?> _parents = [];
 
-        /// <summary>The slugs, by locale, of the pages looked at that a layer drafts without an address of its own.</summary>
+        /// <summary>The slugs, by locale, of the pages looked at that the layers alone give no address.</summary>
         private readonly Dictionary<(string Locale, Guid Entry), string> _slugs = [];
 
         /// <summary>The paths, in the stack, of the pages looked at that the overlay doesn't merge.</summary>
@@ -139,7 +139,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 
         /// <summary>
         /// Reads what the paths of some pages in the stack are worked out from: the routes the layers alone give them (and
-        /// <paramref name="more"/>), and the slugs of those a layer drafts without giving them one.
+        /// <paramref name="more"/>), and the slugs of those the layers alone give none.
         /// </summary>
         private async ValueTask LookAtAsync(IReadOnlyCollection<StackPageRow> pages, IReadOnlyCollection<Guid> more, CancellationToken ct)
         {
@@ -148,12 +148,12 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             {
                 _naive[(route.Locale, route.EntryId)] = route.Path;
             }
-            // An undrafted page has a route wherever it has a document.
-            var unrouted = added.Where(p => p.Drafted && site.Locales.Any(l => !_naive.ContainsKey((l, p.EntryId)))).Select(p => p.EntryId).ToList();
+            // Also pages no layer drafts: one that clears the slug of a page above them leaves them without an address.
+            var unrouted = added.Where(p => site.Locales.Any(l => !_naive.ContainsKey((l, p.EntryId)))).Select(p => p.EntryId).ToList();
             foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, unrouted, site.Locales, ct, Cut(ctx.Schema.Types.Where(t => t.IsTreePage), ["slug"]))
                 .ConfigureAwait(false))
             {
-                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document.DocumentJson)["slug"] is { } slug)
+                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document.DocumentJson)["slug"] is { Length: > 0 } slug)
                 {
                     _slugs[(document.Locale, document.EntryId)] = slug;
                 }
@@ -326,7 +326,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                 {
                     continue;
                 }
-                var route = routes.FirstOrDefault(r => r.Locale == document.Locale && r.Kind == RouteRow.Canonical);
+                var route = routes.FirstOrDefault(r => r.Locale == document.Locale && r.Kind == RouteRow.Canonical && r.Path != DraftProjection.NoPath);
                 string? anchorPath = null;
                 if (route?.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal))
                 {
