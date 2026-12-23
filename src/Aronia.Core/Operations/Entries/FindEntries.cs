@@ -214,7 +214,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             SiteId = op.Site,
             ReadableSites = ctx.Actor.ReadableSites,
             Deleted = deleted,
-            TitlePattern = pattern,
+            TitlePatterns = pattern is null ? null : [pattern],
             Status = op.Status is EntryFindStatuses.Deleted ? null : op.Status,
             Locale = op.Locale,
             VariantTypes = [.. ctx.Schema.Types.Where(t => t.HasVariants).Select(t => t.Key)],
@@ -384,7 +384,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         return !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published;
     }
 
-    private static string Escape(string text) =>
+    internal static string Escape(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 
     /// <summary>A media type (<c>image/png</c>) or a type with <c>*</c> (<c>image/*</c>) as a lower-case <c>LIKE</c> pattern; null when it is neither.</summary>
