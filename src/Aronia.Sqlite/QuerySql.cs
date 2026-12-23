@@ -36,14 +36,13 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     /// stack's ancestor walk), with its parameters added to <paramref name="parameters"/> after theirs: search applies a
     /// listing's <c>where</c> to its documents with it.
     /// </summary>
-    internal static string CompileWhere(SqliteDb db, Predicate where, ReadSource source, string siteId, List<SqliteParameter> parameters, bool whole = false)
+    internal static string CompileWhere(SqliteDb db, Predicate where, ReadSource source, string siteId, List<SqliteParameter> parameters)
     {
         ArgumentNullException.ThrowIfNull(where);
         ArgumentNullException.ThrowIfNull(parameters);
         var sql = new QuerySql(db, new DocumentQuery(source, siteId, [], null, where, [], null, 1))
         {
             _parameters = parameters,
-            _whole = whole,
         };
         return $"({sql.Compile(where)})";
     }

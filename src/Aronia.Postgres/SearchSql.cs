@@ -315,17 +315,49 @@ internal static class SearchSql
             """;
         var documents = param(Sql.Int(target.Candidates));
         var chunks = param(Sql.Int(target.Candidates * 4));
+        // Without a filter the nearest-chunk scan is the HNSW index's own. With a filter, HNSW stops after
+        // hnsw.max_scan_tuples tuples, so a selective filter can come back short; when the approximate scan returns
+        // fewer rows than its limit, the exact branch ranks every matching chunk (its ORDER BY adds 0 so the planner
+        // can't use the index) and its rows alone are used. A full approximate result keeps the first branch and the
+        // exact branch is a one-time filter's never-executed subplan.
+        var scan = $"""
+            SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
+            FROM vector_chunks k
+            WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}{chunkWhere}
+            """;
+        var nearest = where is null
+            ? $"""
+                (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                 FROM ({scan}
+                       ORDER BY k.embedding {distance} {embedding}
+                       LIMIT {chunks}) c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """
+            : $"""
+                (WITH approx AS MATERIALIZED (
+                     {scan}
+                     ORDER BY k.embedding {distance} {embedding}
+                     LIMIT {chunks}
+                 ),
+                 exact AS (
+                     {scan}
+                       AND (SELECT count(*) FROM approx) < {chunks}
+                     ORDER BY (k.embedding {distance} {embedding}) + 0
+                     LIMIT {chunks}
+                 )
+                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                 FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
+                       UNION ALL
+                       SELECT * FROM exact) c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """;
         return $"""
             (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance
-             FROM (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                   FROM (SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
-                         FROM vector_chunks k
-                         WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}{chunkWhere}
-                         ORDER BY k.embedding {distance} {embedding}
-                         LIMIT {chunks}) c
-                   GROUP BY c.site_id, c.entry_id, c.locale
-                   ORDER BY min(c.distance), c.entry_id
-                   LIMIT {documents}) n
+             FROM {nearest} n
              JOIN LATERAL (SELECT * FROM {QuerySql.Relation(query.Source)} d
                            WHERE d.entry_id = n.entry_id AND d.locale = n.locale AND d.site_id IS NOT DISTINCT FROM n.site_id) d ON d.priority = 0
              WHERE true{types}{visibility})

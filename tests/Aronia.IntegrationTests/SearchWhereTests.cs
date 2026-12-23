@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Postgres;
+using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
 using Aronia.Search;
@@ -106,6 +107,10 @@ public sealed class SearchWhereTests
         (await host.Query.GetJson($"search?site=docs&type=article&q=bike&limit=1&where[publishedOn][gte]=2027-03-01&cursor={cursor}"))
             .Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
 
+        // A search without a where has the fingerprint it had before where existed: its cursor still decodes.
+        var plain = (await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.True(QueryCursor.Matches((string)plain["next"]!, QueryCursor.Fingerprint("docs", "en", "article", "bike", "search")));
+
         // A filter on a field some queried types lack or that isn't [Filterable] is refused as for a listing.
         (await host.Query.GetJson($"search?site=docs&type=article,author&q=bike&where[tags][contains]={c}")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
         (await host.Query.GetJson("search?site=docs&type=article&q=bike&where[heading][eq]=Bike%20basics")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
@@ -145,6 +150,122 @@ public sealed class SearchWhereTests
         var admitted = (await host.Query.GetJson("search?site=docs&type=article&q=bike&where[memberNote][eq]=Members%20secret", PreviewTests.With(token))).Expect(HttpStatusCode.OK);
         Assert.Equal(Set(secret), Ids(admitted.Json));
         Assert.True(admitted.Response.Headers.CacheControl!.Private);
+
+        // Typed search refuses a hidden field for a reader it doesn't admit, and allows the member where admitted.
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        var anonymousSite = await readers.OpenAsync(new ReadRequest { Site = "docs" }, cancellationToken: Ct);
+        var refusedTyped = await Assert.ThrowsAsync<ProblemException>(() =>
+            anonymousSite.Search<Article>("bike").Where(a => a.MemberNote, "Members secret").ToListAsync(Ct));
+        Assert.Equal("fieldHidden", refusedTyped.Problem.Reason);
+        var members = await readers.OpenAsync(new ReadRequest { Site = "docs", VisitorGroups = ["members"] }, cancellationToken: Ct);
+        var memberTyped = await members.Search<Article>("bike").Where(a => a.MemberNote, "Members secret").ToListAsync(Ct);
+        Assert.Equal([secret], memberTyped.Select(h => h.Entry.Id.ToString()).ToList());
+
+        // GraphQL search's where takes the system fields of EntryWhere (as entries does); hidden content fields are
+        // refused by validation there, and a listing naming one is still fieldHidden.
+        var searchGraphql = await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = """{ search(site: "docs", types: [article], q: "bike", where: { memberNote: { eq: "Members secret" } }) { nodes { id } } }""",
+        });
+        Assert.Equal("badDocument", (string?)searchGraphql.Json["errors"]![0]!["extensions"]!["reason"]);
+        var listingGraphql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = """{ articles(site: "docs", where: { memberNote: { eq: "Members secret" } }) { nodes { id } } }""",
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("fieldHidden", (string?)listingGraphql["errors"]![0]!["extensions"]!["reason"]);
+
+        // A filter on a reference to an entry the reader can't see answers as a listing does.
+        var hiddenAuthor = await Entries.CreateAndPublishAsync(host, Entries.Author("Hidden"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("referrer", "Bike referrer", hiddenAuthor, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Bike referrer",
+        }));
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", hiddenAuthor);
+        await IndexAsync(host);
+        var referencedSearch = (await host.Query.GetJson($"search?site=docs&type=article&q=bike&where[author][eq]={hiddenAuthor}")).Expect(HttpStatusCode.OK).Json;
+        var referencedList = (await host.Query.GetJson($"entries?site=docs&type=article&where[author][eq]={hiddenAuthor}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Ids(referencedList), Ids(referencedSearch));
+    }
+
+    [Fact]
+    public async Task A_preview_stack_filters_on_the_fields_it_overrides()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.Article("a", "Bike a", author, parent: root, extra: new JsonObject { ["publishedOn"] = "2027-01-01" }));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.Article("b", "Bike b", author, parent: root, extra: new JsonObject { ["publishedOn"] = "2027-02-01" }));
+        await IndexAsync(host);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, a, changeset, new JsonObject { ["publishedOn"] = "2028-01-01" })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: false, changeset);
+
+        async Task<List<string>> FindAsync(string query, string? preview = null) =>
+            Ids((await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=50&" + query,
+                preview is null ? null : PreviewTests.With(preview))).Expect(HttpStatusCode.OK).Json);
+
+        Assert.Equal([a], await FindAsync("where[publishedOn][gte]=2028-01-01", token));
+        Assert.Equal([b], await FindAsync("where[publishedOn][lt]=2028-01-01", token));
+        Assert.Equal([b], await FindAsync("prefix=true&snippet=true&where[publishedOn][lt]=2028-01-01", token));
+        Assert.Empty(await FindAsync("where[publishedOn][gte]=2028-01-01"));
+        Assert.Equal(Set(a, b), await FindAsync($"where[author]={author}", token));
+        Assert.Equal(Set(a, b), await FindAsync($"snippet=true&where[author]={author}"));
+    }
+
+    [Fact]
+    public async Task Search_where_supports_or_and_not_and_caps_terms()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.Article("a", "Bike a", author, parent: root, extra: new JsonObject { ["publishedOn"] = "2027-01-01" }));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.Article("b", "Bike b", author, parent: root, extra: new JsonObject { ["publishedOn"] = "2027-02-01" }));
+        await IndexAsync(host);
+
+        async Task<JsonNode> BatchAsync(JsonObject where)
+        {
+            var reply = (await host.Query.PostJson("batch", new JsonObject
+            {
+                ["found"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["type"] = "article", ["q"] = "bike", ["where"] = where } },
+            })).Expect(HttpStatusCode.OK).Json;
+            return reply["found"]!;
+        }
+        JsonObject On(string op, string date) => new() { ["publishedOn"] = new JsonObject { [op] = date } };
+
+        var both = new JsonObject { ["or"] = new JsonArray(On("eq", "2027-01-01"), new JsonObject { ["not"] = On("lt", "2027-02-01") }) };
+        Assert.Equal(Set(a, b), Ids((await BatchAsync(both)).AsObject()));
+        // An or beside the visibility and text predicates must not widen them.
+        Assert.Equal([b], Ids((await BatchAsync(new JsonObject { ["not"] = new JsonObject { ["or"] = new JsonArray(On("eq", "2027-01-01"), On("eq", "2030-01-01")) } })).AsObject()));
+
+        var tooMany = new JsonObject { ["or"] = new JsonArray([.. Enumerable.Range(0, 1001).Select(_ => (JsonNode)On("eq", "2027-01-01"))]) };
+        var refused = await BatchAsync(tooMany);
+        Assert.Null(refused["items"]);
+        Assert.Equal("tooComplex", (string?)refused["reason"]);
+        var allowed = new JsonObject { ["or"] = new JsonArray([.. Enumerable.Range(0, 300).Select(_ => (JsonNode)On("eq", "2027-01-01"))]) };
+        Assert.Equal([a], Ids((await BatchAsync(allowed)).AsObject()));
+
+        // A restricted entry named in an or is still hidden by visibility.
+        var restricted = await Entries.CreateAndPublishAsync(host, Entries.Article("r", "Bike r", author, parent: root));
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", restricted);
+        await IndexAsync(host);
+        var orRestricted = (await host.Query.GetJson($"search?site=docs&type=article&q=bike&limit=50&where[or][0][ancestor]={root}&where[or][1][id]={restricted}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Set(a, b), Ids(orRestricted));
+    }
+
+    [Fact]
+    public async Task Search_where_matches_a_listing_for_bad_inputs()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("a", "Bike a", author, parent: root));
+        await IndexAsync(host);
+        foreach (var bad in new[] { "&where[publishedOn][gte]=nope", "&where[publishedOn][zz]=1", "&where=1", "&where[nope]=1", "&where[ancestor]=x" })
+        {
+            var search = await host.Query.GetJson("search?site=docs&type=article&q=bike" + bad);
+            var listing = await host.Query.GetJson("entries?site=docs&type=article" + bad);
+            Assert.Equal(((int)listing.Status, (string?)listing.Json["reason"], (string?)listing.Json["code"]), ((int)search.Status, (string?)search.Json["reason"], (string?)search.Json["code"]));
+        }
     }
 
     [Fact]
@@ -182,7 +303,7 @@ public sealed class SearchWhereTests
     /// entries first, and no filter predicate added to the statement.
     /// </summary>
     [Fact]
-    public async Task Search_without_where_keeps_its_plan()
+    public async Task Search_without_where_uses_the_full_text_index()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "EXPLAIN is a Postgres check; SQLite's own SearchTests cover query plans there.");
         await using var host = await Hosts.StartAsync();

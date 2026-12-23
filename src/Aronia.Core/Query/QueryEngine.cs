@@ -1376,9 +1376,20 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         // A prefix search finds more than a whole-word one: its cursors are its own.
         var prefix = request.Prefix == true ? SearchPrefix.Of(text) : null;
         var kind = prefix is null ? "search" : "search+prefix";
-        string FingerprintOf(SearchMode m) => m == SearchMode.Fts
-            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, QueryCursor.CanonicalWhere(request.Where))
-            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, m.ToString(), QueryCursor.CanonicalWhere(request.Where));
+        var canonicalWhere = where is null ? null : QueryCursor.CanonicalWhere(request.Where);
+        string FingerprintOf(SearchMode m)
+        {
+            var parts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), text, kind };
+            if (m != SearchMode.Fts)
+            {
+                parts.Add(m.ToString());
+            }
+            if (canonicalWhere is not null)
+            {
+                parts.Add(canonicalWhere);
+            }
+            return QueryCursor.Fingerprint([.. parts]);
+        }
         KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
             QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
         if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))

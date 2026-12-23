@@ -1554,8 +1554,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
   match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before the at most
-  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap; hybrid fuses
-  the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. When that
+  approximate HNSW scan returns fewer rows than its limit (the iterative scan can stop at `hnsw.max_scan_tuples`),
+  the exact nearest filtered chunks are ranked instead; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
