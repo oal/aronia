@@ -22,8 +22,11 @@ internal readonly record struct PageKey(string Site, string Path, string Variant
     {
         var parameters = url.Query.Split(['?', '&'], StringSplitOptions.RemoveEmptyEntries);
         var kept = Array.FindAll(parameters, p => !IsTracking(p));
-        return new PageKey(site, url.AbsolutePath, $"{url.Scheme}://{url.IdnHost}:{url.Port}?{string.Join('&', kept)}") { Tracked = kept.Length < parameters.Length };
+        return new PageKey(site, url.AbsolutePath, $"{url.Scheme}://{url.IdnHost}:{url.Port}?{string.Join('&', kept)}") { Queried = kept.Length > 0, Tracked = kept.Length < parameters.Length };
     }
+
+    /// <summary>Whether the key has a query: such a page is the first of its path to go.</summary>
+    public bool Queried { get; private init; }
 
     /// <summary>Whether the URL had such a parameter: its page may name it, so it is answered from the cache and never kept there.</summary>
     public bool Tracked { get; private init; }
@@ -57,7 +60,7 @@ internal sealed class PageCache
     /// <summary>Says in an answer whether it came from the cache, as the other front ends' cache does.</summary>
     public const string Header = "X-Aronia-Cache";
 
-    /// <summary>The most answers kept per path: made-up queries never push out other pages.</summary>
+    /// <summary>The most answers kept per path: made-up queries fill no more, and never push out the page without one.</summary>
     public const int MaxVariants = 8;
 
     /// <summary>How long the cache answers after the event log was last read.</summary>
@@ -79,10 +82,15 @@ internal sealed class PageCache
     private readonly Dictionary<string, long> _purged = new(StringComparer.Ordinal);
     private long _bytes;
     private long _generation;
+    private long _uses;
     private long _oldestTicket;
     private DateTimeOffset? _followed;
 
-    private sealed record Slot(PageKey Key, KeptPage Page, DateTimeOffset Until, long Bytes);
+    private sealed record Slot(PageKey Key, KeptPage Page, DateTimeOffset Until, long Bytes)
+    {
+        /// <summary>When it was last asked for, counted in uses.</summary>
+        public long Used { get; set; }
+    }
 
     public PageCache(PageCacheOptions options, TimeProvider clock)
     {
@@ -134,6 +142,7 @@ internal sealed class PageCache
             }
             _recent.Remove(node);
             _recent.AddFirst(node);
+            node.Value.Used = ++_uses;
             return node.Value.Page;
         }
     }
@@ -169,9 +178,9 @@ internal sealed class PageCache
             }
             if (_paths.TryGetValue((key.Site, key.Path), out var variants) && variants.Count >= MaxVariants)
             {
-                Remove(variants[0]);
+                Remove(variants.OrderByDescending(v => v.Value.Key.Queried).ThenBy(v => v.Value.Used).First());
             }
-            var node = _recent.AddFirst(new Slot(key, page, _clock.GetUtcNow() + lifetime, bytes));
+            var node = _recent.AddFirst(new Slot(key, page, _clock.GetUtcNow() + lifetime, bytes) { Used = ++_uses });
             _pages[key] = node;
             _bytes += bytes;
             Add(_paths, (key.Site, key.Path), node);
@@ -284,9 +293,17 @@ internal sealed class PageCache
         CacheControlHeaderValue.TryParse(cacheControl, out var parsed) && parsed is { Public: true, Private: false, NoStore: false, NoCache: false }
         && (parsed.SharedMaxAge ?? parsed.MaxAge) is { } age && age > TimeSpan.Zero ? age < MaxLifetime ? age : MaxLifetime : null;
 
-    /// <summary>Whether a page's key covers what it varies by. The encoding is a compressing middleware's, which works on kept pages too.</summary>
-    public static bool CoversVary(string vary) =>
-        vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(n => n.ToLowerInvariant() is "accept-encoding" or "host" or "origin");
+    /// <summary>
+    /// Whether a page's key covers what it varies by, but for <paramref name="allowed"/>. The encoding is a compressing middleware's, which works on
+    /// kept pages too, and so does one that answers other origins: <c>Origin</c> is fine where it was there before the page.
+    /// </summary>
+    public static bool CoversVary(string vary, string allowed = "") =>
+        Names(vary).All(n => n is "accept-encoding" or "host" || Names(allowed).Contains(n));
+
+    /// <summary>Whether what varies an answer before its page is rendered is only what every answer, kept or not, passes through.</summary>
+    public static bool IsNeutral(string vary) => CoversVary(vary, "origin");
+
+    private static IEnumerable<string> Names(string vary) => vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(n => n.ToLowerInvariant());
 
     /// <summary>Whether a page has a <c>nonce</c> attribute: its value is in a header too, and new in every answer.</summary>
     public static bool HasNonce(ReadOnlySpan<byte> html) => html.IndexOf("nonce=\""u8) >= 0 || html.IndexOf("nonce='"u8) >= 0;

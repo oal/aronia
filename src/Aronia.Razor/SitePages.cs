@@ -451,9 +451,15 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
         var unchanged = request.PageEndpoint is null && IsUnchanged(context, html.Span);
-        if (request.Keeping is { } keeping && request is { Page: not null, PageEndpoint: null } && !bare)
+        var keep = request.Keeping is { } keeping && request is { Page: not null, PageEndpoint: null } && !bare ? Keepable(context, request, keeping, html, varies) : null;
+        if (keep is not null)
         {
-            Keep(context, request, keeping, html, varies);
+            // The app's middleware may add to the headers as the response starts (a session's cookie, say), so what they came to decides.
+            response.OnCompleted(() =>
+            {
+                keep();
+                return Task.CompletedTask;
+            });
         }
         if (unchanged)
         {
@@ -467,6 +473,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (!HttpMethods.IsHead(context.Request.Method) || request.PageEndpoint is not null)
         {
             await body.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
+            if (response.HasStarted)
+            {
+                keep?.Invoke();
+            }
         }
     }
 
@@ -495,14 +505,15 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>
     /// Where a request's page is in the page cache, or null for one that is always rendered: a preview, a visitor the page may show something
-    /// of their own (also one the app is setting a cookie for), and a host name that isn't the site's configured origin (the page may name it, and it
+    /// of their own (also one the app is setting a cookie for, or has said <c>private</c> or <c>no-store</c> to), and a host name that isn't the site's configured origin (the page may name it, and it
     /// may be made up).
     /// </summary>
     private PageKey? KeyOf(HttpContext context, SiteRequest request)
     {
         if (!cache.Enabled || request.Preview is not null || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
-            || context.Response.Headers.SetCookie.Count > 0 || !PageCache.CoversVary(context.Response.Headers.Vary.ToString()) || !origins.Configured
-            || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id)
+            || context.Response.Headers is var early && (early.SetCookie.Count > 0 || KeptFromOthers(early.CacheControl.ToString()) || !PageCache.IsNeutral(early.Vary.ToString()))
+            || !origins.Configured || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id
+            || !url.IsDefaultPort && !(Uri.TryCreate(request.Address.OriginOf(match.Locale ?? match.Site.DefaultLocale), UriKind.Absolute, out var origin) && origin.Port == url.Port))
         {
             return null;
         }
@@ -533,23 +544,41 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     }
 
     /// <summary>
-    /// Keeps a finished page if any shared cache may, for as long as its <c>Cache-Control</c> says and nothing it read was purged meanwhile. Not
-    /// one that sets a cookie, has a <c>nonce</c> (the header that names it is new in every answer), or varies by something its key doesn't have.
+    /// What keeps a finished page once its response has started; null for a page that isn't kept. A page is, if any shared cache may keep it, for as
+    /// long as its <c>Cache-Control</c> says, and nothing it read was purged meanwhile. Not one that sets a cookie, has a <c>nonce</c> (the header
+    /// that names it is new in every answer), varies by something its key doesn't have, or shows search results (the search index follows a
+    /// publish later than its purge does).
     /// </summary>
-    private void Keep(HttpContext context, SiteRequest request, PageKeeping keeping, ReadOnlyMemory<byte> html, string varies)
+    private Action? Keepable(HttpContext context, SiteRequest request, PageKeeping keeping, ReadOnlyMemory<byte> html, string varies)
     {
-        var response = context.Response;
-        var headers = response.Headers;
-        if (response.StatusCode == StatusCodes.Status200OK && !request.Site.Personal && headers.SetCookie.Count == 0 && PageCache.CoversVary(varies)
-            && PageCache.LifetimeOf(headers.CacheControl.ToString()) is { } lifetime && request.Site.CacheTags is { Count: > 0 } tags && !PageCache.HasNonce(html.Span))
+        var headers = context.Response.Headers;
+        var before = keeping.Before.TryGetValue("Vary", out var early) ? early.ToString() : "";
+        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || !PageCache.CoversVary(varies, before)
+            || Lifetime(headers) is null || request.Site.CacheTags is not { Count: > 0 } tags || PageCache.HasNonce(html.Span))
         {
-            var own = headers.Where(h => !PageCache.IsPerAnswer(h.Key) && !(keeping.Before.TryGetValue(h.Key, out var before) && before == h.Value))
-                .Append(new("Content-Type", response.ContentType ?? Html)).ToArray();
-            var etag = headers.ETag is [{ } tag] && tag.StartsWith("W/", StringComparison.Ordinal) ? tag[2..] : null;
-            cache.Keep(keeping.Key, keeping.Ticket, new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale), lifetime);
+            return null;
         }
+        var own = headers.Where(h => !PageCache.IsPerAnswer(h.Key) && !(keeping.Before.TryGetValue(h.Key, out var value) && value == h.Value))
+            .Append(new("Content-Type", context.Response.ContentType ?? Html)).ToArray();
+        var etag = headers.ETag is [{ } tag] && tag.StartsWith("W/", StringComparison.Ordinal) ? tag[2..] : null;
+        var vary = headers.Vary.ToString();
+        var page = new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale);
         headers[PageCache.Header] = "miss";
+        var asked = false;
+        return () =>
+        {
+            if (!asked && PageCache.CoversVary(headers.Vary.ToString(), vary + ",origin") && Lifetime(headers) is { } lifetime)
+            {
+                cache.Keep(keeping.Key, keeping.Ticket, page, lifetime);
+            }
+            asked = true;
+        };
     }
+
+    /// <summary>How long an answer's headers let the cache keep it; null when they don't.</summary>
+    private static TimeSpan? Lifetime(IHeaderDictionary headers) =>
+        headers.SetCookie.Count > 0 || headers.ContentSecurityPolicy.ToString().Contains("'nonce-", StringComparison.Ordinal)
+        || headers.ContentSecurityPolicyReportOnly.ToString().Contains("'nonce-", StringComparison.Ordinal) ? null : PageCache.LifetimeOf(headers.CacheControl.ToString());
 
     /// <summary>An absolute address on the request's own host as a path, and any other as it is.</summary>
     private static string PathOf(string location, HttpRequest request) =>

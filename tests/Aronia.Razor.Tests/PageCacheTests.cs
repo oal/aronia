@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Aronia.Events;
 using Aronia.Hosting;
+using Aronia.Schema;
 using Aronia.Statistics;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -90,6 +92,60 @@ public sealed class PageCacheTests
         Assert.Equal("miss", jam.Header("X-Aronia-Cache"));
         Assert.Contains("Kari Nordmann", jam.Text, StringComparison.Ordinal);
         Assert.Equal("hit", await CacheAsync(host, "/en/chutney"));
+    }
+
+    [Fact]
+    public async Task Renaming_a_page_drops_those_below_it_and_moving_it_those_that_link_below_it()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On()).SeededAsync(
+            SiteHost.Page("story", "deep", "chutney", "Deep"),
+            SiteHost.Page("story", "links", "home", "Links", "\"more\": { \"kind\": \"internal\", \"ref\": { \"$key\": \"deep\" } }"));
+        await FollowAsync(host);
+        Assert.Contains(">Chutney</a>", (await host.GetAsync("/en/chutney/deep")).Text, StringComparison.Ordinal);
+        await PublishAsync(host, "chutney", new JsonObject { ["heading"] = "Relished" });
+        await FollowAsync(host);
+        Assert.Contains(">Relished</a>", (await host.GetAsync("/en/chutney/deep")).Text, StringComparison.Ordinal);
+
+        Assert.Contains("href=\"/en/chutney/deep\"", (await host.GetAsync("/en/links")).Text, StringComparison.Ordinal);
+        await PublishAsync(host, "chutney", new JsonObject { ["slug"] = "relished" });
+        await FollowAsync(host);
+        Assert.Contains("href=\"/en/relished/deep\"", (await host.GetAsync("/en/links")).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_made_members_only_or_unpublished_is_dropped()
+    {
+        await using var host = await StartAsync();
+        foreach (var (key, operation, body, status) in new[]
+        {
+            ("jam", "visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") }, HttpStatusCode.Unauthorized),
+            ("chutney", "unpublish", new JsonObject(), HttpStatusCode.NotFound),
+        })
+        {
+            await host.GetAsync("/en/" + key);
+            Assert.Equal("hit", await CacheAsync(host, "/en/" + key));
+            var reply = await host.SendAsync($"entries/{SiteHost.Id(key)}/{operation}", body);
+            Assert.True(reply.Status == HttpStatusCode.OK, reply.Text);
+            await FollowAsync(host);
+            Assert.Equal(status, (await host.GetAsync("/en/" + key)).Status);
+        }
+    }
+
+    [Fact]
+    public async Task Sites_and_locales_with_a_host_each_never_share_a_page()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On(), site: null).SeededAsync(
+            SiteHost.Page("home", "start", null, "Start", site: "hosts"), SiteHost.Variant("start", "nb", "start", "Begynnelsen"));
+        await FollowAsync(host);
+        foreach (var state in new[] { "miss", "hit" })
+        {
+            foreach (var (url, heading) in new[] { ("https://example.com/", "Start"), ("https://example.no/", "Begynnelsen"), ("https://www.example.com/en", "Hjem på Ås") })
+            {
+                var page = await host.GetAsync(url);
+                Assert.Equal((url, state), (url, page.Header("X-Aronia-Cache")));
+                Assert.Contains("<h1>" + heading, page.Text, StringComparison.Ordinal);
+            }
+        }
     }
 
     [Fact]
@@ -202,6 +258,28 @@ public sealed class PageCacheTests
             {
                 context.Response.Headers.Vary = vary;
             }
+            if (context.Request.Headers.ContainsKey("X-Basket"))
+            {
+                context.Response.Headers.CacheControl = "private, no-store";
+            }
+            if (context.Request.Headers.ContainsKey("X-Session"))
+            {
+                // As a session does: its cookie and no-store come as the response starts.
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.Append("Set-Cookie", "session=1");
+                    context.Response.Headers.CacheControl = "no-cache,no-store";
+                    return Task.CompletedTask;
+                });
+            }
+            if (context.Request.Headers.ContainsKey("X-Nonce"))
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.ContentSecurityPolicy = "script-src 'nonce-abc'";
+                    return Task.CompletedTask;
+                });
+            }
             if (context.Request.Headers.ContainsKey("X-User"))
             {
                 context.User = new(new System.Security.Claims.ClaimsIdentity("test"));
@@ -211,7 +289,10 @@ public sealed class PageCacheTests
         var cache = host.Services.GetRequiredService<PageCache>();
         await host.GetAsync("/en/jam", headers: ("X-Cookie", "1"));
         await host.GetAsync("/en/jam", headers: ("X-Vary", "Cookie"));
-        await host.GetAsync("/en/jam", headers: ("X-User", "1"));
+        foreach (var own in new[] { "X-User", "X-Basket", "X-Session", "X-Nonce" })
+        {
+            await host.GetAsync("/en/jam", headers: (own, "1"));
+        }
         Assert.Equal(0, cache.Count);
 
         var first = await host.GetAsync("/en/jam", headers: ("X-Vary", "Accept-Encoding"));
@@ -222,6 +303,7 @@ public sealed class PageCacheTests
         {
             Assert.Null(await CacheAsync(host, "/en/jam", own));
         }
+        Assert.Equal("private, no-store", (await host.GetAsync("/en/jam", headers: ("X-Basket", "1"))).Header("Cache-Control"));
     }
 
     [Fact]
@@ -251,6 +333,9 @@ public sealed class PageCacheTests
             await host.GetAsync($"/en/jam?page={i}");
         }
         Assert.Equal(PageCache.MaxVariants, cache.Count);
+        // The page itself stays, whatever is asked for beside it, and a port nobody configured isn't kept.
+        Assert.Equal("hit", await CacheAsync(host, "/en/jam"));
+        Assert.Null(await CacheAsync(host, "https://www.example.com:8443/en/jam"));
     }
 
     [Fact]
@@ -351,6 +436,100 @@ public sealed class PageCacheTests
         Assert.NotNull(cache.Find(Key("/a"), null!));
     }
 
+    [Fact]
+    public void A_page_rendered_with_another_model_is_a_miss()
+    {
+        static SchemaView View() => (SchemaView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SchemaView));
+        var cache = Alone();
+        var (old, now) = (View(), View());
+        Keep(cache, "/a", Page(10, "e:1") with { View = old });
+        Assert.NotNull(cache.Find(Key("/a"), old));
+        Assert.Null(cache.Find(Key("/a"), now));
+        Assert.Equal(0, cache.Count);
+    }
+
+    /// <summary>An event log in memory: events with their transactions, and those still open.</summary>
+    private sealed class Log : IEventLog
+    {
+        private readonly List<(EventCursor Cursor, string Tag)> _events = [];
+
+        public HashSet<ulong> Open { get; } = [];
+
+        public bool Down { get; set; }
+
+        /// <summary>What happens after the next read.</summary>
+        public Action? Then { get; set; }
+
+        public void Add(ulong transaction, string tag) => _events.Add((new EventCursor(transaction, _events.Count + 1), tag));
+
+        private ulong Horizon => Open.Count > 0 ? Open.Min() : ulong.MaxValue;
+
+        private IEnumerable<(EventCursor Cursor, string Tag)> Committed => Down ? throw new InvalidOperationException("The log is down.")
+            : _events.Where(e => !Open.Contains(e.Cursor.TxId)).OrderBy(e => e.Cursor.TxId).ThenBy(e => e.Cursor.Position);
+
+        public ValueTask<EventCursor> GetEndAsync(CancellationToken cancellationToken) => ValueTask.FromResult(Committed.LastOrDefault(e => e.Cursor.TxId < Horizon).Cursor);
+
+        public ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<EventTags> read = [.. Committed.Where(e => e.Cursor.IsAfter(after)).Take(limit).Select(e => new EventTags(e.Cursor, e.Cursor.TxId < Horizon, [e.Tag]))];
+            (var then, Then) = (Then, null);
+            then?.Invoke();
+            return ValueTask.FromResult(read);
+        }
+
+        public ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private static PageCacheFollower Follower(PageCache cache, Log log) => new(cache, null!, log, null!, null!, s_clock, null!);
+
+    [Fact]
+    public async Task An_event_that_commits_between_two_batches_is_not_skipped()
+    {
+        var (cache, log, ct) = (Alone(), new Log(), TestContext.Current.CancellationToken);
+        using var follower = Follower(cache, log);
+        await follower.FollowAsync(ct);
+        Keep(cache, "/late", Page(10, "e:late"));
+        Keep(cache, "/early", Page(10, "e:7"));
+
+        // One transaction is open while a later one has more events than a batch, and commits between the two batches.
+        log.Open.Add(50);
+        log.Add(50, "e:late");
+        for (var i = 0; i < 1500; i++)
+        {
+            log.Add(60, $"e:{i}");
+        }
+        log.Then = () => log.Open.Clear();
+        await follower.FollowAsync(ct);
+        Assert.Null(cache.Find(Key("/early"), null!));
+        // What was purged once isn't again when its turn comes.
+        Keep(cache, "/early", Page(10, "e:7"));
+        await follower.FollowAsync(ct);
+        Assert.Null(cache.Find(Key("/late"), null!));
+        Assert.NotNull(cache.Find(Key("/early"), null!));
+    }
+
+    [Fact]
+    public async Task After_a_failure_it_starts_empty_at_the_logs_end()
+    {
+        var (cache, log, ct) = (Alone(), new Log(), TestContext.Current.CancellationToken);
+        using var follower = Follower(cache, log);
+        await follower.FollowAsync(ct);
+        Keep(cache, "/a", Page(10, "e:1"));
+        log.Down = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => follower.FollowAsync(ct));
+        Assert.NotNull(cache.Find(Key("/a"), null!));
+        log.Down = false;
+        await follower.FollowAsync(ct);
+        Assert.Null(cache.Find(Key("/a"), null!));
+        Assert.True(Keep(cache, "/a", Page(10, "e:1")));
+    }
+
     [Theory]
     [InlineData("public, max-age=0, s-maxage=31536000, stale-while-revalidate=60", 3600)]
     [InlineData("public, max-age=60", 60)]
@@ -372,5 +551,7 @@ public sealed class PageCacheTests
         Assert.True(PageCache.CoversVary("Accept-Encoding, Host"));
         Assert.False(PageCache.CoversVary("Host, Cookie"));
         Assert.False(PageCache.CoversVary("*"));
+        Assert.False(PageCache.CoversVary("Origin"));
+        Assert.True(PageCache.IsNeutral("Origin, Accept-Encoding"));
     }
 }

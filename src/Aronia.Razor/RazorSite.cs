@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Reading;
+using Aronia.Storage;
 using Aronia.Webhooks;
 using System.Reflection;
 
@@ -176,7 +177,7 @@ public static class RazorSiteExtensions
             return cache;
         });
         services.AddSingleton<PageCache>();
-        services.AddSingleton<PageCacheFollower>();
+        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<PageCacheFollower>(sp, sp.GetRequiredService<IStorage>().EventLog));
         services.AddHostedService(sp => sp.GetRequiredService<PageCacheFollower>());
         services.AddSingleton<PageEndpoints>();
         services.AddScoped<SiteRequest>();

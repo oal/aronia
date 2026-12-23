@@ -12,7 +12,7 @@ namespace Aronia.Razor;
 /// Drops kept pages as their content is published, on whichever host (docs/plans/razor-page-cache.md): follows the event log from where it
 /// was when this host started, woken as events commit. It only reads, so it runs on a site-only host too.
 /// </summary>
-internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry, IStorage storage, IWakeSignals signals, TimeProvider clock, ILogger<PageCacheFollower> logger) : BackgroundService
+internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry, IEventLog log, IStorage storage, IWakeSignals signals, TimeProvider clock, ILogger<PageCacheFollower> logger) : BackgroundService
 {
     /// <summary>How long a publish may go unseen where no signal comes.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
@@ -34,7 +34,7 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
         {
             return;
         }
-        var log = new LoopLog("The page cache's look for published content", logger, storage, clock);
+        var said = new LoopLog("The page cache's look for published content", logger, storage, clock);
         while (!stoppingToken.IsCancellationRequested)
         {
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -47,7 +47,7 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
                     // A site-only host may start before its database has any tables.
                     await FollowAsync(stoppingToken).ConfigureAwait(false);
                 }
-                log.Succeeded();
+                said.Succeeded();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -55,7 +55,7 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
             }
             catch (Exception exception)
             {
-                log.Failed(exception);
+                said.Failed(exception);
                 // Not on the signal: a database that answers with errors and keeps signalling would be asked in a tight loop.
                 signal = Task.Delay(Timeout.Infinite, wait.Token);
             }
@@ -73,16 +73,17 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
             var started = clock.GetUtcNow();
             if (_cursor is null)
             {
-                var end = await storage.EventLog.GetEndAsync(cancellationToken).ConfigureAwait(false);
+                var end = await log.GetEndAsync(cancellationToken).ConfigureAwait(false);
                 _ahead.Clear();
                 cache.Clear();
                 _cursor = end;
             }
             var after = _cursor.Value;
+            var unsettled = false;
             while (true)
             {
-                var events = await storage.EventLog.ReadTagsAsync(after, Batch, cancellationToken).ConfigureAwait(false);
-                Purge(events);
+                var events = await log.ReadTagsAsync(after, Batch, cancellationToken).ConfigureAwait(false);
+                Purge(events, ref unsettled);
                 if (events.Count < Batch)
                 {
                     break;
@@ -103,17 +104,22 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
         }
     }
 
-    private void Purge(IReadOnlyList<EventTags> events)
+    /// <summary>
+    /// Purges what the events name, and moves the cursor to the last settled one before any that isn't. Each batch is a read of its own, so one
+    /// may find settled what sorts after an event the batch before it couldn't see yet: past an unsettled event, a pass never moves the cursor.
+    /// </summary>
+    private void Purge(IReadOnlyList<EventTags> events, ref bool unsettled)
     {
         var tags = new HashSet<string>(StringComparer.Ordinal);
         foreach (var read in events)
         {
-            var known = read.Settled ? _ahead.Remove(read.Cursor.Position) : !_ahead.Add(read.Cursor.Position);
+            unsettled |= !read.Settled;
+            var known = !unsettled ? _ahead.Remove(read.Cursor.Position) : !_ahead.Add(read.Cursor.Position);
             if (!known)
             {
                 tags.UnionWith(read.Tags);
             }
-            if (read.Settled)
+            if (!unsettled)
             {
                 _cursor = read.Cursor;
             }

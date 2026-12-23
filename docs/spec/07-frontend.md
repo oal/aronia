@@ -1110,17 +1110,20 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
 [docs/plans/razor-page-cache.md](../plans/razor-page-cache.md).
 
 - **What is kept:** the pages of entries that the site tells every shared cache it may keep, for as long as `s-maxage` (else `max-age`) of their `Cache-Control`
-  says and at most an hour. So a page read with a visitor's groups, one that sets `private` or `no-store` or a cookie, a preview, and a host name that isn't the
+  says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
   site's configured origin are rendered each time; so are redirects, 404s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
-  varies by a header other than `Host`, `Origin` and `Accept-Encoding`, and requests of a user ASP.NET Core has signed in are too.
+  varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
+  follows a publish later than its purge), and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
   sets `Cache-Control: private` or `no-store`. A CDN needs the same.
 - **Publishing** drops the pages that read what changed, on every host, usually within milliseconds: each host follows the event log. It is at most about two seconds where
   no signal comes. A host that can't read the log stops answering from its cache after a minute.
-- **Bounds:** the page used longest ago goes first. A page over a quarter of the size isn't kept, and a path has at most eight variants by query. Campaign parameters
+- **Bounds:** the page used longest ago goes first. A page over a quarter of the size isn't kept, and a path has at most eight variants by query, of which
+  the page without one is never the one to go. Campaign parameters
   (`utm_*`, `gclid`, `fbclid`, `msclkid`, `mc_cid`, `mc_eid`) get the page without them.
 - **Answers** are the same as rendered ones, with the headers the site gave the page (`Cache-Tag`, `ETag`, `Vary`, `Cache-Control` and a template's own) and what
-  the app's middleware adds to each. `X-Aronia-Cache` says `hit` or `miss`. A bot's fetch is counted either way.
+  the app's middleware adds to each. `X-Aronia-Cache` says `hit`, or `miss` for a page
+  that may be kept now. A bot's fetch is counted either way.
 - **Each host has its own,** and it starts empty. A site-only host works alike, as it only reads. A schema plan makes every kept page a miss.
 
 ### Where it runs
