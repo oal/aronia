@@ -190,11 +190,13 @@ internal static class EditLeases
     /// The layer a lease is on: the named changeset, the shared draft with <c>target: "shared"</c>, and otherwise the layer
     /// the caller's writes go to (<see cref="WriteTargets.ResolveAsync"/>'s rule): the shared draft for a person, the
     /// per-client changeset for an agent. Taking one makes the agent's changeset as its first write would; releasing
-    /// one never does (without a changeset there is nothing of the agent's to release, and the shared draft is named).
+    /// one never does (without a changeset there is nothing of the agent's to release, and the shared draft is named). An
+    /// actor confined to a changeset leases there only, as it writes there only.
     /// </summary>
     public static async ValueTask<Guid?> LayerAsync(OperationContext ctx, Guid? changeset, string? target, bool take, CancellationToken ct)
     {
         WriteTargets.Check(changeset, target);
+        ChangesetRules.EnsureWithin(ctx.Actor, changeset);
         if (changeset is not null || target == "shared" || !ctx.ChangesetPolicy.WritesToClientChangeset(ctx.Actor))
         {
             return changeset;

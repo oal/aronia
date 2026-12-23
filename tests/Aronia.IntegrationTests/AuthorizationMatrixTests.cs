@@ -269,6 +269,50 @@ public sealed partial class AuthorizationMatrixTests
         Assert.True(failures.Count == 0, $"{failures.Count} mismatches ({counts.GetValueOrDefault("allowed")} allowed and {counts.GetValueOrDefault("refused")} refused calls):\n" + string.Join("\n", failures));
     }
 
+    /// <summary>
+    /// Content operations a limited grant doesn't refuse for the entries they touch: a changeset's own title, and asking for
+    /// its review, change no entry, and one made or renamed may come to hold entries of any grant (09, grant limits).
+    /// </summary>
+    private static readonly HashSet<string> Unplaced = new(StringComparer.Ordinal)
+    {
+        "changesets.create", "changesets.update", "changesets.requestReview",
+        // Gives up a lease of the caller's own, which only someone who may write there took.
+        "drafts.releaseLease",
+        // Their fixtures are refused for something else first (no conflict to resolve, no person); a resolution is a draft
+        // write like any other, and GrantLimitTests approves.
+        "drafts.resolveConflicts", "changesets.approve",
+    };
+
+    [Fact]
+    public async Task Every_operation_that_changes_an_entry_is_refused_where_a_limited_grant_leaves_it_out()
+    {
+        // The matrix above calls each operation with its example, whose entries don't exist; here they do, and the grant
+        // (an editor of tags) covers none of them.
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                [$"Aronia:Access:Grants:{Tagger}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Tagger}:Types:0"] = "tag",
+            });
+        using var tagger = Client(host, await host.Services.IssueUserTokenAsync(Tagger, "Tagger", ["admin"], TestContext.Current.CancellationToken));
+        var catalog = host.Services.GetRequiredService<OperationCatalog>().Operations.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        await using var fixtures = await WriteFixtures.CreateAsync(host);
+        var failures = new List<string>();
+        foreach (var (name, setup) in fixtures.Cases.Where(c => c.Operation.Split('.')[0] is "entries" or "drafts" or "changesets" or "components" && !Unplaced.Contains(c.Operation)))
+        {
+            var (path, body) = await setup();
+            foreach (var query in new[] { "?dryRun=true", "" })
+            {
+                var reply = await tagger.SendJsonAsync(new HttpMethod(catalog[name].Http!.Method), path + query, body?.DeepClone() ?? new JsonObject());
+                if (reply.Status != HttpStatusCode.Forbidden || (string?)reply.Body?["reason"] != "missingPermission")
+                {
+                    failures.Add($"{name}{query}: {(int)reply.Status} {Describe(reply)}");
+                }
+            }
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
     [Fact]
     public async Task Every_operation_needs_a_permission_so_a_user_without_a_grant_can_run_none()
     {

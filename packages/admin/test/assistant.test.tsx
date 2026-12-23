@@ -239,7 +239,7 @@ describe("a turn", () => {
     expect(screen.queryByTestId("assistant-confirm")).toBeNull();
     const row = screen.getAllByTestId("assistant-tool").at(-1)!;
     expect(row.getAttribute("data-outcome")).toBe("declined");
-    expect(row.textContent).toContain("You said no");
+    expect(row.textContent).toContain("Declined — no changes were made");
   });
 
   it("applies a confirmation", async () => {
@@ -298,7 +298,7 @@ describe("a turn", () => {
     const box = await type(shortenTurn.person!);
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(await screen.findByTestId("assistant-stop"));
-    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("Your message is back in the box");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("Your message has been restored to the input box");
     expect((box as HTMLTextAreaElement).value).toBe(shortenTurn.person);
     hold.release();
   });
@@ -448,7 +448,7 @@ describe("a turn", () => {
     await openPanel();
     await type("Fix every page");
     fireEvent.click(screen.getByTestId("assistant-send"));
-    expect((await screen.findByTestId("assistant-end")).textContent).toContain("the most steps a turn may take");
+    expect((await screen.findByTestId("assistant-end")).textContent).toContain("step limit for a single turn");
     await type("Go on");
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("failed"));
@@ -478,7 +478,7 @@ describe("a turn", () => {
     expect((await screen.findByTestId("assistant-end")).textContent).toBe("Another answer took over, so this one ended. What it did stays in the changeset.");
     const row = screen.getByTestId("assistant-tool");
     expect(row.getAttribute("data-outcome")).toBe("unknown");
-    expect(row.textContent).toContain("it may have made its change");
+    expect(row.textContent).toContain("Interrupted before completing");
     await type("Go on");
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("notPermitted"));
@@ -537,7 +537,7 @@ describe("a turn cut short", () => {
   });
 
   it("says an Apply that was stopped may have made its change, and a Don't hasn't", async () => {
-    for (const [button, text] of [["assistant-apply", "or may have"], ["assistant-decline", "hadn't changed anything"]] as const) {
+    for (const [button, text] of [["assistant-apply", "Some changes may have completed"], ["assistant-decline", "No changes were made"]] as const) {
       sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
       const hold = gate();
       setup({ turn: () => ({ status: 200, events: [{ wait: hold.until }] }) });
@@ -625,7 +625,7 @@ describe("a turn cut short", () => {
     await openPanel();
     await screen.findByTestId("assistant-end");
     fireEvent.keyDown(await type("Go on"), { key: "Enter" });
-    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("it may have gone on. Your message is back in the box");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("completed on the server. Your message has been restored to the input box");
     expect(screen.queryByTestId("assistant-end")).toBeNull();
     expect(boxText()).toBe("Go on");
   });

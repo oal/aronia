@@ -276,7 +276,7 @@ describe("a changeset's page", () => {
     });
     renderAt(`/admin/changesets/${CS}`, fake);
     const note = await screen.findByTestId("manage-publish-blocked");
-    expect(note.textContent).toContain("it changed after it was approved");
+    expect(note.textContent).toContain("edited after it was approved");
     const button = screen.getByTestId("manage-publish") as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-describedby")).toBe(note.id);
@@ -389,7 +389,7 @@ describe("a changeset's page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove Bulbs for autumn from the changeset" }));
     const dialog = await screen.findByTestId("remove-entry");
     // The page's own words for the refusal, and the page under it by its title.
-    expect(await within(dialog).findByText("Pages are under this page")).toBeTruthy();
+    expect(await within(dialog).findByText("This page has child pages")).toBeTruthy();
     const children = await within(dialog).findByTestId("remove-entry-children");
     expect(within(children).getByRole("link", { name: "Tulips" })).toBeTruthy();
     expect((within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(true);
@@ -431,7 +431,7 @@ describe("a changeset's page", () => {
 
     fireEvent.click(await screen.findByTestId("manage-abandon"));
     const dialog = await screen.findByTestId("abandon-dialog");
-    expect(within(dialog).getByText(/2 entries are set aside/)).toBeTruthy();
+    expect(within(dialog).getByText(/Discards drafts for 2 entries/)).toBeTruthy();
     await waitFor(() => expect((within(dialog).getByTestId("abandon-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("abandon-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/abandon`).map(isDry)).toEqual([true, false]));
@@ -439,7 +439,7 @@ describe("a changeset's page", () => {
 
   it("offers nothing to change once it is published", async () => {
     renderAt(`/admin/changesets/${CS}`, host("published"));
-    expect(await screen.findByText(/Nothing more can be done with it/)).toBeTruthy();
+    expect(await screen.findByText(/No actions are available in this state/)).toBeTruthy();
     expect(screen.queryByTestId("add-entry")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
   });
