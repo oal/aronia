@@ -1,0 +1,110 @@
+namespace Aronia.Cli.Tests;
+
+/// <summary>
+/// The agent skill's field type table (docs/spec/08-agents.md#skills-and-agent-documentation): the accepted rows compile
+/// without a diagnostic and the refused shapes it names are refused with the generator's own codes.
+/// </summary>
+public sealed class SkillGeneratorTests
+{
+    private const string Model = """
+        using System;
+        using System.Collections.Generic;
+        using System.Text.Json;
+        using Aronia;
+        using Aronia.Assets;
+        namespace Sample.Model;
+        public sealed partial class SampleModel : IContentModel;
+        public enum Mood { Calm, Loud }
+        public sealed record LinkRecord { public Link? Target { get; init; } public string? Label { get; init; } }
+        public sealed record Fact { public string? Text { get; init; } }
+        [Entry("e")]
+        public sealed partial record E : IEntry
+        {
+            [Title] public required string Name { get; init; }
+            public string? Text { get; init; }
+            public int? Count { get; init; }
+            public long? Big { get; init; }
+            public double? Ratio { get; init; }
+            public decimal? Price { get; init; }
+            public bool? Active { get; init; }
+            public DateOnly? On { get; init; }
+            public TimeOnly? At { get; init; }
+            public DateTimeOffset? When { get; init; }
+            public Mood? Mood { get; init; }
+            public GeoPoint? Where { get; init; }
+            public Slug? Handle { get; init; }
+            public RichText Body { get; init; } = RichText.Empty;
+            public Link? Target { get; init; }
+            public Ref<E>? Self { get; init; }
+            public Refs<E> Others { get; init; } = [];
+            public Asset<Image>? Picture { get; init; }
+            public Refs<Image> Pictures { get; init; } = [];
+            public Component<C>? One { get; init; }
+            public Components<C> Many { get; init; } = [];
+            public Fact? Fact { get; init; }
+            public IReadOnlyList<Fact> Facts { get; init; } = [];
+            public IReadOnlyList<LinkRecord> Links { get; init; } = [];
+            public IReadOnlyList<string> Words { get; init; } = [];
+            public string? Placeholder { get; init; }
+        }
+        [Component("c")]
+        public sealed partial record C : IComponent { [Title] public string? Text { get; init; } }
+        [Asset("photo")]
+        public sealed partial record Photo : IImage { [Invariant] public AssetBlob? Blob { get; init; } [Title] public string? Alt { get; init; } }
+        """;
+
+    [Fact]
+    public void The_accepted_field_types_compile_to_every_kind_the_table_names()
+    {
+        var manifest = ModelCompiler.Manifest(Model);
+        var kinds = Aronia.Cli.Skill.SkillGenerator.FieldTypeTable.Rows.SelectMany(r => r.Kinds).Where(k => k != "json").Distinct(StringComparer.Ordinal);
+        foreach (var kind in kinds)
+        {
+            Assert.Contains($"\"kind\": \"{kind}\"", manifest, StringComparison.Ordinal);
+        }
+        var json = ModelCompiler.DiagnosticIds(Model + """
+            [Entry("extra")] public sealed partial record Extra : IEntry { [Title] public required string Name { get; init; } public JsonElement? Any { get; init; } }
+            """);
+        Assert.Contains("ARN0023", json);
+        Assert.All(json, id => Assert.Equal("ARN0023", id));
+    }
+
+    [Theory]
+    [InlineData("ARN0001", "public IReadOnlyList<Link> BadLinks { get; init; } = [];")]
+    [InlineData("ARN0001", "public IReadOnlyList<Ref<E>> BadRefs { get; init; } = [];")]
+    [InlineData("ARN0001", "public IReadOnlyList<Asset<Image>> BadPictures { get; init; } = [];")]
+    [InlineData("ARN0001", "public IReadOnlyList<Component<C>> BadComponents { get; init; } = [];")]
+    [InlineData("ARN0001", "public DateTime BadWhen { get; init; }")]
+    [InlineData("ARN0001", "public Refs<E>? BadOthers { get; init; }")]
+    [InlineData("ARN0001", "public IReadOnlyList<int?> BadNumbers { get; init; } = [];")]
+    [InlineData("ARN0001", "public IReadOnlyList<Fact>? BadFacts { get; init; }")]
+    public void The_shapes_the_table_says_are_not_accepted_are_refused(string code, string field)
+    {
+        var source = Model.Replace("public string? Placeholder { get; init; }", field, StringComparison.Ordinal);
+        Assert.Contains(code, ModelCompiler.DiagnosticIds(source));
+    }
+
+    [Fact]
+    public void A_flags_enum_is_refused_and_a_list_of_an_enums_members_is_accepted()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Flags] public enum Options { None = 0, A = 1 }
+            [Entry("e")] public sealed partial record E : IEntry { [Title] public required string Name { get; init; } public Options? Options { get; init; } }
+            """;
+        Assert.Contains("ARN0024", ModelCompiler.DiagnosticIds(source));
+        const string plain = """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            public enum Options { None = 0, A = 1 }
+            [Entry("e")] public sealed partial record E : IEntry { [Title] public required string Name { get; init; } public IReadOnlyList<Options> Options { get; init; } = []; }
+            """;
+        Assert.Empty(ModelCompiler.DiagnosticIds(plain));
+    }
+}

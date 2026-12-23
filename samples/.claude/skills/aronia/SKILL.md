@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:97862d800bb7b4acb5806f4f433bb1b5
+aronia-skill-hash: sha256:8eeaf7bcc9f4c8afc6b464b508e6457d
 ---
 # Aronia
 
@@ -35,18 +35,61 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 The model is C# in the project named by `model` in `aronia.json`; its build writes the committed `aronia.schema.json` manifest. Save a model file while `aronia dev` runs: it rebuilds, writes the manifest and runs `aronia codegen`, which updates the front end's types.
 
 - A **page** (`[Page]`) has a URL; an **entry** (`[Entry]`) is content others refer to; a **component** (`[Component]`) lives inside a field. `[Component(Standalone = true)]` lets the same component also be an entry of its own, shared by several pages. A **plain record** groups fields with no type of its own.
-- Lists are `Components<T>`, `Refs<T>` or `IReadOnlyList<T>` of a primitive or plain record, never `IReadOnlyList<Ref<T>>`.
 - Localization is per field on pages, entries, assets and standalone components (`[Localized]` on the type or a field; `[Invariant]` on a field opts out); an embedded component or plain object's fields follow the field that holds it (`ARN0021`).
 - Shared fields go in an abstract base record; attributes such as `[Filterable]` there apply to every type deriving from it, and each gets its own index.
-- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.
 - Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.
 - The analyzer's `ARNxxxx` messages name the fix.
+
+Field types (choose the C# type; a non-nullable field needs a default or `required`, `ARN0012`; anything else is `ARN0001`):
+
+| C# field type | Kind | Not allowed / use instead |
+|---|---|---|
+| `string` | `text` |  |
+| `Slug` | `slug` |  |
+| `int`, `long`, `double` | `number` | `long` past 2^53 is returned as a string |
+| `decimal` | `decimal` | a string on the wire; `[Range]` compares exactly |
+| `bool` | `boolean` |  |
+| `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | never `DateTime`; instants are UTC |
+| enum | `enum` | `[Flags]` is refused: use `IReadOnlyList<TEnum>`; members need distinct values |
+| `GeoPoint` | `geo` |  |
+| `RichText`, `RichText<T>`, `[AllowComponents<…>]` | `richText` |  |
+| `Link` | `link` | a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>` |
+| `Ref<T>`, `Refs<T>` | `ref`, `refs` | never `IReadOnlyList<Ref<T>>`; `T` is an entry, asset type or interface; several assets are `Refs<T>` |
+| `Asset<T>` | `asset` | one asset; several assets are `Refs<T>` |
+| `Component<T>`, `Components<T>` | `component`, `components` | never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets |
+| plain record, `IReadOnlyList<PlainRecord>` | `object`, `objects` | lists of records get keys; declare list fields `= []`, never nullable |
+| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); no links, refs, assets, components, rich text or JSON; never null, items never null |
+| `AssetBlob` (only on an `[Asset]` type) | `blob` | the invariant `Blob` field; only asset entries hold one |
+| `JsonElement` | `json` | escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record |
 
 For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
 
 ## The front end
 
-Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. See [Front ends](https://getaronia.com/docs/topics/front-ends.md), [Headless front ends](https://getaronia.com/docs/topics/headless.md), the [JavaScript packages reference](https://getaronia.com/docs/ref/js.md) and [Razor sites](https://getaronia.com/docs/topics/razor-sites.md).
+Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.
+
+In this TanStack Start / React project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `usePage()` is the resolved page, or null; `sys.alternates` maps other locales to URLs):
+
+```tsx
+import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/tanstack-start";
+import type { Hero, Quote, Article } from "./aronia.gen";
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null }; // null leaves a type out on purpose
+function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
+  const page = usePage(); // resolved page or null; page?.entry.sys.alternates: locale -> URL
+  return <h2 {...edit("headline")}>{fields.headline}</h2>;
+}
+function ArticleTemplate({ entry }: { entry: Article }) {
+  const editable = useEditable();
+  return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
+}
+// layout loader (server): client is bound to the request's site; settings and menus are singletons
+const { menu, siteSettings } = await client.batch({
+  menu: client.q.singleton("menu", { key: "main", locale }),
+  siteSettings: client.q.singleton("siteSettings", { locale }),
+});
+```
+
+See [Front ends](https://getaronia.com/docs/topics/front-ends.md), [Headless front ends](https://getaronia.com/docs/topics/headless.md), the [JavaScript packages reference](https://getaronia.com/docs/ref/js.md) and [Razor sites](https://getaronia.com/docs/topics/razor-sites.md).
 
 ## Output
 

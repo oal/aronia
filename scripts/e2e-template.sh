@@ -450,22 +450,125 @@ for (const k of Object.keys(p.dependencies)) if (map[k]) p.dependencies[k] = map
 p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$WORK/npm")
 }
 
-# check_skill PROJECT NAME STARTER_SKILL: the project's skill is what aronia skill writes for its model; STARTER_SKILL is
-# where the template has it.
+# render_skill FILE FRONTEND: the template's conditional skill blocks evaluated for FRONTEND (as dotnet new emits them).
+render_skill() {
+  node - "$1" "$2" <<'NODE'
+const fs = require("fs");
+const [file, frontend] = process.argv.slice(2);
+const flags = { tanstack: frontend === "tanstack", astro: frontend === "astro", razor: frontend === "razor" };
+flags.web = flags.tanstack || flags.astro;
+flags.none = !flags.web && !flags.razor;
+const lines = fs.readFileSync(file, "utf8").split("\n");
+const stack = [];
+const out = [];
+for (const line of lines) {
+  const match = /^<!--#(if|elseif|else|endif)(?: \(([^)]+)\))? -->$/.exec(line);
+  if (!match) {
+    if (stack.every(frame => frame.active)) out.push(line);
+    continue;
+  }
+  const [, kind, condition] = match;
+  if (kind === "if" || kind === "elseif") {
+    const conditionHolds = Boolean(flags[condition.trim()]);
+    if (kind === "if") {
+      const parent = stack.every(frame => frame.active);
+      const active = parent && conditionHolds;
+      stack.push({ parent, taken: active, active });
+    } else {
+      const frame = stack[stack.length - 1];
+      const active = frame.parent && !frame.taken && conditionHolds;
+      frame.taken = frame.taken || active;
+      frame.active = active;
+    }
+  } else if (kind === "else") {
+    const frame = stack[stack.length - 1];
+    const active = frame.parent && !frame.taken;
+    frame.taken = frame.taken || active;
+    frame.active = active;
+  } else {
+    stack.pop();
+  }
+}
+process.stdout.write(out.join("\n"));
+NODE
+}
+
+# update_skill_template FILE FRONTEND GENERATED: refresh the common skill text and this frontend's branch from GENERATED.
+update_skill_template() {
+  node - "$1" "$2" "$3" <<'NODE'
+const fs = require("fs");
+const [file, frontend, generatedFile] = process.argv.slice(2);
+const template = fs.readFileSync(file, "utf8");
+const generated = fs.readFileSync(generatedFile, "utf8");
+const hashBlock = /^<!--#if \(tanstack\) -->\n([\s\S]*?)<!--#elseif \(astro\) -->\n([\s\S]*?)<!--#elseif \(razor\) -->\n([\s\S]*?)<!--#else -->\n([\s\S]*?)<!--#endif -->\n/;
+const exampleBlock = /^<!--#if \(tanstack\) -->\n([\s\S]*?)<!--#elseif \(astro\) -->\n([\s\S]*?)<!--#elseif \(razor\) -->\n([\s\S]*?)<!--#endif -->\n/;
+const hashAt = template.indexOf("<!--#if (tanstack) -->");
+const exampleAt = template.indexOf("<!--#if (tanstack) -->", hashAt + 1);
+if (hashAt < 0 || exampleAt < 0) throw new Error(`${file} has no template skill branches`);
+const hashMatch = hashBlock.exec(template.slice(hashAt, exampleAt));
+if (!hashMatch) throw new Error(`${file} has no template skill hash branches`);
+const exampleMatch = exampleBlock.exec(template.slice(exampleAt));
+if (!exampleMatch) throw new Error(`${file} has no template skill example branches`);
+const hashLine = /^aronia-skill-hash: .*\n/m.exec(generated);
+if (!hashLine) throw new Error("the generated skill has no hash");
+const head = generated.slice(0, hashLine.index);
+const rest = generated.slice(hashLine.index + hashLine[0].length);
+const anchor = "selecting its fields.\n\n";
+const afterAnchor = rest.indexOf(anchor);
+const suffixAt = rest.indexOf("See [Front ends]");
+if (afterAnchor < 0 || suffixAt < afterAnchor) throw new Error("the generated skill has no front-end section");
+const tailhead = rest.slice(0, afterAnchor + anchor.length);
+const example = rest.slice(afterAnchor + anchor.length, suffixAt);
+const suffix = rest.slice(suffixAt);
+const hashes = { tanstack: hashMatch[1], astro: hashMatch[2], razor: hashMatch[3], none: hashMatch[4] };
+const examples = { tanstack: exampleMatch[1], astro: exampleMatch[2], razor: exampleMatch[3] };
+if (frontend === "none") hashes.none = hashLine[0];
+else {
+  hashes[frontend] = hashLine[0];
+  examples[frontend] = example;
+}
+const out = head
+  + "<!--#if (tanstack) -->\n" + hashes.tanstack
+  + "<!--#elseif (astro) -->\n" + hashes.astro
+  + "<!--#elseif (razor) -->\n" + hashes.razor
+  + "<!--#else -->\n" + hashes.none
+  + "<!--#endif -->\n"
+  + tailhead
+  + "<!--#if (tanstack) -->\n" + examples.tanstack
+  + "<!--#elseif (astro) -->\n" + examples.astro
+  + "<!--#elseif (razor) -->\n" + examples.razor
+  + "<!--#endif -->\n"
+  + suffix;
+fs.writeFileSync(file, out);
+NODE
+}
+
+# check_skill PROJECT NAME STARTER_SKILL [FRONTEND]: the project's skill is what aronia skill writes for its model;
+# STARTER_SKILL is where the template has it, with conditional blocks for the front ends.
 check_skill() {
-  local project="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" file key
+  local project="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" frontend="${4:-tanstack}" file key expected
   (cd "$project" && dotnet aronia skill print) >"$WORK/skill.json" || fail "aronia skill print failed"
   for file in SKILL.md reference.md; do
     key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
     # Compared with the template's own file: aronia dev has written the project's again by now.
     node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" \
       | sed "s/${name//./\\.}/AroniaStarter/g; s/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/" >"$WORK/$file"
-    if ! diff -q "$target/$file" "$WORK/$file" >/dev/null; then
+    expected="$WORK/$file.expected"
+    if [[ "$file" == SKILL.md ]]; then
+      render_skill "$target/$file" "$frontend" >"$expected"
+    else
+      cp "$target/$file" "$expected"
+    fi
+    if ! diff -q "$expected" "$WORK/$file" >/dev/null; then
       if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
-        cp "$WORK/$file" "$target/$file"
+        if [[ "$file" == SKILL.md ]]; then
+          update_skill_template "$target/$file" "$frontend" "$WORK/$file"
+        else
+          cp "$WORK/$file" "$target/$file"
+        fi
         ok "wrote $3/$file into the template (it was stale)"
       else
-        diff "$target/$file" "$WORK/$file" | head -20 >&2
+        diff "$expected" "$WORK/$file" | head -20 >&2
         fail "the template's $3/$file is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
       fi
     fi
@@ -587,7 +690,7 @@ blog_pass() {
   curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$site/posts/a-bench-from-one-plank"
   grep -qE "<h2 [^>]*data-aronia=[^>]*>What you need" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
   ok "in preview a list shows the draft, and a post's box can be edited on the page"
-  check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
+  check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia "$frontend"
   if [[ "$frontend" != razor ]]; then
     # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
     local prod="http://localhost:$ASTRO_PROD_PORT" secret server stub
@@ -737,7 +840,7 @@ curl -fsS -o "$WORK/about.html" "$WEB/about"
 expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
 
 step "The skill (--skill) is the one aronia skill writes for this project"
-check_skill "$PROJECT" Example .claude/skills/aronia
+check_skill "$PROJECT" Example .claude/skills/aronia tanstack
 
 step "Preview: a draft in a changeset, seen only through the front end's preview"
 CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset.id')"
