@@ -22,9 +22,10 @@ const loop = first ? [viewOf({ hero: HeroView, quote: QuoteView }, first, entry,
 <main>
   <ComponentList items={sections} of={entry} field="sections" components={{ hero: HeroView, quote: QuoteView }} />
   <ComponentItem value={box} of={entry} field="box" components={{ quote: QuoteView }} />
+  <ComponentItem value={sections.at(-1) as typeof box} of={entry} field="box" components={{ quote: QuoteView }} props={(item) => ({ tone: item.fields.text })} />
   <ComponentItem value={null as typeof box} of={entry} field="box" components={{ quote: QuoteView }} />
   <ComponentList items={sections} of={entry} field="sections" components={{ hero: ToneHero, quote: ToneQuote }} props={{ tone: "object" }} />
-  <ComponentList items={sections} of={entry} field="sections" components={{ hero: ToneHero, quote: ToneQuote }} props={(item: Hero | Quote) => ({ tone: `fn-${item.type}` })} />
+  <ComponentList items={sections} of={entry} field="sections" components={{ hero: ToneHero, quote: ToneQuote }} props={(item: Hero | Quote) => ({ tone: `${item.fields ? "fn" : ""}-${item.type}` })} />
   <ComponentItem value={box} of={entry} field="box" components={{ quote: ToneQuote }} props={{ tone: "item" }} />
   <div class="loop">{loop.map(({ Component, props }) => Component && <Component {...props} />)}</div>
   <RichText value={body} of={entry} field="body" components={{ quote: QuoteView }} />

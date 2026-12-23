@@ -184,13 +184,15 @@ internal static class Publisher
 
         await Publishing.PrefetchReferrersAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
 
+        var holdingThemselves = await Publishing.FindHoldingThemselvesAsync(state, outcomes, ct).ConfigureAwait(false);
+
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
         foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
         {
             try
             {
-                await ValidateEntryAsync(ctx, state, outcome, outcomes.Count, changesetId, ct).ConfigureAwait(false);
+                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, ct).ConfigureAwait(false);
             }
             catch (ProblemException ex)
             {
@@ -219,7 +221,8 @@ internal static class Publisher
         await Routing.PlanAsync(ctx, state, outcomes, ct, problems).ConfigureAwait(false);
     }
 
-    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, int count, Guid? changesetId, CancellationToken ct)
+    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves, int count,
+        Guid? changesetId, CancellationToken ct)
     {
         var before = outcome.Before;
         var after = outcome.After;
@@ -299,6 +302,10 @@ internal static class Publisher
 
         await Publishing.CheckUniqueAsync(ctx, state, after, ct).ConfigureAwait(false);
         await Publishing.CheckTermParentAsync(state, after, ct).ConfigureAwait(false);
+        if (holdingThemselves.TryGetValue(entry.Id, out var through))
+        {
+            throw Publishing.HoldsItself(ctx.Schema, after, through);
+        }
         var required = Publishing.RequiredReferences(ctx, after, state.LiveKeys(after));
         await Publishing.CheckRequiredReferencesAsync(ctx, state, after, required, ct).ConfigureAwait(false);
         await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);

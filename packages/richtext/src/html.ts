@@ -61,7 +61,8 @@ export function toHtml<C extends ComponentLike = never>(doc: RichText<C>, option
 function component<C extends ComponentLike>(node: ComponentNode<C>, options: ToHtmlOptions<C>): string {
   const renderers = options.components as Record<string, ComponentHtmlRenderer<C> | undefined> | undefined;
   const render = renderers?.[node.attrs.componentType];
-  return render ? render(node) : "";
+  // A shared component past what an entry's read expands is left as stored, without fields: it renders nothing.
+  return render && node.attrs.fields ? render(node) : "";
 }
 
 function block(node: BlockNode): string {

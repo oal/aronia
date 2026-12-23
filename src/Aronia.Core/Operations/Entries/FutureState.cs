@@ -82,10 +82,13 @@ internal sealed class FutureState
         public Dictionary<Guid, IReadOnlyList<StoredReferrer>> Referrers { get; } = [];
 
         /// <summary>
-        /// The required references each after-state's published values hold (<see cref="RequiredOf"/>): of the instance, not the entry, so
+        /// The required references each after-state's published values hold (<see cref="RequiredOf"/>), to the entry itself too: of the instance, not the entry, so
         /// one laid over it later has its own, while the copies of a state that share it walk its values once.
         /// </summary>
         public Dictionary<LoadedEntry, IReadOnlyList<ReferenceRow>> Required { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The shared components entries' published values hold (<see cref="SharedComponentsAsync"/>).</summary>
+        public Dictionary<Guid, IReadOnlyList<Guid>> SharedComponents { get; } = [];
 
         public Dictionary<string, IReadOnlyList<RouteRow>> SiteAnchors { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, IReadOnlyList<RouteRow>> EntryAnchors { get; } = [];
@@ -442,13 +445,13 @@ internal sealed class FutureState
     public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         await PrefetchReferrersAsync(entryIds, ct).ConfigureAwait(false);
-        _requiring ??= _entries.Values.SelectMany(RequiredOf).ToLookup(r => r.ToEntryId);
+        _requiring ??= _entries.Values.SelectMany(RequiredOf).Where(r => r.ToEntryId != r.FromEntryId).ToLookup(r => r.ToEntryId);
         return [.. entryIds.Distinct().SelectMany(id => _stored.Referrers[id]
             .Select(r => r.Row).Where(r => !_entries.ContainsKey(r.FromEntryId) && r.Required)
             .Concat(_requiring[id]))];
     }
 
-    /// <summary>The required references to other entries in an after-state's published values; none when it is deleted or exists only in a changeset.</summary>
+    /// <summary>The required references in an after-state's published values; none when it is deleted or exists only in a changeset.</summary>
     private IReadOnlyList<ReferenceRow> RequiredOf(LoadedEntry after)
     {
         if (!_stored.Required.TryGetValue(after, out var rows))
@@ -459,10 +462,38 @@ internal sealed class FutureState
                     let version = part.Published
                     where version is not null
                     from reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(version.Data))
-                    where reference.Required && reference.Target != id
+                    where reference.Required
                     select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true)];
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The shared components these entries' published values will hold, in any locale, and those the components hold in turn, down to those that
+    /// hold none: by the entry that holds them. One statement for each level the state doesn't overlay whole.
+    /// </summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> SharedComponentsAsync(IEnumerable<Guid> entryIds, CancellationToken ct)
+    {
+        var held = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        for (var level = entryIds.ToHashSet(); level.Count > 0; level = [.. level.SelectMany(id => held[id]).Where(id => !held.ContainsKey(id))])
+        {
+            var missing = level.Where(id => !_entries.ContainsKey(id) && !_stored.SharedComponents.ContainsKey(id)).ToList();
+            if (missing.Count > 0)
+            {
+                var rows = (await _ctx.Content.GetPublishedSharedComponentsAsync(missing, ct).ConfigureAwait(false)).ToLookup(r => r.Entry, r => r.Component);
+                foreach (var id in missing)
+                {
+                    _stored.SharedComponents[id] = [.. rows[id]];
+                }
+            }
+            foreach (var id in level)
+            {
+                held[id] = _entries.TryGetValue(id, out var after)
+                    ? [.. RequiredOf(after).Where(r => r.Kind == EntryWrites.Kind(ReferenceKind.Component)).Select(r => r.ToEntryId).Distinct()]
+                    : _stored.SharedComponents[id];
+            }
+        }
+        return held;
     }
 
     /// <summary>A site's stored manual redirects by where they are from: a publish of many asks about each of them, so they are read once per validation.</summary>

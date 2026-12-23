@@ -227,6 +227,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var processed = 0;
+        var size = BatchSize;
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
         {
             return 0;
@@ -234,7 +235,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
         // Not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).
         while (!cancellationToken.IsCancellationRequested && registry?.AcceptsWork != false)
         {
-            await using var batch = await storage.EventLog.ClaimAsync(Consumer, BatchSize, cancellationToken).ConfigureAwait(false);
+            await using var batch = await storage.EventLog.ClaimAsync(Consumer, size, cancellationToken).ConfigureAwait(false);
             if (batch is null || batch.Events.Count == 0)
             {
                 return processed;
@@ -289,7 +290,12 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             if (documentWebhooks.Count > 0)
             {
                 var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
-                var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false);
+                if (await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false) is not var (more, found))
+                {
+                    // Their documents are too much at once: the same events again, fewer at a time, down to one.
+                    size = Math.Max(1, batch.Events.Count / 2);
+                    continue;
+                }
                 deliveries.AddRange(more);
                 warnings = found;
                 // Inserted in the order of the events, whichever kind of webhook a delivery is for.
@@ -311,6 +317,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             }
             await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
             processed += batch.Events.Count;
+            size = Math.Min(BatchSize, size * 2);
         }
         return processed;
     }
@@ -328,6 +335,12 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
 /// </summary>
 public sealed partial class WebhookSender : IDisposable
 {
+    /// <summary>Deliveries claimed at once, at most.</summary>
+    private const int ClaimCount = 20;
+
+    /// <summary>What the payloads claimed at once may come to, in bytes of JSON; one larger is claimed alone.</summary>
+    internal const long ClaimSize = 4_000_000;
+
     private readonly IStorage _storage;
     private readonly WebhookOptions _options;
     private readonly TimeProvider _clock;
@@ -382,7 +395,7 @@ public sealed partial class WebhookSender : IDisposable
             await using (var session = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
                 var now = _clock.GetUtcNow();
-                claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
+                claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), ClaimCount, ClaimSize, cancellationToken).ConfigureAwait(false);
                 if (claimed.Count == 0)
                 {
                     return attempted;

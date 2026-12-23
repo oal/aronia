@@ -122,6 +122,9 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
     /// stub's (<see cref="Storage.ReferencedRow.Whole"/>).
     /// </summary>
     public bool Whole { get; init; } = true;
+
+    /// <summary>The length of the document read, as JSON: what a shared component counts for.</summary>
+    public int Size { get; init; }
 }
 
 /// <summary>How references are returned.</summary>
@@ -144,6 +147,9 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
     /// which is always walked. Null walks every value.
     /// </summary>
     public Func<JsonObject, bool>? PlainRichText { get; init; }
+
+    /// <summary>Counts what is brought in, and refuses an answer it is too much for. Null for a read of one entry that is never refused (authoring).</summary>
+    public Query.ExpansionBudget? Budget { get; init; }
 }
 
 /// <summary>
@@ -152,11 +158,41 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
 /// current URL (<c>sys.url</c> and <c>sys.locale</c>; the locale a URL is in says which origin it is on with a host per
 /// locale, and is null without a URL), and shared
 /// components with the shared entry's fields. Embedded components get <c>sys.ref: null</c>. Loading is batched per
-/// nesting level, so a value costs one lookup per level of shared components.
+/// nesting level, so a value costs one lookup per level of shared components. Those nested deeper than <see cref="MaxDepth"/>, and
+/// those of one value past <see cref="MaxShared"/> or <see cref="MaxSharedSize"/>, stay as stored.
 /// </summary>
 public static class ReferenceExpander
 {
-    private const int MaxRounds = ValueNormalizer.MaxComponentDepth + 1;
+    /// <summary>How deep shared components are expanded: one in the value itself, one in that one's fields, and so on.</summary>
+    internal const int MaxDepth = ValueNormalizer.MaxComponentDepth + 1;
+
+    /// <summary>How many shared components are expanded in one value, all levels together: the outer levels first, each in the value's order.</summary>
+    internal const int MaxShared = 1_000;
+
+    /// <summary>
+    /// How much JSON shared components bring into one value, in characters, taken in the same order: the one that reaches it is
+    /// the last. Far more than a page shows, and a quarter of what one answer may expand (<see cref="Query.QueryOptions.MaxExpandedSize"/>).
+    /// </summary>
+    internal const int MaxSharedSize = 4_000_000;
+
+    /// <summary>What is left of a value's shared components.</summary>
+    private struct Room
+    {
+        public int Components;
+        public long Size;
+
+        /// <summary>Whether there is room for one more; the caller then says what it <see cref="Brought"/>.</summary>
+        public bool Take() => Components-- > 0;
+
+        public void Brought(int size)
+        {
+            Size -= size;
+            if (Size <= 0)
+            {
+                Components = 0;
+            }
+        }
+    }
 
     /// <summary>
     /// Loads the entries references point at: those in <paramref name="whole"/> (some of <paramref name="ids"/>) with all
@@ -176,11 +212,18 @@ public static class ReferenceExpander
     public static async ValueTask ExpandAllAsync(ContentSchema schema, IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, Loader load, ExpandOptions options, CancellationToken ct)
     {
         var known = new Dictionary<Guid, ReferencedEntry>();
-        for (var round = 0; round < MaxRounds; round++)
+        var left = new Room[targets.Count];
+        Array.Fill(left, new Room { Components = MaxShared, Size = MaxSharedSize });
+        for (var round = 0; round <= MaxDepth; round++)
         {
+            if (round == MaxDepth)
+            {
+                // The references and embedded components in the deepest level, without the shared components there.
+                Array.Clear(left);
+            }
             var wanted = new HashSet<Guid>();
             var whole = new HashSet<Guid>();
-            foreach (var (id, all) in targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values, options.Whole, options.PlainRichText)))
+            foreach (var (id, all) in targets.SelectMany((t, i) => Unexpanded(schema, t.Set, t.Values, options.Whole, options.PlainRichText, left[i].Components)))
             {
                 // An entry a stub named in an earlier round is loaded again when a component needs its fields.
                 if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
@@ -202,9 +245,9 @@ public static class ReferenceExpander
                 }
             }
             var more = false;
-            foreach (var (set, values) in targets)
+            for (var i = 0; i < targets.Count; i++)
             {
-                more |= Replace(schema, set, values, known, options);
+                more |= Replace(schema, targets[i].Set, targets[i].Values, known, options, ref left[i]);
             }
             if (!more)
             {
@@ -213,8 +256,11 @@ public static class ReferenceExpander
         }
     }
 
-    /// <summary>The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands).</summary>
-    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain)
+    /// <summary>
+    /// The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands). Of the
+    /// shared components only the first <paramref name="left"/>, which are those <see cref="Replace"/> takes: it goes through them in the same order.
+    /// </summary>
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
     {
         foreach (var site in ValueWalker.Fields(schema, set, values))
         {
@@ -243,19 +289,19 @@ public static class ReferenceExpander
                     }
                     foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
                     {
-                        if (attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys"))
+                        if (attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && left-- > 0)
                         {
                             yield return (Guid.Parse(sharedNode.GetValue<string>()), true);
                         }
                     }
                     break;
-                case FieldKind.Component when site.Value is JsonObject item && item["ref"] is JsonValue shared:
+                case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item) && item["ref"] is JsonValue shared && left-- > 0:
                     yield return (Guid.Parse(shared.GetValue<string>()), true);
                     break;
                 case FieldKind.Components when site.Value is JsonArray items:
-                    foreach (var item in items.OfType<JsonObject>())
+                    foreach (var item in items.OfType<JsonObject>().Where(NeedsExpansion))
                     {
-                        if (item["ref"] is JsonValue sharedItem)
+                        if (item["ref"] is JsonValue sharedItem && left-- > 0)
                         {
                             yield return (Guid.Parse(sharedItem.GetValue<string>()), true);
                         }
@@ -266,12 +312,11 @@ public static class ReferenceExpander
     }
 
     /// <summary>Replaces what can be replaced with what is known. Returns whether that brought in a shared component's fields, which may hold references of their own.</summary>
-    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
+    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left)
     {
-        // A shared component waits for a round that loads all its fields: a stub may have named its entry before.
-        bool Waits(JsonValue shared) => !known.TryGetValue(Guid.Parse(shared.GetValue<string>()), out var entry) || !entry.Whole;
         var more = false;
-        foreach (var site in ValueWalker.Fields(schema, set, values))
+        // Listed before anything is replaced, so what a shared component brings in waits for the next round, which loads what it needs.
+        foreach (var site in ValueWalker.Fields(schema, set, values).ToList())
         {
             var key = site.Field.Key;
             switch (site.Field.Kind)
@@ -288,7 +333,7 @@ public static class ReferenceExpander
                         {
                             if (entry.Live || !options.DropNotLive)
                             {
-                                result.Add((JsonNode)Stub(entry, false, item));
+                                result.Add((JsonNode)Stub(entry, false, item, options));
                             }
                         }
                         else
@@ -309,7 +354,7 @@ public static class ReferenceExpander
                         site.Parent[key] = !linked.Live && options.DropNotLive ? null : new JsonObject
                         {
                             ["kind"] = "internal",
-                            ["ref"] = Stub(linked, false, link["ref"]),
+                            ["ref"] = Stub(linked, false, link["ref"], options),
                             ["anchor"] = link["anchor"]?.DeepClone(),
                             ["query"] = link["query"]?.DeepClone(),
                             ["url"] = LinkUrl(linked, (string?)link["query"], (string?)link["anchor"]),
@@ -322,6 +367,7 @@ public static class ReferenceExpander
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
+                            options.Budget?.Take(StubSize(richTarget, false));
                             node["sys"] = StubSys(richTarget);
                             attrs["url"] = LinkUrl(richTarget, (string?)attrs["query"], (string?)attrs["anchor"]);
                         }
@@ -329,17 +375,20 @@ public static class ReferenceExpander
                     // A shared component node gets its entry's fields (or leaves the document when it isn't live).
                     if (doc["content"] is JsonArray blocks)
                     {
-                        for (var i = blocks.Count - 1; i >= 0; i--)
+                        for (var i = 0; i < blocks.Count; i++)
                         {
                             if (blocks[i] is JsonObject { } block && (string?)block["type"] == "component" && block["attrs"] is JsonObject attrs &&
-                                attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && known.TryGetValue(Guid.Parse(sharedNode.GetValue<string>()), out var component) && component.Whole)
+                                attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && left.Take())
                             {
+                                var component = known[Guid.Parse(sharedNode.GetValue<string>())];
                                 if (!component.Live && options.DropNotLive)
                                 {
-                                    blocks.RemoveAt(i);
+                                    blocks.RemoveAt(i--);
                                 }
                                 else
                                 {
+                                    left.Brought(component.Size);
+                                    options.Budget?.Take(component.Size);
                                     var componentType = schema.FindType((string?)attrs["componentType"] ?? "");
                                     attrs["fields"] = component.Fields is null ? null : componentType?.Upgrade(component.Fields) ?? (JsonObject)component.Fields.DeepClone();
                                     attrs["sys"] = SharedSys(component);
@@ -350,12 +399,12 @@ public static class ReferenceExpander
                     }
                     break;
                 case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item):
-                    if (item["ref"] is JsonValue waiting && Waits(waiting))
+                    if (item["ref"] is JsonValue && !left.Take())
                     {
                         break;
                     }
                     more |= item.ContainsKey("ref");
-                    site.Parent[key] = ExpandComponent(schema, item, known, options);
+                    site.Parent[key] = ExpandComponent(schema, item, known, options, ref left);
                     break;
                 case FieldKind.Components when site.Value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
                 {
@@ -364,11 +413,11 @@ public static class ReferenceExpander
                     items.Clear();
                     foreach (var item in stored)
                     {
-                        if (!NeedsExpansion(item) || (item["ref"] is JsonValue pending && Waits(pending)))
+                        if (!NeedsExpansion(item) || (item["ref"] is JsonValue && !left.Take()))
                         {
                             result.Add((JsonNode)item);
                         }
-                        else if (ExpandComponent(schema, item, known, options) is { } expanded)
+                        else if (ExpandComponent(schema, item, known, options, ref left) is { } expanded)
                         {
                             more |= item.ContainsKey("ref");
                             result.Add((JsonNode)expanded);
@@ -462,7 +511,7 @@ public static class ReferenceExpander
             : null;
 
     /// <summary>An embedded component with <c>sys.ref: null</c>, or a shared one resolved to its entry's fields.</summary>
-    private static JsonObject? ExpandComponent(ContentSchema schema, JsonObject item, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
+    private static JsonObject? ExpandComponent(ContentSchema schema, JsonObject item, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left)
     {
         if (item["ref"] is not JsonValue shared)
         {
@@ -483,6 +532,8 @@ public static class ReferenceExpander
         {
             return null;
         }
+        left.Brought(entry.Size);
+        options.Budget?.Take(entry.Size);
         var type = schema.FindType((string)item["type"]!);
         return new JsonObject
         {
@@ -505,8 +556,9 @@ public static class ReferenceExpander
     }
 
     /// <summary>A reference stub: enough to render a link. An asset stub adds what an image needs.</summary>
-    private static JsonObject Stub(ReferencedEntry entry, bool asset, JsonNode? stored, ExpandOptions? options = null)
+    private static JsonObject Stub(ReferencedEntry entry, bool asset, JsonNode? stored, ExpandOptions options)
     {
+        options.Budget?.Take(StubSize(entry, asset));
         var stub = new JsonObject
         {
             ["id"] = entry.Id.ToString(),
@@ -517,8 +569,8 @@ public static class ReferenceExpander
         {
             // What rendering the file needs, from the asset's published blob value (null until it has one).
             var blob = entry.Live ? entry.Fields?["blob"] as JsonObject : null;
-            var url = blob is null ? null : options?.Assets?.File(entry.Id, blob);
-            stub["url"] = options?.RestrictedAssets is { } signer ? signer.Bind(url, entry.Id, blob, entry.Visibility) : url;
+            var url = blob is null ? null : options.Assets?.File(entry.Id, blob);
+            stub["url"] = options.RestrictedAssets is { } signer ? signer.Bind(url, entry.Id, blob, entry.Visibility) : url;
             stub["mediaType"] = blob?["mediaType"]?.DeepClone();
             stub["width"] = blob?["width"]?.DeepClone();
             stub["height"] = blob?["height"]?.DeepClone();
@@ -529,6 +581,11 @@ public static class ReferenceExpander
         }
         return stub;
     }
+
+    /// <summary>The size of a stub's JSON: what is about as long in every one (keys, ids, an asset's numbers and URL), and its texts; a link has the URL twice.</summary>
+    private static long StubSize(ReferencedEntry entry, bool asset) =>
+        (asset ? 450 : 150) + (entry.Title?.Length ?? 0) + (2 * (entry.Url?.Length ?? 0)) +
+        (asset && entry.Fields?["alt"] is JsonValue alt && alt.TryGetValue<string>(out var text) ? text.Length : 0);
 
     /// <summary>A stub's <c>sys</c>: the entry's title, its URL where it is live, and the locale that URL is in.</summary>
     private static JsonObject StubSys(ReferencedEntry entry)

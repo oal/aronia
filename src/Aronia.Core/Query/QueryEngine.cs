@@ -99,6 +99,9 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     /// <summary>The request's reference cache: stubs and expansions loaded once per request, across a batch's sub-queries.</summary>
     public QueryCache Cache { get; init; } = new();
 
+    /// <summary>What the reads of one request may expand together (a batch's, a GraphQL operation's). Null gives each read its own.</summary>
+    public ExpansionBudget? Budget { get; init; }
+
     /// <summary>
     /// What the request was counted against by the rate limits (its read or preview token, or its network), when it was:
     /// a vector search that needs a new query embedding also counts against the <c>search</c> policy with them.
@@ -1477,6 +1480,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }
         }
         var cache = new QueryCache();
+        var budget = new ExpansionBudget(options.MaxExpandedSize);
         // At most BatchConcurrency sub-queries at once, so one batch can't take most of the connection pool.
         using var gate = new SemaphoreSlim(Math.Max(1, options.BatchConcurrency));
         var tasks = batch.Select(async pair =>
@@ -1488,7 +1492,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 var (kind, args) = BatchArguments(pair.Key, pair.Value);
                 // resolveUrl has no site: the URL's host names it.
                 var target = kind == "resolveUrl" ? UrlTargets.Match(urlSites, Text(args, "url")) : null;
-                scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
+                scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache, Budget = budget };
                 var result = target is not null
                     ? target.Redirect is { } redirect ? new QueryResult(redirect, [], false)
                         : await ResolveAsync(scope, target.Path, target.Locale, SelectParser.Parse(Text(args, "select")), now, ct).ConfigureAwait(false)
@@ -1504,7 +1508,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 gate.Release();
             }
         }).ToList();
-        return await Task.WhenAll(tasks).ConfigureAwait(false);
+        var items = await Task.WhenAll(tasks).ConfigureAwait(false);
+        // Together they are one answer: refused whole, as which of them went over it depends on which ran first.
+        return budget.Exceeded ? throw budget.Refusal() : items;
     }
 
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
