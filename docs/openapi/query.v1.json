@@ -3042,6 +3042,7 @@
               "passkey",
               "personRequired",
               "previewOutdated",
+              "providerSignInRequired",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -3067,6 +3068,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "syncPushNotAccepted",
               "syncSource",
               "syncSourceChanged",
               "syncSourceUnavailable",
@@ -3074,6 +3076,7 @@
               "tokenExpired",
               "tokenRevoked",
               "tooComplex",
+              "tooManyBytes",
               "tooManyEmails",
               "tooManyRequests",
               "tooManyStreams",
@@ -3338,9 +3341,21 @@
           },
           {
             "code": "refused",
+            "reason": "providerSignInRequired",
+            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it doesn't count for connections, personal tokens and work that runs later.",
+            "hint": "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."
+          },
+          {
+            "code": "refused",
             "reason": "missingScope",
             "description": "The token's scopes don't cover the operation.",
             "hint": "Use a token with the scope. Don't work around the refusal."
+          },
+          {
+            "code": "refused",
+            "reason": "syncPushNotAccepted",
+            "description": "The environment pushed to doesn't list the sender in Aronia:Sync:PushFrom (with none listed, only a development environment takes pushes).",
+            "hint": "Whoever runs the receiving environment adds the sender's name to Aronia:Sync:PushFrom and restarts it."
           },
           {
             "code": "refused",
@@ -4007,6 +4022,12 @@
             "reason": "budgetSpent",
             "description": "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).",
             "hint": "Wait for the next day (UTC), or ask an administrator to raise the budget."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManyBytes",
+            "description": "The actor's requests under way hold more bytes of JSON bodies than Aronia:RateLimits:BodyBytesPerActor, over the Authoring API and MCP together.",
+            "hint": "Wait for the other requests to be answered (Retry-After), and send large ones one after another."
           },
           {
             "code": "rate_limited",
