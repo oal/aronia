@@ -161,13 +161,20 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
   only when the scheduled time arrives is the failure to avoid. See [scheduled changesets](#scheduled-changesets-are-future-published-state).
 - **Fallback.** A site defines a fallback chain per locale (`nb-NO → nb → en`). Fallback is applied when content is read, and
   nothing is copied:
-  - **Entry fallback (the default):** wherever an entry is returned *by reference or listing* (an author, a
-    teaser, settings, a shared component), the first live variant in the reading locale's chain is served. The
-    response reports the locale actually served (`locale` vs `requestedLocale`). References inside a document served
-    from a fallback locale follow the locale being read too, not the document's: its own fields stay in the served
-    locale, while every reference, link (field or rich text), asset, shared component, menu item and breadcrumb
-    resolves in the reading locale's chain, nested levels included. A target whose first document in the chain the
-    reader may not see is left out, never replaced by a later fallback's document ([06](06-api.md#entries-components-and-references-on-the-wire)).
+  - **The reading chain.** A read that resolves something by reference (a reference, link, asset, shared component,
+    breadcrumb, or a count by a reference) uses the **reading chain** of the locale being read: its fallback chain, then the
+    fallback chain of each locale in it in turn, until no locale is new, each locale once in first-seen order (with
+    `nn → nb` and `nb → en`, `nn`'s reading chain is `nn, nb, en`; a cycle ends when every locale it reaches is in the
+    chain). The schema works the chains out once per site and locale. The ordinary fallback chain still decides which
+    document is read by id, in a listing, by a route or as a singleton, and what publish and unpublish validation
+    accepts (a required reference or a route). The first document in the reading chain decides; one the reader may not
+    see is left out as if it weren't live, never replaced by a later fallback's document.
+  - **Entry fallback (the default):** wherever an entry is returned by id, in a listing, by a route or as a singleton,
+    the first live variant in the reading locale's fallback chain is served. The response reports the locale actually
+    served (`locale` vs `requestedLocale`). References inside a document served from a fallback locale follow the
+    locale being read too, not the document's: its own fields stay in the served locale, while every reference, link
+    (field or rich text), asset, shared component, menu item and breadcrumb resolves in the reading chain, nested
+    levels included ([06](06-api.md#entries-components-and-references-on-the-wire)).
   - **Field fallback (opt-in per site):** a live variant whose optional localized field is null shows the fallback
     locale's value. This suits partially translated sites. Storyblok, Contentful and Umbraco offer field-level
     fallback.
@@ -735,7 +742,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
 - **Localization of components.** A component embedded in an entry belongs to the part of the field that holds it;
   its own fields' localization doesn't apply there. A standalone component type follows `[Localized]`/`[Invariant]`
   like an entry type, so a shared component entry has an invariant part and variants, and an entry that uses it gets
-  the first live variant in its locale's fallback chain.
+  the first live variant in the reading chain of the locale being read.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within
@@ -781,7 +788,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
-  is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
+  is satisfied when its target is live somewhere in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked against
   the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
   text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
@@ -918,14 +925,14 @@ redirect's result carries the locale its path is in, and a canonical link names 
 so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
 built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
 with prefixes it must agree with the prefix, and may be left out). A reference, a link or a breadcrumb resolves in the
-reading locale's fallback chain ([06](06-api.md#entries-components-and-references-on-the-wire)): its document is the
+reading chain of the locale being read ([06](06-api.md#entries-components-and-references-on-the-wire)): its document is the
 first live one there, whose title, fields and expanded content are shown, and its URL stays on the reading locale's
 host — the canonical route there when that document is the reading locale's, else its fallback route there, with that
 locale (`sys.locale`, a link's `locale`), or without one its own canonical URL with its document's locale. An expanded
 reference or a listing's item carries the same URL in `sys.url`, its own URL among `sys.alternates`. A target whose
 first document in the chain the reader may not see (the reading locale's variant may be for a group only) is left out,
-never replaced by a later fallback's document. Breadcrumbs read the ancestors in the reading locale's chain the same
-way, leaving out those the reader can't see. A preview stack doesn't plan fallback routes of its own: it serves the published ones, so a stack that unpublishes
+never replaced by a later fallback's document. Breadcrumbs read the ancestors in the reading chain the same way,
+leaving out those the reader can't see. A preview stack doesn't plan fallback routes of its own: it serves the published ones, so a stack that unpublishes
 a page's nb variant shows a 404 at nb's path where publishing it would serve the fallback route (the stack-versus-publishing
 property, `QueryProperties`, leaves that case out on purpose). An entry named by path (`--parent`, `entries.get`
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has

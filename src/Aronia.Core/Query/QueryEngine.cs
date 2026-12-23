@@ -452,7 +452,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), [.. types.Select(t => t.Key)], where, [], scope.Reader.Filter, limit)
             {
                 SiteScopedOnly = types.All(t => t.SiteScoped),
-            }, field), ct).ConfigureAwait(false);
+            }, field)
+            {
+                ReferenceChain = scope.Schema.ReadingChain(site, locale),
+            }, ct).ConfigureAwait(false);
         var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
 
         var tags = types.Select(t => $"l:{site.Id}:{t.Key}:{locale}").ToList();
@@ -1258,7 +1261,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         // reading locale's fallback chain (a page served from a fallback's content has its ancestors read in the locale
         // being read), each with its own locale's URL, or on a site with a host per locale the URL that locale's host
         // serves. They go with the first read of what the page references.
-        IReadOnlyList<string> crumbLocales = site.FallbackChain(requestedLocale);
+        IReadOnlyList<string> crumbLocales = Schema.ReadingChain(site, requestedLocale);
         IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
         if (!type.IsTreePage && mountPath is not null && !published)
         {

@@ -247,8 +247,9 @@ public sealed class ReferenceLocaleTests
         await AddNbAsync(host, root, new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" });
         var target = await Entries.CreateAsync(host, Entries.Article("target", "Target en", author, parent: root));
         await AddNbAsync(host, target, new JsonObject { ["slug"] = "mal", ["heading"] = "Mål" });
-        // The nb target is for members only, while en remains public.
-        (await host.Authoring.PostJson($"entries/{target}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        // The nb document is for members only, while the en document remains public (one document's visibility, as a
+        // stored restricted variant leaves the entry's own visibility unchanged).
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid AND locale = 'nb'", target);
         var source = await Entries.CreateAndPublishAsync(host, Entries.Article("source", "Source", author, parent: root, extra: new JsonObject
         {
             ["related"] = new JsonObject { ["id"] = target },

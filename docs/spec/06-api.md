@@ -352,7 +352,7 @@ two can never collide:
 - `type` is always top-level, so TS discriminated unions narrow on it.
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
   type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
-  shared entry's document as read (the reading locale, or one from its fallback chain): its fields' address in that
+  shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#stega)).
 - An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `focalPoint` and `placeholder` to the stub.
   As built (M6-A): they come from the asset's published `blob` field (`null` while it has none, or isn't published);
@@ -366,11 +366,11 @@ two can never collide:
   `url` beside `ref`: the target's URL with its `query` and `anchor`, `null` when the target has no URL or the reader
   may not see it (`url` is ignored on input; an older host omits it, and renderers use `ref.sys.url` then).
 - **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. A reference, a
-  link (in a field or rich text), an asset or shared component resolves in the reading locale's fallback chain, also
-  inside a document served from a fallback locale: the document's own fields stay in the locale it was served from,
-  while each target is its document in the reading locale when it is live there, else its first fallback, for the
-  stub's title, URL and locale and for expanded fields alike. Nested levels keep the reading locale, a shared
-  component's own references included. A target whose first document in the chain the reader may not see is left out
+  link (in a field or rich text), an asset or shared component resolves in that locale's reading chain
+  ([03](03-content-model.md#invariant-part-and-variants)), also inside a document served from a fallback locale: the
+  document's own fields stay in the locale it was served from, while each target is its first document in the chain,
+  for the stub's title, URL and locale and for expanded fields alike. Nested levels keep the same reading chain, a
+  shared component's own references included. A target whose first document in the chain the reader may not see is left out
   as if it weren't live, never replaced by a later fallback's document (a variant for a group only never shows its
   path to others). On a site whose paths name no locale (a host per locale, [03](03-content-model.md#sites)) the URL
   is the target's route in the requested locale: its canonical route there when its document is the requested
@@ -381,9 +381,9 @@ two can never collide:
   site has it), and its own URL among `sys.alternates`. On a site with prefixes the target's canonical URL names its
   document's own locale, so `locale` is the document's in the chain: the reading locale's when the target is live
   there, else its fallback's. A page served by canonical fallback routing is read in the locale of its route.
-  Breadcrumbs resolve their ancestors in the reading locale's fallback chain the same way, each with its title, URL
+  Breadcrumbs resolve their ancestors in the reading chain the same way, each with its title, URL
   and URL locale from the document it resolves to.
-- **Published reads** (the Query API) expand references in the reading locale's fallback chain: an optional reference
+- **Published reads** (the Query API) expand references in the reading chain: an optional reference
   to an entry that isn't live there, or whose first document there the reader may not see, is `null` and drops out of
   lists, shared components come back with their entry's fields in that chain (and add its `e:{id}` cache tag).
   **Authoring reads** keep every reference, with the target's published title and URL (`null` when it isn't published)
@@ -1155,7 +1155,7 @@ told, and `%41` in one is an `A`. A control character in a stored address is lef
 written. A path whose page isn't live any more is a 404 with
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`, read in the locale of its route (its references and
-breadcrumbs follow that locale's chain). `sys.url` and `sys.alternates` come from the routes
+breadcrumbs follow that locale's reading chain). `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
 mount page and that page's ancestors. On a site whose paths name their locale, a path without `locale` that matches
 nothing in the locale it names is looked up in the site's other locales' redirects (manual, route history and prefix
@@ -1289,7 +1289,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   response carries `s:{site}` and `x:{site}`. Each tag comes once, in ordinal order, in the header and the body (REST, each
   batch sub-query, the batch and GraphQL), so equal answers are equal bytes and keep their `ETag` whichever read ended first.
   Every publish of an entry (published, unpublished, deleted, moved) emits `l:{site}:{type}:{locale}` for the lists
-  it is or was live in: its site's (every site of the model for a shared entry) in each locale whose fallback chain
+  it is or was live in: its site's (every site of the model for a shared entry) in each locale whose reading chain
   reaches a locale it is or was live in, so a type without variants has them in every locale of its site. A list
   doesn't name an entry it doesn't show yet, and its `where` and `sort` may read any field, so an edit emits them too,
   not only coming live or going. A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a
@@ -1386,8 +1386,9 @@ or a category menu with numbers, in one query:
 - **`by`** (required) is one `[Filterable]` field, of the same kind in every queried type: a reference, a reference list, a
   list (by item, except of points), an enum or a boolean. Other kinds are `usage`/`notFilterable`, and a field whose visibility doesn't
   admit the reader is `usage`/`fieldHidden`, as in `where`.
-- **A reference's value** is the target's stub, resolved in the requested locale's fallback chain (the reading locale's
-  chain). A target that isn't live there or that the reader isn't admitted to is left out before `limit` applies, its id
+- **A reference's value** is the target's stub, resolved in the reading chain of the requested locale: its first
+  document in the chain, unless the reader isn't admitted to it (a later fallback's document never replaces it). A
+  target that isn't live in the chain or that the reader isn't admitted to is left out before `limit` applies, its id
   included.
 - **Order:** the largest counts first, then by the value's JSON text (a reference's by id). `limit` is 1–500 (default 50), and `more` says whether values were left
   out. There are no pages: a listing with `where` reads the entries of a value.
@@ -1885,7 +1886,7 @@ from that entry's root, so a click opens the shared entry.
     components, and for each page in a resolved page's breadcrumbs, whose title is there (one left out because the reader
     isn't admitted to it adds its locale's `r:` tag instead, which a visibility change emits, so its id isn't told);
   - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
-    or was in (its site's lists, every site's for a shared entry, in each locale whose fallback chain reaches one it is
+    or was in (its site's lists, every site's for a shared entry, in each locale whose reading chain reaches one it is
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
   - `r:{site}:{locale}` for route sets (resolve misses, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
@@ -1903,9 +1904,9 @@ from that entry's root, so a click opens the shared entry.
 - **References returned only as stubs add no tags.** A stub carries only a title and a URL. When a publish changes
   an entry's title or any of its URLs, its event also lists `e:{referrer}` for every entry that references it,
   found through the reference index. So does the event of a page that moves the pages below it, for the entries that reference those,
-  including where the page below shows a fallback's content at its address in that locale. A target's first publish in
-  the reading locale (a document being added) or its unpublish there changes the stub from, or to, a fallback's
-  document, so its event carries the tag of each page showing it too. Each page carries its own entry's tag, so pages
+  including where the page below shows a fallback's content at its address in that locale. A target's document being
+  added at or removed from the front of a reading chain changes the stub from, or to, a later document's, so its event
+  carries the tag of each page showing it too. Each page carries its own entry's tag, so pages
   showing the stub are purged.
   This keeps a page with a large menu from carrying hundreds of tags.
 - **Tag budget.** A response that would carry more than `Aronia:Cache:MaxTags` tags (default 200) carries

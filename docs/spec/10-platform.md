@@ -227,7 +227,7 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
 - **One delivery per (event, locale).** Documents are read for each locale the event names, narrowed by the webhook's
   locale filter; the message id is `msg_{eventId}_{locale}`. Changeset publishes are covered by their entry events,
   which carry `changesetId`. The delivery's locale is also the reading locale of its document's references, which
-  resolve in that locale's fallback chain ([06](06-api.md#entries-components-and-references-on-the-wire)); the document
+  resolve in that locale's reading chain ([06](06-api.md#entries-components-and-references-on-the-wire)); the document
   itself is read in that locale alone, so a delivery for one locale stays what it was.
 - **`where` and `select`** are the Query API's own syntax ([06](06-api.md)), with no second filter language: `where`
   is checked against the document (on a *none* event, against the last published document when there is one), and

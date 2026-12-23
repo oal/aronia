@@ -461,7 +461,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string readLocale,
         Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool markRestricted = true)
     {
-        var chain = Site.FallbackChain(readLocale);
+        var chain = Schema.ReadingChain(Site, readLocale);
         var urls = UrlsIn(readLocale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
         {
@@ -637,7 +637,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// that serves a document the reader can't see falls back to the target's own. Null where paths name the locale.
     /// </summary>
     private ReadLocaleUrls? UrlsIn(string? locale) =>
-        locale is null || Site.PathsNameLocale ? null : new ReadLocaleUrls(locale, Site.FallbackChain(locale), scope.Reader.Filter);
+        locale is null || Site.PathsNameLocale ? null : new ReadLocaleUrls(locale, Schema.ReadingChain(Site, locale), scope.Reader.Filter);
 
     /// <summary>
     /// Applies a selection below the top level: drops unselected fields of plain objects and components, adds preset
