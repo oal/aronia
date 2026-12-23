@@ -28,7 +28,7 @@ internal static class PlanCommands
         var noPublish = NoPublish();
         var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
         var command = new Command("apply",
-            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction, no step limit, no uploads).")
+            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).")
         {
             plan, files, skipRefused, noWait, noPublish, check,
         };

@@ -407,10 +407,14 @@ publish: true
   Markdown, keys, references, order). With `publish: false`, `publishOnly` findings are `warnings` (at most 100 with
   `warningCount` the total): `valid` stays true when there are no apply-time problems, the CLI exits 0, and the
   findings are still listed. With `publish: true` they are problems, as before. `notChecked` lists plainly what it did
-  not check: routes and tree placement, uniqueness, plan-wide permissions (`content.write`, `content.publish`,
-  `content.visibility`, `content.backdate`), permissions on entries and field permissions, stored fields a step leaves
-  alone, references outside the actor's grants, uploaded blobs and their media types, and the state of a named
-  changeset. `unresolvedKeys` lists the keys a plan uses that no create step defines (`step`, `path`, `key`, `id`),
+  not check: routes and tree placement (including whether a parent takes this child type and whether a neighbour is a
+  sibling), uniqueness, plan-wide permissions (`content.write`, `content.publish`, `content.visibility`,
+  `content.backdate`), permissions on entries and field permissions, stored fields a step leaves alone, published
+  content staying whole (required references stay live and visible, live children, invariant locale), references
+  outside the actor's grants, uploaded blobs and their media types, the state of a named changeset, whether a write
+  changes anything (a set or create writing the stored value or the defaults a changeset shows for an unpublished part
+  drafts nothing), and `publishedAt` on an existing entry (whether it equals the first publish, or whether a shared
+  entry was ever published). `unresolvedKeys` lists the keys a plan uses that no create step defines (`step`, `path`, `key`, `id`),
   capped at 100 with `unresolvedKeyCount`: applying looks them up in stored entries, and a target or reference that is
   not in the entries the actor may read is reported as missing (`not_found`/`validation`) as applying would refuse it,
   and then isn't also listed as unresolved; one that exists is checked by its stored type. A malformed target, `$key`
@@ -424,8 +428,12 @@ publish: true
     id) is `not_found`/`entry`. An entry that exists only in another changeset is read in bulk with that changeset's
     state: if it is unfinished, any create step is `conflict`/`entryInAnotherChangeset` and a set or delete is
     `not_found`/`entry`; if it was left in an abandoned or published changeset, apply removes it and creates it afresh,
-    so `upsert`/`create` are checked as a new entry and `update` is `not_found`. An upsert of a deleted entry is
-    `not_found`/`entry` (after the same stored-type check). Otherwise a fresh entry checks the type exists, is an entry
+    so `upsert`/`create` are checked as a new entry and `update` is `not_found`. An upsert of a deleted entry with
+    fields is `not_found`/`entry` (after the same stored-type check); a create/update step with no fields writes
+    nothing, so applying accepts it without loading the entry, and the check skips the deleted, taken-down and locale
+    rules for it (unless the entry was created in the plan's changeset, where applying resolves the locale for its
+    warnings). A step with `after`/`before` on an existing entry that isn't a tree page is refused. Otherwise a fresh
+    entry checks the type exists, is an entry
     type and isn't retired; the site is served and allowed; the key and namespace; duplicate keys (`key` with two ids);
     the placement rules (tree page, parent and siblings, locale); `publishedAt` not later than now; `visibility` names;
     a keyed singleton's key; and its fields by the same `ValueNormalizer`, `Drafts.Prepare`, `EntryWrites` read-only
@@ -440,26 +448,33 @@ publish: true
     the step sets to an empty required value are `requiredMissing` (`publishOnly`); nested patch paths on stored
     entries whose current values aren't read are listed as not checked, but their top-level field name is checked
     (`nope.deep` is `unknownField` when `nope` isn't a field). `set` after a step that deletes or unpublishes the same
-    entry is `usage`/`badInput`, as applying's taken-down check refuses it. `move`: the target exists and is a known
-    tree page; parent and neighbour targets exist; tree cycles, routes and whether a neighbour shares the parent are in
-    `notChecked`. `delete` and `unpublish`: the target exists; an `unpublish` locale is one of the entry's site locales
-    and the type has variants; deleting or unpublishing an entry this plan creates (where it didn't exist before) is
-    refused as applying does; deleting an entry the plan already deleted is accepted (applying answers unchanged).
-    Impossible orders are checked with the apply-time `usage`/`badInput` taken-down rule, and a created-in-the-plan
-    entry deleted or unpublished is refused. `publish` (`publish: true`) is not run: publishing's own validation
-    (routes, uniqueness, required references, visibility of references, approvals, publish permission) is in
-    `notChecked`. Content migrations (`migrations.run`) build their steps from stored entries inside the host and have
+    entry is `usage`/`badInput`, as applying's taken-down check refuses it; conversely a set or create that writes a
+    part and a later delete or unpublish of that entry is `usage`/`badInput` as applying's drafted-part rule refuses
+    it (the entry and locale parts each write touches are recorded; whether a write equals the stored value is in
+    `notChecked`). `move`: the target exists and is a known tree page; parent and neighbour targets exist; tree cycles,
+    routes and whether a neighbour shares the parent are in `notChecked`. `delete` and `unpublish`: the target exists;
+    an `unpublish` locale is one of the entry's site locales and the type has variants; deleting or unpublishing an
+    entry this plan creates (where it didn't exist before), or one created in the named changeset, is refused as
+    applying does; deleting an entry the plan already deleted is accepted (applying answers unchanged); deleting and
+    then unpublishing is accepted as applying records both. A named `changeset.id` is checked against what that
+    changeset already holds: its changes and drafts for the plan's entries are read in two bulk reads; a drafted part
+    blocks delete (any part) and unpublish (whole entry or that locale), a delete blocks a write and an unpublish
+    blocks a write of that entry or locale, and the created-in-the-changeset rule uses the stored head's `CreatedIn`.
+    `publish` (`publish: true`) is not run: publishing's own validation (routes, uniqueness, published content staying
+    whole, stored fields, approvals, publish permission) is in `notChecked`. Content migrations (`migrations.run`) build their steps from stored entries inside the host and have
     no plan document to check; their generated steps pass the same rules as they apply, and a migration's plan can be
     dry-run or applied with `publish: false` and validated with `changesets.validate`.
   - **Where it reads storage, and cost.** It never reads an entry one at a time: the ids the plan's steps name (targets,
     creates, parents, neighbours) are read in one `GetEntryHeadsAsync`, and the ids references point at in a second one;
-    the changesets of entries created in another changeset are read in one `GetChangesetsAsync`; only heads the actor
-    may read (`Actor.ReadsSite`) are used, so an entry outside the actor's grants answers as missing, never revealing it
-    exists. Nothing is read from blobs or drafts, and only entry-creation changeset states are read (a plan's named
-    `changeset.id` state is in `notChecked`). The check is linear in the plan: link keys are collected per value,
-    ids are described in messages only for the listed problems (by looking up the ids in the text, not every plan key),
-    and the cancellation token is checked in every step loop; cost tests count the work for four times the steps with
-    many problems and many links.
+    the changesets of entries created in another changeset are read in one `GetChangesetsAsync`; a named
+    `changeset.id`'s changes and drafts are each read once in bulk (not per step); only heads the actor may read
+    (`Actor.ReadsSite`) are used, so an entry outside the actor's grants answers as missing, never revealing it exists.
+    Nothing is read from blobs, and drafts are read only for the named changeset. The check is linear in the plan:
+    link keys are collected per value, ids are described in messages only for the listed problems (by looking up the
+    ids in the text, not every plan key), unresolved keys are filtered through a set of problem paths and their
+    ancestors (not by scanning every problem), unpublished locales are indexed by entry, and the cancellation token
+    is checked in every step, problem and unresolved-key loop; cost tests count the work for four times the steps with
+    many problems, many links, undefined set targets, and mixed unknown fields/types with undefined keys.
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
     prints the problems, publishing warnings, unresolved keys and the `notChecked` list (or in `--json`, the usual

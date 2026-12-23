@@ -154,6 +154,9 @@ public sealed class PlanCheckTests
     private static JsonNode PlanJson(bool publish, params string[] steps) =>
         JsonNode.Parse($$"""{ "version": 1, "namespace": "{{Seed}}", "publish": {{(publish ? "true" : "false")}}, "steps": [ {{string.Join(",", steps)}} ] }""")!;
 
+    private static JsonNode PlanIn(Guid changeset, bool publish, params string[] steps) =>
+        JsonNode.Parse($$"""{ "version": 1, "namespace": "{{Seed}}", "changeset": { "id": "{{changeset}}", "title": "Layer" }, "publish": {{(publish ? "true" : "false")}}, "steps": [ {{string.Join(",", steps)}} ] }""")!;
+
     private static async Task<Guid> ApplySetupAsync(AroniaTestHost host, bool publish, params string[] steps)
     {
         var document = System.Text.Json.JsonSerializer.Deserialize<Aronia.Plans.PlanDocument>(PlanJson(publish, steps).ToJsonString(), Aronia.Json.AroniaJson.Options)!;
@@ -226,6 +229,20 @@ public sealed class PlanCheckTests
             new("create with mode update and no key or id", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "mode": "update", "fields": { "name": "Nobody" } }"""))),
             new("set an unknown nested path on a stored entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "nestedunknown", "fields": { "name": "Nested" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("nestedunknown")}}", "fields": { "nope.deep": "x" } }"""); }),
             new("set after delete", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletedthenset", "fields": { "name": "Deleted" } }"""); var id = EntryId("deletedthenset"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", $$"""{ "set": "{{id}}", "fields": { "bio": "After" } }"""); }),
+
+            // Second-review parity: writes then take-down, named changeset changes/drafts, no fields, and the rules in notChecked.
+            new("set then delete", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "writethen", "fields": { "name": "W" } }"""); var id = EntryId("writethen"); return PlanJson(false, $$"""{ "set": "{{id}}", "fields": { "bio": "B" } }""", $$"""{ "delete": "{{id}}" }"""); }),
+            new("upsert then unpublish", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "upsertunpub", "fields": { "name": "Upsert U" } }"""); var id = EntryId("upsertunpub"); return PlanJson(false, $$"""{ "create": "author", "key": "upsertunpub", "fields": { "bio": "B" } }""", $$"""{ "unpublish": "{{id}}" }"""); }),
+            new("changeset-created entry then delete", async _ => { var cs = await OpenChangesetAsync(_, "layercramed", "author", """{ "name": "L" }"""); return PlanIn(cs, false, $$"""{ "delete": "{{EntryId("layercramed")}}" }"""); }),
+            new("changeset-edited entry then delete", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "layeredit", "fields": { "name": "E" } }"""); var id = EntryId("layeredit"); var cs = (await _.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(PlanJson(false, $$"""{ "set": "{{id}}", "fields": { "bio": "edited" } }""").ToJsonString(), Aronia.Json.AroniaJson.Options)!)).Changeset!.Value; return PlanIn(cs, false, $$"""{ "delete": "{{id}}" }"""); }),
+            new("changeset-unpublished entry then set", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "layerunpub", "fields": { "name": "Layer U" } }"""); var id = EntryId("layerunpub"); var cs = (await _.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(PlanJson(false, $$"""{ "unpublish": "{{id}}" }""").ToJsonString(), Aronia.Json.AroniaJson.Options)!)).Changeset!.Value; return PlanIn(cs, false, $$"""{ "set": "{{id}}", "fields": { "bio": "after" } }"""); }),
+            new("changeset-deleted entry then upsert", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "layerdelupsert", "fields": { "name": "Layer D" } }"""); var id = EntryId("layerdelupsert"); var cs = (await _.ApplyAsync(System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(PlanJson(false, $$"""{ "delete": "{{id}}" }""").ToJsonString(), Aronia.Json.AroniaJson.Options)!)).Changeset!.Value; return PlanIn(cs, false, $$"""{ "create": "author", "key": "layerdelupsert", "fields": { "bio": "after" } }"""); }),
+            new("upsert deleted entry without fields", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletednofields", "fields": { "name": "Deleted NF" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletednofields"))) }); return PlanJson(false, """{ "create": "author", "key": "deletednofields" }"""); }),
+            new("upsert without fields after delete in the plan", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "nofieldstaken", "fields": { "name": "Taken NF" } }"""); var id = EntryId("nofieldstaken"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", """{ "create": "author", "key": "nofieldstaken" }"""); }),
+            new("upsert without fields with a wrong locale", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "nofieldslocale", "fields": { "name": "Locale NF" } }"""); return PlanJson(false, """{ "create": "author", "key": "nofieldslocale", "locale": "xx" }"""); }),
+            new("publishedAt differing from first publish on an existing entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "publishedatfirst", "publishedAt": "2020-01-01T00:00:00Z", "fields": { "name": "Pub First" } }"""); return PlanJson(false, """{ "create": "author", "key": "publishedatfirst", "publishedAt": "2021-01-01T00:00:00Z", "fields": { "bio": "b" } }"""); }, AllowedNotChecked: "publishedAt on an existing entry"),
+            new("after on an existing entry that is not a tree page", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "afternontree", "fields": { "name": "After One" } }"""); await ApplySetupAsync(_, true, """{ "create": "author", "key": "afternontreeother", "fields": { "name": "After Two" } }"""); return PlanJson(false, $$"""{ "create": "author", "key": "afternontree", "after": "{{EntryId("afternontreeother")}}", "fields": { "bio": "b" } }"""); }),
+            new("delete then unpublish of a never-published entry", async _ => { await Entries.CreateAsync(_, new JsonObject { ["id"] = Guid.Parse(EntryId("deleteunpubdraft")), ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Draft" } }); var id = EntryId("deleteunpubdraft"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", $$"""{ "unpublish": "{{id}}" }"""); }),
         };
 
         var host = await EditedModel.StartAsync();
@@ -519,6 +536,59 @@ public sealed class PlanCheckTests
         await using var host = await StartAsync();
         var small = await MeasureLinksAsync(host, 250);
         var large = await MeasureLinksAsync(host, 1_000);
+        var ratio = (double)large / small;
+        Assert.InRange(ratio, 3.0, 5.5);
+    }
+
+
+    private static async Task<long> MeasureUndefinedSetTargetsAsync(AroniaTestHost host, int count)
+    {
+        var steps = new List<PlanStep>(count);
+        for (var i = 0; i < count; i++)
+        {
+            steps.Add(new PlanStep
+            {
+                Set = new JsonObject { ["$key"] = $"u{i}" },
+                Fields = new JsonObject { ["bio"] = "x" },
+            });
+        }
+        var result = await host.ExecuteAsync(new CheckPlan { Plan = new PlanDocument { Namespace = Seed, Steps = steps } });
+        Assert.Equal(count, result.ProblemCount);
+        Assert.Equal(0, result.UnresolvedKeyCount);
+        return result.Work;
+    }
+
+    [Fact]
+    public async Task Undefined_set_targets_cost_about_four_times_as_much_for_four_times_the_steps()
+    {
+        await using var host = await StartAsync();
+        var small = await MeasureUndefinedSetTargetsAsync(host, 12_500);
+        var large = await MeasureUndefinedSetTargetsAsync(host, 50_000);
+        var ratio = (double)large / small;
+        Assert.InRange(ratio, 3.0, 5.5);
+    }
+
+    private static async Task<long> MeasureMixedProblemsAndKeysAsync(AroniaTestHost host, int count)
+    {
+        var steps = new List<PlanStep>(count);
+        for (var i = 0; i < count; i++)
+        {
+            steps.Add(i % 2 == 0
+                ? new PlanStep { Create = "author", Key = $"a{i}", Fields = new JsonObject { ["nope"] = 1 } }
+                : new PlanStep { Create = "nope", Key = $"x{i}", Fields = new JsonObject { ["author"] = new JsonObject { ["$key"] = $"u{i}" } } });
+        }
+        var result = await host.ExecuteAsync(new CheckPlan { Plan = new PlanDocument { Namespace = Seed, Steps = steps } });
+        Assert.Equal(count, result.ProblemCount);
+        Assert.Equal(count / 2, result.UnresolvedKeyCount);
+        return result.Work;
+    }
+
+    [Fact]
+    public async Task Mixed_problems_and_undefined_keys_cost_about_four_times_as_much_for_four_times_the_steps()
+    {
+        await using var host = await StartAsync();
+        var small = await MeasureMixedProblemsAndKeysAsync(host, 7_500);
+        var large = await MeasureMixedProblemsAndKeysAsync(host, 30_000);
         var ratio = (double)large / small;
         Assert.InRange(ratio, 3.0, 5.5);
     }

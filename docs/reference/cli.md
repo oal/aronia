@@ -6,7 +6,7 @@ Options on every command: `--json` (Write one line of JSON (the default when std
 
 ## `aronia apply <plan>`
 
-Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction, no step limit, no uploads).
+Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).
 
 | Option | Description |
 |---|---|

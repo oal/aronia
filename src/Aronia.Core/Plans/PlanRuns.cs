@@ -50,8 +50,8 @@ internal static class PlanRuns
             (migration is null ? $"The plan has {steps} steps" : $"The content migration '{migration}' has {steps} steps") +
             $", more than the dry-run limit ({limit}), so it applies in chunks and can't be dry-run: this dry run applied nothing and only returns the confirm token. " +
             (migration is null
-                ? "To check it first, run aronia apply --check (plans.check: no transaction, no step limit); then apply it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."
-                : "To check it first, apply the equivalent plan with aronia apply --check (plans.check: no transaction, no step limit), or run it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."))
+                ? "To check it first, run aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)); then apply it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."
+                : "To check it first, apply the equivalent plan with aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)), or run it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."))
         {
             Count = steps,
         };
@@ -93,7 +93,7 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.NotSupported,
                 $"The plan has {plan.Steps.Count} steps, more than the dry-run limit ({options.DryRunStepLimit}), so it applies in chunks and can't be dry-run.",
-                "Check it first with aronia apply --check (plans.check: no transaction, no step limit), or apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
+                "Check it first with aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)), or apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
         }
 
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
