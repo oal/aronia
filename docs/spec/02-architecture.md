@@ -62,7 +62,8 @@ app.Run();
   misconfiguration never limps along and never stops at just the first setting. The validators are the only place a
   rule is written; checks that used to throw from constructing the rate limiter, forwarded-headers setup or site
   origins report failures there too. Outside development, a host logs one warning for what is likely wrong without
-  stopping it: a multi-site host whose sites lack origins ([03](03-content-model.md#sites)) at startup; at the first
+  stopping it: a multi-site host whose sites lack origins ([03](03-content-model.md#sites)) and connections that go unencrypted outside a private
+  network ([09](09-security.md#unencrypted-connections)) at startup; at the first
   request, forwarding headers from an address that isn't a known proxy ([09](09-security.md#identity)); and the first
   refused anonymous Query API reader ([06](06-api.md#rate-limits)). Today it holds `Aronia:Environment`
   (`development`, `test`, `staging` or `production`; defaults from the hosting environment), `Aronia:EnvironmentName` (M10-B: the

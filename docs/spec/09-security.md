@@ -1395,12 +1395,16 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 ## Audit
 
 - **The event log is the audit trail** ([10 Platform](10-platform.md#event-log)). Every operation that changes
-  something writes events with the full actor: user, client id and name, connection, IP, and the changeset. Each
+  something writes events with its actor (user, client id and name) and the changeset. Each
   event references the versions it created. Refusals are recorded too (as `operation.refused`, rate-limited), so
   attempts to get around a rule are visible. As built (M3): writes' events carry the actor and its client; tokens
-  write `token.created` and `token.revoked` (audit class, never the secret); refusals by the policy write
-  `operation.refused`. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
-  OAuth client's writes carry it as the actor's client; recording the IP is v1. As built (M8-A): `user.invited`,
+  write `token.created` and `token.revoked` (audit class, never the secret); refusals
+  write `operation.refused`: the policy's, and the rules' in handlers (a grant's limit, four-eyes, a missing step-up; every `refused` problem), a run's chunks included,
+  with the operation, the reason, and the entry and changeset the call names. They are limited so nobody can fill the log
+  (`RefusalLimit`, per process): the same refusal once a minute, and 30 a minute for an actor; the `aronia.operation.executions` metric counts every one.
+  A call without a valid token is no refusal of an operation, and writes nothing. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
+  OAuth client's writes carry it as the actor's client. An event's actor is the user, the client and the assistant's mark: the IP address, the token, the
+  session and the connection aren't recorded. As built (M8-A): `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
   provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
   handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
@@ -1414,7 +1418,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 - It is queryable (`GET /events`, `aronia events`) and retained forever by default. An audit that is only a log
   category disappears at the Warning log level.
 - When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
-  `users.delete` replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
+  `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
   wherever an actor's or a payload's `client` spells it, as a personal token named after them would), and removes
   `email`, `name` and `userName` from those payloads (by index). Since M12-A the actor references inside payloads get
   the pseudonym the same way, without a `name` or `email`: since M12-A2 exactly the members that hold one

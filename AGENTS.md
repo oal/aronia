@@ -200,6 +200,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   operation once as many run at once as the pool has connections (#427). The two tests that run every operation do so with one connection
   (`OneOperationsConnection`), where such a wait fails with "The connection pool has been exhausted". They see the passkeys'
   only refused, and no restored database: `A_passkey_is_added_with_one_connection_for_operations` and `RestoredModeTests` have those (#441).
+- Every `refused` problem an operation ends with is recorded as `operation.refused` by the executor (`RecordRefusalAsync`, as often as `RefusalLimit` takes it):
+  never record one in a handler. A module that keeps rows by user registers an `IUserRecords` (`users.delete` calls it), and one that sends anything to an address
+  from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
