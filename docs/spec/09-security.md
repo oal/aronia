@@ -1307,7 +1307,8 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
   page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
-  `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
+  `/admin/assets` is the media library) are cached for a year as immutable, its scripts and styles sent
+  with Brotli to browsers that accept it (as the scripts `Aronia.Razor` serves are), and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
   (`Aronia:Sites:{site}:PreviewUrl`, a locale's own with a host per locale, else its origin;
   [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin and nothing else, so the
   editor's preview pane can frame the sites and no other origin; the admin itself still can't be

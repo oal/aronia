@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -144,6 +145,13 @@ public sealed class StatisticsTests
         Assert.Contains("aronia-search", served.Text, StringComparison.Ordinal);
         Assert.Equal("no-cache", (await host.GetAsync("/__aronia/statistics.js?v=older")).Header("Cache-Control"));
         Assert.Equal(HttpStatusCode.NotModified, (await host.GetAsync("/__aronia/statistics.js", headers: ("If-None-Match", served.Header("ETag")!))).Status);
+        // Compressed for those who accept Brotli.
+        var compressed = await host.GetAsync(script, headers: ("Accept-Encoding", "gzip, br"));
+        Assert.Equal(("br", "Accept-Encoding", served.Header("Cache-Control")), (compressed.Header("Content-Encoding"), compressed.Header("Vary"), compressed.Header("Cache-Control")));
+        Assert.Equal((null, "Accept-Encoding"), (served.Header("Content-Encoding"), served.Header("Vary")));
+        Assert.NotEqual(served.Header("ETag"), compressed.Header("ETag"));
+        using var text = new StreamReader(new BrotliStream(await compressed.Response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken), CompressionMode.Decompress));
+        Assert.Equal(served.Text, await text.ReadToEndAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text.RegularExpressions;
 using Aronia.Admin;
@@ -71,6 +72,11 @@ public sealed partial class RemoteMcpTests
             again.Headers.IfNoneMatch.Add(asset.Headers.ETag!);
             Assert.Equal(HttpStatusCode.NotModified, (await http.SendAsync(again, Ct)).StatusCode);
         }
+        // Text goes compressed to those who accept Brotli, under an ETag of its own; a font has one form.
+        foreach (var text in new[] { script, style })
+        {
+            await CompressedWithBrotliAsync(http, text);
+        }
         using var css = await http.GetAsync(style, Ct);
         Assert.Equal("text/css", css.Content.Headers.ContentType!.MediaType);
         // Figtree comes with the bundle (M16-A): the stylesheet names its hashed files, served as fonts (font-src 'self').
@@ -78,13 +84,78 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(2, fonts.Count);
         foreach (var font in fonts)
         {
-            using var file = await http.GetAsync(font, Ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, font) { Headers = { { "Accept-Encoding", "br" } } };
+            using var file = await http.SendAsync(request, Ct);
             Assert.Equal(HttpStatusCode.OK, file.StatusCode);
             Assert.Equal("font/woff2", file.Content.Headers.ContentType!.MediaType);
+            Assert.Empty(file.Content.Headers.ContentEncoding);
+            Assert.Empty(file.Headers.Vary);
         }
         Assert.Contains("font-src 'self'", csp, StringComparison.Ordinal);
         // A missing file is a 404, never the index page.
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/admin/static/missing.js", Ct)).StatusCode);
+    }
+
+    /// <summary>An embedded text file in both its forms: plain, and with Brotli for a request that accepts it.</summary>
+    private static async Task CompressedWithBrotliAsync(HttpClient http, string path)
+    {
+        async Task<HttpResponseMessage> SendAsync(string? accept, string? ifNoneMatch = null, HttpMethod? method = null)
+        {
+            using var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
+            if (accept is not null)
+            {
+                request.Headers.TryAddWithoutValidation("Accept-Encoding", accept);
+            }
+            if (ifNoneMatch is not null)
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
+            return await http.SendAsync(request, Ct);
+        }
+        using var plain = await SendAsync(null);
+        var bytes = await plain.Content.ReadAsByteArrayAsync(Ct);
+        var etag = plain.Headers.ETag!.ToString();
+        Assert.Empty(plain.Content.Headers.ContentEncoding);
+        Assert.Equal(["Accept-Encoding"], plain.Headers.Vary);
+        foreach (var accept in new[] { "gzip, deflate", "br;q=0", "gzip, br;q=0.0", "brotli" })
+        {
+            using var refused = await SendAsync(accept);
+            Assert.Empty(refused.Content.Headers.ContentEncoding);
+            Assert.Equal(etag, refused.Headers.ETag!.ToString());
+            Assert.Equal(bytes, await refused.Content.ReadAsByteArrayAsync(Ct));
+        }
+
+        using var compressed = await SendAsync("gzip, deflate, br;q=0.8, zstd");
+        var body = await compressed.Content.ReadAsByteArrayAsync(Ct);
+        var brotliTag = compressed.Headers.ETag!.ToString();
+        Assert.Equal(["br"], compressed.Content.Headers.ContentEncoding);
+        Assert.Equal(["Accept-Encoding"], compressed.Headers.Vary);
+        Assert.Equal(plain.Content.Headers.ContentType, compressed.Content.Headers.ContentType);
+        Assert.Equal(plain.Headers.CacheControl, compressed.Headers.CacheControl);
+        Assert.NotEqual(etag, brotliTag);
+        Assert.True(body.Length < bytes.Length / 2, $"{path}: {bytes.Length} bytes, {body.Length} with Brotli");
+        using var unpacked = new MemoryStream();
+        await using (var brotli = new BrotliStream(new MemoryStream(body), CompressionMode.Decompress))
+        {
+            await brotli.CopyToAsync(unpacked, Ct);
+        }
+        Assert.Equal(bytes, unpacked.ToArray());
+
+        foreach (var (accept, own, other, length) in new[] { ((string?)null, etag, brotliTag, bytes.Length), ("br", brotliTag, etag, body.Length) })
+        {
+            using var head = await SendAsync(accept, method: HttpMethod.Head);
+            Assert.Equal((HttpStatusCode.OK, own, (long?)length), (head.StatusCode, head.Headers.ETag!.ToString(), head.Content.Headers.ContentLength));
+            Assert.Empty(await head.Content.ReadAsByteArrayAsync(Ct));
+            // Only the form the request would get counts, alone or among others, and weakened by a proxy too.
+            foreach (var known in new[] { own, $"{other}, {own}", "W/" + own })
+            {
+                using var same = await SendAsync(accept, known);
+                Assert.Equal((HttpStatusCode.NotModified, own), (same.StatusCode, same.Headers.ETag!.ToString()));
+                Assert.Equal(["Accept-Encoding"], same.Headers.Vary);
+            }
+            using var changed = await SendAsync(accept, other);
+            Assert.Equal((HttpStatusCode.OK, own), (changed.StatusCode, changed.Headers.ETag!.ToString()));
+        }
     }
 
     [Fact]

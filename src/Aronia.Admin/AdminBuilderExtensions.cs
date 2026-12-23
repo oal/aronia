@@ -123,14 +123,14 @@ internal sealed class AdminBundle
 
     public required string Index { get; init; }
 
-    public required IReadOnlyDictionary<string, AdminAsset> Assets { get; init; }
+    public required IReadOnlyDictionary<string, EmbeddedFile> Assets { get; init; }
 
     public static AdminBundle Load()
     {
         var assembly = typeof(AdminBundle).Assembly;
         var types = new FileExtensionContentTypeProvider();
         string? index = null;
-        var assets = new Dictionary<string, AdminAsset>(StringComparer.Ordinal);
+        var assets = new Dictionary<string, EmbeddedFile>(StringComparer.Ordinal);
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
         {
             var path = name[Prefix.Length..].Replace('\\', '/');
@@ -145,7 +145,7 @@ internal sealed class AdminBundle
             {
                 type += "; charset=utf-8";
             }
-            assets[path] = new AdminAsset(bytes, type, "\"" + Convert.ToHexStringLower(SHA256.HashData(bytes))[..32] + "\"");
+            assets[path] = new EmbeddedFile(bytes, type, Convert.ToHexStringLower(SHA256.HashData(bytes))[..32]);
         }
         return new AdminBundle
         {
@@ -162,8 +162,6 @@ internal sealed class AdminBundle
         return buffer.ToArray();
     }
 }
-
-internal sealed record AdminAsset(byte[] Content, string ContentType, string ETag);
 
 /// <summary>
 /// What the page reads from its config meta tag: the shipped UI languages (<see cref="UiLanguages.All"/>) and, when
@@ -265,18 +263,7 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             return;
         }
         context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
-        context.Response.Headers.ETag = asset.ETag;
-        if (context.Request.Headers.IfNoneMatch.ToString() == asset.ETag)
-        {
-            context.Response.StatusCode = StatusCodes.Status304NotModified;
-            return;
-        }
-        context.Response.ContentType = asset.ContentType;
-        context.Response.ContentLength = asset.Content.Length;
-        if (!HttpMethods.IsHead(context.Request.Method))
-        {
-            await context.Response.Body.WriteAsync(asset.Content, context.RequestAborted).ConfigureAwait(false);
-        }
+        await asset.WriteAsync(context).ConfigureAwait(false);
     }
 
     private static async Task PageAsync(HttpContext context)
