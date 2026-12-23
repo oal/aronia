@@ -579,7 +579,7 @@ describe("seoHead", () => {
     expect(seoHead(page, { ...pageHead<Schema>(off, page), noIndex: true }).meta).toContainEqual({ name: "robots", content: "noindex" });
   });
 
-  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+  it("writes the share image on the site's origin, keeps an absolute one, leaves it out without an origin, and cleans its text", () => {
     const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
     const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
     expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).meta).toEqual([
@@ -588,6 +588,12 @@ describe("seoHead", () => {
       { property: "og:image:alt", content: "A lake" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "800" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ]);
+    expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12", alt: "A lake" } }).meta).toEqual([
+      { title: "Home" },
+      { property: "og:image", content: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12" },
+      { property: "og:image:alt", content: "A lake" },
       { name: "twitter:card", content: "summary_large_image" },
     ]);
     expect(seoHead(page, { jsonLd: false, image: { url: "/share.jpg", alt: "A lake" } }).meta).toEqual([{ title: "Home" }]);

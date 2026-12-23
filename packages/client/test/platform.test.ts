@@ -408,4 +408,175 @@ describe("the tag cache", () => {
     await varied.handle(new Request("https://www.example.com/star"), page("e:3", "s", { headers: { Vary: "*" } }));
     expect(varied.size).toBe(2);
   });
+
+  it("does not keep a page whose tag was purged while it rendered, and still sends its response", async () => {
+    const cache = createTagCache();
+    let release!: (response: Response) => void;
+    const rendered = new Promise<Response>((resolve) => (release = resolve));
+    const pending = cache.handle(new Request("https://www.example.com/racing"), () => rendered);
+    expect(cache.purge(["e:1"])).toBe(0);
+    release(new Response("old", { status: 200, headers: { "Cache-Tag": "e:1" } }));
+    const response = await pending;
+    expect(response.headers.get("X-Aronia-Cache")).toBe("miss");
+    expect(await response.text()).toBe("old");
+    expect(cache.size).toBe(0);
+    // The next render begins after the purge, so it is kept.
+    const fresh = await cache.handle(new Request("https://www.example.com/racing"), page("e:1", "new"));
+    expect(await fresh.text()).toBe("new");
+    expect(cache.size).toBe(1);
+  });
+
+  it("does not keep a page whose tag was purged while its body was being read", async () => {
+    const cache = createTagCache();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    const pending = cache.handle(
+      new Request("https://www.example.com/body"),
+      async () => new Response(stream, { status: 200, headers: { "Cache-Tag": "e:1" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cache.purge(["e:1"])).toBe(0);
+    controller.enqueue(new TextEncoder().encode("old"));
+    controller.close();
+    const response = await pending;
+    expect(await response.text()).toBe("old");
+    expect(cache.size).toBe(0);
+  });
+
+  it("refuses a page whose site was purged while it rendered, or whose site isn't known, but keeps one of another site or tag", async () => {
+    async function racing(tags: string, purged: string[], options: Parameters<typeof createTagCache>[0] = {}) {
+      const cache = createTagCache(options);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const pending = cache.handle(new Request("https://www.example.com/racing"), async () => {
+        await gate;
+        return new Response("old", { status: 200, headers: { "Cache-Tag": tags } });
+      });
+      cache.purge(purged);
+      release();
+      expect(await (await pending).text()).toBe("old");
+      return cache;
+    }
+    expect((await racing("r:main:en", ["s:main"])).size).toBe(0);
+    expect((await racing("r:docs:en", ["s:docs"])).size).toBe(0);
+    expect((await racing("r:main:en", ["s:docs"])).size).toBe(1);
+    expect((await racing("e:1", ["s:main"])).size).toBe(0);
+    expect((await racing("e:1", ["e:2"])).size).toBe(1);
+    expect((await racing("r:main:en", ["e:2"])).size).toBe(1);
+  });
+
+  it("applies x: and capped-tag purges to a page being rendered as purge() does to stored ones", async () => {
+    async function racing(tags: string, purged: string[], options: Parameters<typeof createTagCache>[0] = {}) {
+      const cache = createTagCache(options);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const pending = cache.handle(new Request("https://www.example.com/racing"), async () => {
+        await gate;
+        return new Response("old", { status: 200, headers: { "Cache-Tag": tags } });
+      });
+      cache.purge(purged);
+      release();
+      await pending;
+      return cache;
+    }
+    // Over the budget with a bound site, the page ships s:main and x:main, so both purge it.
+    expect((await racing("e:1,e:2", ["x:main"], { maxTags: 1, site: "main" })).size).toBe(0);
+    expect((await racing("e:1,e:2", ["s:main"], { maxTags: 1, site: "main" })).size).toBe(0);
+    // Not capped: an x: tag the page doesn't carry doesn't stop keeping it; one it carries does.
+    expect((await racing("e:1", ["x:main"])).size).toBe(1);
+    expect((await racing("e:1,x:main", ["x:main"])).size).toBe(0);
+  });
+
+  it("keeps concurrent renders apart, storing one that began after a purge", async () => {
+    const cache = createTagCache();
+    const releases: (() => void)[] = [];
+    const deferred = (path: string, tags: string, body: string) => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      releases.push(release);
+      return cache.handle(new Request(`https://www.example.com/${path}`), async () => {
+        await gate;
+        return new Response(body, { status: 200, headers: { "Cache-Tag": tags } });
+      });
+    };
+    const a = deferred("a", "e:1", "a");
+    const b = deferred("b", "e:2", "b");
+    cache.purge(["e:1"]);
+    const c = deferred("c", "e:1", "c");
+    for (const release of releases) release();
+    expect(await (await a).text()).toBe("a");
+    expect(await (await b).text()).toBe("b");
+    expect(await (await c).text()).toBe("c");
+    expect(cache.size).toBe(2);
+    expect((await cache.handle(new Request("https://www.example.com/a"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("miss");
+    expect((await cache.handle(new Request("https://www.example.com/b"), page("e:2", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect((await cache.handle(new Request("https://www.example.com/c"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+  });
+
+  it("takes a render that throws out of the renders under way", async () => {
+    const cache = createTagCache();
+    await expect(
+      cache.handle(new Request("https://www.example.com/throws"), async () => {
+        cache.purge(["e:1"]);
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    // With no render under way this purge isn't remembered, so the next one doesn't overflow.
+    cache.purge(Array.from({ length: 15_000 }, (_, i) => `p:${i}`));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const pending = cache.handle(new Request("https://www.example.com/throws"), async () => {
+      await gate;
+      return new Response("new", { status: 200, headers: { "Cache-Tag": "e:1" } });
+    });
+    cache.purge(Array.from({ length: 15_000 }, (_, i) => `q:${i}`));
+    release();
+    expect(await (await pending).text()).toBe("new");
+    expect(cache.size).toBe(1);
+  });
+
+  it("bounds remembered purges when a render never ends, refusing its stale page but keeping one begun after the purge", async () => {
+    const cache = createTagCache();
+    let release!: () => void;
+    const hung = cache.handle(new Request("https://www.example.com/hung"), async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return new Response("old", { status: 200, headers: { "Cache-Tag": "e:fresh" } });
+    });
+    cache.purge(Array.from({ length: 20_001 }, (_, i) => `p:${i}`));
+    const fresh = await cache.handle(new Request("https://www.example.com/fresh"), page("e:fresh", "new"));
+    expect(await fresh.text()).toBe("new");
+    expect(cache.size).toBe(1);
+    release();
+    expect(await (await hung).text()).toBe("old");
+    expect(cache.size).toBe(1);
+    expect((await cache.handle(new Request("https://www.example.com/fresh"), page("e:fresh", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+  });
+
+  it("forgets purges once no render is under way", async () => {
+    const cache = createTagCache();
+    let releaseA!: () => void;
+    const a = cache.handle(new Request("https://www.example.com/a"), async () => {
+      await new Promise<void>((resolve) => (releaseA = resolve));
+      return new Response("a", { status: 200, headers: { "Cache-Tag": "e:a" } });
+    });
+    cache.purge(Array.from({ length: 15_000 }, (_, i) => `p:${i}`));
+    releaseA();
+    await a;
+    expect(cache.size).toBe(1);
+
+    let releaseB!: () => void;
+    const b = cache.handle(new Request("https://www.example.com/b"), async () => {
+      await new Promise<void>((resolve) => (releaseB = resolve));
+      return new Response("b", { status: 200, headers: { "Cache-Tag": "e:b" } });
+    });
+    cache.purge(Array.from({ length: 15_000 }, (_, i) => `q:${i}`));
+    releaseB();
+    await b;
+    // Were the first phase's purges still remembered, this purge would overflow and refuse b too.
+    expect(cache.size).toBe(2);
+  });
 });

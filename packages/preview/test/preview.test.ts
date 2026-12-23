@@ -12,6 +12,7 @@ import {
   editableComponentAttributes,
   handlePreviewRequest,
   isProbeHost,
+  localeOfRequest,
   parseEditableRef,
   previewSessionOf,
   previewSessionOfRequest,
@@ -543,7 +544,7 @@ describe("siteOfRequest: the site a request is for", () => {
       throw notFound("host");
     },
   });
-  const request = (url: string) => ({ url });
+  const request = (url: string) => ({ url, headers: new Headers() });
 
   it("takes the explicit site, or the client's own, asking nothing", async () => {
     asked.length = 0;
@@ -576,6 +577,18 @@ describe("siteOfRequest: the site a request is for", () => {
     expect((await siteOfRequest(client(null), request("http://localhost:3000/"))).site).toBe("main");
     expect((await siteOfRequest(client(null, [{ ...main, indexable: false }, docs]), request("http://web.internal:3000/"))).site).toBe("main");
     await expect(siteOfRequest(client(null), request("http://web.internal:3000/"))).rejects.toMatchObject({ code: "not_found", reason: "host" });
+  });
+
+  it("matches an origin without a port on any port for a probe host, for site and locale", async () => {
+    const ported = {
+      id: "docs", origin: "http://docs.localhost", origins: { en: "http://docs.localhost", nb: "http://nb.localhost" },
+      urlStrategy: "hostPerLocale", locales: ["en", "nb"], defaultLocale: "en", indexable: true,
+    };
+    const other = { id: "main", origin: "https://www.example.com", origins: { en: "https://www.example.com" }, indexable: true };
+    expect(await siteOfRequest(client(null, [other, ported]), request("http://docs.localhost:8080/"))).toEqual({ site: "docs", perRequest: true });
+    expect(await siteOfRequest(client(null, [other, ported]), request("http://nb.localhost:8080/"))).toEqual({ site: "docs", perRequest: true });
+    expect(localeOfRequest(ported, request("http://docs.localhost:8080/"), false)).toBe("en");
+    expect(localeOfRequest(ported, request("http://nb.localhost:8080/"), false)).toBe("nb");
   });
 });
 
