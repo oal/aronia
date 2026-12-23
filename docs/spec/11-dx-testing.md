@@ -337,6 +337,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 
 ## Testing
 
+### The local gate
+
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
 as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
@@ -346,8 +348,8 @@ all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) p
 admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
 `cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything, and docs prose
 keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
-`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` and `--nightly` run everything (`--nightly` also sets
-`ARONIA_PROPERTY_ITERATIONS=300` on both storages); `--only <step,…>` cannot combine with them and names its scope in
+`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` runs everything but the stress scripts, and `--nightly` those
+too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all

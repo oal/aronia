@@ -188,7 +188,7 @@ test("table covers projects, src/packages folders and E2E scripts; native output
 test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything", () => {
   const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
     "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests"]);
-  const allNames = STEPS.map((s) => s.name).sort();
+  const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
   const expect = (file, extras = []) => {
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
     assert.deepEqual(got, [...new Set([...BASE, ...extras])].sort(), `selection for ${file}`);
@@ -231,6 +231,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Testing/X.cs");
   expect("src/Aronia/X.cs");
   expect("tests/Aronia.Core.Tests/X.cs");
+  for (const file of ["docs/openapi/authoring.v1.json", "docs/reference/cli.md", "docs/perf/actions.json", ".claude/skills/benchy/SKILL.md",
+    ".github/workflows/ci.yml", "deploy/kitchensink/cms.Dockerfile", "scripts/perf/perf.sh", "scripts/stress/crash.sh"]) expect(file);
   expect("scripts/e2e-m1.sh", ["e2e-m1"]);
   expect("scripts/e2e-mcp.sh", ["e2e-mcp", "e2e-aot"]);
   expect("scripts/e2e-admin.sh", ["e2e-admin", "e2e-aot"]);
@@ -242,8 +244,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-    "package.json", "tsconfig.base.json", "src/EmbeddedUi.targets", "scripts/build-embedded-ui.mjs", "scripts/gate.mjs", "unclassified/new.xyz",
-    "docs/openapi/authoring.v1.json", "docs/reference/cli.md"]) {
+    "package.json", "tsconfig.base.json", "src/EmbeddedUi.targets", "scripts/build-embedded-ui.mjs", "scripts/gate.mjs", "unclassified/new.xyz"]) {
     assert.deepEqual(selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort(), allNames, `${file} runs everything`);
   }
   const docs = selectSteps({ changedFiles: ["README.md", "docs/spec/07-frontend.md"] });
@@ -258,8 +259,9 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
 
 test("selection: --all, --nightly, --only, dependency closure and refused combinations", () => {
   const all = selectSteps({ all: true }).selected.map((i) => i.step.name).sort();
-  assert.deepEqual(all, STEPS.map((s) => s.name).sort());
+  assert.deepEqual(all, STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort());
   const nightly = selectSteps({ nightly: true });
+  assert.deepEqual(nightly.selected.map((i) => i.step.name).sort(), STEPS.map((s) => s.name).sort());
   for (const n of ["stress-load", "stress-upgrade", "stress-crash"]) assert.ok(nightly.selected.some((i) => i.step.name === n));
   for (const item of nightly.selected.filter((i) => i.step.kind === "dotnet-test")) assert.equal(item.step.env.ARONIA_PROPERTY_ITERATIONS, "300");
   assert.equal(selectSteps({ all: true }).selected.find((i) => i.step.name === "dotnet-test-Aronia.PropertyTests").step.env.ARONIA_PROPERTY_ITERATIONS, null);
@@ -551,10 +553,17 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
     selected: selectedOf([mk(`step-${gate}`, gate)]),
   });
   // sharedDir is outside the repos; the agent/events paths must be absolute (they are).
-  const a = spawnGateChild(opts(repo, "A", aux2), aux2), b = spawnGateChild(opts(repoB, "B", aux2), aux2);
-  const [ra, rb] = await Promise.all([a.done, b.done]);
-  assert.equal(ra.code, 0, ra.err); assert.equal(rb.code, 0, rb.err);
-  assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8"))), 1);
+  // A .NET test step holds its slot as a plain one does (it has no TRX here, so it fails, after it ran).
+  for (const [extra, code] of [[{}, 0], [{ kind: "dotnet-test", dotnetTest: true, project: "Aronia.Core.Tests" }, 1]]) {
+    fs.rmSync(events, { force: true });
+    const start = (root, gate) => spawnGateChild({ ...opts(root, gate, aux2), selected: selectedOf([
+      { ...mk(`step-${gate}`, gate, extra), command: `node '${agent}' 200 #` }]) }, aux2);
+    const [ra, rb] = await Promise.all([start(repo, "A").done, start(repoB, "B").done]);
+    assert.equal(ra.code, code, ra.err); assert.equal(rb.code, code, rb.err);
+    const ran = fs.readFileSync(events, "utf8");
+    assert.equal(ran.trim().split("\n").length, 4, "both steps ran");
+    assert.equal(maxOverlap(parseIntervals(ran)), 1);
+  }
 });
 
 test("the worktree lock serializes two gates in one worktree and says that it waits; it is not inherited by grandchildren", async (t) => {
@@ -777,6 +786,7 @@ if (mode === "once" && n === 0) { console.error("Fatal error. Internal CLR error
 if (mode === "always") { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
 if (mode === "then-fail" && n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
 if (mode === "then-fail") { console.error("ordinary build failure"); process.exit(1); }
+if (mode === "other-crash") { if (n === 0) console.error("Fatal error. Internal CLR error. (0x80131506)"); else console.error("Segmentation fault"); process.exit(134); }
 if (mode === "message-only" && n === 0) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(1); }
 if (mode === "message-only") { console.error("ordinary build failure"); process.exit(1); }
 process.exit(0);\n`);
@@ -801,6 +811,9 @@ process.exit(0);\n`);
   assert.equal(thenFail.result.exitCode, 1);
   assert.equal(thenFail.calls, 2, "an ordinary failure after a crash is not retried");
   assert.equal(thenFail.result.rows[0].retries, 1);
+  const otherCrash = await run("other-crash");
+  assert.equal(otherCrash.result.exitCode, 1);
+  assert.equal(otherCrash.calls, 2, "a crash of another kind is not retried for an earlier attempt's message");
   const messageOnly = await run("message-only");
   assert.equal(messageOnly.result.exitCode, 1);
   assert.equal(messageOnly.calls, 1, "a non-crash exit is not retried even if the message appears");
@@ -887,10 +900,17 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   const file = resultFile(shared2, tree2, "early-pass");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "{\"previous\":true}\n");
-  const r = await runFake(repo2, [passStep, step("mutates", "printf 'x\\n' >> tracked.txt")], { t, aux: aux2, shared: shared2 });
+  const r = await runFake(repo2, [passStep, step("mutates", "printf 'x\\n' >> tracked.txt", { deps: ["early-pass"] })], { t, aux: aux2, shared: shared2 });
   assert.equal(r.result.exitCode, 1);
   assert.ok(r.result.worktreeChanged);
-  assert.equal(fs.readFileSync(file, "utf8"), "{\"previous\":true}\n", "a later change removes what this run recorded");
+  assert.equal(fs.existsSync(file), false, "a later change removes what this run recorded and brings nothing older back");
+
+  // What another gate recorded meanwhile for the same tree stays.
+  git(repo2, ["checkout", "--", "tracked.txt"]);
+  const other = await runFake(repo2, [passStep, step("mutates", `printf other > '${file}'; printf 'x\\n' >> tracked.txt`, { deps: ["early-pass"] })],
+    { t, aux: aux2, shared: shared2 });
+  assert.equal(other.result.exitCode, 1);
+  assert.equal(fs.readFileSync(file, "utf8"), "other", "another gate's result is not this run's to remove");
 });
 
 test("partial runs name their scope and --only cannot be combined with --all/--nightly", async (t) => {

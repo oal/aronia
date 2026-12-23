@@ -284,33 +284,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
   suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- **The local gate is `scripts/gate.sh`** (a thin wrapper over `scripts/gate.mjs`): a branch gate runs the base (build,
-  `pnpm install`/`build`/`test`, every .NET suite on both storages, the generated-file checks, `e2e-m1` and
-  `gate-tests`) plus the union of the path rows in `scripts/gate-lib.mjs` (admin storybook/demo when `packages/admin` or its workspace
-  dependencies (`client`, `react`, `richtext`, `preview`) change, `cli-aot-publish` for `src/Aronia.Cli`, E2E scripts and
-  the helpers they use, and so on);
-  root config and unknown paths run everything, and docs prose keeps its own rule. `--plan`, the summary and the last
-  line name what is left out (`PASSED (left to nightly: ...)`). `--all` and `--nightly` run everything (`--nightly`
-  also sets `ARONIA_PROPERTY_ITERATIONS=300`); `--only` cannot combine with them and names its scope in the last line.
-  The queue, last results and locks live under the git common dir, shared by all worktrees of one clone, not the
-  whole machine: `ARONIA_GATE_SLOTS` (default 3), a 16 GB memory threshold (a waiting step says so), and a
-  per-worktree lock; a supervisor per step holds a shared active lock and stops its process group (TERM, grace, KILL)
-  when the gate dies in any way, and another gate in that worktree waits until it is gone. Locks never leak into
-  children. Build/`pnpm` steps always rerun; passes are recorded atomically as each step finishes (with its finish
-  time, after checking HEAD/tree/clean, and removed if a later check finds a change) and reused only when clean, keyed
-  by tree, exact command/environment and dotnet/node versions. Native AOT steps delete that project/RID's `native`
-  intermediate before every attempt. The SDK's Internal CLR error is retried at most 3 times, only from that
-  attempt's output and only when the attempt died from the crash, and the retries are noted. Every .NET test step
-  requires a completed TRX with executed tests (and every named test of a `*-current` step); a rerun must execute
-  exactly the named tests. At most three clean individual test failures retry alone as `flaky` (never reused, never
-  seed/property tests). Caller environment is an allow-list (tools, locale, XDG/DBus, D-Bus/Docker/container settings,
-  proxies, dotnet/NuGet paths, Playwright caches and test container settings; keyed when they can change results);
-  MSBuild properties, `Aronia__*`, `ConnectionStrings__*`, `NoWarn`, `Configuration`, `BuildEmbeddedUi` and other
-  caller variables do not reach steps. Implementers run targeted tests while working, then `scripts/gate.sh` once on
-  the committed branch. Reviewers read that result (`scripts/gate.sh --plan` shows it for the same commit) and run
-  only probing tests. Approved branches may be merged locally and gated once. Nightly on `main` is
-  `scripts/gate.sh --nightly`; a release needs `--all` and benchy. No agent makes its own gate script or lock. A
-  flaky test gets an issue.
+- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Who runs what:
+  - Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers read that result
+    (`scripts/gate.sh --plan` in any worktree with the same content) and run only their own probing tests. Approved branches may be merged
+    locally and gated once.
+  - A branch's gate runs the build, every .NET suite on both storages, `pnpm test`, the generated-file checks and `e2e-m1`, and the E2E scripts
+    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all. The last line names what it left out
+    (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script, `src/` or `packages/` folder gets a row.
+  - `scripts/gate.sh --nightly` runs everything on `main`, with longer property runs and the stress scripts. A release needs `--all` and benchy.
+  - **Never write a gate script or a lock of your own**: the gate's queue is what keeps the worktrees of this clone from overloading the machine.
+  - A test it calls flaky (it failed, then passed three times alone) gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK

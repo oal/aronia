@@ -46,8 +46,8 @@ const usage = `Usage: scripts/gate.sh [options]
 Runs the branch gate for files changed against origin/main (the merge base): the base steps plus the union of matching
 path rows (docs prose keeps its own rule; unknown paths run everything). What is left out is named in --plan, the
 summary and the last line.
-  --all             run every step
-  --nightly         run every step with longer property runs
+  --all             run every step but the stress scripts
+  --nightly         run every step, the stress scripts too, with longer property runs
   --only a,b        run the named steps (and what they need); cannot combine with --all/--nightly
   --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
@@ -445,7 +445,7 @@ async function executeStep(ctx, state) {
     const finish = (result, extra = {}) => ({ row: emptyRow(step.name, result, {
       queueSeconds, runSeconds: Math.max(0, (Date.now() - startedAt) / 1000), log: displayPath(ctx.root, logPath), ...extra,
     }) });
-    if (step.dotnetTest) return executeDotnetStep(ctx, state, logPath, ports.env, finish);
+    if (step.dotnetTest) return await executeDotnetStep(ctx, state, logPath, ports.env, finish);
     let retries = 0;
     const maxRetries = 3;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -572,8 +572,9 @@ async function runGate(options) {
       } catch { return false; }
     };
     const cleanupRecorded = () => {
-      for (const [file, previous] of recorded) {
-        try { if (previous === null) fs.unlinkSync(file); else writeAtomic(file, previous); } catch { /* ignore */ }
+      // Only what this run wrote goes, and nothing older comes back: an older pass may be what this run disproved.
+      for (const [file, written] of recorded) {
+        try { if (fs.readFileSync(file, "utf8") === written) fs.unlinkSync(file); } catch { /* already gone */ }
       }
       recorded.clear();
     };
@@ -581,14 +582,14 @@ async function runGate(options) {
       if (!state || row.reused || row.name === "worktree-check" || row.result === "skipped") return;
       if (!treeUnchanged()) { changeDetected = true; cleanupRecorded(); return; }
       const file = resultFile(sharedDir, tree, row.name);
-      if (!recorded.has(file)) recorded.set(file, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
       const payload = {
         version: 2, key: state.key, tree, step: row.name, definition: stepDefinition(state.step, callerEnv), versions,
         status: row.result, when: finishedAt.toISOString(), where: root, hostname: os.hostname(),
         queueSeconds: Number((row.queueSeconds || 0).toFixed(3)), runSeconds: Number((row.runSeconds || 0).toFixed(3)),
         failedTests: row.failedTests || [], flakyTests: row.flakyTests || [], reason: row.reason || null, retries: row.retries || 0,
       };
-      try { writeAtomic(file, `${JSON.stringify(payload, null, 2)}\n`); }
+      const text = `${JSON.stringify(payload, null, 2)}\n`;
+      try { writeAtomic(file, text); recorded.set(file, text); }
       catch (e) { writeErr(`warning: could not keep result for ${row.name}: ${e.message}\n`); }
     };
     const waitChange = () => new Promise((r) => (wakeResolve = r));
@@ -713,7 +714,7 @@ async function runGate(options) {
     if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
     const mode = options.mode || "changed";
     const scopeSuffix = mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}`
-      : mode === "changed" && excluded.length ? `left to nightly: ${excluded.map((e) => e.name).join(", ")}` : "";
+      : (mode === "changed" || mode === "all") && excluded.length ? `left to nightly: ${excluded.map((e) => e.name).join(", ")}` : "";
     const overall = summarize(ordered, scopeSuffix);
     let exitCode = overall.exitCode, lastLine = overall.lastLine;
     if (stop.stopped) { exitCode = signalName === "SIGINT" ? 130 : 143; lastLine = `INTERRUPTED (${signalName})${scopeSuffix ? ` (${scopeSuffix})` : ""}`; }

@@ -123,6 +123,8 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
   [/^tests\//, [], "tests"],
+  [/^(docs|\.claude|\.github|deploy)\//, [], "docs, skills, workflows and deployment"],
+  [/^scripts\/(perf|stress)\//, [], "measuring and stress scripts"],
   [/^scripts\/e2e-m1\.sh$/, ["e2e-m1"], "e2e-m1"],
   [/^scripts\/e2e-mcp\.sh$/, ["e2e-mcp", "e2e-aot"], "e2e-mcp (used by e2e-aot)"],
   [/^scripts\/e2e-admin\.sh$/, ["e2e-admin", "e2e-aot"], "e2e-admin (used by e2e-aot)"],
@@ -182,7 +184,7 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
     if (!reasons.has(name)) reasons.set(name, []);
     if (!reasons.get(name).includes(reason)) reasons.get(name).push(reason);
   };
-  const addAll = (reason) => { for (const s of STEPS) add(s.name, reason); };
+  const addAll = (reason) => { for (const s of STEPS) if (nightly || !s.nightlyOnly) add(s.name, reason); };
   if (only && (all || nightly)) throw new Error("--only cannot be combined with --all or --nightly");
   if (only) {
     for (const name of only.split(",").map((s) => s.trim()).filter(Boolean)) add(name, "--only");
