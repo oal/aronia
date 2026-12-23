@@ -272,6 +272,8 @@ public sealed class RestoredModeTests
             // Another replica adopts the database: an operation says so at once.
             await Database.ExecuteAsync(host, "UPDATE aronia.environment SET name = 'development', kind = 'development'");
             Assert.False((bool)(await host.Authoring.GetJson("jobs")).Expect(HttpStatusCode.OK).Json["restored"]!);
+            // So does what sends an email, on a host without a worker to notice it: all that is missing is a sender, which this host has none of.
+            (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "emailUnavailable");
         }
         finally
         {

@@ -424,7 +424,15 @@ public sealed partial class RemoteMcpTests
         // Asked to, a recovery removes the other passkeys and revokes the tokens, connections and other sessions.
         await RecoverAsync("ola@example.com");
         using var tablet = new SignInBrowser();
-        await tablet.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), revokeOthers: true, cancellationToken: Ct);
+        var again = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        // The host last saw a restored database, which another replica has adopted since: she is told all the same.
+        var name = await Database.ScalarTextAsync(host, "SELECT name FROM aronia.environment");
+        await Database.ExecuteAsync(host, "UPDATE aronia.environment SET name = 'elsewhere'");
+        Assert.Equal("restored", (string?)(await host.Authoring.GetJson("status")).Expect(HttpStatusCode.OK).Json["restored"]);
+        await Database.ExecuteAsync(host, "UPDATE aronia.environment SET name = $1", name!);
+        var told = Mail(setup).Sent.Count;
+        await tablet.RegisterPasskeyAsync(again, revokeOthers: true, cancellationToken: Ct);
+        Assert.Equal(told + 1, Mail(setup).Sent.Count);
         Assert.Contains("were removed", LastTo(setup, "ola@example.com").Text, StringComparison.Ordinal);
         Assert.Equal(1, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
         Assert.Equal(HttpStatusCode.Unauthorized, await McpStatusAsync(setup, (string)tokens["access_token"]!));
