@@ -6879,3 +6879,133 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   ok(`Statistics is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
   return written;
 }
+
+/**
+ * The Redirects view (13, Redirects) on the real host: a renamed page's old address, a redirect that leads to it (a chain)
+ * and one to another site in the list; an address looked up step by step; one that leads nowhere given a redirect to a page
+ * from the picker, published from there and followed on the site; the filters; one deleted; Norwegian and dark, phone and 320 px.
+ */
+export async function redirectsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open: openWith, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const open = async (options = {}) => {
+    const opened = await openWith({ storageState, ...options });
+    await opened.context.addInitScript(() => sessionStorage.getItem("aronia:site") === null && sessionStorage.setItem("aronia:site", "main"));
+    return opened;
+  };
+  const site = "main";
+  const home = (await asDev("GET", `sites/${site}/tree?limit=1`)).items[0]?.id ?? fail("the site has no front page");
+  const publish = (id, body = {}) => asDev("POST", `entries/${id}/publish`, body);
+  const page = (await asDev("POST", "entries", { type: "landingPage", site, parent: home, locale: "en", target: "shared", fields: { slug: "sizing", heading: "Which size fits you" } })).entry.id;
+  await publish(page, { locales: ["en"] });
+  await asDev("PATCH", `entries/${page}`, { locale: "en", target: "shared", set: { slug: "which-size" } });
+  await publish(page, { locales: ["en"] });
+  const redirect = async (from, href, status) => {
+    const { id } = (await asDev("POST", "entries", { type: "redirect", site, target: "shared", fields: { from, to: { kind: "external", href }, ...(status ? { status } : {}) } })).entry;
+    await publish(id);
+    return id;
+  };
+  await redirect("/fitting", "/sizing");
+  await redirect("/shop-map", "https://maps.example.org/shops", 302);
+  const resolve = async (path) => (await fetch(`${host}/api/query/v1/sites/${site}/resolve?path=${encodeURIComponent(path)}`)).json();
+
+  // 1. The list: both kinds, a moved page's read-only.
+  const a = await open();
+  await a.page.goto(`${host}/admin/content/types/redirect`);
+  const list = a.page.getByTestId("redirect-list");
+  const row = (from) => list.getByRole("row").filter({ has: a.page.locator("td:first-child code", { hasText: new RegExp(`^${from}$`) }) });
+  await row("/sizing").waitFor({ timeout: 15_000 }).catch(async () => fail(`the moved page's old address isn't listed: ${await a.page.locator("main").innerText()}`));
+  if (!/Which size fits you/.test(await row("/sizing").innerText()) || (await row("/sizing").getByRole("button").count()) > 0) fail(`the moved page's row reads ${await row("/sizing").innerText()}`);
+  await check(a.page, a.errors, "Redirects (en, light, desktop)", { strict: true });
+  await shoot(a.page, "list-en-light-desktop");
+  ok("Redirects lists what people made and what a renamed page left");
+
+  // 2. An address looked up: through the redirect and the page's old address to where the page is.
+  const box = a.page.getByTestId("redirect-search");
+  const trace = a.page.getByTestId("address-trace");
+  const lookUp = async (address, outcome) => {
+    await box.fill(address);
+    await a.page.locator(`[data-testid="address-trace"][data-outcome="${outcome}"]`).filter({ hasText: address }).waitFor({ timeout: 15_000 }).catch(async () => fail(`${address} doesn't end as ${outcome}: ${await a.page.locator("main").innerText()}`));
+  };
+  await lookUp("/fitting", "page");
+  await trace.getByRole("heading", { name: "Leads to Which size fits you" }).waitFor({ timeout: 5_000 });
+  if ((await trace.getByRole("listitem").count()) !== 3) fail(`the way from /fitting is ${await trace.innerText()}`);
+  await trace.getByTestId("redirect-chain").waitFor({ timeout: 5_000 });
+  await check(a.page, a.errors, "an address looked up, a chain (en, light, desktop)", { strict: true });
+  await shoot(a.page, "chain-en-light-desktop");
+  await lookUp("/shop-map", "elsewhere");
+  await shoot(a.page, "elsewhere-en-light-desktop");
+  ok("an address is followed step by step to the page it ends at, and a chain is pointed out");
+
+  // 3. Nothing answers: a redirect to a page from the picker, made and published here, then followed on the site.
+  await lookUp("/old-size-chart", "nothing");
+  await check(a.page, a.errors, "an address nothing answers at (en, light, desktop)", { strict: true });
+  await shoot(a.page, "nothing-en-light-desktop");
+  await a.page.getByTestId("redirect-offer").click();
+  const form = a.page.getByTestId("redirect-add");
+  if ((await form.getByLabel("From", { exact: true }).inputValue()) !== "/old-size-chart") fail("the new redirect isn't from the address looked up");
+  await form.getByTestId("redirect-pick").click();
+  const picker = a.page.getByRole("dialog");
+  await picker.getByRole("searchbox").or(picker.getByRole("textbox")).or(picker.getByRole("combobox")).first().fill("Which size");
+  await picker.getByText("Which size fits you").first().click({ timeout: 15_000 });
+  await form.getByTestId("redirect-page").filter({ hasText: "Which size fits you" }).waitFor({ timeout: 5_000 });
+  await check(a.page, a.errors, "a new redirect (en, light, desktop)", { strict: true });
+  await shoot(a.page, "add-en-light-desktop");
+  await form.getByRole("button", { name: "Create redirect" }).click();
+  await a.page.getByTestId("redirect-made").waitFor({ timeout: 15_000 }).catch(async () => fail(`the redirect wasn't made: ${await form.innerText()}`));
+  await trace.getByTestId("redirect-waiting").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "a redirect waiting to be published (en, light, desktop)", { strict: true });
+  await shoot(a.page, "waiting-en-light-desktop");
+  if ((await resolve("/old-size-chart")).kind === "redirect") fail("the redirect works before it is published");
+  await trace.getByRole("button", { name: "Publish the redirect from /old-size-chart" }).click();
+  const dialog = a.page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Publish", exact: true }).and(a.page.locator(":enabled")).click({ timeout: 15_000 });
+  await a.page.locator('[data-testid="address-trace"][data-outcome="page"]').waitFor({ timeout: 15_000 });
+  const answer = await resolve("/old-size-chart");
+  if (answer.kind !== "redirect" || !answer.location.endsWith("/which-size")) fail(`the site answers ${JSON.stringify(answer)} at /old-size-chart`);
+  ok("an address that leads nowhere got a redirect to a page, published from the view and followed by the site");
+
+  // 4. The filters are in the address, and a redirect is deleted after what that does is shown.
+  await a.page.goto(`${host}/admin/content/types/redirect?origin=moved`);
+  await row("/sizing").waitFor({ timeout: 15_000 });
+  if ((await row("/fitting").count()) > 0) fail("From moved pages lists one somebody made");
+  await a.page.goto(`${host}/admin/content/types/redirect?origin=manual&q=map`);
+  await row("/shop-map").getByRole("button", { name: "Delete the redirect from /shop-map" }).click({ timeout: 15_000 });
+  const confirm = a.page.getByRole("alertdialog");
+  await confirm.getByRole("button", { name: /^Delete/ }).and(a.page.locator(":enabled")).click({ timeout: 15_000 });
+  await row("/shop-map").waitFor({ state: "detached", timeout: 15_000 });
+  await until("the site still follows a deleted redirect", async () => (await resolve("/shop-map")).kind !== "redirect");
+  await a.page.goto(`${host}/admin/content/types/redirect?deleted=1`);
+  await row("/shop-map").getByRole("button", { name: "Restore" }).waitFor({ timeout: 15_000 });
+  await a.context.close();
+  ok("the filters are in the address; a redirect is deleted, and can be restored");
+
+  // 5. Norwegian and dark, a phone and 320 px: the list, a chain and the form stay inside.
+  for (const v of [
+    { lang: "en", theme: "dark", device: "desktop" },
+    { lang: "nb", theme: "dark", device: "desktop" },
+    { lang: "nb", theme: "light", device: "desktop" },
+    { lang: "en", theme: "light", device: "phone" },
+    { lang: "nb", theme: "dark", device: "phone" },
+    { lang: "nb", theme: "light", viewport: { width: 320, height: 720 }, label: "nb-light-320" },
+  ]) {
+    const label = v.label ?? `${v.lang}-${v.theme}-${v.device}`;
+    const b = await open(v);
+    for (const [name, query, ready] of [["list", "", "redirect-list"], ["chain", "?q=/fitting", "redirect-chain"], ["add", "?q=/jobs", "redirect-offer"]]) {
+      await b.page.goto(`${host}/admin/content/types/redirect${query}`);
+      await b.page.getByTestId(ready).waitFor({ timeout: 15_000 });
+      if (name === "add") {
+        await b.page.getByTestId("redirect-offer").click();
+        await b.page.getByTestId("redirect-add").waitFor({ timeout: 5_000 });
+      }
+      await noSidewaysScroll(b.page, `Redirects, ${name} (${label})`);
+      await check(b.page, b.errors, `Redirects, ${name} (${label})`, { strict: true });
+      await shoot(b.page, `${name}-${label}`, { fullPage: v.device !== "desktop" });
+    }
+    await b.context.close();
+  }
+  ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
+  return written;
+}

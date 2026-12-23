@@ -119,7 +119,7 @@ public sealed class StatisticsTests
         await using var host = await StartAsync(new Counted());
         var page = await host.GetAsync("/en/jam");
         Assert.Contains($"<aronia-statistics entry=\"{Id("jam")}\" locale=\"en\"></aronia-statistics>", page.Text, StringComparison.Ordinal);
-        var script = Regex.Match(page.Text, "<script type=\"module\" src=\"(/__aronia/statistics\\.js\\?v=[0-9a-f]{16})\"></script>").Groups[1].Value;
+        var script = Regex.Match(page.Text, "<script type=\"module\" src=\"(/__aronia/statistics\\.js\\?v=[0-9a-f]{16})\" fetchpriority=\"low\"></script>").Groups[1].Value;
         foreach (var path in new[] { "/en/nothing", "/en?nothing" })
         {
             Assert.Contains("<aronia-statistics missing></aronia-statistics>", (await host.GetAsync(path)).Text, StringComparison.Ordinal);
