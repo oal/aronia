@@ -251,7 +251,7 @@ internal static class Routing
     }
 
     private static ProblemException Name(EntryOutcome outcome, ProblemException ex) =>
-        new(ex.Problem) { Entry = ex.Entry ?? outcome.After.Entry.Id, RoutesOf = ex.RoutesOf ?? (outcome.After.Entry.Type, outcome.After.Entry.SiteId), ReservedRoute = ex.ReservedRoute };
+        new(ex.Problem with { EntrySite = ex.Problem.EntrySite ?? outcome.After.Entry.SiteId }) { Entry = ex.Entry ?? outcome.After.Entry.Id, RoutesOf = ex.RoutesOf ?? (outcome.After.Entry.Type, outcome.After.Entry.SiteId), ReservedRoute = ex.ReservedRoute };
 
     private static async ValueTask Named(EntryOutcome outcome, ValueTask planning)
     {
@@ -592,7 +592,7 @@ internal static class Routing
     }
 
     internal static ProblemException RouteTaken(RouteRow route, Guid holder, Guid entry, string detail, string hint, string pointer) =>
-        Fail.Conflict(ConflictReason.RouteTaken, detail, hint,
+        InSite(route.SiteId, Fail.Conflict(ConflictReason.RouteTaken, detail, hint,
             [new ProblemError(pointer, "routeTaken", $"'{route.Path}' is taken")],
             new JsonObject
             {
@@ -601,7 +601,10 @@ internal static class Routing
                 ["locale"] = route.Locale,
                 ["entry"] = entry.ToString(),
                 ["conflictingEntry"] = holder.ToString(),
-            });
+            }));
+
+    /// <summary>A problem about an address in a site (<see cref="Problem.EntrySite"/>), whichever entry it is about.</summary>
+    internal static ProblemException InSite(string site, ProblemException ex) => new(ex.Problem with { EntrySite = site }) { Entry = ex.Entry };
 
     /// <summary>
     /// The routes a publish moves without planning them: the stored descendants of a tree page whose path changes, and the
@@ -701,11 +704,11 @@ internal static class Routing
                         .ToList();
                     if (below.Count > 0)
                     {
-                        throw Fail.Validation(ValidationReason.MountInUse, "The change would unmount live pages",
+                        throw InSite(site.Id, Fail.Validation(ValidationReason.MountInUse, "The change would unmount live pages",
                             $"Published pages are mounted under '{anchor.Path}' ({settingsType}.{field}) in '{site.Id}' ({anchor.Locale}): {string.Join(", ", below)}" +
                             (below.Count > 5 ? " and more" : "") + ". Without the mount page they would have no URL.",
                             $"Point '{settingsType}.{field}' to another published page instead, or unpublish those pages first.",
-                            [.. below.Select((id, i) => new ProblemError($"/mounted/{i}", "mountInUse", $"Entry '{id}' is mounted there"))]);
+                            [.. below.Select((id, i) => new ProblemError($"/mounted/{i}", "mountInUse", $"Entry '{id}' is mounted there"))]));
                     }
                     continue;
                 }
