@@ -1160,6 +1160,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
+- `redirects.list` gives a site's manual redirects and those from history together, and `redirects.check` follows one address to
+  where it ends ([06](06-api.md#redirects)); the admin's Redirects view is on both ([13](13-admin.md#redirects)).
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
   and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its

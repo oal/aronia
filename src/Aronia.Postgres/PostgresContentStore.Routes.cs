@@ -171,7 +171,7 @@ internal sealed partial class PostgresContentStore
 
     /// <summary>Whether a part the changeset drafts of an entry is titled so (<c>$4</c>) without a draft document there: as draft documents are matched, in any of its locales.</summary>
     private static readonly string FindUnprojectedMatch = $"""
-        EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = e.id AND ud.changeset_id = $5 AND ({FindUnprojectedTitle("ud.locale")}) ILIKE $4)
+        EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = e.id AND ud.changeset_id = $5 AND ({FindUnprojectedTitle("ud.locale")}) ILIKE ANY ($4))
         """;
 
     /// <summary>
@@ -194,9 +194,9 @@ internal sealed partial class PostgresContentStore
 
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
-        AND ($4::text IS NULL
-             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE $4)
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE $4)
+        AND ($4::text[] IS NULL
+             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
+             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
@@ -260,7 +260,7 @@ internal sealed partial class PostgresContentStore
         return
         [
             query.Types is null ? Sql.NullTextArray() : Sql.TextArray(query.Types), Sql.Text(query.SiteId), Sql.Text(query.Deleted ? "deleted" : "active"),
-            Sql.Text(query.TitlePattern), Sql.Uuid(query.Changeset), Sql.Text(query.Status), Sql.Text(query.Locale), Sql.TextArray(query.VariantTypes),
+            query.TitlePatterns is null ? Sql.NullTextArray() : Sql.TextArray(query.TitlePatterns), Sql.Uuid(query.Changeset), Sql.Text(query.Status), Sql.Text(query.Locale), Sql.TextArray(query.VariantTypes),
             Sql.TextArray(query.SitesWithLocale), Sql.Text(query.EditedBy), Sql.TextArray(query.BlobFields), Sql.Text(query.MediaTypePattern),
             Sql.Time(query.After?.At), Sql.Text(query.After?.Title), Sql.Uuid(query.After?.Id), Sql.Int(query.Limit), Sql.Text(query.TitleLocale),
             Sql.TextArray(sites), Sql.TextArray(sites.Select(s => query.DefaultLocales[s])), Sql.Text(query.SharedDefaultLocale),
@@ -664,6 +664,28 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind IN ('canonical', 'fallback') ORDER BY r.site_id, r.locale, r.kind",
             MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetHistoryRedirectsAsync(string siteId, HistoryRedirectPosition? after, int limit, DateTimeOffset now, CancellationToken ct)
+    {
+        // Each kind has an index of its own (site, locale, path): a range of each, cut at the limit.
+        var position = after is null ? "" : "AND (r.locale, r.path, r.id) > ($4, $5, $6)";
+        string Of(string kind, string index) => $"""
+            SELECT * FROM (
+                SELECT r.* FROM routes r
+                WHERE r.site_id = $1 AND r.kind = '{kind}' AND r.source_entry_id IS NULL AND (r.expires_at IS NULL OR r.expires_at > $2) {position}
+                ORDER BY r.locale, r.path, r.id LIMIT $3) {index}
+            """;
+        NpgsqlParameter[] parameters = [Sql.Text(siteId), Sql.Time(now), Sql.Int(limit),
+            .. after is null ? (NpgsqlParameter[])[] : [Sql.Text(after.Locale), Sql.Text(after.Path), Sql.Uuid(after.Id)]];
+        return await ListAsync(
+            $"""
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id
+            FROM ({Of(RouteRow.Redirect, "routes_redirect")} UNION ALL {Of(RouteRow.PrefixRedirect, "routes_prefix_redirect")}) r
+            LEFT JOIN routes a ON a.id = r.anchor_route_id
+            ORDER BY r.locale, r.path, r.id LIMIT $3
+            """, MapRoute, ct, parameters).ConfigureAwait(false);
+    }
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'redirect' ORDER BY r.created_at DESC, r.id DESC",

@@ -178,7 +178,7 @@ internal static class SkillGenerator
         }
         text.Append("\n## How to work\n\n");
         text.Append("- Orient first: `aronia whoami` (actor, scopes, environment kind), `aronia types` and `aronia type <name>`.\n");
-        text.Append("- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it).\n");
+        text.Append("- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it). `aronia redirects check <address>` says where an address leads, and `aronia redirects ls` lists the redirects there are.\n");
         text.Append("- Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. ");
         text.Append("As an agent your writes go to your per-client changeset; the result's `target` says which. ");
         text.Append("Read what you changed there with `--changeset <id>`: without it, `aronia get` shows the shared draft. A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.\n");

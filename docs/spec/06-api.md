@@ -122,6 +122,8 @@ The catalog today:
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`; empty when none) |
 | `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter ([below](#finding-entries)) |
+| `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
+| `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
@@ -1071,6 +1073,43 @@ published or drafts) from the cursor, so a page costs its own rows plus the rows
 changesets' drafts, references from deleted entries), not every reference to a widely used entry; outgoing pages sort
 the entry's own references. The CLI's `aronia refs` follows the cursor, in the current write target's layer
 (`--changeset`, `aronia cs use`, or an agent's own changeset; `--shared` for the shared draft's view).
+
+### Redirects
+
+*As built (#525)*. A site's redirects are of two kinds ([03](03-content-model.md#routes)): entries of the built-in `Redirect`
+type, and what route history keeps when a page moves. Two operations read them together; writing one is writing an entry
+(`entries.create`, `entries.publish`), and what a page left can't be written.
+
+`redirects.list` gives them a page at a time (1 to 100, 50 by default): first the entries as the shared drafts (or a `changeset`) have
+them, by address, each with `entry`, its summary as `entries.find` gives it; then the published history, by locale and path, each
+with `movedAt` and `expiresAt`. An expired one is left out. One from history stays listed while a manual redirect
+at its address wins over it, and answers again without that one. `origin` says which kind an item is: `manual` or `moved`. `from` is as it was written, and a prefix redirect's ends in `/*`. `to` is
+the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone).
+Only the asked site's are given, and each entry's `rights` for an actor with a limited grant.
+
+- `q` looks, case-insensitively, in the address (as it was written, and as a request for it is read, so `/blå` finds `/bl%C3%A5`) and in the target's title and URL, which is what the answer shows. No index holds
+  that, so a page looks through at most 1 000 redirects: one can be short, or empty, while `next` is set, and a reader goes on with it.
+- `origin`, `status` (as in `entries.find`, `deleted` included) and `editedBy` filter. What a page left has no status and no editor: with either
+  it is left out, and `origin: moved` with either is `badInput`.
+- The number of statements doesn't grow with the page: targets, titles and URLs are read in bulk.
+
+`redirects.check` follows one address as a visitor would: a path, or a full URL whose host names the site (and with a host per
+locale, the locale, which a path there needs as `locale`). Each step is the query engine's own answer, the one `resolve` gives, so the
+two can't disagree; a query string and a fragment aren't looked at. `steps` has every address on the way, the end included, each with the
+`redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, or `alias` for another host name) or the
+`page`, with its `visibility` when only some may read it. `outcome` is how it ends:
+
+| `outcome` | |
+|---|---|
+| `page` | A page answers at the last step. |
+| `elsewhere` | Another site, whose answer isn't checked: nothing is fetched. |
+| `loop` | Back at an address already passed, or more than 20 redirects, about where browsers give up. |
+| `gone` | What was at the last step isn't published any more. |
+| `nothing` | Nothing answers there. |
+
+What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
+not published as it is there: the one that would answer once published. There is none where a page answers, which
+comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for.
 
 ## Query API
 

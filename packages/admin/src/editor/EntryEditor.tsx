@@ -54,7 +54,7 @@ import { editorRegistry, sessionOptions, useFormValue } from "./useFormValue.js"
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
-import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
+import { PublishEntryDialog, publishActionFor } from "./PublishEntry.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
 import { focusTarget } from "./focusTarget.js";
@@ -907,19 +907,7 @@ function Editor({
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;
   const mayPublishHere = rights.variant.includes("content.publish");
   // Publish: the changeset's in a changeset; the shared draft's, or Request review where it needs approval.
-  const needsApproval = target.changeset === null && !publishesDirectly(access.data, sys.site, type.key);
-  const publishAction: "changeset" | "entry" | "request" | null =
-    target.changeset !== null
-      ? mayRun(access.data, "changesets.publish")
-        ? "changeset"
-        : null
-      : needsApproval
-        ? mayRun(access.data, "changesets.create") && mayRun(access.data, "changesets.addEntry") && canWrite
-          ? "request"
-          : null
-        : mayRun(access.data, "entries.publish") && mayPublishHere
-          ? "entry"
-          : null;
+  const publishAction = publishActionFor(access.data, { changeset: target.changeset, site: sys.site, type: type.key, rights });
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
   const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
