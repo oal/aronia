@@ -43,11 +43,16 @@ internal static class Publishing
     public static bool IsLiveIn(IEnumerable<DocumentKey>? docs, string? siteId, IReadOnlyList<string> chain) =>
         docs?.Any(d => (siteId is null || d.SiteId is null || d.SiteId == siteId) && chain.Contains(d.Locale)) == true;
 
+    /// <summary>The required references of the content an entry will be live with, by where it will be. They take a walk of all its content.</summary>
+    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> RequiredReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live) =>
+        [.. live.SelectMany(key => ValueWalker.References(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale))).Where(r => r.Required).Select(r => (key, r)))];
+
     /// <summary>
     /// Required means required in published content too: in every locale where the entry will be live, each required
     /// reference must point to an entry that will be live in that locale's fallback chain.
     /// </summary>
-    public static async ValueTask CheckRequiredReferencesAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    public static async ValueTask CheckRequiredReferencesAsync(OperationContext ctx, FutureState state, LoadedEntry after, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required,
+        CancellationToken ct)
     {
         var type = after.Type;
         var live = state.LiveKeys(after);
@@ -55,12 +60,8 @@ internal static class Publishing
         {
             // A manual redirect's `to` is checked in the locale its from-path is among, not each document's locale.
             live = Routing.RedirectLocale(ctx.Schema, after) is { } redirectLocale ? [live[0] with { Locale = redirectLocale }] : [];
+            required = RequiredReferences(ctx, after, live);
         }
-        var required = live
-            .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale)))
-                .Where(r => r.Required)
-                .Select(r => (Key: key, Ref: r)))
-            .ToList();
         if (required.Count == 0)
         {
             return;
@@ -95,7 +96,8 @@ internal static class Publishing
     /// required references, and, when its effective visibility narrows, the required references published content holds
     /// to it. Optional references stay <c>null</c> for readers who can't see the target.
     /// </summary>
-    public static async ValueTask CheckReferenceVisibilityAsync(OperationContext ctx, FutureState state, LoadedEntry before, LoadedEntry after, CancellationToken ct)
+    public static async ValueTask CheckReferenceVisibilityAsync(OperationContext ctx, FutureState state, LoadedEntry before, LoadedEntry after,
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required, CancellationToken ct)
     {
         var live = state.LiveKeys(after);
         if (live.Count == 0)
@@ -105,8 +107,7 @@ internal static class Publishing
         var type = after.Type;
         var own = await state.EffectiveVisibilityAsync(after.Entry.Id, ct).ConfigureAwait(false);
         var problems = new List<(string Pointer, string Message, Guid Target, VisibilityRule Needs)>();
-        var targets = live
-            .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale))).Where(r => r.Required))
+        var targets = required.Select(r => r.Ref)
             .Where(r => r.Target != after.Entry.Id)
             .DistinctBy(r => (r.Pointer, r.Target))
             .ToList();

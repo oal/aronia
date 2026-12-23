@@ -82,6 +82,13 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return rows.ToDictionary(r => r.Id, r => r.Site);
     }
 
+    /// <summary>
+    /// An object with only the values under some keys (a <c>text[]</c>) of a <c>jsonb</c> column. Joining the empty object to it reads a large value out
+    /// of its TOAST table once, and not again for each key.
+    /// </summary>
+    private static string OnlyKeys(string column, string keys) =>
+        $"(SELECT coalesce(jsonb_object_agg(k, o.data -> k), '{{}}') FROM (SELECT {column} || '{{}}'::jsonb AS data OFFSET 0) o, unnest({keys}::text[]) k WHERE o.data ? k)";
+
     public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0)
@@ -485,11 +492,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    /// <summary>A changeset's drafts are read with only the fields they change, for its content hash; the entry inputs have them whole.</summary>
+    private static readonly string ChangedDraftColumns = DraftColumns.Replace("data", OnlyKeys("data", "changed_fields"), StringComparison.Ordinal);
+
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken ct) =>
-        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
-        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
+        await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
     private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
