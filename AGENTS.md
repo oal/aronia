@@ -275,6 +275,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   field, else the first text field with a value that every reader gets) and `packages/admin/src/model/title.ts` (the
   editor's heading follows the fields per keystroke). A change to one is a change to both and to
   `tests/fixtures/titles/cases.json`, which both suites run (`TitleFixtureTests`, `title.test.ts`).
+- HTML input for rich text (`$html`, issue 501) is parsed twice, on purpose: `Aronia.Core/Content/Html.cs` (compiled into the CLI too)
+  and `fromHtml` in `packages/richtext/src/html-input.ts`. A change to one is a change to both and to
+  `tests/fixtures/richtext/html-input` (cases and `adversarial/cases.json`), which both run. HTML is input only (never stored): links
+  stay external with safe hrefs by `Markdown.IsSafeHref`, `target="_blank"` never sets `newTab`, images and raw text are skipped,
+  unsupported elements unwrap and the field's allow-list unwraps/drops with `htmlUnsupported` warnings (never silently losing text),
+  and `$html` files in plans are `.html`/`.htm` beside `$markdown`'s `.md`/`.markdown`.
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).

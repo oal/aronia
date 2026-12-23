@@ -87,7 +87,7 @@ A field's value in a plan depends on its kind (plan apply resolves `$key`, `$ass
 | date, time, instant | `"2027-03-01"`, `"09:30:00"`, `"2027-03-01T09:30:00Z"` |
 | geo | `{ "lat": 59.9, "lng": 10.7 }` |
 | list | `[ … ]` of the item's value, no nulls |
-| richText | `{ "$markdown": "…" }`, `{ "$markdown": "@texts/a.md" }` (CLI), or the document itself |
+| richText | `{ "$markdown": "…" }`, `{ "$markdown": "@texts/a.md" }`, `{ "$html": "…" }`, `{ "$html": "@texts/page.html" }` (CLI), or the document itself |
 | link | `{ "kind": "internal", "ref": { "$key": "about" }, "anchor": "team", "query": "a=1" }` or `{ "kind": "external", "href": "https://…" }` |
 | ref | `{ "$key": "kari" }`, `{ "id": "…" }` or the id as a string. Not `{ "$id": … }` |
 | refs | `[ … ]` of those |
@@ -101,7 +101,7 @@ A field's value in a plan depends on its kind (plan apply resolves `$key`, `$ass
 
 - Keys are 1 to 16 letters, digits, `-` and `_`, starting with a letter or digit, and unique across **every** list and component of the entry's part, not only within one list; leave them out to have them made.
 - `$key` works forward and backward within one plan.
-- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` stays relative to the plan's folder).
+- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` and `$html` stay relative to the plan's folder).
 - For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.
 
 Read [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Plans](https://getaronia.com/docs/topics/plans.md) for the whole story.

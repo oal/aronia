@@ -141,7 +141,7 @@ internal static class PlanCommands
 
     private static Option<string?> Files() => new("--files")
     {
-        Description = "Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder.",
+        Description = "Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown and $html files stay relative to the plan's folder.",
         HelpName = "dir",
     };
 

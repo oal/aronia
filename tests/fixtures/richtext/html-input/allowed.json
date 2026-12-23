@@ -1,0 +1,175 @@
+{
+  "description": "What the field does not allow is unwrapped or dropped and reported, never refused.",
+  "html": "<h2>Title</h2><p><strong>Bold</strong> and <u>under</u> and <code>code</code><br>next <a href=\"https://example.org\">link</a></p><ul><li>One</li><li>Two</li></ul><blockquote><p>Quote</p></blockquote><table><tr><td>Cell</td></tr></table><hr><pre>code</pre>",
+  "allow": {
+    "nodes": [
+      "paragraph"
+    ],
+    "marks": [
+      "bold",
+      "italic",
+      "link"
+    ]
+  },
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Title"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Bold",
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and under and code next "
+          },
+          {
+            "type": "text",
+            "text": "link",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.org"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "One"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Two"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Quote"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Cell"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "code"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "disallowed"
+  ],
+  "issues": [
+    {
+      "kind": "disallowed",
+      "name": "heading",
+      "line": 1,
+      "column": 1,
+      "block": 0
+    },
+    {
+      "kind": "disallowed",
+      "name": "underline",
+      "line": 1,
+      "column": 44,
+      "block": 1
+    },
+    {
+      "kind": "disallowed",
+      "name": "code",
+      "line": 1,
+      "column": 61,
+      "block": 1
+    },
+    {
+      "kind": "disallowed",
+      "name": "hardBreak",
+      "line": 1,
+      "column": 78,
+      "block": 1
+    },
+    {
+      "kind": "disallowed",
+      "name": "bulletList",
+      "line": 1,
+      "column": 129,
+      "block": 2
+    },
+    {
+      "kind": "disallowed",
+      "name": "blockquote",
+      "line": 1,
+      "column": 162,
+      "block": 4
+    },
+    {
+      "kind": "disallowed",
+      "name": "table",
+      "line": 1,
+      "column": 199,
+      "block": 5
+    },
+    {
+      "kind": "disallowed",
+      "name": "horizontalRule",
+      "line": 1,
+      "column": 236,
+      "block": 6
+    },
+    {
+      "kind": "disallowed",
+      "name": "codeBlock",
+      "line": 1,
+      "column": 240,
+      "block": 6
+    }
+  ]
+}

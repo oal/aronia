@@ -125,9 +125,11 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         switch (field.Kind)
         {
             case FieldKind.RichText:
-                // Markdown for agents and imports (06): { "$markdown": "## Intro…" } becomes the AST, then is validated
-                // like any other document; what it couldn't express is reported, not refused.
+                // Markdown and HTML for agents and imports (06): { "$markdown": "## Intro…" } / { "$html": "<h2>…" }
+                // become the AST, then are validated like any other document; what they couldn't express is reported,
+                // not refused.
                 MarkdownResult? converted = null;
+                HtmlResult? html = null;
                 var budget = RichTextBudget ?? new RichTextBudget(MaxRichTextNodes);
                 if (value is JsonObject { Count: 1 } wrapper && wrapper["$markdown"] is JsonValue markdown)
                 {
@@ -163,6 +165,41 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     }
                     value = converted.Document;
                 }
+                else if (value is JsonObject { Count: 1 } htmlWrapper && htmlWrapper.ContainsKey("$html"))
+                {
+                    if (htmlWrapper["$html"] is not JsonValue htmlValue || htmlValue.GetValueKind() != System.Text.Json.JsonValueKind.String)
+                    {
+                        throw FieldValues.Invalid(field, pointer + "/$html", "must be HTML as a string");
+                    }
+                    var source = htmlValue.GetValue<string>();
+                    if (source.Length > Html.MaxLength)
+                    {
+                        throw FieldValues.Invalid(field, pointer + "/$html", $"is {source.Length:N0} characters of HTML; at most {Html.MaxLength:N0} are taken in one value",
+                            "Send less HTML per value, or the rich-text document itself.");
+                    }
+                    var allow = field.Manifest.Allow is { } declared ? new HtmlAllow(declared.Nodes, declared.Marks) : null;
+                    try
+                    {
+                        html = Html.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), allow);
+                    }
+                    catch (HtmlTooLargeException ex) when (ex.TooManyNodes)
+                    {
+                        throw budget.Exceeded(field.Key, pointer + "/$html");
+                    }
+                    catch (HtmlTooLargeException ex)
+                    {
+                        throw FieldValues.Invalid(field, pointer + "/$html", ex.Message.TrimEnd('.'),
+                            "Send less HTML per value, or the rich-text document itself.");
+                    }
+                    foreach (var issue in html.Issues.GroupBy(i => (i.Kind, i.Name)))
+                    {
+                        var places = string.Join(", ", issue.Take(5).Select(i => $"line {i.Line}, column {i.Column}")) + (issue.Count() > 5 ? ", …" : "");
+                        var what = string.IsNullOrEmpty(issue.Key.Name) ? issue.Key.Kind : $"{issue.Key.Kind} {issue.Key.Name}";
+                        Notes.Add(new WriteWarning("htmlUnsupported", $"{pointer}/content/{issue.First().Block}",
+                            $"The HTML had what rich text can't express ({what}, at {places}); it was kept as text or left out."));
+                    }
+                    value = html.Document;
+                }
                 // Each internal link's first place in the Markdown, by id, for the problems that name it.
                 Dictionary<string, MarkdownLink>? links = null;
                 if (converted is { Links.Count: > 0 })
@@ -180,7 +217,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                         Source = (string?)node["id"] is { } id && links?.GetValueOrDefault(id) is { } link
                             ? $"Markdown line {link.Line}, column {link.Column}{(link.Key is null ? "" : $", {Markdown.KeyLinkPrefix}{link.Key}")}" : null,
                     }),
-                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget, copy: converted is null), pointer);
+                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget, copy: converted is null && html is null), pointer);
             case FieldKind.Blob:
                 return Blob(field, value, pointer);
             case FieldKind.Ref:

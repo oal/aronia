@@ -233,8 +233,10 @@ its own and running it again is the retry), and `env status|adopt` (the database
   output is `changesets.diff`'s result as it is.
 - `field=value` parses by the field's kind from the schema (numbers, booleans, refs, JSON for objects).
   `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
-  Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, `refs` take comma-separated
-  ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as is. `cs use` remembers the
+  Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, a `.html`/`.htm` file is
+  HTML (sent as `{ "$html" }`) and `--markdown`/`--html` force that format even when the value looks like JSON,
+  `refs` take comma-separated ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as
+  is. `cs use` remembers the
   target per project (aronia.json's path) and environment, in the user's config folder, never in the repository.
 
 The main flow, as the test suite runs it against the sample site from `samples/` (`aronia-test`;
@@ -461,7 +463,7 @@ publish: true
 - `@file` paths are relative to the plan and can't leave its
   folder. `--files <dir>` on `apply` and `seed` looks up `$asset` and `$blob` paths in that folder instead, under the
   same rules (relative paths inside it, no drive, `..` or link that resolves out); the person names it on the command
-  line, never the plan, and `$markdown` files stay relative to the plan's folder. Files are content-addressed and only
+  line, never the plan, and `$markdown` and `$html` files stay relative to the plan's folder. Files are content-addressed and only
   uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
   of referenced entries. The same format then works for every flow.
@@ -479,7 +481,9 @@ publish: true
   `{ "$markdown": "@texts/hello.md" }` is read from the file, relative to the plan's folder: the CLI refuses an absolute
   path, a drive, a `..` segment and a symbolic link that leads outside the folder, through however many links, and the domain core refuses the
   same paths in any plan it is sent
-  (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
+  (`usage`/`badInput`). HTML values work the same way: `{ "$html": "…" }` is inline HTML, `{ "$html": "@texts/page.html" }`
+  (or `.htm`) is read relative to the plan's folder under those rules; links in it stay external links (no key links,
+  no entry resolution) and `target="_blank"` never sets `newTab`. `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
   earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
@@ -577,11 +581,14 @@ the default, `create` or `update`), `set`, `move` (with `parent`, or to the root
 `{ "$key" }`, `{ "id" }` or an id; `unpublish` with `locale` takes down only that variant, M10-B2); `parent` may also be `{ "path": "/en/news" }`, a published page. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the
-rich-text field, which converts it (M5-A); `$asset` and file references are refused (`notSupported`) until the CLI's
+rich-text field, which converts it (M5-A), and `{ "$html": "…" }` with inline HTML goes to it too (converted by the
+core, warnings as any write); `$asset` and file references are refused (`notSupported`) until the CLI's
 plan apply (M5-B) reads the files and sends their content. A `$markdown` value is a file reference only in one form:
 `@`, then a relative path without whitespace ending in `.md` or `.markdown` (`@texts/hello.md`); anything else is
 inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that is exactly such a path is written with
-a backslash (`\@notes.md`). Every step goes through its operation's handler in the plan's
+a backslash (`\@notes.md`). A `$html` value is a file reference only as `@` and a relative path without whitespace
+ending in `.html` or `.htm` (`@texts/page.html`); anything else is inline HTML, and a value that is exactly such a
+path is written with a backslash (`\@notes.html`). Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
 plan again finds its entries by id: steps whose values match report `unchanged` and change no content (nor the
 revision a read gives), an empty changeset isn't published, and drifted values are written back. A plan's values are compared
@@ -847,7 +854,7 @@ to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-
 and closing stdin ends the server even with a question open), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
-`find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` passes
+`find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
 `schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
@@ -867,7 +874,7 @@ instead of repeating its fields; `get_entry` reads them. The input schemas carry
 API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
 `[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
 per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Not
+view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
 yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
 approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its

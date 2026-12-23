@@ -290,7 +290,7 @@ internal static class SkillGenerator
         }
         text.Append("\n- Keys are 1 to 16 letters, digits, `-` and `_`, starting with a letter or digit, and unique across **every** list and component of the entry's part, not only within one list; leave them out to have them made.\n");
         text.Append("- `$key` works forward and backward within one plan.\n");
-        text.Append("- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` stays relative to the plan's folder).\n");
+        text.Append("- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` and `$html` stay relative to the plan's folder).\n");
         text.Append("- For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.\n\n");
         text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types.md) and [Plans]({DocsBase}/topics/plans.md) for the whole story.\n\n");
         text.Append("## Operations\n\nRun any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` shows the full input schema.\n\n");

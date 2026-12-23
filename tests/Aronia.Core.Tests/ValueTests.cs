@@ -79,6 +79,18 @@ public sealed class ValueTests
         Assert.Contains(nested.Notes, w => w.Code == "markdownUnsupported" && w.Message.Contains("directive, at line 1, column 3", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Html_in_a_rich_text_field_converts_and_notes_what_it_dropped()
+    {
+        var (content, normalizer) = Normalize("content", """{ "$html": "<h2>Title</h2><p onclick=\"x\">Hi <span>there</span> <img src=\"x.png\" alt=\"Pic\"></p>" }""");
+        Assert.Equal("heading", (string?)content!["content"]![0]!["type"]);
+        Assert.Equal("paragraph", (string?)content["content"]![1]!["type"]);
+        Assert.Equal("Hi there", (string?)content["content"]![1]!["content"]![0]!["text"]);
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("attribute onclick", StringComparison.Ordinal));
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("element span", StringComparison.Ordinal));
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("image img", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("\"{0}\"")]
     [InlineData("{{ \"id\": \"{0}\" }}")]

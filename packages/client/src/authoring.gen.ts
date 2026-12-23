@@ -2605,7 +2605,7 @@ export interface EntriesCreateInput {
   after?: string | null;
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   before?: string | null;
-  /** First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document or { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
+  /** First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
   fields?: { [key: string]: JsonValue } | null;
   locale?: string | null;
   changeset?: string | null;
@@ -4396,7 +4396,7 @@ export interface EntriesUpdateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
   locale?: string | null;
-  /** Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is replaced whole (use ops to change one item). */
+  /** Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a list is replaced whole (use ops to change one item). */
   set?: { [key: string]: JsonValue } | null;
   /** Paths to restore to their default, written as in set. */
   unset?: string[] | null;

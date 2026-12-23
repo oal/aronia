@@ -869,7 +869,7 @@ top-level field, so a component list counts as one field.
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
 `entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
-Rich text accepts the AST, or Markdown for agent convenience (`{ "$markdown": "## Intro\n…" }`). Markdown is
+Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the
 shared fixtures in `tests/fixtures/richtext/markdown`) wherever a rich-text value is normalised, so every write, a
@@ -907,7 +907,33 @@ what it had. Conversion is linear in the
 input whatever its shape (both parsers, timing-checked on adversarial inputs in the shared fixtures). Every rich-text
 document, Markdown or not, nests at most 20 levels deep (the document is level 1, a text node the deepest;
 `fieldInvalid` with a pointer to the first node too deep), which keeps every document's JSON well inside
-System.Text.Json's default depth with any envelope around it. `PUT …/parts/{locale}` replaces
+System.Text.Json's default depth with any envelope around it.
+
+**HTML input (`{ "$html": "…" }`).** Wherever a rich-text value is written, HTML for imports is accepted too (`Aronia.Content.Html`
+in the core, the same conversion as `fromHtml` in `@aronia-cms/richtext`, checked against the shared fixtures in
+`tests/fixtures/richtext/html-input`). HTML is never stored (ADR 0007): it is converted to the document and validated
+like any other write. `{ "$html": … }` must be the only key and a string (`validation`/`fieldInvalid` at
+`…/$html` otherwise), at most 200 000 UTF-16 code units (`fieldInvalid` at `…/$html` beyond it), converted against
+what is left of the part's node limit and the conversion's 4 000 000-unit output budget like Markdown
+(`fieldInvalid` at `…/$html` when either would be passed). The conversion is linear in the input, reads the input
+once, bounds its element tree in depth (64) and keeps the document within the validator's 20 levels; adversarial inputs
+are timing-checked in `html-input/adversarial/cases.json` by both implementations. Paragraphs, headings (`h1`–`h6`,
+with an `id`), lists (`ul`/`ol` with `start`, `li`), block quotes, `pre`/`code` (a `language-…` class), rules,
+tables (`thead`/`tbody`/`tfoot`, `tr`, `th`/`td`, `colspan`/`rowspan`), breaks (`br`), bold, italic, underline,
+strike, inline code, sub- and superscript and links are the subset that maps onto the schema; entities decode,
+whitespace collapses outside `pre`, and HTML whitespace is one explicit class. A link is always an external link
+(a safe scheme or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an
+unsafe or empty href loses the link and warns `unsafeLink`. A link's `target` (`target="_blank"` included) never sets
+`newTab` — it is off unless an author chose it in the document or editor — and warns `newTab`; `newTab` is never made
+from HTML. `script`, `style`, comments, `title`, `head` and other raw-text or embedding elements give no text (`script`,
+`style`, `comment`, `element`); `img` is skipped with a warning (`image`), with no upload or fetch; event attributes
+and `style` are always dropped (`attribute`); any element rich text can't express is unwrapped, keeping its text
+(`element`), and anything the field's `[RichText(Allow = …)]` doesn't allow is unwrapped or dropped the way pasted
+HTML in the admin is (a heading or code block as a paragraph, a list, quote or table unwrapped, a horizontal rule
+gone, a disallowed mark or hard break dropped/space; `disallowed`). Every construct kept as text or left out adds an
+`htmlUnsupported` warning per kind and name, at the pointer of the top-level block it ended up in
+(`/fields/body/content/1`), naming what and where in the source (`element div, at line 1, column 4`, a tab counts as
+four columns); at most 100 issues are reported per value. `PUT …/parts/{locale}` replaces
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,

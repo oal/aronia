@@ -621,6 +621,14 @@ makes its own gate script or lock.
   `maxGrowth` (10) times as long as the same input with every repeat count quartered (a quadratic parse takes about
   16), under a 2 s ceiling, the best of three interleaved runs (the server's parses run in a no-GC region, since
   collecting a growing document tree isn't linear; a wall-clock bound alone failed on CI's slower runners). `MarkdownInputTests` checks the server's typed problems (length, size, depth, nesting) over HTTP.
+- **HTML input parity and bounds:** the shared HTML fixtures (`tests/fixtures/richtext/html-input`) are run by the core's
+  converter and by `fromHtml` in `@aronia-cms/richtext`, comparing the document, the unsupported kinds and each issue's
+  kind, name, line, column and top-level block (and `allow` letting a case unwrap what a field doesn't allow);
+  `html-input/adversarial/cases.json` builds inputs up to the `$html` limit from repeated parts (deep nesting, many
+  tags, rows, breaks and entities, unclosed raw text and comments, long attributes and hrefs) and both converters must
+  agree on each (blocks, depth, unsupported kinds, or refusing it as too large) in time linear in its size under the
+  same ceiling and `maxGrowth` check as Markdown. `HtmlInputTests` checks the server's typed problems, warnings and
+  `$html` writes over HTTP and plans on both storage providers.
 - **Read models agree, as built** (M4-B, `QueryProperties`): random landing pages (a value of every field kind) and
   localized articles (two locales, references, rich text, plain objects) are published, and the Authoring API's view
   equals the Query API's document field by field (references by id; a renamed field's deprecated alias aside).
