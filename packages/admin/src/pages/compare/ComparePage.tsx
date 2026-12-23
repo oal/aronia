@@ -1,22 +1,21 @@
 // The compare route (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): an open changeset's pages as they are
 // published now (Before, a published-only token) and as they will be (After, the changeset's stack), or a published
-// changeset's as they were before it and as it published them (each side a version overlay, M24-B2), side by side or one
-// at a time (flip), scrolling together on the changed regions, which are outlined in both. The rail lists the changeset's
-// entries with the reviewer's own ticks (Reviewed, or Looked at for a published one) and the selected entry's pages; the
-// drawer shows its field changes; the bar decides (Approve…, Reject…), or says when and by whom it was published. The
-// address is its state (`search.ts`). The shell leaves it bare. A site's second frame loads only once its first said its
-// overlay compares; an older overlay is shown one side at a time (`editor/preview/support.ts`). Holds no rule: the core
-// decides every call.
+// changeset's as they were before it and as it published them (each side a version overlay, M24-B2). Three views live
+// in the address (`view=`: Text, Text and page, Pages; an entry that only changed text opens on text where there is
+// room, anything else on Pages); change by change (`k`/`j`) marks the current field or changed block, scrolls the diff
+// or drawer and moves the frames, whose selected entry is outlined with its changed blocks. The rail lists the entries
+// with the reviewer's own ticks (Reviewed, or Looked at for a published one) and the selected entry's uses disclosure;
+// the bar decides (Approve…, Reject…), or says when and by whom it was published. The shell leaves it bare. A site's
+// second frame loads only once its first said its overlay compares; an older overlay is shown one side at a time
+// (`editor/preview/support.ts`). Holds no rule: the core decides every call.
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
 import { mayRun, useAccess, useAnyPreview, useApp, usePreviewTemplates, useSessionInfo, useSite } from "../../app.js";
 import { EmptyState, Notice, StateBadge, useKindLabel, type Tone } from "../../components/ui.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { useReferenceTitles } from "../../components/useTitles.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import type { PlainKey } from "../../i18n/types.js";
-import { changeKey } from "../../model/diff.js";
 import { readForm, typeLabel } from "../../model/form.js";
 import { siteLabelOf } from "../../model/site.js";
 import { actorName, changesetTitle, reviewActions } from "../../model/review.js";
@@ -24,7 +23,8 @@ import { usesByEntry } from "../../model/uses.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
-import { PreviewChannel, previewOrigin, samePath, sitePath, type FocusRequest, type OutlineSet, type ScrollPosition } from "../../editor/preview/link.js";
+import { PreviewChannel, previewOrigin, samePath, sitePath, MAX_OUTLINE_BLOCKS, type FocusRequest, type OutlineBlock, type OutlineSet, type ScrollPosition } from "../../editor/preview/link.js";
+import { defaultCompareView, listEntryChanges, outlineBlocks } from "../../model/changes.js";
 import { comparable } from "../ChangesetReview.js";
 import { EntryChanges } from "../changeset/EntryChanges.js";
 import { useChangesetDecision, useChangesetDiff } from "../changeset/decision.js";
@@ -37,7 +37,7 @@ import { CompareToolbar } from "./CompareToolbar.js";
 import { changedPathsOf, isTakenDown, publishedFingerprint, publishedPlace, useChangesetComparison, usePublishedDiff, type ComparedEntry, type Comparison } from "./published.js";
 import { entryFingerprint, isReviewed, useReviewed } from "./reviewed.js";
 import { relayScroll, type CompareSide } from "./scroll.js";
-import { compareHref, type CompareDevice, type CompareSearch } from "./search.js";
+import { compareHref, type CompareDevice, type CompareSearch, type CompareView } from "./search.js";
 
 /** Below this width there is room for one frame: flip mode. */
 export const FLIP_QUERY = "(max-width: 1099px)";
@@ -111,15 +111,6 @@ function isAt(page: ComparedPage, path: string): boolean {
 function pageAt(path: string, site: string | null, locale: string | null): ComparedPage {
   return { key: `path:${path}`, label: path, via: null, before: path, after: path, site, locale };
 }
-
-/** What a published changeset did to an entry (changesets.compare's kind), in words. */
-const KIND_LABELS: { readonly [kind: string]: PlainKey } = {
-  changed: "compare.kind.changed",
-  created: "compare.kind.created",
-  deleted: "compare.kind.deleted",
-  unpublished: "compare.kind.unpublished",
-  moved: "compare.kind.moved",
-};
 
 /** A published changeset as the route reads it: every entry changesets.compare lists, and when and by whom it published. */
 type PublishedComparison = Comparison & { complete: boolean };
@@ -244,25 +235,21 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
             if (entry.kind === "created") badges.push({ tone: "success", label: t("review.newEntry") });
             if (isTakenDown(entry)) badges.push({ tone: "danger", label: t("compare.takenDown") });
             if (entry.changedAgain) badges.push({ tone: "warning", label: t("compare.badge.again") });
-            if (entry.beforeMissing) badges.push({ tone: "neutral", label: t("compare.badge.missing") });
             if (entry.kind === "moved") badges.push({ tone: "neutral", label: t("compare.badge.moved") });
             return {
               id: entry.entry,
               title: entry.title ?? t("entry.untitled"),
-              meta: `${typeLabel(model, entry.type)} · ${t(KIND_LABELS[entry.kind] ?? "compare.kind.changed")}`,
+              type: typeLabel(model, entry.type),
               badges,
               fingerprint: publishedFingerprint(entry),
             };
           })
         : changeset.entries.map((entry: ChangesetEntry) => {
-            const kinds = entry.changes.map((c) => changeKey(c.kind)).filter((k) => k !== null);
-            const fields = [...new Set(entry.parts.flatMap((p) => p.changedFields))];
-            const what = kinds.length > 0 ? kinds.map((k) => t(k)).join(", ") : fields.length > 0 ? t("compare.fields", { count: fields.length }) : t("compare.noFields");
             const down = takesDown(entry);
             return {
               id: entry.id,
               title: entry.title ?? t("entry.untitled"),
-              meta: `${typeLabel(model, entry.type)} · ${what}`,
+              type: typeLabel(model, entry.type),
               badges: entry.created ? [{ tone: "success", label: t("review.newEntry") }] : down ? [{ tone: "danger", label: t("compare.takenDown") }] : [],
               fingerprint: entryFingerprint(entry),
             };
@@ -334,12 +321,6 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const template = site === null ? null : templateOf(site, linkLocale);
   const origin = template ? previewOrigin(template) : null;
 
-  const onPage = (page: RailPage) => {
-    const at = railPages?.find((p) => p.key === page.key);
-    if (selectedId !== null) revealEntry(selectedId);
-    replace({ ...searchRef.current, path: page.key === "own" ? (at?.after ?? at?.before ?? undefined) : (at?.after ?? undefined), ...(at?.site ? { site: at.site } : {}), ...(at?.locale ? { locale: at.locale } : {}) });
-  };
-
   // Side by side or flip (always below about 1100 px), the side flip shows (F toggles it), the width, the outlines and the scrolling.
   const narrow = useMediaQuery(FLIP_QUERY);
   const phone = useMediaQuery(PHONE_QUERY);
@@ -364,27 +345,6 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     setDrawerChosen(open);
     writeDrawer(open);
   }, []);
-  // A pick in the rail (and the first page) brings the selected entry's first outlined region into view in both frames.
-  const [reveal, setReveal] = useState<RevealRequest | null>(selectedId === null ? null : { entry: selectedId, seq: 0 });
-  const revealEntry = useCallback((entry: string) => setReveal((r) => ({ entry, seq: (r?.seq ?? 0) + 1 })), []);
-  const onSelect = (entry: string) => {
-    revealEntry(entry);
-    replace({ entry, ...(search.device ? { device: search.device } : {}) });
-  };
-  useEffect(() => {
-    if (!flip) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "f" && event.key !== "F") return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
-      const at = event.target instanceof HTMLElement ? event.target : null;
-      if (at !== null && (at.isContentEditable || at.closest("input, textarea, select, [role=dialog]") !== null)) return;
-      event.preventDefault();
-      setSide((s) => (s === "before" ? "after" : "before"));
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [flip]);
-
   // What the frames say of themselves: a page shown by an overlay that doesn't compare isn't scrolled along.
   const [status, setStatus] = useState<Record<CompareSide, FrameStatus | null>>({ before: null, after: null });
   const onStatus = useCallback((at: CompareSide, next: FrameStatus | null) => setStatus((s) => (s[at]?.ready === next?.ready && s[at]?.compares === next?.compares ? s : { ...s, [at]: next })), []);
@@ -444,22 +404,217 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const publishedDiff = usePublishedDiff(published ? (selected?.compared ?? null) : null);
   const selectedDiff = published ? (publishedDiff.diff ?? undefined) : selectedId === null ? undefined : diffOf.get(selectedId);
 
-  // The outlines: every changed entry, the changed fields only where they are read (every entry's in an open changeset, the
-  // selected one's in a published one), each labelled with its type and its title on that side.
-  const outlines = useMemo((): { before: OutlineSet; after: OutlineSet } | null => {
-    if (!outlined) return null;
-    const after: Record<string, string> = {};
-    const before: Record<string, string> = {};
-    const list = rows.map((e) => {
-      const type = typeLabel(model, e.type);
-      after[e.id] = `${type}: ${e.title ?? t("entry.untitled")}`;
-      const was = beforeTitles.get(e.id);
-      before[e.id] = was ? `${type}: ${was}` : type;
-      const paths = changedPathsOf(published ? (e.id === selectedId ? selectedDiff : undefined) : diffOf.get(e.id));
-      return paths ? { entry: e.id, paths } : { entry: e.id };
+  // Change by change (M24): the entry's changes in reading order, the one being reviewed, and the view that leads.
+  const entryChanges = useMemo(() => (selectedDiff ? listEntryChanges(selectedDiff, model) : []), [selectedDiff, model]);
+  const entryKey = selectedId ?? "";
+  const [changeState, setChangeState] = useState<{ entry: string; key: string | null; edge: "first" | "last" | null }>({ entry: entryKey, key: null, edge: null });
+  const changeAt = changeState.entry === entryKey ? changeState : { entry: entryKey, key: null, edge: null as "first" | "last" | null };
+  const currentIndex =
+    entryChanges.length === 0 ? -1 : changeAt.edge === "last" ? entryChanges.length - 1 : changeAt.edge === "first" ? 0 : Math.max(0, entryChanges.findIndex((c) => c.key === changeAt.key));
+  const current = currentIndex >= 0 ? entryChanges[currentIndex]! : null;
+  const currentKey = current?.key ?? null;
+  const currentKeyRef = useRef(currentKey);
+  currentKeyRef.current = currentKey;
+  const entryChangesRef = useRef(entryChanges);
+  entryChangesRef.current = entryChanges;
+  const rowIndex = rows.findIndex((r) => r.id === selectedId);
+
+  // How the route leads: Text, Text and page, or Pages. With no choice in the address the entry decides: only text and
+  // rich-text (without components) field changes open on Text and page where there is room, else Text; anything else on
+  // Pages. A diff still loading chooses nothing yet (so the view never flashes between defaults).
+  const room = !narrow && !phone;
+  const diffKnown = published ? selected !== null && !publishedDiff.pending : selectedDiff !== undefined || complete !== undefined;
+  const viewEntry = selected === null ? null : (selectedDiff ?? (diffKnown ? { type: selected.type, created: selected.created, parts: [], changes: [] } : null));
+  const defaultView = viewEntry === null ? null : defaultCompareView(viewEntry, model, room, phone);
+  const noPage = railPages !== null && chosen === null;
+  const rawView: CompareView | null = noPage ? "text" : (search.view ?? defaultView);
+  const view: CompareView | null = rawView === null ? null : phone ? (rawView === "pages" ? "pages" : "text") : rawView;
+  const showText = view === "text" || view === "both";
+  const showFrames = view === "pages" || view === "both";
+  // In Text and page one frame shows (both are kept loaded); in Pages flip mode shows one.
+  const singleFrame = view === "both" || (view === "pages" && flip);
+  const showSideToggle = view === "both" || (view === "pages" && flip);
+
+  // The selected paragraph's change in the frames: its block where it has one, else its field, else the entry.
+  const frameTargets = useMemo(() => {
+    if (selectedId === null) return { before: null, after: null };
+    const base = (block: OutlineBlock | undefined, path: string | undefined) => ({
+      entry: selectedId,
+      ...(path !== undefined && path.length > 0 ? { path } : {}),
+      ...(block !== undefined ? { block } : {}),
     });
-    return { before: { entries: list, style: "dashed", labels: before }, after: { entries: list, style: "solid", labels: after } };
-  }, [outlined, rows, diffOf, t, model, beforeTitles, published, selectedId, selectedDiff]);
+    if (current === null) return { before: { entry: selectedId }, after: { entry: selectedId } };
+    if (current.kind === "block" || current.kind === "tableRow") {
+      const before = current.scrollBefore ?? current.before;
+      const after = current.scrollAfter ?? current.after;
+      return {
+        before: base(before, current.path),
+        after: base(after, current.path),
+      };
+    }
+    return { before: base(undefined, current.path.length > 0 ? current.path : undefined), after: base(undefined, current.path.length > 0 ? current.path : undefined) };
+  }, [selectedId, current]);
+
+  // A new request whenever the entry, the change or the view changes; a page pick asks again for the same change.
+  const [revealSeq, setRevealSeq] = useState(0);
+  const lastRevealed = useRef("");
+  useEffect(() => {
+    const token = `${selectedId ?? ""}|${currentKey ?? ""}|${view ?? ""}`;
+    if (lastRevealed.current === token) return;
+    lastRevealed.current = token;
+    setRevealSeq((s) => s + 1);
+  }, [selectedId, currentKey, view]);
+  const revealBefore: RevealRequest | null = frameTargets.before === null ? null : { ...frameTargets.before, seq: revealSeq };
+  const revealAfter: RevealRequest | null = frameTargets.after === null ? null : { ...frameTargets.after, seq: revealSeq };
+
+  // Scrolling the diff (the text column, or the drawer in Pages) moves the current change and the page; choosing a change
+  // scrolls the diff to it. A programmatic scroll that lands on its target is not the person's.
+  const textDiffRef = useRef<HTMLElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const scrolledFromDiff = useRef(false);
+  const ignoringScroll = useRef(false);
+  const ignoringTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeNode = (container: HTMLElement, key: string): HTMLElement | null => {
+    for (const el of container.querySelectorAll<HTMLElement>("[data-change-key]")) if (el.dataset["changeKey"] === key) return el;
+    return null;
+  };
+  const scrollChangeIntoView = (container: HTMLElement | null, key: string | null) => {
+    if (container === null || key === null) return;
+    const el = changeNode(container, key);
+    if (el === null) return;
+    const topOffset = view === "pages" ? 60 : 12;
+    const max = Math.max(0, container.scrollHeight - container.clientHeight);
+    const next = Math.max(0, Math.min(Math.round(container.scrollTop + el.getBoundingClientRect().top - container.getBoundingClientRect().top - topOffset), max));
+    if (Math.abs(container.scrollTop - next) < 1) return;
+    // Ignore the scroll events this move causes (and no more): a change near the bottom clamps at the end, where the
+    // element we scrolled to cannot reach the reading line, so reading the scroll event as the person's would loop.
+    ignoringScroll.current = true;
+    if (ignoringTimer.current !== null) clearTimeout(ignoringTimer.current);
+    ignoringTimer.current = setTimeout(() => {
+      ignoringScroll.current = false;
+      ignoringTimer.current = null;
+    }, 120);
+    container.scrollTop = next;
+  };
+  useEffect(() => {
+    const fromScroll = scrolledFromDiff.current;
+    scrolledFromDiff.current = false;
+    const container = view === "pages" ? drawerRef.current : showText ? textDiffRef.current : null;
+    if (!fromScroll) scrollChangeIntoView(container, currentKey);
+  }, [selectedId, currentKey, view, showText, drawerOpen]);
+
+  const onDiffScroll = (event: UIEvent<HTMLElement>) => {
+    const container = event.currentTarget;
+    const items = [...container.querySelectorAll<HTMLElement>("[data-change-key]")];
+    if (items.length === 0) return;
+    const line = container.getBoundingClientRect().top + (view === "pages" ? 80 : 32);
+    let key: string | null = null;
+    for (const el of items) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top <= line) key = el.dataset["changeKey"] ?? null;
+    }
+    if (key === null) key = items[0]?.dataset["changeKey"] ?? null;
+    if (key === null || key === currentKeyRef.current) return;
+    if (ignoringScroll.current) return;
+    scrolledFromDiff.current = true;
+    setChangeState({ entry: entryKey, key, edge: null });
+  };
+
+  const selectRow = (entry: string, edge: "first" | "last" | null = null) => {
+    scrolledFromDiff.current = false;
+    setChangeState({ entry, key: null, edge });
+    if (entry === selectedId) setRevealSeq((s) => s + 1);
+    replace({ entry, ...(searchRef.current.device ? { device: searchRef.current.device } : {}), ...(searchRef.current.view ? { view: searchRef.current.view } : {}) });
+  };
+  const onSelect = (entry: string) => selectRow(entry, null);
+  const onPage = (page: RailPage) => {
+    const at = railPages?.find((p) => p.key === page.key);
+    setRevealSeq((s) => s + 1);
+    replace({ ...searchRef.current, path: page.key === "own" ? (at?.after ?? at?.before ?? undefined) : (at?.after ?? undefined), ...(at?.site ? { site: at.site } : {}), ...(at?.locale ? { locale: at.locale } : {}) });
+  };
+  const moveChange = (delta: number) => {
+    const list = entryChangesRef.current;
+    const key = currentKeyRef.current;
+    const at = key === null ? -1 : list.findIndex((c) => c.key === key);
+    if (at >= 0) {
+      const next = at + delta;
+      if (next >= 0 && next < list.length) {
+        scrolledFromDiff.current = false;
+        setChangeState({ entry: entryKey, key: list[next]!.key, edge: null });
+        return;
+      }
+    }
+    const nextRow = rows[rowIndex + delta];
+    if (nextRow) selectRow(nextRow.id, delta > 0 ? "first" : "last");
+  };
+  const canPreviousChange = currentIndex > 0 || rowIndex > 0;
+  const canNextChange = (currentIndex >= 0 && currentIndex < entryChanges.length - 1) || rowIndex < rows.length - 1;
+  const onReviewedNext = () => {
+    if (selectedId === null) return;
+    if (selectedRail) setTick(selectedRail.id, selectedRail.fingerprint, true);
+    const start = rows.findIndex((r) => r.id === selectedId);
+    for (let q = 1; q < rows.length; q++) {
+      const cand = rows[(start + q) % rows.length]!;
+      if (cand.id === selectedId) continue;
+      if (!reviewed.has(cand.id)) {
+        selectRow(cand.id, "first");
+        return;
+      }
+    }
+  };
+  const onView = (next: CompareView) => replace({ ...searchRef.current, view: next });
+  useEffect(() => {
+    if (!showSideToggle) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "f" && event.key !== "F") return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      const at = event.target instanceof HTMLElement ? event.target : null;
+      if (at !== null && (at.isContentEditable || at.closest("input, textarea, select, [role=dialog]") !== null)) return;
+      event.preventDefault();
+      setSide((s) => (s === "before" ? "after" : "before"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSideToggle]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (key !== "j" && key !== "k") return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
+      const at = event.target instanceof HTMLElement ? event.target : null;
+      if (at !== null && (at.isContentEditable || at.closest("input, textarea, select, [role=dialog]") !== null)) return;
+      event.preventDefault();
+      moveChange(key === "j" ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId, currentKey, view]);
+
+  // The outlines: only the selected entry (both an open changeset and a published one), its changed fields where they
+  // are read, and its changed blocks inside the rich text fields; labelled with its type and its title on that side.
+  // A click on another entry's region still selects it.
+  const outlineInfo = useMemo(() => (selectedDiff ? outlineBlocks(entryChanges, currentKey) : { before: [], after: [] as OutlineBlock[] }), [selectedDiff, entryChanges, currentKey]);
+  const outlines = useMemo((): { before: OutlineSet; after: OutlineSet } | null => {
+    if (!outlined || selected === null) return null;
+    const type = typeLabel(model, selected.type);
+    const after = { [selected.id]: `${type}: ${selected.title ?? t("entry.untitled")}` };
+    const was = beforeTitles.get(selected.id);
+    const before = { [selected.id]: was ? `${type}: ${was}` : type };
+    const paths = selectedDiff ? changedPathsOf(selectedDiff) : undefined;
+    const beforeBlocks = outlineInfo.before.slice(0, MAX_OUTLINE_BLOCKS);
+    const afterBlocks = outlineInfo.after.slice(0, MAX_OUTLINE_BLOCKS);
+    const currentBlock = outlineInfo.current !== undefined && outlineInfo.current < beforeBlocks.length ? outlineInfo.current : undefined;
+    const entryOf = (blocks: OutlineBlock[]) => ({
+      entry: selected.id,
+      ...(paths !== undefined ? { paths } : {}),
+      ...(blocks.length > 0 ? { blocks } : {}),
+      ...(blocks.length > 0 && currentBlock !== undefined ? { current: currentBlock } : {}),
+    });
+    return {
+      before: { entries: [entryOf(beforeBlocks)], style: "dashed", labels: before },
+      after: { entries: [entryOf(afterBlocks)], style: "solid", labels: after },
+    };
+  }, [outlined, selected, selectedDiff, outlineInfo, t, model, beforeTitles]);
 
   const changedValues = useMemo(() => (selectedDiff?.parts ?? []).flatMap((part) => part.changes.flatMap((change) => [change.before, change.after])), [selectedDiff]);
   const titles = useReferenceTitles(changedValues);
@@ -487,37 +642,90 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     : null;
   const moved = published && publishedOwn?.previous ? { from: publishedOwn.previous, to: publishedOwn.after ?? publishedOwn.before ?? "/" } : null;
 
-  let frames;
-  if (site === null || (railPages !== null && chosen === null)) {
-    frames = (
-      <div className="compare-frames compare-frames-empty">
-        <EmptyState icon="preview" title={t("compare.noPage.title")}>
-          <p>{t("compare.noPage.text")}</p>
-        </EmptyState>
-      </div>
-    );
-  } else if (shown === null) {
-    frames = <Loading label={t("compare.pages.loading")} />;
-  } else if (template === null || origin === null) {
-    const label = siteLabelOf(sites, site, i18n.lang);
-    frames = (
-      <div className="compare-frames compare-frames-empty">
-        <EmptyState icon="preview" title={t("compare.noPreviewOn.title", { site: label })}>
-          <p data-testid="compare-no-preview">{t("compare.noPreviewOn.text", { site: label, key: `Aronia:Sites:${site}:PreviewUrl` })}</p>
-        </EmptyState>
-      </div>
-    );
-  } else {
-    // A pick is brought into view once it is the entry selected and its page is known, never on the page kept meanwhile.
-    // Another site's preview (or another locale's host) is a frame of its own, or it would open at the path the last one showed.
-    const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal: chosen !== null && reveal?.entry === selectedId ? reveal : null, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
-    frames = (
-      <div key={`${site} ${linkLocale ?? ""}`} className="compare-frames" data-flip={flip ? "true" : undefined} data-device={device}>
-        <CompareFrame {...common} side="before" label={labels.before} channel={before} path={shown.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} live={live("before")} outline={outlines?.before ?? null} />
-        <CompareFrame {...common} side="after" label={labels.after} channel={after} path={shown.after} placeholder={placeholderAfter} hidden={flip && side !== "after"} live={live("after")} outline={outlines?.after ?? null} />
-      </div>
-    );
+  let frames: ReactNode = null;
+  if (showFrames) {
+    if (site === null) {
+      frames = (
+        <div key="compare-frames" className="compare-frames compare-frames-empty">
+          <EmptyState icon="preview" title={t("compare.noPage.title")}>
+            <p>{t("compare.noPage.text")}</p>
+          </EmptyState>
+        </div>
+      );
+    } else if (shown === null) {
+      frames = <Loading key="compare-frames" label={t("compare.pages.loading")} />;
+    } else if (template === null || origin === null) {
+      const label = siteLabelOf(sites, site, i18n.lang);
+      frames = (
+        <div key="compare-frames" className="compare-frames compare-frames-empty">
+          <EmptyState icon="preview" title={t("compare.noPreviewOn.title", { site: label })}>
+            <p data-testid="compare-no-preview">{t("compare.noPreviewOn.text", { site: label, key: `Aronia:Sites:${site}:PreviewUrl` })}</p>
+          </EmptyState>
+        </div>
+      );
+    } else {
+      // A pick is brought into view once it is the entry selected and its page is known, never on the page kept meanwhile.
+      // Another site's preview (or another locale's host) is a frame of its own, or it would open at the path the last one showed.
+      const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
+      const revealReady = chosen !== null;
+      frames = (
+        <div key={`compare-frames:${site}:${linkLocale ?? ""}`} className="compare-frames" data-single={singleFrame ? "true" : undefined} data-flip={flip ? "true" : undefined} data-device={device}>
+          <CompareFrame
+            {...common}
+            side="before"
+            label={labels.before}
+            channel={before}
+            path={shown.before}
+            placeholder={placeholderBefore}
+            hidden={singleFrame && side !== "before"}
+            live={live("before")}
+            outline={outlines?.before ?? null}
+            reveal={revealReady ? revealBefore : null}
+          />
+          <CompareFrame
+            {...common}
+            side="after"
+            label={labels.after}
+            channel={after}
+            path={shown.after}
+            placeholder={placeholderAfter}
+            hidden={singleFrame && side !== "after"}
+            live={live("after")}
+            outline={outlines?.after ?? null}
+            reveal={revealReady ? revealAfter : null}
+          />
+        </div>
+      );
+    }
   }
+
+  const diffPending = published ? publishedDiff.pending : loaded === undefined;
+  const diffPane =
+    selected !== null && selectedRail !== null ? (
+      <section key="compare-diff" className="compare-diff-pane" ref={textDiffRef} onScroll={onDiffScroll} aria-label={t("compare.drawer.title", { title: selectedRail.title })} data-testid="compare-diff">
+        <div className="compare-diff-body">
+          <h2 className="visually-hidden">{t("compare.drawer.title", { title: selectedRail.title })}</h2>
+          {selectedDiff ? (
+            <EntryChanges entry={selectedDiff} changeset={id} model={model} titles={titles} currentChange={currentKey} />
+          ) : diffPending ? (
+            <Loading label={t("review.loading")} />
+          ) : (
+            <p className="muted">{t("review.noFieldChanges")}</p>
+          )}
+        </div>
+      </section>
+    ) : null;
+  const workspace =
+    view === null ? (
+      <div key="compare-workspace" className="compare-workspace" data-loading="true">
+        <Loading label={t("compare.pages.loading")} />
+      </div>
+    ) : (
+      <div key="compare-workspace" className="compare-workspace" data-view={view} data-single={singleFrame ? "true" : undefined}>
+        {showText ? diffPane : null}
+        {showFrames ? frames : null}
+      </div>
+    );
 
   return (
     <main className="compare" id="main" data-testid="compare" data-flip={flip ? "true" : undefined} aria-labelledby="compare-title">
@@ -565,9 +773,22 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
         <section className="compare-main" aria-label={t("compare.pagesRegion")}>
           {phone ? <ComparePicker entries={entries} selected={selectedId} onSelect={onSelect} reviewed={reviewed} wording={wording} pages={railPages} current={chosen?.key ?? null} onPage={onPage} /> : null}
           <CompareToolbar
+            view={view}
+            onView={onView}
+            phone={phone}
+            changeIndex={Math.max(0, currentIndex)}
+            changeCount={entryChanges.length}
+            canPreviousChange={canPreviousChange}
+            canNextChange={canNextChange}
+            onPreviousChange={() => moveChange(-1)}
+            onNextChange={() => moveChange(1)}
+            onReviewedNext={onReviewedNext}
+            reviewedWording={wording}
+            canReviewedNext={selected !== null && selectedRail !== null}
             flip={flip}
             canSideBySide={!narrow && !older}
             onFlip={setFlipChosen}
+            showSideToggle={showSideToggle}
             side={side}
             onSide={setSide}
             device={device}
@@ -581,13 +802,13 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
             labels={labels}
           />
           {selected?.compared ? <CompareNotes entry={selected.compared} moved={moved} /> : null}
-          {selected && selectedRail ? (
+          {selected && selectedRail && view === "pages" ? (
             <button type="button" className="compare-skip" onClick={() => document.getElementById("compare-drawer-toggle")?.focus()} data-testid="compare-skip">
               {t("compare.skipToChanges")}
             </button>
           ) : null}
-          {frames}
-          {selected && selectedRail ? (
+          {workspace}
+          {selected && selectedRail && view === "pages" ? (
             <CompareDrawer
               title={selectedRail.title}
               type={typeLabel(model, selected.type)}
@@ -596,10 +817,12 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
               reviewed={reviewed.has(selected.id)}
               wording={wording}
               onReviewed={(value) => setTick(selectedRail.id, selectedRail.fingerprint, value)}
+              scrollRef={drawerRef}
+              onScroll={onDiffScroll}
             >
               {selectedDiff ? (
-                <EntryChanges entry={selectedDiff} changeset={id} model={model} titles={titles} />
-              ) : (published ? publishedDiff.pending : loaded === undefined) ? (
+                <EntryChanges entry={selectedDiff} changeset={id} model={model} titles={titles} currentChange={currentKey} />
+              ) : diffPending ? (
                 <Loading label={t("review.loading")} />
               ) : (
                 <p className="muted">{t("review.noFieldChanges")}</p>

@@ -37,6 +37,12 @@ export const NewPage: Story = { args: { search: { entry: ids.springHours } } };
 /** A page the changeset moves: each frame at its own address. */
 export const MovedPage: Story = { args: { search: { entry: ids.board } } };
 
+/** Text and page: the diff beside one frame, with a Before/After toggle (the default for an entry that only changed text). */
+export const TextAndPage: Story = { args: { search: { view: "both" } } };
+
+/** The text alone, full height: the changed text leads and the pages are one choice away. */
+export const TextOnly: Story = { args: { search: { view: "text" } } };
+
 /** Frames drawn at a phone's width on a wide screen. */
 export const PhoneWidth: Story = { args: { search: { device: "phone" } } };
 

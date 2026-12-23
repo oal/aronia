@@ -83,8 +83,8 @@ describe("comparing a published changeset", () => {
     act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: 2, path: "/garden-talk-in-april", features: ["compare"] }, origin: "https://www.example.com", source: site as unknown as Window })));
     const outlined = () => site.postMessage.mock.calls.map((c) => c[0] as { type: string; labels?: Record<string, string> }).filter((m) => m.type === "aronia:outline").at(-1);
     await waitFor(() => expect(outlined()?.labels?.[ids.gardenTalk]).toMatch(/^.+: Garden talk in March$/));
-    // A page it created has no title before it.
-    expect(outlined()?.labels?.[ids.springHours]).not.toContain("Spring opening hours");
+    // Only the selected entry is outlined; a page it created has no title before it and isn't outlined now.
+    expect(outlined()?.labels?.[ids.springHours]).toBeUndefined();
   });
 
   it("shows placeholders for a page it created (before) and one it took down (after, at its last address)", async () => {

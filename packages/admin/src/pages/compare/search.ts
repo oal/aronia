@@ -6,12 +6,16 @@
 /** The widths the compare route draws its frames at. */
 export type CompareDevice = "desktop" | "phone";
 
+/** How the route leads: the text alone, the text beside one page, or the pages with the drawer (M24). */
+export type CompareView = "text" | "both" | "pages";
+
 export interface CompareSearch {
   entry?: string | undefined;
   site?: string | undefined;
   path?: string | undefined;
   locale?: string | undefined;
   device?: CompareDevice | undefined;
+  view?: CompareView | undefined;
   resume?: string | undefined;
 }
 
@@ -28,6 +32,8 @@ export function readCompareSearch(search: Record<string, unknown>): CompareSearc
   if (path) out.path = path.startsWith("/") ? path : `/${path}`;
   if (locale) out.locale = locale;
   if (search["device"] === "phone" || search["device"] === "desktop") out.device = search["device"];
+  if (search["view"] === "text" || search["view"] === "pages") out.view = search["view"];
+  else if (search["view"] === "both" || search["view"] === "text-and-page" || search["view"] === "textAndPage") out.view = "both";
   if (resume) out.resume = resume;
   return out;
 }
@@ -35,7 +41,7 @@ export function readCompareSearch(search: Record<string, unknown>): CompareSearc
 /** The compare route's address under the admin (a path with its query), for the step-up page's way back. */
 export function compareHref(id: string, search: CompareSearch): string {
   const params = new URLSearchParams();
-  for (const key of ["entry", "site", "path", "locale", "device"] as const) {
+  for (const key of ["entry", "site", "path", "locale", "device", "view"] as const) {
     const value = search[key];
     if (value !== undefined) params.set(key, value);
   }
