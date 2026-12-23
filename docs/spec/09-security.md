@@ -46,11 +46,12 @@ below). The principles below hold in both.
     (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
-    answers a consent page, in the lock order
+    answers a consent page, and looks again there whether the user is disabled, in the lock order
     of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
-    connection and its grants, then tokens), so a request racing the deletion either issues first (and is revoked with
-    the rest) or finds nobody to issue for; a deadlock or serialization failure there is retried once and then answered
-    `temporarily_unavailable` (503), never a 500. **Nothing acts through a stored actor without checking it again**
+    connection and its grants, then tokens), so a request racing the deletion or a disabling either issues first (and is
+    revoked with the rest) or finds nobody to issue for (`access_denied` at the consent, `invalid_grant` at the token
+    endpoint); a deadlock or serialization failure there is retried once and then answered `temporarily_unavailable`
+    (503), never a 500. **Nothing acts through a stored actor without checking it again**
     (M8-B2, `StoredActors`): a run's chunk, a scheduled changeset when it comes due and an approval when a publish counts
     it re-read the actor in the transaction that acts: the user's row must be the one they acted with (not deleted, nor
     deleted and invited again), not disabled, the token they acted with not revoked (one that merely expired still
