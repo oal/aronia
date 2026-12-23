@@ -212,7 +212,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             string? source = null;
             if (images is not null && MediaTypes.IsRaster(mediaType))
             {
-                var info = await _gate.RunAsync(() => ProbeWhole(path, mediaType), cancellationToken).ConfigureAwait(false);
+                var info = await _gate.RunAsync(() => ProbeWhole(path, mediaType, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (info.HasLocation)
                 {
                     // The location goes before the bytes are stored anywhere: the stripped file is the blob.
@@ -228,7 +228,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                     File.Move(clean, path, overwrite: true);
                     source = sha;
                     (sha, size) = await HashFileAsync(path, cancellationToken).ConfigureAwait(false);
-                    info = await _gate.RunAsync(() => ProbeWhole(path, mediaType), cancellationToken).ConfigureAwait(false);
+                    info = await _gate.RunAsync(() => ProbeWhole(path, mediaType, cancellationToken), cancellationToken).ConfigureAwait(false);
                     if (info.HasLocation)
                     {
                         throw Fail.Usage(UsageReason.BadUpload, "The image's location data couldn't be removed.", "Upload the image without its location data.");
@@ -272,10 +272,10 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
     }
 
     /// <summary>The header's answer, and a location anywhere in the file that isn't compressed: an image library doesn't show every place one can be.</summary>
-    private ImageInfo ProbeWhole(string path, string mediaType)
+    private ImageInfo ProbeWhole(string path, string mediaType, CancellationToken cancellationToken)
     {
         var info = Probe(path, mediaType);
-        return info.HasLocation || !LocationMetadata.IsInFile(path) ? info : info with { HasLocation = true };
+        return info.HasLocation || !LocationMetadata.IsInFile(path, cancellationToken) ? info : info with { HasLocation = true };
     }
 
     private ImageInfo Probe(string path, string mediaType)

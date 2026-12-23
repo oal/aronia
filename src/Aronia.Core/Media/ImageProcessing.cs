@@ -34,8 +34,8 @@ public interface IImageProcessor
     ImageInfo Probe(string path);
 
     /// <summary>
-    /// Writes the image to <paramref name="outputPath"/> upright and without metadata (a location in any form included) but its
-    /// color profile, in its own format and with every frame.
+    /// Writes the image to <paramref name="outputPath"/> upright, in its own format and with every frame, without its metadata (a
+    /// location in any form included) but its color profile and, where the format carries them, its credit, copyright, creator and description.
     /// </summary>
     void StripMetadata(string path, string mediaType, string outputPath);
 

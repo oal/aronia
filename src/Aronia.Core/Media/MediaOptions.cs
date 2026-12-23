@@ -113,26 +113,41 @@ public sealed class MediaOptions
     public string? StagingDirectory { get; set; }
 
     /// <summary>The staging folder by its full path, by which an image error's lines about files in it are known.</summary>
-    internal string Staging => Path.GetFullPath(string.IsNullOrWhiteSpace(StagingDirectory) ? Path.Combine(Path.GetTempPath(), "aronia-uploads") : StagingDirectory);
+    internal string Staging => Path.GetFullPath(string.IsNullOrWhiteSpace(StagingDirectory) ? Path.Combine(TempDirectory, "aronia-uploads") : StagingDirectory);
+
+    /// <summary>The system's temp folder (tests have one of their own).</summary>
+    internal string TempDirectory { get; init; } = Path.GetTempPath();
 
     private readonly Lock _staging = new();
     private string? _ownStaging;
 
     /// <summary>
     /// The staging folder, there and ready to write to. When someone else has the default one (another user's host on the same
-    /// machine), this process gets a folder of its own with a name nobody can know beforehand.
+    /// machine), or something that isn't a folder has its name, this process gets a folder of its own with a name nobody can know beforehand.
     /// </summary>
     internal string ReadyStaging()
     {
         var staging = Staging;
-        PrivateFiles.CreateFolder(staging);
-        if (!string.IsNullOrWhiteSpace(StagingDirectory) || PrivateFiles.Claim(staging))
+        if (!string.IsNullOrWhiteSpace(StagingDirectory))
         {
+            PrivateFiles.CreateFolder(staging);
             return staging;
+        }
+        try
+        {
+            PrivateFiles.CreateFolder(staging);
+            if (PrivateFiles.Claim(staging))
+            {
+                return staging;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A file, or a link that leads nowhere, has its name.
         }
         lock (_staging)
         {
-            return _ownStaging is not null && Directory.Exists(_ownStaging) ? _ownStaging : _ownStaging = Directory.CreateTempSubdirectory("aronia-uploads-").FullName;
+            return _ownStaging is not null && Directory.Exists(_ownStaging) ? _ownStaging : _ownStaging = PrivateFiles.CreateRandomFolder(TempDirectory, "aronia-uploads-");
         }
     }
 

@@ -76,9 +76,10 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
             using Image? reopened = animated ? Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error, kwargs: new VOption { { "n", -1 } })
                 : Orientation(header) is >= 3 and <= 8 ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
                 : null;
-            using var upright = animated ? reopened!.Copy() : (reopened ?? header).Autorot();
+            using var turned = animated ? reopened!.Copy() : (reopened ?? header).Autorot();
+            using var upright = turned.Mutate(KeepCredits);
             // Without its color profile an image that isn't sRGB would show other colors.
-            const Enums.ForeignKeep Keep = Enums.ForeignKeep.Icc;
+            const Enums.ForeignKeep Keep = Enums.ForeignKeep.Icc | Enums.ForeignKeep.Exif | Enums.ForeignKeep.Xmp | Enums.ForeignKeep.Iptc;
             switch (mediaType)
             {
                 case "image/jpeg":
@@ -107,16 +108,46 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         }
     }
 
+    /// <summary>What isn't metadata about the picture but how it is shown: its colors, and an animation's frames.</summary>
+    private static readonly string[] Shown = ["icc-profile-data", "page-height", "n-pages", "delay", "gif-delay", "loop", "background"];
+
+    /// <summary>Leaves an image how it is shown and its credits (<see cref="CreditMetadata"/>), written anew.</summary>
+    private static void KeepCredits(MutableImage image)
+    {
+        var exif = CreditMetadata.Exif(Block("exif-data"));
+        var xmp = CreditMetadata.Xmp(Block("xmp-data"));
+        var iptc = CreditMetadata.Iptc(Block("iptc-data"));
+        foreach (var field in image.GetFields().Except(Shown))
+        {
+            image.Remove(field);
+        }
+        if (exif is not null)
+        {
+            // The block only, not its fields: libvips would write those in ASCII.
+            image.Set(GValue.BlobType, "exif-data", exif);
+        }
+        if (xmp is not null)
+        {
+            image.Set(GValue.BlobType, "xmp-data", xmp);
+        }
+        if (iptc is not null)
+        {
+            image.Set(GValue.BlobType, "iptc-data", iptc);
+        }
+
+        byte[]? Block(string name) => image.Contains(name) ? image.Get(name) as byte[] : null;
+    }
+
     /// <summary>
-    /// A location in the metadata libvips reads from the header: EXIF's fields, the XMP and IPTC blocks, and a PNG's text,
+    /// A location in the metadata libvips reads from the header: EXIF's fields, the XMP block, and a PNG's text,
     /// where ImageMagick keeps those blocks as hexadecimal ("Raw profile type").
     /// </summary>
     private static bool HasLocation(Image image)
     {
         foreach (var field in image.GetFields())
         {
-            if (field.StartsWith("exif-ifd", StringComparison.Ordinal) ? LocationMetadata.IsExifPlace(field)
-                : field is "xmp-data" or "iptc-data" ? LocationMetadata.IsIn((byte[])image.Get(field))
+            if (field.StartsWith("exif-ifd", StringComparison.Ordinal) ? image.Get(field) is string value && LocationMetadata.IsCoordinate(field, value)
+                : field is "xmp-data" ? LocationMetadata.IsIn((byte[])image.Get(field))
                 : field.StartsWith("png-comment-", StringComparison.Ordinal) && InText((string)image.Get(field)))
             {
                 return true;

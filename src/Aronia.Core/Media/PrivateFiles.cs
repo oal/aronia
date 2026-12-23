@@ -23,6 +23,14 @@ internal static class PrivateFiles
         }
     }
 
+    /// <summary>Makes a new folder in <paramref name="parent"/> with a name nobody can know beforehand, for this user only.</summary>
+    public static string CreateRandomFolder(string parent, string prefix)
+    {
+        var path = Path.Combine(parent, prefix + Guid.NewGuid().ToString("N"));
+        CreateFolder(path);
+        return path;
+    }
+
     /// <summary>Makes a new file that only this user may read, open for writing.</summary>
     public static FileStream Create(string path)
     {

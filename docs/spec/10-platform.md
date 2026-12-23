@@ -640,7 +640,7 @@ public sealed class NotifySlack : IEventHandler
   are content-addressed by SHA-256, so uploading the same file twice stores it once. Uploads stream as multipart in v1. Resumable
   [tus](https://tus.io/) uploads for very large files come after v1.
 - **Images.**
-  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and location data (EXIF, XMP, IPTC) stripped.
+  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and coordinates stripped from its metadata.
   - **Decompression bombs are refused before decoding:** the dimensions are read from the header and checked against
     a pixel limit (default 64 megapixels) and the maximum output size.
   - Transforms with NetVips (MIT, over libvips). ImageSharp was rejected because of its licence: see
@@ -700,16 +700,25 @@ decompression-bomb checks):
 - **Uploads.** `uploads.create` (`POST /api/authoring/v1/uploads`, multipart/form-data with one part named `file`,
   permission `assets.upload`) is the catalog operation whose endpoint streams: `BlobUploads` stages the part in a
   temporary file only the host's user may read (in `Aronia:Media:StagingDirectory`, default an `aronia-uploads` folder in the system's temp folder,
-  which is made that user's alone; when another user of the machine has it, or it is a link, the host makes one with a random name instead;
+  which is made that user's alone; when another user of the machine has it, or a file or a link has its name, the host makes one with a random name instead;
   a host that dies mid-upload leaves its file there, and every start removes staged files older than an hour) while
   hashing it, sniffs the media type from the first bytes (never the name or the client's type),
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
   `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), reads an image's header (no decoding) and refuses one over
-  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has a location without its metadata (the
-  stripped file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). A location is EXIF's GPS position,
-  XMP's GPS and place properties (`photoshop:City`, `Iptc4xmpCore:Location` and the like), IPTC's place fields, or the position of a
-  video a phone keeps behind a photo. The re-encoded image is upright and keeps its color profile and, for an animated WebP or GIF, its frames
-  and timing; the rest of its metadata goes (credits too). An image without a location is stored byte for byte. An image the processor
+  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has coordinates (the
+  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). Coordinates are EXIF's GPS latitude and
+  longitude, XMP's GPS properties (UTF-8 or UTF-16, and the same names in a content credential's JSON or CBOR), and the position of a
+  video a phone keeps behind a photo; empty ones don't count. The name of a place (a city, a country, a sublocation) is text someone wrote for the photo, not
+  a coordinate, and an image without coordinates is stored byte for byte. The check takes time that follows the file's size: a file whose EXIF
+  has more fields than any photo's (100 000 in all) counts as one with coordinates.
+  - **What a re-encoded image keeps:** it is upright, with its color profile and, for an animated WebP or GIF, its frames and timing. Its
+    credits are written anew, and all other metadata goes, place names included: EXIF's `Artist`, `Copyright` and `ImageDescription`; XMP's `dc:creator`,
+    `dc:rights`, `dc:description` (in every language) and `photoshop:Credit`; IPTC's by-line, credit, copyright notice and caption. JPEG carries all three
+    kinds; PNG, WebP and AVIF carry EXIF and XMP but no IPTC; a GIF carries none, so its credits go. A kind that can't be read, that is
+    longer than 60 000 bytes, or whose texts hold coordinates, is left out whole. The new file is checked again, and refused (`usage`/`badUpload`) if coordinates are left.
+  - **Images already stored keep what they have.** The rule holds when a file is uploaded; upload an older image again to have its coordinates removed.
+
+  An image the processor
   can't read can't be checked for a location, so it is refused (`usage`/`badUpload`): HEIC, since `NetVips.Native` has
   no HEVC decoder. So a host without an image processor takes no raster image (`usage`/`notSupported`: JPEG, PNG, GIF, WebP, AVIF, HEIC), only
   other files. Those are stored as they come: a TIFF or a camera's raw file is a file here, not an image, and it, a video or a PDF keeps its metadata. The endpoint checks the scope and permission before it reads the file, and probing and stripping

@@ -58,6 +58,44 @@ public sealed class MediaFolderTests : IDisposable
     }
 
     [Theory]
+    [InlineData("file")]
+    [InlineData("link")]
+    [InlineData("folder")]
+    public void The_default_staging_folder_gives_way_to_what_has_its_name(string there)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The temp folder is the user's own there.");
+        var named = Path.Combine(_folder, "aronia-uploads");
+        switch (there)
+        {
+            case "file":
+                File.WriteAllText(named, "");
+                break;
+            case "link":
+                Directory.CreateSymbolicLink(named, Path.Combine(_folder, "nowhere"));
+                break;
+            default:
+                Directory.CreateDirectory(named);
+                break;
+        }
+        var options = new MediaOptions { TempDirectory = _folder };
+        var staging = options.ReadyStaging();
+        Assert.Equal(there == "folder", staging == named);
+        Assert.Equal(Folder, File.GetUnixFileMode(staging));
+        Assert.Equal(staging, options.ReadyStaging());
+        Assert.False(Directory.Exists(Path.Combine(_folder, "nowhere")));
+    }
+
+    [Theory]
+    [InlineData("heim", "video/mp4", true)]
+    [InlineData("hevc", "video/mp4", true)]
+    [InlineData("heim", "image/heic", true)]
+    [InlineData("isom", "video/mp4", true)]
+    [InlineData("isom", "image/heic", false)]
+    [InlineData("heim", "image/avif", false)]
+    public void A_file_agrees_with_its_row_as_types_are_told_now_or_were_before(string brand, string row, bool agrees) =>
+        Assert.Equal(agrees, MediaTypes.Agrees(row, [0, 0, 0, 24, .. "ftyp"u8, .. System.Text.Encoding.ASCII.GetBytes(brand), 0, 0, 0, 0]));
+
+    [Theory]
     [InlineData(null, true)]
     [InlineData("", true)]
     [InlineData("not base64!", false)]

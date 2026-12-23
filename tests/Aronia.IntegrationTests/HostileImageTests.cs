@@ -41,6 +41,51 @@ public sealed class HostileImageTests : IDisposable
 
     private static readonly string[] TypedUploadRefusals = ["badUpload", "imageTooLarge", "uploadTooLarge"];
 
+    /// <summary>8 MB of metadata made to be read over and over behind a real JPEG: each file is one with a location or without, in time that follows its size.</summary>
+    [Theory]
+    [InlineData("exif", true)]
+    [InlineData("exif-gps", true)]
+    [InlineData("iptc", false)]
+    [InlineData("xmp", false)]
+    [InlineData("xmp-open", false)]
+    [InlineData("xmp-utf16", false)]
+    [InlineData("video", false)]
+    public async Task Metadata_that_repeats_itself_is_read_in_time_that_follows_its_size(string kind, bool located)
+    {
+        // A header whose folder is a long way on, so that every header here shares it.
+        static byte[] Exif(uint folder)
+        {
+            byte[] header = [.. "Exif\0\0II*\0"u8, 0, 0, 0, 0];
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(10), folder);
+            return header;
+        }
+        byte[] unit = kind switch
+        {
+            "exif" => Exif(60_000),
+            "exif-gps" => [.. Exif(8), 1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 0x60, 0xEA, 0, 0],
+            "iptc" => [.. "8BIM\u0004\u0004\0\0\0\u0001\0\0"u8, 0x1C, 2, 5, 0, 0],
+            "xmp" => [.. "<exif:GPSLatitude></exif:GPSLatitude>"u8],
+            "xmp-open" => [.. "</a:GPSLatitude"u8],
+            "xmp-utf16" => Encoding.Unicode.GetBytes("GPSLatitude=''"),
+            _ => [0xA9, .. "xyz"u8],
+        };
+        var bytes = new byte[8 * 1024 * 1024];
+        Jpeg(32, 32).CopyTo(bytes, 0);
+        for (var at = 4096; at + unit.Length <= bytes.Length; at += unit.Length)
+        {
+            unit.CopyTo(bytes, at);
+        }
+        var uploads = new Aronia.Media.BlobUploads(new Aronia.Media.MediaOptions { StagingDirectory = _blobs }, new Aronia.Media.FileSystemBlobStore(_blobs), new NetVipsImageProcessor());
+        var watch = Stopwatch.StartNew();
+        using var upload = await uploads.StageAsync(new MemoryStream(bytes), "photo.jpg", Ct);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{kind}: {watch.Elapsed}");
+        Assert.Equal(located, upload.LocationStripped);
+
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+        Assert.Throws<OperationCanceledException>(() => Aronia.Media.LocationMetadata.IsInFile(upload.Path, stopped.Token));
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // The files
     // -----------------------------------------------------------------------------------------------------------------
