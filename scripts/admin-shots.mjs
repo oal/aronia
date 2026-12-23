@@ -4166,7 +4166,7 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   await n.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
   await n.page.getByRole("heading", { level: 1, name: "Summer opening hours" }).waitFor({ timeout: 15_000 });
   // Her admin is in Norwegian: the page's words for approving.
-  await approve(n.page, summer, { approveLabel: "Godkjenn", approved: /Godkjent\. Det kan publiseres/, stepUp: "Bekreft med passnøkkelen din" });
+  await approve(n.page, summer, { approveLabel: "Godkjenn", approved: /Godkjent\. Endringssettet er klart til publisering/, stepUp: "Bekreft med passnøkkelen din" });
   await check(n.page, n.errors, "four-eyes: Nora approved (nb)", { strict: true });
   await shoot(n.page, "four-eyes-nora-approved-nb-light-desktop", { fullPage: true });
   await n.context.close();
