@@ -4015,6 +4015,8 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   if ((await k.page.evaluate(() => document.activeElement?.id)) !== "main") fail("the skip link doesn't move focus to the page");
   await k.page.goto(`${host}/admin/`);
   await k.page.getByRole("heading", { level: 1 }).waitFor({ timeout: 15_000 });
+  // The sections the person's access adds come once it is read: tabbing before that would pass them by.
+  await k.page.getByRole("link", { name: "People", exact: true }).waitFor({ timeout: 15_000 });
   const homeStops = await tabStops(k.page, 14, "Home");
   if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People in the sections: ${homeStops.join(" → ")}`);
   for (let i = 0; i < 20 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
