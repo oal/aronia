@@ -315,6 +315,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var searchFallback = false;
         var scopes = new Dictionary<string, ReadScope>(StringComparer.Ordinal);
         var cache = new QueryCache();
+        var budget = new ExpansionBudget(_engine.Options.MaxExpandedSize);
         foreach (var call in prepared.Calls)
         {
             if (call.Run is null)
@@ -326,7 +327,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 if (!scopes.TryGetValue(call.Site ?? "", out var scope))
                 {
-                    scope = (await scopeFor(call.Site).ConfigureAwait(false)) with { Cache = cache, View = view };
+                    scope = (await scopeFor(call.Site).ConfigureAwait(false)) with { Cache = cache, Budget = budget, View = view };
                     scopes[call.Site ?? ""] = scope;
                 }
                 sites.Add(scope.Site.Id);
@@ -345,6 +346,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 {
                     data[call.Key] = call.Project(result.Body!);
                 }
+            }
+            catch (ProblemException ex) when (budget.Exceeded)
+            {
+                // The root fields are one answer: refused whole, as the operation's other limits are.
+                return Failed(new GraphQLError(ex.Problem.Detail!, "tooComplex").WithHint(ex.Problem.Hint!));
             }
             catch (ProblemException ex)
             {

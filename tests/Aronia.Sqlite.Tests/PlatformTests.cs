@@ -128,7 +128,7 @@ public sealed class PlatformTests
             await session.Platform.InsertWebhookAsync(webhook, Ct);
             await session.Platform.InsertDeliveriesAsync([due, later], Ct);
             await session.Platform.InsertJobRunAsync(run, Ct);
-            Assert.Equal(due.Id, Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now, Now.AddMinutes(1), 10, Ct)).Id);
+            Assert.Equal(due.Id, Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now, Now.AddMinutes(1), 10, 1000, Ct)).Id);
             Assert.Equal(1, (await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now), TimeSpan.FromMinutes(1), Ct))!.Attempts);
         });
 
@@ -136,9 +136,9 @@ public sealed class PlatformTests
         using var next = new SqliteStorage(new SqliteStorageOptions { Path = host.Path });
         await InAsync(next, async session =>
         {
-            Assert.Empty(await session.Platform.ClaimDeliveriesAsync(Now.AddSeconds(59), Now.AddMinutes(2), 10, Ct));
+            Assert.Empty(await session.Platform.ClaimDeliveriesAsync(Now.AddSeconds(59), Now.AddMinutes(2), 10, 1000, Ct));
             Assert.Null(await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now.AddSeconds(59)), TimeSpan.FromMinutes(1), Ct));
-            var delivery = Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now.AddMinutes(2), Now.AddMinutes(3), 10, Ct));
+            var delivery = Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now.AddMinutes(2), Now.AddMinutes(3), 10, 1000, Ct));
             Assert.Equal((due.Id, 2), (delivery.Id, delivery.Attempts));
             Assert.Equal(2, (await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now.AddMinutes(2)), TimeSpan.FromMinutes(1), Ct))!.Attempts);
             // The first claim's outcome, if it still comes, isn't taken.

@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Aronia.Sqlite;
 
-/// <summary>One numbered script of the system schema (<c>Migrations/*.sql</c>). The file's <c>user_version</c> is the last one applied.</summary>
+/// <summary>One numbered script of the system schema (<c>Migrations/*.sql</c>). The file's <c>user_version</c> is the last one applied. The first is a baseline, which makes a new database.</summary>
 internal sealed record Migration(int Version, string Name, string Sql)
 {
     private const string Prefix = "Aronia.Sqlite.Migrations.";
@@ -20,7 +20,7 @@ internal sealed record Migration(int Version, string Name, string Sql)
             scripts.Add(new Migration(int.Parse(name.AsSpan(0, name.IndexOf('_', StringComparison.Ordinal)), CultureInfo.InvariantCulture), name, text.ReadToEnd()));
         }
         scripts.Sort((a, b) => a.Version.CompareTo(b.Version));
-        return scripts.Select((s, i) => s.Version == i + 1).All(ordered => ordered) ? scripts
-            : throw new InvalidOperationException("The SQLite migrations aren't numbered 1, 2, 3 and on.");
+        return scripts.Select((s, i) => s.Version == scripts[0].Version + i).All(ordered => ordered) ? scripts
+            : throw new InvalidOperationException("The SQLite migrations aren't numbered one after another from the baseline's.");
     }
 }

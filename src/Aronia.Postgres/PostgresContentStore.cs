@@ -843,6 +843,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "ORDER BY from_locale COLLATE \"C\", draft, field_path, to_entry_id",
             MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            "SELECT DISTINCT from_entry_id, to_entry_id FROM reference_index WHERE from_entry_id = ANY($1) AND published AND kind = 'component' ORDER BY from_entry_id, to_entry_id",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct)
     {
         // The incoming order is the `reference_index_to_page` index (to_entry_id, then this key); outgoing rows are one entry's, sorted

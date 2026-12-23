@@ -1,6 +1,7 @@
 -- Aronia system schema: the baseline. Runs in one transaction with search_path set to the configured schema, so
--- names are unqualified. Migrations were squashed into this one before the first public release; every later change
--- is a new numbered file, applied once and never edited. See docs/spec/05-storage.md.
+-- names are unqualified. The migrations up to 0021 were squashed into this one, which keeps the last one's number: a database
+-- that has them all goes on from here. Every later change is a new numbered file, applied once and never edited. See
+-- docs/spec/05-storage.md.
 
 -- =====================================================================================================================
 -- Sites, locales and applied schemas
@@ -67,6 +68,14 @@ CREATE TABLE content_migrations (
 -- =====================================================================================================================
 
 -- Identity only. site_id is null for shared entries.
+-- visibility is the entry's own as the shared draft has it (the published one for a live entry; docs/spec/09-security.md#visibility,
+-- ADR 0032): 'public', or one requirement in the read model's text form (names joined by '|', any of which admits a reader:
+-- 'signedIn', 'members|staff'). effective_visibility is what the read model's documents carry: its own, its type's minimum and, for
+-- a placed tree page, its parent's effective visibility (requirements joined by '&', all of which must hold). Publishing and schema
+-- actions write it, and recompute a page's subtree when its own changes or it moves.
+-- original_published_at is when an entry brought in from elsewhere (a plan's import, a seed) was first published there
+-- (docs/spec/03-content-model.md#original-publish-time): its first publish here records it as its parts' firstPublishedAt and
+-- publishedAt. Null for every other entry; the event log keeps the moment it really published.
 CREATE TABLE entries (
     id uuid NOT NULL,
     type text NOT NULL,
@@ -77,6 +86,9 @@ CREATE TABLE entries (
     revision bigint NOT NULL DEFAULT 0,
     created_in uuid,
     singleton_key text,
+    visibility text NOT NULL DEFAULT 'public',
+    effective_visibility text NOT NULL DEFAULT 'public',
+    original_published_at timestamptz,
     CONSTRAINT entries_pkey PRIMARY KEY (id),
     CONSTRAINT entries_lifecycle_check CHECK (lifecycle IN ('active', 'deleted')),
     CONSTRAINT entries_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id)
@@ -103,7 +115,7 @@ CREATE TABLE parts (
     CONSTRAINT parts_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id)
 );
 
--- Immutable full snapshots. Inserted only.
+-- Immutable full snapshots. Inserted only. visibility is the entry's own, which an invariant part's published version went live with.
 CREATE TABLE versions (
     id uuid NOT NULL,
     entry_id uuid NOT NULL,
@@ -119,6 +131,7 @@ CREATE TABLE versions (
     created_at timestamptz NOT NULL,
     reason text,
     note text,
+    visibility text,
     CONSTRAINT versions_pkey PRIMARY KEY (id),
     CONSTRAINT versions_checkpoint_reason CHECK ((kind = 'checkpoint') = (reason IS NOT NULL)),
     CONSTRAINT versions_entry_id_locale_number_key UNIQUE (entry_id, locale, number),
@@ -275,6 +288,17 @@ CREATE INDEX entry_find_keys_tree ON entry_find_keys (site_id, tree_parent, tree
 -- Documents as the Query API reads them, the tree and the routes.
 -- =====================================================================================================================
 
+-- A document's head (docs/spec/05-storage.md#document-heads): the document with its fields cut to an asset's file and alternative
+-- text, which is what titles, URLs, dates, parents and reference stubs are read from. A document is stored compressed and out of
+-- line, so reading sys from doc would unpack all of it. The tables of documents generate it, so no writer can leave it behind.
+-- Null, not left out, where there is no file or text, as a stub shows them. jsonb_build_object isn't immutable, which a generated column needs.
+CREATE FUNCTION document_head(doc jsonb) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    RETURN CASE WHEN jsonb_typeof(doc -> 'fields') = 'object'
+        THEN jsonb_set(jsonb_set((doc - 'fields') || '{"fields": {}}'::jsonb,
+            '{fields,blob}', coalesce(doc -> 'fields' -> 'blob', 'null'::jsonb)), '{fields,alt}', coalesce(doc -> 'fields' -> 'alt', 'null'::jsonb))
+        ELSE doc END;
+
 -- One row per (site, entry, locale) where an entry is live; site_id is null for shared entries.
 CREATE TABLE published_documents (
     site_id text,
@@ -290,6 +314,7 @@ CREATE TABLE published_documents (
     etag text NOT NULL,
     parent_id uuid,
     sort_key text COLLATE pg_catalog."C",
+    head jsonb NOT NULL GENERATED ALWAYS AS (document_head(doc)) STORED,
     CONSTRAINT published_documents_key UNIQUE NULLS NOT DISTINCT (site_id, entry_id, locale),
     CONSTRAINT published_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id),
     CONSTRAINT published_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id)
@@ -314,12 +339,16 @@ CREATE TABLE draft_documents (
     schema_hash text NOT NULL,
     published_at timestamptz,
     etag text NOT NULL,
+    head jsonb NOT NULL GENERATED ALWAYS AS (document_head(doc)) STORED,
     CONSTRAINT draft_documents_key UNIQUE NULLS NOT DISTINCT (layer_id, site_id, entry_id, locale),
     CONSTRAINT draft_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id),
     CONSTRAINT draft_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id)
 );
 CREATE INDEX draft_documents_entry ON draft_documents (entry_id);
 CREATE INDEX draft_documents_layer_entry ON draft_documents (layer_id, entry_id);
+-- Pages drafted under a parent, in any layer: publishing a page that moves or goes live finds the pages drafted under it
+-- (their routes in each layer follow its path) without reading every draft document.
+CREATE INDEX draft_documents_parent ON draft_documents (((head -> 'sys') ->> 'parent'));
 
 -- The published placement of tree pages. tree_path (ltree) arrives with subtree queries.
 CREATE TABLE placements (
@@ -412,6 +441,9 @@ CREATE TABLE draft_routes (
 CREATE INDEX draft_routes_derived ON draft_routes (layer_id, derived_from) WHERE derived_from IS NOT NULL;
 CREATE INDEX draft_routes_entry ON draft_routes (entry_id);
 CREATE INDEX draft_routes_path ON draft_routes (layer_id, site_id, locale, path);
+-- A layer's own mounts: a row or two among the routes it derives for every page below what it moves. Each page projected again
+-- in the layer asks for them, which read all of the layer's routes each time.
+CREATE INDEX draft_routes_mount ON draft_routes (layer_id, site_id, locale, anchor_key) WHERE kind = 'mount';
 
 -- =====================================================================================================================
 -- Changesets
@@ -460,20 +492,22 @@ CREATE TABLE changes (
     created_at timestamptz NOT NULL,
     created_by jsonb NOT NULL,
     CONSTRAINT changes_key UNIQUE NULLS NOT DISTINCT (changeset_id, entry_id, kind, locale),
-    CONSTRAINT changes_kind_check CHECK (kind IN ('create', 'move', 'unpublish', 'delete', 'restore')),
+    CONSTRAINT changes_kind_check CHECK (kind IN ('create', 'move', 'unpublish', 'delete', 'restore', 'visibility')),
     CONSTRAINT changes_changeset_id_fkey FOREIGN KEY (changeset_id) REFERENCES changesets(id),
     CONSTRAINT changes_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id)
 );
 CREATE INDEX changes_entry ON changes (entry_id);
 
 -- Everyone who wrote to a changeset (its drafts or structural changes): an agent's writes count for its user, whose id
--- the agent acts with. agent is true once any of their writes came through an agent client.
+-- the agent acts with. agent is true once any of their writes came through an agent client. clients are those they wrote through
+-- (changesets.list's authorClient; the admin assistant's is aronia-assistant).
 CREATE TABLE changeset_authors (
     changeset_id uuid NOT NULL,
     actor_kind text NOT NULL,
     actor_id text NOT NULL,
     agent boolean NOT NULL DEFAULT false,
     first_at timestamptz NOT NULL,
+    clients text[] NOT NULL DEFAULT '{}',
     CONSTRAINT changeset_authors_pkey PRIMARY KEY (changeset_id, actor_kind, actor_id),
     CONSTRAINT changeset_authors_changeset_id_fkey FOREIGN KEY (changeset_id) REFERENCES changesets(id) ON DELETE CASCADE
 );
@@ -499,6 +533,57 @@ CREATE TABLE changeset_reviews (
 CREATE INDEX changeset_reviews_approval_token ON changeset_reviews (((actor ->> 'tokenId'))) WHERE (kind = 'approved') AND (voided_at IS NULL);
 CREATE INDEX changeset_reviews_changeset ON changeset_reviews (changeset_id, seq);
 
+-- Version overlays (M24-B, ADR 0037): a published changeset's entries at the versions of one side (before or after), stored once
+-- per (changeset, side, site, schema hash) under a layer id derived from that key, and read through these indexes as a layer's
+-- rows are. Derived from versions and today's routes and places: removing one loses nothing, a new preview token builds it again.
+CREATE TABLE version_overlays (
+    layer_id uuid NOT NULL,
+    changeset_id uuid NOT NULL,
+    side text NOT NULL,
+    site_id text NOT NULL,
+    schema_hash text NOT NULL,
+    built_at timestamptz NOT NULL,
+    last_used_at timestamptz NOT NULL,
+    CONSTRAINT version_overlays_pkey PRIMARY KEY (layer_id),
+    CONSTRAINT version_overlays_side_check CHECK (side IN ('before', 'after')),
+    CONSTRAINT version_overlays_changeset_id_fkey FOREIGN KEY (changeset_id) REFERENCES changesets(id) ON DELETE CASCADE,
+    CONSTRAINT version_overlays_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE
+);
+CREATE INDEX version_overlays_changeset ON version_overlays (changeset_id);
+
+-- An overlay's documents, shaped as draft_documents are; sort_key is a tree page's place (its published key, or its drafted
+-- place's when the changeset took it down and it has no placement).
+CREATE TABLE overlay_documents (
+    layer_id uuid NOT NULL,
+    site_id text,
+    entry_id uuid NOT NULL,
+    locale text NOT NULL,
+    tombstone boolean NOT NULL DEFAULT false,
+    type text NOT NULL,
+    visibility text NOT NULL DEFAULT 'public',
+    doc jsonb NOT NULL,
+    published_at timestamptz,
+    sort_key text,
+    head jsonb NOT NULL GENERATED ALWAYS AS (document_head(doc)) STORED,
+    CONSTRAINT overlay_documents_key UNIQUE NULLS NOT DISTINCT (layer_id, entry_id, locale, site_id),
+    CONSTRAINT overlay_documents_layer_id_fkey FOREIGN KEY (layer_id) REFERENCES version_overlays(layer_id) ON DELETE CASCADE
+);
+
+-- An overlay's canonical routes, full paths; a null path covers its key (the page has no path on that side).
+CREATE TABLE overlay_routes (
+    layer_id uuid NOT NULL,
+    site_id text NOT NULL,
+    locale text NOT NULL,
+    entry_id uuid NOT NULL,
+    path text,
+    anchor_key text,
+    anchor_entry_id uuid,
+    anchor_path text,
+    CONSTRAINT overlay_routes_pkey PRIMARY KEY (layer_id, entry_id, site_id, locale),
+    CONSTRAINT overlay_routes_layer_id_fkey FOREIGN KEY (layer_id) REFERENCES version_overlays(layer_id) ON DELETE CASCADE
+);
+CREATE INDEX overlay_routes_path ON overlay_routes (layer_id, site_id, locale, path);
+
 -- =====================================================================================================================
 -- Search
 -- Full-text documents, published and per draft layer.
@@ -506,6 +591,14 @@ CREATE INDEX changeset_reviews_changeset ON changeset_reviews (changeset_id, seq
 
 -- The full-text search documents: one per published document (site, entry, locale; shared entries with site_id null),
 -- built by the search indexer (an event consumer in the worker role) from the published documents.
+-- words are the document's words as written, beside its stems (tsv): the same fields at the same weights in the simple configuration
+-- (no stemming, no stop words), which the last word of a prefix search is matched against as a prefix ("usin" finds "using", which
+-- tsv has as "use").
+-- snippet_text is the text its snippets are excerpted from (docs/spec/10-platform.md#search): building it from the stored document
+-- would walk all of its rich text for every hit. snippet_outline says which heading each part of the text is under, snippet_tags what
+-- the locale's text-search parser reads as tags in it, and snippet_words its words as written, which a word being typed may begin
+-- (words has the whole document's, and a word split by formatting in pieces). They are used only with the document they were made from
+-- (snippet_etag, its etag) and by the searchable fields they were made by (snippet_fields); otherwise a snippet is made from the document.
 CREATE TABLE search_documents (
     site_id text,
     entry_id uuid NOT NULL,
@@ -514,12 +607,33 @@ CREATE TABLE search_documents (
     visibility text NOT NULL DEFAULT 'public',
     tsv tsvector NOT NULL,
     indexed_at timestamptz NOT NULL,
+    words tsvector,
+    snippet_text text,
+    snippet_outline text,
+    snippet_tags text[],
+    snippet_words tsvector,
+    snippet_etag text,
+    snippet_fields text,
     CONSTRAINT search_documents_key UNIQUE NULLS NOT DISTINCT (site_id, entry_id, locale),
     CONSTRAINT search_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id),
     CONSTRAINT search_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id)
 );
 CREATE INDEX search_documents_entry ON search_documents (entry_id);
 CREATE INDEX search_documents_tsv ON search_documents USING gin (tsv);
+CREATE INDEX search_documents_words ON search_documents USING gin (words);
+-- A search document without words makes the indexer rebuild them all; this keeps the check at the start of each pass cheap.
+CREATE INDEX search_documents_wordless ON search_documents (entry_id) WHERE words IS NULL;
+
+-- LZ4 unpacks several times faster than pglz. A server can be built without it.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_settings WHERE name = 'default_toast_compression' AND 'lz4' = ANY (enumvals)) THEN
+        ALTER TABLE published_documents ALTER COLUMN doc SET COMPRESSION lz4;
+        ALTER TABLE draft_documents ALTER COLUMN doc SET COMPRESSION lz4;
+        ALTER TABLE overlay_documents ALTER COLUMN doc SET COMPRESSION lz4;
+        ALTER TABLE search_documents ALTER COLUMN snippet_text SET COMPRESSION lz4, ALTER COLUMN snippet_words SET COMPRESSION lz4;
+    END IF;
+END $$;
 
 -- The search documents of draft documents (a layer's: the shared drafts' under the nil UUID, a changeset's under its id),
 -- built by the search indexer beside search_documents, from the draft documents of the entries the events name
@@ -546,7 +660,8 @@ CREATE INDEX draft_search_documents_tsv ON draft_search_documents USING gin (tsv
 -- =====================================================================================================================
 
 -- Content-addressed files. An asset entry's file field names a blob by its SHA-256; the blob store holds the bytes under
--- storage_key. A blob no version, draft or change references is removed by the blobs.collect job after a grace period.
+-- storage_key. A blob no version, draft or change references is removed by the blobs.collect job after a grace period, which starts
+-- over when the same bytes are uploaded again (last_uploaded_at, null for a blob uploaded once).
 CREATE TABLE blobs (
     sha256 text NOT NULL,
     size bigint NOT NULL,
@@ -558,11 +673,25 @@ CREATE TABLE blobs (
     metadata jsonb NOT NULL DEFAULT '{}',
     created_at timestamptz NOT NULL,
     created_by jsonb,
+    last_uploaded_at timestamptz,
     CONSTRAINT blobs_pkey PRIMARY KEY (sha256),
     CONSTRAINT blobs_sha256_check CHECK (sha256 ~ '^[0-9a-f]{64}$')
 );
 CREATE INDEX blobs_created ON blobs (created_at);
 CREATE INDEX blobs_source ON blobs (((metadata ->> 'sourceSha256'))) WHERE metadata ? 'sourceSha256';
+
+-- Files in the blob store whose row is gone (docs/spec/10-platform.md#media): a job that removes a blob or a cached transform
+-- records their storage keys here in the transaction that removes the rows, deletes the files after it, and then forgets
+-- them. What a run leaves behind, the next one finishes.
+-- An upload's file is put before its transaction writes, and its key is recorded here first, pending, so a write that fails or a
+-- host that stops leaves a file the collector can remove. A pending row waits for its upload to finish (or its grace to pass).
+CREATE TABLE removed_files (
+    storage_key text NOT NULL,
+    blob_sha256 text NOT NULL,
+    removed_at timestamptz NOT NULL,
+    pending boolean NOT NULL DEFAULT false,
+    CONSTRAINT removed_files_pkey PRIMARY KEY (storage_key)
+);
 
 -- Derived images, keyed by the blob and a hash of the canonical transform; cleaned up by last use.
 CREATE TABLE transform_cache (
@@ -712,18 +841,32 @@ CREATE TABLE user_flows (
 CREATE INDEX user_flows_expires ON user_flows (expires_at);
 
 -- base_url: where the request came in (the issuer), which the link in the email points at.
+-- Beside them, the account emails an administrator queued (invitations and recovery links; kind): the users.recovery job takes the
+-- oldest, makes its link when it has one, and sends it after commit.
 CREATE TABLE recovery_requests (
     id uuid NOT NULL,
     email text NOT NULL,
     base_url text NOT NULL,
     requested_at timestamptz NOT NULL,
+    kind text NOT NULL DEFAULT 'recovery',
+    user_id text,
+    name text,
+    language text,
+    expires_at timestamptz,
+    actor_name text,
+    created_by jsonb,
+    local_developer boolean NOT NULL DEFAULT false,
     CONSTRAINT recovery_requests_pkey PRIMARY KEY (id)
 );
 CREATE INDEX recovery_requests_email ON recovery_requests (email);
 CREATE INDEX recovery_requests_requested ON recovery_requests (requested_at, id);
+CREATE INDEX recovery_requests_user_kind ON recovery_requests (user_id, kind);
 
 -- Roles granted to users in storage: by hand (source 'assigned': users.invite, users.setRoles) or from an identity
 -- provider's claims at each sign-in through it (source 'provider:{name}'). Aronia:Access:Grants still adds its own.
+-- A grant may be limited (docs/spec/09-security.md#grant-limits-m21, ADR 0033) to a site, a subtree (a page, by id), content types,
+-- locales and the holder's own entries; every limit set applies, and grants add up. The same role can be granted twice from one
+-- source with different limits: limits_key is a stable text of the limits ('' for none), part of the key.
 CREATE TABLE grants (
     user_id text NOT NULL,
     role text NOT NULL,
@@ -731,7 +874,13 @@ CREATE TABLE grants (
     created_at timestamptz NOT NULL,
     granted_by jsonb,
     local_developer boolean NOT NULL DEFAULT false,
-    CONSTRAINT grants_pkey PRIMARY KEY (user_id, role, source),
+    site text,
+    subtree uuid,
+    types text[],
+    locales text[],
+    own_only boolean NOT NULL DEFAULT false,
+    limits_key text NOT NULL DEFAULT '',
+    CONSTRAINT grants_pkey PRIMARY KEY (user_id, role, source, limits_key),
     CONSTRAINT grants_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -853,6 +1002,9 @@ CREATE INDEX api_tokens_client ON api_tokens (((details ->> 'clientId'))) WHERE 
 CREATE INDEX api_tokens_parent ON api_tokens (((details ->> 'parent'))) WHERE details ? 'parent';
 CREATE INDEX api_tokens_session ON api_tokens (((details ->> 'session'))) WHERE kind = 'oauth';
 CREATE INDEX api_tokens_user ON api_tokens (user_id, created_at);
+-- Who made a token: revoking a person's access finds the service and read tokens they made (a user's id, or a service token's
+-- "service:{token id}"), then their descendants through api_tokens_parent.
+CREATE INDEX api_tokens_creator ON api_tokens (((created_by ->> 'id')));
 
 -- Confirm tokens from dry runs: bound to the actor, the operation, its input and the state the dry run read. Single
 -- use: the real call claims the token with one UPDATE ... WHERE used_at IS NULL, and keeps its result for repeats.
@@ -1002,6 +1154,7 @@ CREATE TABLE jobs (
 );
 
 -- Each run of a job: queued by the schedule or by hand, claimed with SKIP LOCKED under a lease that heartbeats extend.
+-- input is a run's typed input, and key deduplicates runs queued from code while one with it waits to start.
 CREATE TABLE job_runs (
     id uuid NOT NULL DEFAULT uuidv7(),
     job text NOT NULL,
@@ -1018,15 +1171,43 @@ CREATE TABLE job_runs (
     result jsonb,
     error text,
     created_at timestamptz NOT NULL,
+    input jsonb,
+    key text,
     CONSTRAINT job_runs_pkey PRIMARY KEY (id),
     CONSTRAINT job_runs_state_check CHECK (state IN ('queued', 'running', 'succeeded', 'failed')),
-    CONSTRAINT job_runs_trigger_check CHECK (trigger IN ('schedule', 'manual', 'request'))
+    CONSTRAINT job_runs_trigger_check CHECK (trigger IN ('schedule', 'manual', 'code'))
 );
 CREATE INDEX job_runs_job ON job_runs (job, created_at DESC);
 CREATE INDEX job_runs_queued ON job_runs (not_before) WHERE state = 'queued';
 CREATE INDEX job_runs_running ON job_runs (concurrency_key) WHERE state = 'running';
+CREATE UNIQUE INDEX job_runs_waiting_key ON job_runs (job, key) WHERE state = 'queued' AND attempts = 0 AND key IS NOT NULL;
+
+-- An event an event handler failed on: retrying (the handler's cursor waits before it), parked (after the last attempt;
+-- the cursor moved on) or replay (a person asked for it to be handled again; the handler's loop takes it first). Its
+-- row goes in the transaction that handles the event at last, with the handler's writes.
+CREATE TABLE handler_failures (
+    handler text NOT NULL,
+    event_id uuid NOT NULL,
+    tx_id xid8 NOT NULL,
+    "position" bigint NOT NULL,
+    event_type text NOT NULL,
+    state text NOT NULL,
+    attempts integer NOT NULL,
+    error text NOT NULL,
+    first_failed_at timestamptz NOT NULL,
+    last_failed_at timestamptz NOT NULL,
+    next_attempt_at timestamptz,
+    CONSTRAINT handler_failures_pkey PRIMARY KEY (handler, event_id),
+    CONSTRAINT handler_failures_state_check CHECK (state IN ('retrying', 'parked', 'replay'))
+);
+CREATE INDEX handler_failures_state ON handler_failures (handler, state, tx_id, "position");
 
 -- Webhooks: from the Authoring API (source 'api') or configuration (source 'config', kept in step at startup).
+-- An events webhook may include the document the event is about (docs/spec/10-platform.md#documents-in-deliveries-m18-b; include =
+-- 'document'), filtered by a where in the Query API's JSON form and shaped by a select. It reads documents with the rights of the
+-- stored actor who last saved its settings (reader, the whole actor, rechecked at dispatch as scheduled publishes are), or only what
+-- the public may read (visibility = 'public'). A delivery that went out without its document because the reader lost the rights
+-- leaves the warning the webhook shows until a document is read again.
 CREATE TABLE webhooks (
     id uuid NOT NULL DEFAULT uuidv7(),
     name text NOT NULL,
@@ -1046,13 +1227,26 @@ CREATE TABLE webhooks (
     created_by jsonb,
     updated_at timestamptz NOT NULL,
     failing_since timestamptz,
+    include text,
+    "where" jsonb,
+    "select" text,
+    reader jsonb,
+    document_warning text,
+    document_warning_at timestamptz,
+    visibility text,
     CONSTRAINT webhooks_pkey PRIMARY KEY (id),
     CONSTRAINT webhooks_kind_check CHECK (kind IN ('events', 'revalidate')),
     CONSTRAINT webhooks_name_key UNIQUE (name),
-    CONSTRAINT webhooks_source_check CHECK (source IN ('api', 'config'))
+    CONSTRAINT webhooks_source_check CHECK (source IN ('api', 'config')),
+    CONSTRAINT webhooks_include_check CHECK (include IS NULL OR include = 'document'),
+    CONSTRAINT webhooks_visibility_check CHECK (visibility IS NULL OR visibility = 'public')
 );
 
 -- One delivery of one message to one webhook, with its attempts' outcome. Kept for 30 days.
+-- reader is whose rights read the document it carries (the reader's key: kind, id and token; the system's for a webhook from
+-- configuration; null when it carries no document). A webhook whose reader changes withholds the documents its undelivered deliveries
+-- hold, a redelivery does the same, and the sender withholds a document read with other rights than the webhook's reader's when it
+-- sends, so a document read with one person's rights never goes to a URL someone else chose.
 CREATE TABLE webhook_deliveries (
     id uuid NOT NULL DEFAULT uuidv7(),
     webhook_id uuid NOT NULL,
@@ -1069,6 +1263,7 @@ CREATE TABLE webhook_deliveries (
     last_error text,
     created_at timestamptz NOT NULL,
     delivered_at timestamptz,
+    reader text,
     CONSTRAINT webhook_deliveries_pkey PRIMARY KEY (id),
     CONSTRAINT webhook_deliveries_state_check CHECK (state IN ('pending', 'sending', 'succeeded', 'dead')),
     CONSTRAINT webhook_deliveries_webhook_id_fkey FOREIGN KEY (webhook_id) REFERENCES webhooks(id) ON DELETE CASCADE
@@ -1149,9 +1344,12 @@ CREATE TABLE sync_pending_bases (
 -- =====================================================================================================================
 
 -- Sort keys for entries.find, kept in step with the content tables by the store at commit.
+-- An entry without a variant in its default locale is listed in the first locale it has, by code (FindEntriesHandler.SummaryLocale).
+-- Without JIT: the keys of about 50 entries at once can be estimated above jit_above_cost, and compiling the statement took many times
+-- as long as running it (#452). CREATE OR REPLACE FUNCTION drops the setting: a later version of the function sets it again.
 CREATE FUNCTION refresh_entry_find_keys(ids uuid[], types text[]) RETURNS void
     LANGUAGE sql
-    VOLATILE SET search_path FROM CURRENT
+    VOLATILE SET search_path FROM CURRENT SET jit = off
     AS $$
     DELETE FROM entry_find_keys WHERE entry_id = ANY (ids) OR type = ANY (types);
     INSERT INTO entry_find_keys (entry_id, shared, locale, type, site_id, lifecycle, status, title_key, default_title_key, edited_at, editor, tree_parent, tree_key)
@@ -1182,23 +1380,33 @@ CREATE FUNCTION refresh_entry_find_keys(ids uuid[], types text[]) RETURNS void
     CROSS JOIN LATERAL (
         SELECT coalesce((SELECT s.default_locale FROM sites s WHERE s.id = e.site_id),
                         (SELECT s.default_locale FROM sites s WHERE s.ordinal IS NOT NULL ORDER BY s.ordinal LIMIT 1)) AS locale
+    ) std
+    CROSS JOIN LATERAL (
+        SELECT coalesce(
+            (SELECT lp.locale FROM parts lp
+             WHERE lp.entry_id = e.id AND lp.locale <> ''
+               AND (lp.published_version_id IS NOT NULL
+                    OR ((v.shared OR inv.first_published_at IS NULL)
+                        AND EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.locale = lp.locale AND d.changeset_id IS NULL)))
+             ORDER BY lp.locale = std.locale DESC, lp.locale COLLATE "C" LIMIT 1),
+            std.locale) AS locale
     ) dl
     CROSS JOIN LATERAL (
         SELECT left(nullif(lower(coalesce(
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE (v.shared OR inv.first_published_at IS NULL)
                AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = dl.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1),
-            (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = dl.locale
+            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = dl.locale
              ORDER BY pd.site_id LIMIT 1))), ''), 200) AS key
     ) dt
     LEFT JOIN LATERAL (
         SELECT left(nullif(lower(coalesce(
-            (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
+            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE (v.shared OR inv.first_published_at IS NULL)
                AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = p.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1),
-            (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = p.locale
+            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = p.locale
              ORDER BY pd.site_id LIMIT 1))), ''), 200) AS key
         WHERE p.locale <> '' AND p.locale IS DISTINCT FROM dl.locale
     ) pt ON true
@@ -1216,6 +1424,16 @@ CREATE FUNCTION refresh_entry_find_keys(ids uuid[], types text[]) RETURNS void
         type = EXCLUDED.type, site_id = EXCLUDED.site_id, lifecycle = EXCLUDED.lifecycle, status = EXCLUDED.status,
         title_key = EXCLUDED.title_key, default_title_key = EXCLUDED.default_title_key, edited_at = EXCLUDED.edited_at,
         editor = EXCLUDED.editor, tree_parent = EXCLUDED.tree_parent, tree_key = EXCLUDED.tree_key;
+$$;
+
+-- Whether a reader who unlocks seen ('public', 'signedIn' and its groups) is admitted by a visibility in the read model's
+-- text form: every requirement (split on '&') names something it unlocks (split on '|'). A single name, the only form
+-- without groups, is the plain comparison. Aronia.Content.VisibilityRule.Admits is the same rule.
+CREATE FUNCTION visibility_admits(v text, seen text[]) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+AS $$
+    SELECT v = ANY (seen) OR ((strpos(v, '|') > 0 OR strpos(v, '&') > 0)
+        AND NOT EXISTS (SELECT 1 FROM unnest(string_to_array(v, '&')) AS r(requirement) WHERE NOT (string_to_array(r.requirement, '|') && seen)))
 $$;
 
 -- =====================================================================================================================

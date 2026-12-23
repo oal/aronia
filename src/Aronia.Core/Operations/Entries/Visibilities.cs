@@ -24,6 +24,72 @@ internal static class Visibilities
         VisibilityRule.Parse(own).And(schema.MinimumVisibilityOf(type)).And(VisibilityRule.Parse(parentEffective));
 
     /// <summary>
+    /// The effective visibility each entry will have once a schema plan is applied: its own (renamed by the plan's groups),
+    /// its type's minimum in the code's model and, for a placed tree page, its parent's the same way. Reads each entry and
+    /// its placed ancestors once (<see cref="IContentStore.GetVisibilitySourcesAsync"/>).
+    /// </summary>
+    public static async ValueTask<Dictionary<Guid, VisibilityRule>> PlanEffectiveAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code,
+        IReadOnlyDictionary<string, string> typeRenames, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        var renames = SchemaPlanner.GroupRenames(plan.Steps);
+        var rows = (await ctx.Content.GetVisibilitySourcesAsync(ids, ct).ConfigureAwait(false))
+            .ToDictionary(r => r.Entry, r => (r.Type, r.Visibility, r.ParentId));
+        var computed = new Dictionary<Guid, VisibilityRule>();
+        foreach (var id in ids)
+        {
+            Effective(id);
+        }
+        return computed;
+
+        VisibilityRule Effective(Guid id)
+        {
+            if (computed.TryGetValue(id, out var known))
+            {
+                return known;
+            }
+            var path = new List<(Guid Id, string Type, string Visibility)>();
+            var seen = new HashSet<Guid>();
+            var current = id;
+            VisibilityRule above;
+            while (true)
+            {
+                if (computed.TryGetValue(current, out var ready))
+                {
+                    above = ready;
+                    break;
+                }
+                if (!rows.TryGetValue(current, out var row) || !seen.Add(current))
+                {
+                    above = VisibilityRule.Public;
+                    break;
+                }
+                path.Add((current, row.Type, row.Visibility));
+                var type = code.FindType(typeRenames.GetValueOrDefault(row.Type, row.Type));
+                if (type is { IsTreePage: true } && row.ParentId is { } parent)
+                {
+                    current = parent;
+                    continue;
+                }
+                above = VisibilityRule.Public;
+                break;
+            }
+            for (var i = path.Count - 1; i >= 0; i--)
+            {
+                var (node, storedType, own) = path[i];
+                var type = code.FindType(typeRenames.GetValueOrDefault(storedType, storedType));
+                var rule = VisibilityRule.Parse(own).Rename(renames);
+                above = Visibilities.Effective(type, rule.Encoded, above.Encoded);
+                computed[node] = above;
+            }
+            return computed.GetValueOrDefault(id) ?? VisibilityRule.Public;
+        }
+    }
+
+    /// <summary>
     /// The cache tags a visibility change purges: the entry's, its type's listings, for a routed page (a tree page, a
     /// pattern-routed or mounted one) the routes and trees, and the entries whose published values reference it
     /// (<paramref name="referrers"/>: their responses show its stub, or <c>null</c> for it). Listings, routes and trees are

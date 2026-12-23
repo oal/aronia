@@ -14,6 +14,8 @@ public sealed class MigrationTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("aronia-sqlite-").FullName;
 
+    private static int Latest => Migration.All[^1].Version;
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private string Database => Path.Combine(_folder, "aronia.db");
@@ -29,7 +31,7 @@ public sealed class MigrationTests : IDisposable
     {
         Path = Database,
         LockTimeout = TimeSpan.Zero,
-        Migrations = [.. Migration.All, .. later.Select((sql, i) => new Migration(Migration.All.Count + i + 1, $"{Migration.All.Count + i + 1:0000}_test", sql))],
+        Migrations = [.. Migration.All, .. later.Select((sql, i) => new Migration(Latest + i + 1, $"{Latest + i + 1:0000}_test", sql))],
     });
 
     private async Task MigrateAsync(params string[] later)
@@ -55,7 +57,7 @@ public sealed class MigrationTests : IDisposable
     public async Task Scripts_run_once_in_order_and_the_database_from_before_them_is_kept()
     {
         await MigrateAsync();
-        Assert.Equal((long)Migration.All.Count, Tool(Database, "PRAGMA user_version"));
+        Assert.Equal((long)Latest, Tool(Database, "PRAGMA user_version"));
         Assert.Empty(Copies.List());
 
         const string one = "CREATE TABLE one (n INTEGER); INSERT INTO one VALUES (1);";
@@ -63,13 +65,13 @@ public sealed class MigrationTests : IDisposable
         await MigrateAsync(one, two);
         await MigrateAsync(one, two);
         Assert.Equal(2L, Tool(Database, "SELECT count(*) FROM one"));
-        Assert.Equal((long)Migration.All.Count + 2, Tool(Database, "PRAGMA user_version"));
-        Assert.Equal((long)Migration.All.Count, Tool(Copy, "PRAGMA user_version"));
+        Assert.Equal((long)Latest + 2, Tool(Database, "PRAGMA user_version"));
+        Assert.Equal((long)Latest, Tool(Copy, "PRAGMA user_version"));
         Assert.Equal(0L, Tool(Copy, "SELECT count(*) FROM sqlite_schema WHERE name = 'one'"));
 
         // The next upgrade's copy takes its place, and it is a database a host can go back to.
         await MigrateAsync(one, two, "DROP TABLE one;");
-        Assert.Equal((long)Migration.All.Count + 2, Tool(Copy, "PRAGMA user_version"));
+        Assert.Equal((long)Latest + 2, Tool(Copy, "PRAGMA user_version"));
         File.Copy(Copy, Database, overwrite: true);
         await MigrateAsync(one, two);
         Assert.Equal(2L, Tool(Database, "SELECT count(*) FROM one"));
@@ -86,7 +88,7 @@ public sealed class MigrationTests : IDisposable
         Assert.Contains(why, message, StringComparison.Ordinal);
         Assert.Contains("rolled back", message, StringComparison.Ordinal);
         // The script before it stays: it is in the version's numbers.
-        Assert.Equal((long)Migration.All.Count + 1, Tool(Database, "PRAGMA user_version"));
+        Assert.Equal((long)Latest + 1, Tool(Database, "PRAGMA user_version"));
         Assert.Equal("whole", Tool(Database, "SELECT group_concat(name) FROM sqlite_schema WHERE name IN ('half', 'whole')"));
         Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
     }
@@ -102,7 +104,7 @@ public sealed class MigrationTests : IDisposable
         Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM newer"));
 
         // Another upgrade's copy isn't one to go back to.
-        File.Move(Copy, Copies.PathOf(Migration.All.Count - 1, Migration.All.Count));
+        File.Move(Copy, Copies.PathOf(Latest - 1, Latest));
         message = await RefusedAsync();
         Assert.DoesNotContain("-before-upgrade", message, StringComparison.Ordinal);
         Assert.Contains("a backup", message, StringComparison.Ordinal);
@@ -114,7 +116,7 @@ public sealed class MigrationTests : IDisposable
         await using (await SqliteHost.StartAsync(path: Database))
         {
         }
-        var schema = Migration.All.Count;
+        var schema = Latest;
         // The newer version's upgrade has left a copy, and so has one of its own that was cut off.
         Tool(Database, $"PRAGMA user_version = {schema + 2}");
         string[] copies = [Copies.PathOf(schema, schema + 2), Copies.PathOf(schema + 1, schema + 3)];
@@ -148,7 +150,7 @@ public sealed class MigrationTests : IDisposable
     public async Task An_upgrade_started_again_keeps_the_copy_from_before_it_began(bool laterVersion)
     {
         await MigrateAsync();
-        var schema = Migration.All.Count;
+        var schema = Latest;
         // An upgrade long ago left one too.
         await File.WriteAllTextAsync(Copies.PathOf(1, schema), "older", Ct);
         Tool(Database, "INSERT INTO system_keys (name, value) VALUES ('before', x'01')");
@@ -205,75 +207,23 @@ public sealed class MigrationTests : IDisposable
         Assert.StartsWith("Some notes", await File.ReadAllTextAsync(Database, Ct), StringComparison.Ordinal);
     }
 
+    /// <summary>A database with what the baseline was squashed from is at its number and goes on; one before it is sent through the release that has the rest.</summary>
     [Fact]
-    public async Task Migration_0004_revokes_legacy_tokens_of_disabled_and_deleted_users_and_voids_their_approvals()
+    public async Task A_database_from_before_the_baseline_is_refused_and_left_alone()
     {
-        var target = Migration.All.Single(m => m.Name == "0004_token_creators");
-        using (var storage = new SqliteStorage(new SqliteStorageOptions
-        {
-            Path = Database,
-            LockTimeout = TimeSpan.Zero,
-            Migrations = [.. Migration.All.Where(m => m.Version < target.Version)],
-        }))
-        {
-            await storage.MigrateAsync(Ct);
-        }
-        const string disabled = "01990000-0000-7000-8000-000000000001";
-        const string disabledChild = "01990000-0000-7000-8000-000000000002";
-        const string deleted = "01990000-0000-7000-8000-000000000003";
-        const string active = "01990000-0000-7000-8000-000000000004";
-        const string rejoined = "01990000-0000-7000-8000-000000000005";
-        const string changeset = "01990000-0000-7000-8000-000000000010";
-        const string review = "01990000-0000-7000-8000-000000000011";
-        Tool(Database, """
-            INSERT INTO users (id, email, name, created_at, disabled_at)
-                VALUES ('disabled@example.com', 'disabled@example.com', 'Disabled', '2027-01-01T00:00:00.000000Z', '2027-01-02T00:00:00.000000Z');
-            INSERT INTO users (id, email, name, created_at)
-                VALUES ('active@example.com', 'active@example.com', 'Active', '2027-01-01T00:00:00.000000Z'),
-                       ('rejoined@example.com', 'rejoined@example.com', 'Rejoined', '2027-01-01T00:00:00.000000Z');
-            INSERT INTO events (id, type, retention, actor, payload, at)
-                VALUES ('01990000-0000-7000-8000-000000000012', 'user.disabled', 'audit', '{"kind":"system","id":"system"}', '{"user":"rejoined@example.com"}', '2027-01-02T00:00:00.000000Z');
-            """);
-        Tool(Database, $$"""
-            INSERT INTO api_tokens (id, kind, token_hash, display, name, details, created_at, created_by) VALUES
-                ('{{disabled}}', 'service', x'01', 'ars_disabled', 'disabled service', '{}', '2027-01-03T00:00:00.000000Z',
-                    '{"kind":"user","id":"disabled@example.com"}'),
-                ('{{disabledChild}}', 'read', x'02', 'arr_disabled_child', 'disabled child', '{}', '2027-01-03T00:00:00.000000Z',
-                    '{"kind":"service","id":"service:{{disabled}}"}'),
-                ('{{deleted}}', 'service', x'03', 'ars_deleted', 'deleted service', '{}', '2027-01-03T00:00:00.000000Z',
-                    '{"kind":"user","id":"deleted-user:0123456789abcdef"}'),
-                ('{{active}}', 'service', x'04', 'ars_active', 'active service', '{}', '2027-01-03T00:00:00.000000Z',
-                    '{"kind":"user","id":"active@example.com"}'),
-                ('{{rejoined}}', 'service', x'05', 'ars_rejoined', 'rejoined service', '{}', '2027-01-03T00:00:00.000000Z',
-                    '{"kind":"user","id":"rejoined@example.com"}');
-            INSERT INTO changesets (id, title, kind, owner, state, content_hash, created_at, updated_at)
-                VALUES ('{{changeset}}', 'Approved', 'named', '{}', 'approved', 'sha256:x',
-                    '2027-01-03T00:00:00.000000Z', '2027-01-03T00:00:00.000000Z');
-            INSERT INTO changeset_reviews (id, changeset_id, kind, content_hash, actor, method, at)
-                VALUES ('{{review}}', '{{changeset}}', 'approved', 'sha256:x',
-                    '{"kind":"user","id":"disabled@example.com","tokenId":"{{disabled}}"}', 'passkey', '2027-01-03T00:00:00.000000Z');
-            """);
-
         await MigrateAsync();
-
-        Assert.Equal("active service=0;deleted service=1;disabled child=1;disabled service=1;rejoined service=1",
-            Tool(Database, "SELECT group_concat(name || '=' || (revoked_at IS NOT NULL), ';') FROM (SELECT name, revoked_at FROM api_tokens ORDER BY name)"));
-        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM changeset_reviews WHERE voided_at IS NOT NULL"));
-        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM changeset_reviews WHERE voided_at IS NULL"));
+        Tool(Database, $"PRAGMA user_version = {Migration.All[0].Version - 1}");
+        var message = await RefusedAsync(One);
+        Assert.Contains("Start Aronia 0.1.0-preview.19 on it first", message, StringComparison.Ordinal);
+        Assert.Equal(Migration.All[0].Version - 1L, Tool(Database, "PRAGMA user_version"));
+        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM sqlite_schema WHERE name = 'one'"));
+        Assert.Empty(Copies.List());
     }
 
     [Fact]
-    public async Task Migration_0008_gives_the_documents_there_a_head()
+    public async Task Every_document_has_its_head_and_the_content_models_indexes_outlive_a_script()
     {
-        using (var storage = new SqliteStorage(new SqliteStorageOptions
-        {
-            Path = Database,
-            LockTimeout = TimeSpan.Zero,
-            Migrations = [.. Migration.All.Where(m => m.Version < 8)],
-        }))
-        {
-            await storage.MigrateAsync(Ct);
-        }
+        await MigrateAsync();
         // 1: an asset. 2: no text or file. 3: no fields object. 4: nulls. From 5, long: on pages of their own.
         Tool(Database, """
             INSERT INTO sites (id, config_hash, updated_at) VALUES ('main', 'x', '2027-01-01T00:00:00.000000Z');
@@ -291,10 +241,10 @@ public sealed class MigrationTests : IDisposable
             INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, doc, schema_hash, etag)
             SELECT '00000000-0000-0000-0000-000000000000', site_id, entry_id, locale, type, doc, schema_hash, etag FROM published_documents;
             CREATE INDEX "aronia_f_article_n" ON published_documents (site_id, locale, (doc -> 'fields' ->> 'n'), entry_id, visibility) WHERE type = 'article';
-            CREATE TABLE before AS SELECT entry_id, doc, etag, sort_key FROM published_documents;
             """);
 
-        await MigrateAsync();
+        // As a script that makes the table anew takes them away.
+        await MigrateAsync("DROP INDEX aronia_f_article_n;");
 
         const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END";
         Assert.Equal(expected, DocumentHead.Sql);
@@ -303,7 +253,6 @@ public sealed class MigrationTests : IDisposable
             Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM {table} WHERE head IS NOT ({expected})"));
             Assert.Contains($"({DocumentHead.Sql}) STORED", (string)Tool(Database, $"SELECT sql FROM sqlite_schema WHERE name = '{table}'")!, StringComparison.Ordinal);
         }
-        Assert.Equal(40L, Tool(Database, "SELECT count(*) FROM before b JOIN published_documents p USING (entry_id, doc, etag, sort_key)"));
         Assert.Equal("""{"alt":"A lake","blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
         Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM published_documents WHERE length(head) > 250"));
         Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
@@ -317,34 +266,6 @@ public sealed class MigrationTests : IDisposable
         // A write that leaves the document alone and one that changes it both leave the head right.
         Tool(Database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = json_set(doc, '$.sys.title', 'New')");
         Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM published_documents WHERE head IS NOT ({expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
-    }
-
-    /// <summary>Migration 0009: a search over what an older version indexed finds what it did, and the indexer's next pass gives each search document its text.</summary>
-    [Fact]
-    public async Task Migration_0009_has_the_search_documents_there_built_again()
-    {
-        Guid page;
-        await using (var host = await SqliteHost.StartAsync(path: Database))
-        {
-            page = (await host.RunAsync(new CreateEntry { Type = "landingPage", Site = "main", Fields = new JsonObject { ["slug"] = "one", ["heading"] = "About giraffes." } })).Entry.Id;
-            await host.RunAsync(new PublishEntry { Entry = page });
-            await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
-        }
-        // The file as the version before left it: without the columns, and with that version's fingerprint.
-        Tool(Database, string.Concat(new[] { "text", "outline", "etag", "fields" }.Select(c => $"ALTER TABLE search_documents DROP COLUMN snippet_{c};"))
-            + "PRAGMA user_version = 8; UPDATE system_keys SET value = CAST(replace(CAST(value AS TEXT), '4/', '3/') AS BLOB) WHERE name = 'search.fts'");
-
-        await using (var host = await SqliteHost.StartAsync(path: Database))
-        {
-            Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM search_documents WHERE snippet_text IS NULL"));
-            async Task<string?> SnippetAsync() => Assert.Single((await host.Storage.Query.SearchAsync(new SearchQuery(ReadSource.Published, "main", "en", null, "giraffe", null, 10,
-                QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema)) { Snippet = true }, Ct)).Items).Snippet;
-            var before = await SnippetAsync();
-            Assert.Contains("giraffes", before, StringComparison.Ordinal);
-            await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
-            Assert.StartsWith("About giraffes.", (string)Tool(Database, "SELECT snippet_text FROM search_documents s JOIN published_documents d USING (entry_id, locale) WHERE s.snippet_etag = d.etag")!, StringComparison.Ordinal);
-            Assert.Equal(before, await SnippetAsync());
-        }
     }
 
     [Fact]

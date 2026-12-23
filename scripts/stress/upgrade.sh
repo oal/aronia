@@ -2,15 +2,13 @@
 # The upgrade-path harness (v1 stress test 4): a database filled by an older version, then HEAD started over it, then
 # schema expand/contract under a steady read load.
 #
-# Note: the system migrations were squashed into one baseline before the first public release, and the project was
-# renamed (Podots to Aronia) without compatibility, so no commit before either works as UPGRADE_FROM. The default is
-# 869df03, main after both (the first published NuGet previews).
+# Note: the system migrations up to 0.1.0-preview.19 were squashed into baselines, and later versions refuse an older
+# database, so no commit before that release works as UPGRADE_FROM. It is the default.
 #
 # How to run (from anywhere; everything lands in artifacts/upgrade/<from>-<time>/):
 #
-#   scripts/stress/upgrade.sh                          # from 869df03 (main with the NuGet previews published)
-#   UPGRADE_FROM=<commit> scripts/stress/upgrade.sh    # from another commit after the squash and the rename: a release's
-#                                                      # is the one before "Install preview.N in the README"
+#   scripts/stress/upgrade.sh                          # from v0.1.0-preview.19
+#   UPGRADE_FROM=<commit> scripts/stress/upgrade.sh    # from another commit after that release, or a later one's tag
 #   UPGRADE_SKIP_EXPAND=1 scripts/stress/upgrade.sh    # without phase 4 (expand/contract)
 #
 #   1. Checks out $UPGRADE_FROM into artifacts/upgrade/src-<commit> (a detached git worktree, removed at the end unless
@@ -39,7 +37,7 @@
 #      and no read may fail other than while the host is down.
 #   Every host's log is checked for errors. Prints PASS/FAIL per check; summary in <work>/summary.md.
 #
-# Environment: UPGRADE_FROM (869df03)  UPGRADE_PG_PORT (55470)  UPGRADE_PORT (5220)  UPGRADE_SCHEDULE_DELAY (150 s:
+# Environment: UPGRADE_FROM (v0.1.0-preview.19)  UPGRADE_PG_PORT (55470)  UPGRADE_PORT (5220)  UPGRADE_SCHEDULE_DELAY (150 s:
 # how far ahead the soon-scheduled changeset is; long enough for the old host to stop and HEAD to start)
 # UPGRADE_SKIP_BUILD=1 (reuse the builds)  UPGRADE_KEEP_WORKTREE=1  UPGRADE_SKIP_EXPAND=1.
 # Exit code: 0 when every check passed, 1 when one failed, 2 when the harness failed. Everything it starts (hosts by
@@ -47,7 +45,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FROM="${UPGRADE_FROM:-869df03}"
+FROM="${UPGRADE_FROM:-v0.1.0-preview.19}"
 PG_PORT="${UPGRADE_PG_PORT:-55470}"
 PORT="${UPGRADE_PORT:-5220}"
 CMS="http://127.0.0.1:$PORT"
