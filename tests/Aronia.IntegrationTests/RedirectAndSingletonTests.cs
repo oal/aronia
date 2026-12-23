@@ -464,6 +464,8 @@ public sealed class RedirectTests
         [
             "/x/../y", "/a..b", "/v1.0", "/...", "/.well-known/x", "/a./b", "/x/%2e%2ea", "/%252e%252e/x", "/a%5Cb", "/a%2F..%2Fb", "/r%C3%B8d", "/a:b",
             "/x/", "/", "/x?to=/a/../b\\c", "/x#/../y", "/a b", "guide/intro", "https://example.com/a/../b", "//example.com/a/./b", "mailto:a@example.com",
+            // .NET's Uri throws on this one.
+            "\\\\\u202E",
         ];
         for (var i = 0; i < targets.Length; i++)
         {

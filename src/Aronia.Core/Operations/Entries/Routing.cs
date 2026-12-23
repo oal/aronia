@@ -995,10 +995,10 @@ internal static class Routing
         }
 
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
-        // person wrote is compared as the path a visitor sent there asks for, resolved against where they were as a browser does (the host
-        // stands for the site's own); a page's path is one already.
+        // person wrote is compared as the path a visitor sent there asks for, resolved against where they were as a browser does (a
+        // backslash is a slash to it, and .NET throws on some addresses with two; the host stands for the site's own); a page's path is one already.
         static string? Led(string? address, string from) =>
-            Uri.TryCreate(new Uri("https://site.invalid" + RequestedPath.OfServer(from, null).Written), address, out var url) && url.Host == "site.invalid"
+            Uri.TryCreate(new Uri("https://site.invalid" + RequestedPath.OfServer(from, null).Written), address?.Replace('\\', '/'), out var url) && url.Host == "site.invalid"
                 ? RequestedPath.OfUrl(url).Normalized : null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var next = row.Location is { } written ? Led(written, prefix ? RouteRow.Join(path, "*") : path) : target; next is not null && seen.Add(next);)
