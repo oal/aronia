@@ -262,9 +262,12 @@ As built (M18-B):
   values are never printed, and the help says a value on a command line ends up in the shell's history.
 - **Whose rights, as built.** The reader is whoever last saved the webhook's settings through the API (the creator, or
   the last to update anything but `enabled`): changing a URL never sends documents with someone else's rights. It is
-  stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
-  permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
-  grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
+  stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. A reader
+  whose `content.read` has a site limit ([09](09-security.md#grant-limits-m21)) gets no document of another site's entry: its events go
+  out with ids only (`documentWithheld`), whatever the `where` says, and what a document of theirs holds of another site's entry (a
+  reference's stub, an expanded document, a link, a shared component) is left out as one that isn't live is. That holds at dispatch, at
+  each attempt to send, and for whoever lists the deliveries with `payloads`. Field
+  permissions in the codebase are edit permissions (`[RequiresPermission<T>]`): a field whose permission the reader lacks is left out of the body (at any depth of
   the body's documents: in components, plain objects and lists of them, rich text and expanded references, under the field's
   key or an earlier or newer one that isn't another field's own, with the title and URL it gives, and the values an asset's
   reference stub takes from its fields, null: `alt` from its alt text field, and `url`, `mediaType`, `width`, `height`, `focalPoint`,
@@ -309,8 +312,8 @@ As built (M18-B):
   claim's transaction: a field they have lost the permission for is stripped from what is sent (the stored delivery keeps it,
   shown only as above), and a reader who reads nothing now (one who can't act any more, without `content.read`, or whose
   webhook's `where` names a field they may not see) gets no document (`document: null`, `documentWithheld`, stored so).
-  Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
-  keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
+  Retention keeps an OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
+  refuses it once it is revoked. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
   go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
   the entry (its creation names its type and site; a draft save names neither, so with a type filter and no creation in
   the same batch such an event is not delivered). A `where` field is gated when it is gated on any of the webhook's
