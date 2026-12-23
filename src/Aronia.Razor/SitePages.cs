@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Aronia.AspNetCore;
 using Aronia.Content;
 using Aronia.Media;
@@ -26,7 +27,7 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
@@ -65,6 +66,20 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
             return;
+        }
+        if (KeyOf(context, request) is { } key)
+        {
+            var view = request.Site.Scope.View ?? registry.View;
+            if (cache.Find(key, view) is { } kept)
+            {
+                request.Kept = kept;
+                await SendAsync(context, kept).ConfigureAwait(false);
+                return;
+            }
+            if (HttpMethods.IsGet(context.Request.Method) && cache.Begin() is { } ticket)
+            {
+                request.Keeping = new PageKeeping(key, ticket, view, new Dictionary<string, StringValues>(context.Response.Headers, StringComparer.OrdinalIgnoreCase));
+            }
         }
         var path = PathOf(context.Request);
         var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
@@ -427,19 +442,26 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             response.Headers.Location = PreviewRules.Ascii(PathOf(location, context.Request));
         }
         var rendered = page.GetBuffer().AsMemory(0, (int)page.Length);
+        // What the answer varies by before the site's own (Finish), which the page's key covers.
+        var varies = response.Headers.Vary.ToString();
         var html = bare ? rendered : Markup.WithStructuredData(rendered, request.PageEndpoint is null ? StructuredData(request) : "");
         if (request.PageEndpoint is null)
         {
             Finish(context, request, response.StatusCode);
         }
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
-        if (request.PageEndpoint is null && IsUnchanged(context, html.Span))
+        var unchanged = request.PageEndpoint is null && IsUnchanged(context, html.Span);
+        if (request.Keeping is { } keeping && request is { Page: not null, PageEndpoint: null } && !bare)
+        {
+            Keep(context, request, keeping, html, varies);
+        }
+        if (unchanged)
         {
             response.StatusCode = StatusCodes.Status304NotModified;
             response.ContentType = null;
             return;
         }
-        response.ContentType ??= "text/html; charset=utf-8";
+        response.ContentType ??= Html;
         response.ContentLength = html.Length;
         // In a page endpoint the body goes to the endpoint's buffer, which a HEAD request measures and doesn't send.
         if (!HttpMethods.IsHead(context.Request.Method) || request.PageEndpoint is not null)
@@ -463,6 +485,70 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var etag = QueryEndpoints.ETagOf(html);
         response.Headers.ETag = "W/" + etag;
         return QueryEndpoints.IfNoneMatch(request, etag);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // The page cache (docs/spec/07-frontend.md#the-page-cache)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private const string Html = "text/html; charset=utf-8";
+
+    /// <summary>
+    /// Where a request's page is in the page cache, or null for one that is always rendered: a preview, a visitor the page may show something
+    /// of their own (also one the app is setting a cookie for), and a host name that isn't the site's configured origin (the page may name it, and it
+    /// may be made up).
+    /// </summary>
+    private PageKey? KeyOf(HttpContext context, SiteRequest request)
+    {
+        if (!cache.Enabled || request.Preview is not null || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
+            || context.Response.Headers.SetCookie.Count > 0 || !PageCache.CoversVary(context.Response.Headers.Vary.ToString()) || !origins.Configured
+            || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id)
+        {
+            return null;
+        }
+        return PageKey.Of(match.Site.Id, url);
+    }
+
+    /// <summary>Answers with a kept page, with the headers it had.</summary>
+    private static async Task SendAsync(HttpContext context, KeptPage kept)
+    {
+        var response = context.Response;
+        foreach (var (name, value) in kept.Headers)
+        {
+            response.Headers[name] = value;
+        }
+        response.Headers[PageCache.Header] = "hit";
+        if (kept.ETag is { } etag && QueryEndpoints.IfNoneMatch(context.Request, etag))
+        {
+            response.StatusCode = StatusCodes.Status304NotModified;
+            response.ContentType = null;
+            return;
+        }
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentLength = kept.Html.Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            await response.Body.WriteAsync(kept.Html, context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Keeps a finished page if any shared cache may, for as long as its <c>Cache-Control</c> says and nothing it read was purged meanwhile. Not
+    /// one that sets a cookie, has a <c>nonce</c> (the header that names it is new in every answer), or varies by something its key doesn't have.
+    /// </summary>
+    private void Keep(HttpContext context, SiteRequest request, PageKeeping keeping, ReadOnlyMemory<byte> html, string varies)
+    {
+        var response = context.Response;
+        var headers = response.Headers;
+        if (response.StatusCode == StatusCodes.Status200OK && !request.Site.Personal && headers.SetCookie.Count == 0 && PageCache.CoversVary(varies)
+            && PageCache.LifetimeOf(headers.CacheControl.ToString()) is { } lifetime && request.Site.CacheTags is { Count: > 0 } tags && !PageCache.HasNonce(html.Span))
+        {
+            var own = headers.Where(h => !PageCache.IsPerAnswer(h.Key) && !(keeping.Before.TryGetValue(h.Key, out var before) && before == h.Value))
+                .Append(new("Content-Type", response.ContentType ?? Html)).ToArray();
+            var etag = headers.ETag is [{ } tag] && tag.StartsWith("W/", StringComparison.Ordinal) ? tag[2..] : null;
+            cache.Keep(keeping.Key, keeping.Ticket, new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale), lifetime);
+        }
+        headers[PageCache.Header] = "miss";
     }
 
     /// <summary>An absolute address on the request's own host as a path, and any other as it is.</summary>

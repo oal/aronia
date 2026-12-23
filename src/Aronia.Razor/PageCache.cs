@@ -1,0 +1,297 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Primitives;
+using Aronia.Schema;
+
+namespace Aronia.Razor;
+
+/// <summary>The host's page cache (<c>Aronia:PageCache</c>, docs/spec/07-frontend.md#the-page-cache).</summary>
+internal sealed class PageCacheOptions
+{
+    public const string Section = "Aronia:PageCache";
+
+    /// <summary>How much memory finished pages may take, in megabytes. 0, the default, keeps none.</summary>
+    public int Megabytes { get; set; }
+}
+
+/// <summary>Where a page is kept: its site, its path, and which of the path's answers it is (the host name and the query).</summary>
+internal readonly record struct PageKey(string Site, string Path, string Variant)
+{
+    /// <summary>The query without what campaigns add to links, which no page goes by. The same names as <c>packages/client/src/cache.ts</c>.</summary>
+    public static PageKey Of(string site, Uri url)
+    {
+        var parameters = url.Query.Split(['?', '&'], StringSplitOptions.RemoveEmptyEntries);
+        var kept = Array.FindAll(parameters, p => !IsTracking(p));
+        return new PageKey(site, url.AbsolutePath, $"{url.Scheme}://{url.IdnHost}:{url.Port}?{string.Join('&', kept)}") { Tracked = kept.Length < parameters.Length };
+    }
+
+    /// <summary>Whether the URL had such a parameter: its page may name it, so it is answered from the cache and never kept there.</summary>
+    public bool Tracked { get; private init; }
+
+    public bool Equals(PageKey other) => Site == other.Site && Path == other.Path && Variant == other.Variant;
+
+    public override int GetHashCode() => HashCode.Combine(Site, Path, Variant);
+
+    private static bool IsTracking(string parameter)
+    {
+        var name = parameter.Split('=')[0];
+        return name.StartsWith("utm_", StringComparison.OrdinalIgnoreCase) || name.ToLowerInvariant() is "gclid" or "fbclid" or "msclkid" or "mc_cid" or "mc_eid";
+    }
+}
+
+/// <summary>What a request that may fill the cache carries: where its page goes, its ticket, the model it is read with, and the headers the answer had before the page.</summary>
+internal sealed record PageKeeping(PageKey Key, long Ticket, SchemaView View, IReadOnlyDictionary<string, StringValues> Before);
+
+/// <summary>
+/// A finished page, with the headers the site gave it. <c>ETag</c> is the strong form of the tag the site gave it (null when it has none, or
+/// one of the app's own), and <c>Tags</c> every tag it read, not only those its header had room for.
+/// </summary>
+internal sealed record KeptPage(byte[] Html, KeyValuePair<string, StringValues>[] Headers, string? ETag, IReadOnlyList<string> Tags, SchemaView View, Guid Entry, string Locale);
+
+/// <summary>
+/// Finished pages in this process's memory, by address and by cache tag (docs/plans/razor-page-cache.md). It answers only while
+/// <see cref="PageCacheFollower"/> follows the event log and drops what a publish changed.
+/// </summary>
+internal sealed class PageCache
+{
+    /// <summary>Says in an answer whether it came from the cache, as the other front ends' cache does.</summary>
+    public const string Header = "X-Aronia-Cache";
+
+    /// <summary>The most answers kept per path: made-up queries never push out other pages.</summary>
+    public const int MaxVariants = 8;
+
+    /// <summary>How long the cache answers after the event log was last read.</summary>
+    public static readonly TimeSpan Unfollowed = TimeSpan.FromMinutes(1);
+
+    /// <summary>The longest a page is kept.</summary>
+    public static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(1);
+
+    /// <summary>The most purged tags remembered for pages being rendered; past it those pages aren't kept.</summary>
+    private const int MaxPurged = 20_000;
+
+    private readonly TimeProvider _clock;
+    private readonly long _maxBytes;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<PageKey, LinkedListNode<Slot>> _pages = [];
+    private readonly Dictionary<(string Site, string Path), List<LinkedListNode<Slot>>> _paths = [];
+    private readonly Dictionary<string, HashSet<LinkedListNode<Slot>>> _tags = new(StringComparer.Ordinal);
+    private readonly LinkedList<Slot> _recent = [];
+    private readonly Dictionary<string, long> _purged = new(StringComparer.Ordinal);
+    private long _bytes;
+    private long _generation;
+    private long _oldestTicket;
+    private DateTimeOffset? _followed;
+
+    private sealed record Slot(PageKey Key, KeptPage Page, DateTimeOffset Until, long Bytes);
+
+    public PageCache(PageCacheOptions options, TimeProvider clock)
+    {
+        if (options.Megabytes < 0)
+        {
+            throw new InvalidOperationException($"{PageCacheOptions.Section}:Megabytes is {options.Megabytes}; it is the memory for finished pages, and 0 keeps none.");
+        }
+        _clock = clock;
+        _maxBytes = options.Megabytes * 1024L * 1024L;
+    }
+
+    public bool Enabled => _maxBytes > 0;
+
+    public int Count
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _pages.Count;
+            }
+        }
+    }
+
+    public long Bytes
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _bytes;
+            }
+        }
+    }
+
+    /// <summary>The page kept at an address, rendered with the model reads use now.</summary>
+    public KeptPage? Find(PageKey key, SchemaView view)
+    {
+        lock (_lock)
+        {
+            if (!Follows() || !_pages.TryGetValue(key, out var node))
+            {
+                return null;
+            }
+            if (node.Value.Until <= _clock.GetUtcNow() || !ReferenceEquals(node.Value.Page.View, view))
+            {
+                Remove(node);
+                return null;
+            }
+            _recent.Remove(node);
+            _recent.AddFirst(node);
+            return node.Value.Page;
+        }
+    }
+
+    /// <summary>A ticket for a page about to be read, before its first read; null while nothing may be kept.</summary>
+    public long? Begin()
+    {
+        lock (_lock)
+        {
+            return Follows() ? _generation : null;
+        }
+    }
+
+    /// <summary>Keeps a page, unless something it read was purged after its ticket.</summary>
+    public bool Keep(PageKey key, long ticket, KeptPage page, TimeSpan lifetime)
+    {
+        // The site's own tag purges all of its pages, whether they name it or not.
+        page = page with { Tags = [.. page.Tags.Append("s:" + key.Site).Distinct(StringComparer.Ordinal)] };
+        var bytes = SizeOf(key, page);
+        if (key.Tracked || bytes > _maxBytes / 4)
+        {
+            return false;
+        }
+        lock (_lock)
+        {
+            if (!Follows() || ticket < _oldestTicket || page.Tags.Any(t => _purged.TryGetValue(t, out var at) && at > ticket))
+            {
+                return false;
+            }
+            if (_pages.TryGetValue(key, out var earlier))
+            {
+                Remove(earlier);
+            }
+            if (_paths.TryGetValue((key.Site, key.Path), out var variants) && variants.Count >= MaxVariants)
+            {
+                Remove(variants[0]);
+            }
+            var node = _recent.AddFirst(new Slot(key, page, _clock.GetUtcNow() + lifetime, bytes));
+            _pages[key] = node;
+            _bytes += bytes;
+            Add(_paths, (key.Site, key.Path), node);
+            foreach (var tag in page.Tags)
+            {
+                Add(_tags, tag, node);
+            }
+            while (_bytes > _maxBytes)
+            {
+                Remove(_recent.Last!);
+            }
+            return true;
+        }
+    }
+
+    /// <summary>Drops every page with one of the tags, and those being rendered now that turn out to have one.</summary>
+    public void Purge(IReadOnlyCollection<string> tags)
+    {
+        lock (_lock)
+        {
+            _generation++;
+            if (_purged.Count + tags.Count > MaxPurged)
+            {
+                _purged.Clear();
+                _oldestTicket = _generation;
+            }
+            foreach (var tag in tags)
+            {
+                if (_purged.Count < MaxPurged)
+                {
+                    _purged[tag] = _generation;
+                }
+                if (_tags.TryGetValue(tag, out var pages))
+                {
+                    foreach (var node in pages.ToArray())
+                    {
+                        Remove(node);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Drops everything, also what is being rendered.</summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _oldestTicket = ++_generation;
+            _pages.Clear();
+            _paths.Clear();
+            _tags.Clear();
+            _recent.Clear();
+            _purged.Clear();
+            _bytes = 0;
+        }
+    }
+
+    /// <summary>Everything committed before <paramref name="at"/> has been purged.</summary>
+    public void Followed(DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            _followed = at;
+        }
+    }
+
+    private bool Follows() => _followed is { } at && _clock.GetUtcNow() - at < Unfollowed;
+
+    private void Remove(LinkedListNode<Slot> node)
+    {
+        var slot = node.Value;
+        _pages.Remove(slot.Key);
+        _recent.Remove(node);
+        _bytes -= slot.Bytes;
+        Drop(_paths, (slot.Key.Site, slot.Key.Path), node);
+        foreach (var tag in slot.Page.Tags)
+        {
+            Drop(_tags, tag, node);
+        }
+    }
+
+    private static void Add<TKey, TNodes>(Dictionary<TKey, TNodes> index, TKey key, LinkedListNode<Slot> node) where TKey : notnull where TNodes : ICollection<LinkedListNode<Slot>>, new()
+    {
+        if (!index.TryGetValue(key, out var nodes))
+        {
+            index[key] = nodes = new TNodes();
+        }
+        nodes.Add(node);
+    }
+
+    private static void Drop<TKey, TNodes>(Dictionary<TKey, TNodes> index, TKey key, LinkedListNode<Slot> node) where TKey : notnull where TNodes : ICollection<LinkedListNode<Slot>>
+    {
+        if (index.TryGetValue(key, out var nodes) && nodes.Remove(node) && nodes.Count == 0)
+        {
+            index.Remove(key);
+        }
+    }
+
+    /// <summary>About what a page takes: its bytes, its texts, and what the indexes need for it.</summary>
+    private static long SizeOf(PageKey key, KeptPage page) => 1024 + page.Html.Length + 2L * (key.Path.Length + key.Variant.Length)
+        + page.Headers.Sum(h => 64L + 2 * (h.Key.Length + h.Value.ToString().Length)) + page.Tags.Sum(t => 128L + 2 * t.Length);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // What may be kept
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>How long a shared cache may keep an answer without asking again, at most <see cref="MaxLifetime"/>; null when it may not.</summary>
+    public static TimeSpan? LifetimeOf(string cacheControl) =>
+        CacheControlHeaderValue.TryParse(cacheControl, out var parsed) && parsed is { Public: true, Private: false, NoStore: false, NoCache: false }
+        && (parsed.SharedMaxAge ?? parsed.MaxAge) is { } age && age > TimeSpan.Zero ? age < MaxLifetime ? age : MaxLifetime : null;
+
+    /// <summary>Whether a page's key covers what it varies by. The encoding is a compressing middleware's, which works on kept pages too.</summary>
+    public static bool CoversVary(string vary) =>
+        vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(n => n.ToLowerInvariant() is "accept-encoding" or "host" or "origin");
+
+    /// <summary>Whether a page has a <c>nonce</c> attribute: its value is in a header too, and new in every answer.</summary>
+    public static bool HasNonce(ReadOnlySpan<byte> html) => html.IndexOf("nonce=\""u8) >= 0 || html.IndexOf("nonce='"u8) >= 0;
+
+    /// <summary>Headers of one answer, never of the page.</summary>
+    [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Header names are compared in lower case.")]
+    public static bool IsPerAnswer(string header) => header.ToLowerInvariant() is "content-type" or "content-length" or "content-encoding" or "transfer-encoding" or "date" or "server" or "set-cookie" or "connection";
+}
