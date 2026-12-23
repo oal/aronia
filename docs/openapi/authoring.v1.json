@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:98450ca3833649cd7d49610f32e6cb2a0ecebd85f7a508a9846e3349737363a6"
+    "x-aronia-catalog-hash": "sha256:841e64ba83bb225078bc24149f9ef4588bb12ce5817f259ccf93ddee213d6fff"
   },
   "servers": [
     {
@@ -10977,6 +10977,7 @@
           "rate_limited/tooManyEmails",
           "refused/missingPermission",
           "refused/personRequired",
+          "refused/stepUpRequired",
           "usage/notSupported"
         ]
       },
@@ -11355,7 +11356,8 @@
           "refused/ownUser",
           "refused/configuredInCode",
           "refused/missingPermission",
-          "refused/lastRoleManager"
+          "refused/lastRoleManager",
+          "refused/stepUpRequired"
         ]
       }
     },
@@ -11552,7 +11554,8 @@
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
           "not_found/user",
-          "refused/missingPermission"
+          "refused/missingPermission",
+          "refused/stepUpRequired"
         ]
       }
     },
@@ -11759,6 +11762,7 @@
           "rate_limited/tooManyEmails",
           "refused/missingPermission",
           "refused/personRequired",
+          "refused/stepUpRequired",
           "usage/notSupported"
         ]
       }
@@ -11883,6 +11887,7 @@
           "refused/missingPermission",
           "refused/ownUser",
           "refused/lastRoleManager",
+          "refused/stepUpRequired",
           "usage/badInput"
         ]
       }
@@ -48655,7 +48660,7 @@
           {
             "code": "refused",
             "reason": "stepUpRequired",
-            "description": "Approving, changing passkeys, a destructive job run or minting a token or a client secret from a session needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "description": "Approving, changing passkeys, a destructive job run, minting a token or a client secret, or (in People) inviting, recovering, enabling or deleting someone or changing their roles, from a session, needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
             "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then try again."
           },
           {

@@ -1,10 +1,13 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { keepPeopleIntent, takePeopleIntent } from "../src/pages/peopleIntent.js";
+import { peopleHost as libraryPeople } from "../testing/fixtures.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
 afterEach(cleanup);
 
 const BASE = "/api/authoring/v1";
+const OLA = "ola@example.com";
 const PEOPLE_OPS = ["users.list", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
 
 function user(id: string, over: { [key: string]: Json } = {}): Json {
@@ -447,5 +450,158 @@ describe("People", () => {
     expect(within(table).getByText("Per Hansen").closest("tr")!.textContent).toContain("2 passnøkler, et passord og Corp SSO");
     expect(within(table).getByText("Kari Nordmann").closest("tr")!.textContent).toContain("Redaktørfra konfigurasjonen");
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("confirming it's you", () => {
+  /** Where the step-up page the page went to comes back to, checked to be People with a nonce and nothing else. */
+  async function sentToStepUp(host: ReturnType<typeof fakeHost>): Promise<string> {
+    await waitFor(() => expect(host.navigated.length).toBe(1));
+    const target = new URL(host.navigated[0]!, "https://cms.example.com");
+    expect(target.pathname).toBe("/auth/step-up");
+    const back = target.searchParams.get("return") ?? "";
+    expect(back).toMatch(/^\/admin\/people\?resume=[0-9a-f]{32}$/);
+    cleanup();
+    return back;
+  }
+
+  const writes = (host: ReturnType<typeof fakeHost>) => host.calls.filter((c) => c.method !== "GET" && c.path.startsWith(`${BASE}/users`));
+
+  it("comes back to the invitation as it was filled in, sends nothing by itself, and is finished there", async () => {
+    const plain = fakeHost(libraryPeople({ needsStepUp: true }));
+    renderAt("/admin/people", plain);
+    fireEvent.click(await screen.findByTestId("people-invite"));
+    let dialog = await screen.findByTestId("invite-dialog");
+    expect(within(dialog).getByTestId("people-step-up").textContent).toContain("verify your identity first");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name (optional)" }), { target: { value: "Anne Larsen" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Language of the email/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Norwegian Bokmål" }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Editor/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Get a link to share/ }));
+    fireEvent.click(within(dialog).getByTestId("invite-confirm"));
+    const back = await sentToStepUp(plain);
+    // What is kept is the form alone: no confirm token, no key, no link.
+    expect(Object.keys(JSON.parse(sessionStorage.getItem("aronia:people-intent")!) as object).sort()).toEqual(["at", "delivery", "email", "grants", "kind", "language", "name", "nonce", "owner", "roles"]);
+
+    const stepped = fakeHost(libraryPeople());
+    const { router } = renderAt(back, stepped);
+    dialog = await screen.findByTestId("invite-dialog");
+    expect(within(dialog).getByTestId("people-resumed").textContent).toContain("Nothing has been done yet");
+    expect((within(dialog).getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe("anne@example.com");
+    expect((within(dialog).getByRole("textbox", { name: "Name (optional)" }) as HTMLInputElement).value).toBe("Anne Larsen");
+    expect(within(dialog).getByRole("button", { name: /Their language/ }).textContent).toContain("Norwegian Bokmål");
+    expect(((await within(dialog).findByRole("checkbox", { name: /Editor/ })) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole("radio", { name: /Get a link to share/ }) as HTMLInputElement).checked).toBe(true);
+    expect(sessionStorage.getItem("aronia:people-intent")).toBeNull();
+    expect(router.state.location.search).toEqual({});
+    expect(await axeViolations()).toEqual([]);
+    expect(writes(stepped)).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("invite-confirm"));
+    expect(await within(dialog).findByTestId("handed-link-url")).toBeTruthy();
+    expect(writes(stepped).map((c) => c.body)).toEqual(Array(2).fill({ email: "anne@example.com", name: "Anne Larsen", roles: ["editor"], language: "nb", delivery: "link" }));
+    // The next invitation starts empty.
+    fireEvent.click(within(dialog).getByTestId("invite-done"));
+    fireEvent.click(await screen.findByTestId("people-invite"));
+    dialog = await screen.findByTestId("invite-dialog");
+    expect((within(dialog).getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe("");
+    expect(within(dialog).queryByTestId("people-resumed")).toBeNull();
+  });
+
+  it("comes back to the roles as chosen, not to the ones stored", async () => {
+    const plain = fakeHost(libraryPeople({ needsStepUp: true }));
+    renderAt("/admin/people", plain);
+    const menu = await openActions("Nora Berg");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set roles…" }));
+    let dialog = await screen.findByTestId("roles-dialog");
+    const reviewer = (await within(dialog).findByRole("checkbox", { name: /Reviewer/i })) as HTMLInputElement;
+    const before = reviewer.checked;
+    fireEvent.click(reviewer);
+    fireEvent.click(within(dialog).getByTestId("roles-save"));
+    const back = await sentToStepUp(plain);
+    const sent = writes(plain).at(-1)!.body;
+
+    const stepped = fakeHost(libraryPeople());
+    renderAt(back, stepped);
+    dialog = await screen.findByTestId("roles-dialog");
+    expect(within(dialog).getByTestId("people-resumed")).toBeTruthy();
+    await waitFor(() => expect((within(dialog).getByRole("checkbox", { name: /Reviewer/i }) as HTMLInputElement).checked).toBe(!before));
+    expect(writes(stepped)).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("roles-save"));
+    await waitFor(() => expect(writes(stepped).map((c) => c.body)).toEqual([sent]));
+  });
+
+  it("reads the person again for a deletion, a recovery link and enabling, and waits for the person each time", async () => {
+    const rows = [
+      { name: "Nora Berg", item: "Delete…", dialog: "delete-dialog", confirm: "delete-confirm", path: "/delete" },
+      { name: "Nora Berg", item: "Recovery link…", dialog: "recover-dialog", confirm: "recover-confirm", path: "/recover" },
+      { name: "Per Hansen", item: "Enable…", dialog: "enable-dialog", confirm: "enable-confirm", path: "/enable" },
+    ];
+    for (const row of rows) {
+      const plain = fakeHost(libraryPeople({ needsStepUp: true }));
+      renderAt("/admin/people", plain);
+      const menu = await openActions(row.name);
+      fireEvent.click(within(menu).getByRole("menuitem", { name: row.item }));
+      let dialog = await screen.findByTestId(row.dialog);
+      // The person reads what it does first: opening the dialog never leaves the page, though the dry run was refused.
+      await waitFor(() => expect((within(dialog).getByTestId(row.confirm) as HTMLButtonElement).disabled).toBe(false));
+      expect(plain.navigated).toEqual([]);
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      fireEvent.click(within(dialog).getByTestId(row.confirm));
+      const back = await sentToStepUp(plain);
+
+      const stepped = fakeHost(libraryPeople());
+      renderAt(back, stepped);
+      dialog = await screen.findByTestId(row.dialog);
+      expect(within(dialog).getByTestId("people-resumed")).toBeTruthy();
+      await waitFor(() => expect((within(dialog).getByTestId(row.confirm) as HTMLButtonElement).disabled).toBe(false));
+      expect(writes(stepped).filter((c) => !c.path.includes("dryRun=true"))).toEqual([]);
+      fireEvent.click(within(dialog).getByTestId(row.confirm));
+      await waitFor(() => expect(writes(stepped).filter((c) => !c.path.includes("dryRun=true")).map((c) => c.path.slice(-row.path.length))).toEqual([row.path]));
+      cleanup();
+    }
+  });
+
+  it("fills in nothing for somebody else who signed in on the tab, and keeps it for nobody", async () => {
+    const forms = [
+      { kind: "invite", email: "anne@example.com", name: "Anne Larsen", roles: ["editor"], grants: [], language: "nb", delivery: "link" },
+      { kind: "delete", user: "nora@example.com" },
+    ] as const;
+    for (const form of forms) {
+      const nonce = keepPeopleIntent(OLA, form.kind === "invite" ? { ...form, roles: [...form.roles], grants: [] } : form);
+      const host = fakeHost(libraryPeople(), { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } });
+      const { router } = renderAt(`/admin/people?resume=${nonce}`, host);
+      await screen.findByTestId("people-list");
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
+      expect(sessionStorage.getItem("aronia:people-intent")).toBeNull();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(writes(host)).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("waits for a session that loads late, then fills the form in for its own person", async () => {
+    const nonce = keepPeopleIntent(OLA, { kind: "invite", email: "anne@example.com", name: "", roles: [], grants: [], language: "nb", delivery: "email" });
+    let signIn = () => {};
+    renderAt(`/admin/people?resume=${nonce}`, fakeHost(libraryPeople(), { signedIn: new Promise<void>((resolve) => (signIn = resolve)) }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sessionStorage.getItem("aronia:people-intent")).not.toBeNull();
+    signIn();
+    const dialog = await screen.findByTestId("invite-dialog");
+    expect((within(dialog).getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe("anne@example.com");
+  });
+
+  it("opens nothing for a nonce this tab never made, a used one or an old one", async () => {
+    const intent = { kind: "delete", user: "nora@example.com" } as const;
+    renderAt("/admin/people?resume=0123456789abcdef0123456789abcdef", fakeHost(libraryPeople()));
+    await screen.findByTestId("people-list");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const nonce = keepPeopleIntent(OLA, intent, 1_000);
+    expect(takePeopleIntent(OLA, nonce, 1_000 + 16 * 60_000)).toBeNull();
+    const fresh = keepPeopleIntent(OLA, intent, 1_000);
+    expect(takePeopleIntent(OLA, fresh, 2_000)).toEqual(intent);
+    expect(takePeopleIntent(OLA, fresh, 2_000)).toBeNull();
   });
 });
