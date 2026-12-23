@@ -366,7 +366,7 @@ content or storage, and no .NET suite for a change to the npm projects alone (`Q
 When a batch fails, the branch at fault is fixed or taken out, and the quick check, the failed steps and those the fix can have changed run again (`--only`).
 
 Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
-of their own (`timing-*`), which take every slot once for all of them and run one test at a time.
+of their own (`timing-*`), which run one test at a time, beside no other step of the same gate. A step never holds a slot while it waits for another.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`

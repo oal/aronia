@@ -30,7 +30,7 @@ const TEST_PROJECTS = ["Aronia.Cli.IntegrationTests", "Aronia.Cli.Tests", "Aroni
   "Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Sqlite.Tests"];
 const STORAGE_SUITES = ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"];
 // Tests that hold something to a tight time bound carry [Trait("Timing", "true")]; a busy machine fails them for nothing.
-// The suites leave them out, and a step of their own runs them one at a time while no other gate step runs.
+// The suites leave them out, and a step of their own runs them one at a time, beside no other step of its gate.
 const TIMING_SUITES = [["Aronia.Core.Tests"], ["Aronia.Cli.Tests"], ["Aronia.Sqlite.Tests"], ["Aronia.IntegrationTests"], ["Aronia.IntegrationTests", true]];
 const hasTiming = (project) => TIMING_SUITES.some(([p]) => p === project);
 const TEST_ENV = { ARONIA_TEST_STORAGE: null, ARONIA_PROPERTY_ITERATIONS: null, ARONIA_PROPERTY_SEED: null };
@@ -53,7 +53,7 @@ const dotnetTest = (project, sqlite = false) =>
 const timingTest = (project, sqlite = false) => {
   const suite = dotnetTest(project, sqlite);
   return { ...suite, name: suite.name.replace("dotnet-test-", "timing-"), filter: "Timing=true", timing: true,
-    exclusive: true, allSlots: true, runSettings: "xUnit.MaxParallelThreads=1" };
+    exclusive: true, runSettings: "xUnit.MaxParallelThreads=1" };
 };
 export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/preview", "@aronia-cms/richtext"];
 const NATIVE_CLI = "src/Aronia.Cli/obj/Release/net10.0/linux-x64/native";
@@ -81,7 +81,7 @@ export const STEPS = [
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
   row("timing-npm", TIMING_PACKAGES.map((p) => `pnpm --filter ${p} exec vitest run --no-file-parallelism -t '\\[timing\\]'`).join(" && "),
-    { timing: true, exclusive: true, allSlots: true }),
+    { timing: true, exclusive: true }),
   e2e("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
     "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"]),
   e2e("mcp", "e2e-mcp.sh", ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"]),

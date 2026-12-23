@@ -583,7 +583,7 @@ test("timing tests: every marked project has a step, and its suites leave them o
   for (const suite of STEPS.filter((s) => s.kind === "dotnet-test" && !s.timing)) {
     assert.equal(suite.filter, marked.has(suite.project) ? "Timing!=true" : undefined, suite.name);
   }
-  for (const s of STEPS.filter((x) => x.timing)) assert.ok(s.exclusive && s.allSlots, s.name);
+  for (const s of STEPS.filter((x) => x.timing)) assert.ok(s.exclusive, s.name);
   assert.deepEqual(testArguments(timed[0], "DisplayName~A|DisplayName~B"), { filter: "(Timing=true)&(DisplayName~A|DisplayName~B)", runSettings: "xUnit.MaxParallelThreads=1" });
   assert.notDeepEqual(stepDefinition(timed[0]), stepDefinition({ ...timed[0], filter: null }), "the filter is in the key");
   const npm = fs.globSync(["packages/*/test/**/*.test.{ts,tsx}", "samples/web/test/**/*.test.{ts,tsx}"], { cwd: repoRoot })
@@ -623,19 +623,6 @@ test("a full gate is refused on a branch of its own, and one waits for another w
   second.release();
 });
 
-test("a step that wants every slot runs with nothing beside it, and leaves the slots free after", async (t) => {
-  const repo = makeRepo(t), repoB = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), log = path.join(aux, "log.txt");
-  const mk = (name, extra = {}) => step(name, `echo start >> '${log}'; sleep 0.2; echo end >> '${log}'`, extra);
-  const runs = await Promise.all([
-    runFake(repo, [mk("alone", { exclusive: true, allSlots: true })], { t, aux, sharedDir: shared, slots: 2 }),
-    runFake(repoB, [mk("alone-b", { exclusive: true, allSlots: true })], { t, aux, sharedDir: shared, slots: 2 }),
-  ]);
-  for (const { result, out } of runs) assert.equal(result.exitCode, 0, out);
-  assert.equal(fs.readFileSync(log, "utf8"), "start\nend\nstart\nend\n");
-  const after = await runFake(repo, [mk("x"), mk("y")], { t, aux, sharedDir: shared, slots: 2, fresh: true });
-  assert.equal(after.result.exitCode, 0);
-});
-
 test("a rerun that also finds another case of the theory is flaky when both pass", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), fake = writeFakeDotnet(aux);
   const s = dotnetStep("dt-extra", fake, "rerun-extra", { env: { FAKE_COUNT: path.join(aux, "count") } });
@@ -644,31 +631,18 @@ test("a rerun that also finds another case of the theory is flaky when both pass
   assert.equal(run.result.rows[0].result, "flaky");
 });
 
-test("steps that want every slot share one hold, and a step after them gives it back", async (t) => {
-  const repo = makeRepo(t), repoB = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), log = path.join(aux, "log.txt");
-  const mk = (name, extra = {}) => step(name, `echo ${name} >> '${log}'; sleep 0.4`, { exclusive: true, ...extra });
-  const first = runFake(repo, [mk("a1", { allSlots: true }), mk("a2", { allSlots: true }), mk("a3")], { t, aux, sharedDir: shared, slots: 2 });
-  while (!fs.existsSync(log)) await new Promise((r) => setTimeout(r, 20));
-  const other = await runFake(repoB, [mk("other")], { t, aux, sharedDir: shared, slots: 2 });
-  assert.equal(other.result.exitCode, 0);
-  assert.equal((await first).result.exitCode, 0);
-  const order = fs.readFileSync(log, "utf8").trim().split("\n");
-  assert.deepEqual(order.slice(0, 2), ["a1", "a2"]);
-  assert.deepEqual(order.slice(2).sort(), ["a3", "other"]);
-});
-
-test("a hold on every slot is given back while a step waits for memory, and covers the default slots", async (t) => {
-  const repo = makeRepo(t), repoB = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), low = path.join(aux, "low"), log = path.join(aux, "log.txt");
-  const all = { exclusive: true, allSlots: true };
-  const first = runFake(repo, [step("t1", `touch '${low}'; echo t1 >> '${log}'; sleep 0.3`, all), step("t2", `echo t2 >> '${log}'`, all)],
-    { t, aux, sharedDir: shared, slots: 1, minMemoryBytes: 10, memoryPollMs: 50, availableMemoryBytes: () => (fs.existsSync(low) ? 1 : 100) });
-  while (!fs.existsSync(low)) await new Promise((r) => setTimeout(r, 20));
-  // A gate with the default count can't run beside t1, and can while t2 waits for memory.
-  const other = await runFake(repoB, [step("other", `echo other >> '${log}'`)], { t, aux, sharedDir: shared, slots: 3 });
-  assert.equal(other.result.exitCode, 0);
-  fs.rmSync(low);
-  assert.equal((await first).result.exitCode, 0);
-  assert.equal(fs.readFileSync(log, "utf8"), "t1\nother\nt2\n");
+test("a step waiting for a slot holds none, so the others stay in use", async (t) => {
+  const repo = makeRepo(t), repoB = makeRepo(t), repoC = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), go = path.join(aux, "go");
+  const timing = (name, command) => step(name, command, { exclusive: true, timing: true });
+  const hold = `touch '${path.join(aux, "held")}'; while [ ! -e '${go}' ]; do sleep 0.02; done`;
+  const opts = { t, aux, sharedDir: shared, slots: 2 };
+  const long = runFake(repo, [step("long", hold)], opts);
+  while (!fs.existsSync(path.join(aux, "held"))) await new Promise((r) => setTimeout(r, 20));
+  // With one of two slots taken for long, a timing step and another gate's steps still get through the other.
+  const [a, b] = await Promise.all([runFake(repoB, [timing("t1", "sleep 0.1"), timing("t2", "true")], opts), runFake(repoC, [step("x", "true"), step("y", "true")], opts)]);
+  assert.equal(a.result.exitCode, 0); assert.equal(b.result.exitCode, 0);
+  fs.writeFileSync(go, "");
+  assert.equal((await long).result.exitCode, 0);
 });
 
 test("exclusive steps never overlap; different worktrees' gates share the slot queue and honour it", async (t) => {
