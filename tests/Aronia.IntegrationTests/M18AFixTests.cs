@@ -302,7 +302,7 @@ public sealed class M18AFixTests
     [Fact]
     public async Task A_job_a_handler_queued_acts_with_the_handler_as_its_origin_so_the_handler_never_sees_what_it_did()
     {
-        var grants = new Dictionary<string, string?> { ["Aronia:Access:Grants:echo:User"] = "system:test.echo-author", ["Aronia:Access:Grants:echo:Roles:0"] = "author" };
+        var grants = new Dictionary<string, string?> { ["Aronia:Access:Grants:echo:User"] = "system:test.echo-author", ["Aronia:Access:Grants:echo:Roles:0"] = "editor" };
         await using var host = await StartAsync(cms => cms.AddEventHandler<LoopingHandler>().AddJob<EchoAuthorJob, NotifyInput>(), grants);
         var scheduler = host.Services.GetRequiredService<JobScheduler>();
         await Entries.CreateAsync(host, Entries.Author("Kari"));
@@ -316,6 +316,17 @@ public sealed class M18AFixTests
         Assert.Equal("system:test.loop", await Database.ScalarTextAsync(host, "SELECT actor->>'id' FROM aronia.job_runs WHERE job = 'test.echo-author'"));
         Assert.Equal("test.loop", await Database.ScalarTextAsync(host,
             "SELECT actor->>'origin' FROM aronia.events WHERE type = 'entry.created' AND actor->>'id' = 'system:test.echo-author'"));
+
+        // What it scheduled carries the origin when it comes due too: the publish runs as the job, checked again.
+        var changeset = Guid.Parse(await Cs.CreateAsync(host));
+        (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "author", ["changeset"] = changeset.ToString(), ["fields"] = new JsonObject { ["name"] = "Ada" } }))
+            .Expect(HttpStatusCode.Created);
+        var access = host.Services.GetRequiredService<Operations.Access.AccessOptions>();
+        await host.Executor.ExecuteAsync(new Operations.Changesets.ScheduleChangeset { Changeset = changeset, PublishAt = host.Clock.GetUtcNow().AddHours(1) },
+            new Operations.ExecutionOptions(Operations.Actor.ForCode("test.echo-author", access, "test.loop")), Ct);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(1, await host.Services.GetRequiredService<Operations.Changesets.ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal("test.loop", await Database.ScalarTextAsync(host, "SELECT actor->>'origin' FROM aronia.events WHERE type = 'changeset.published'"));
 
         // A handler and a job can't share a name (they would be one actor).
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(cms => cms.AddEventHandler<NamedLikeAJob>()));
