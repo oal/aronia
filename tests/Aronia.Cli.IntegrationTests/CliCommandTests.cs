@@ -54,6 +54,32 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Redirects_are_listed_and_an_address_is_followed_to_its_end()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        var list = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "blog")).Ok().Data!["items"]!.AsArray();
+        Assert.Contains(list, i => (string?)i!["from"] == "/blog/*" && (int)i["status"]! == 308 && (string?)i["origin"] == "manual");
+        Assert.DoesNotContain(list, i => (string?)i!["from"] == "/about-us");
+        var first = (await cli.RunAsync("redirects", "ls", "--site", "main", "--limit", "1")).Ok();
+        Assert.NotNull(first.Envelope["meta"]!["next"]);
+        Assert.Equal("badInput", (string?)(await cli.RunAsync("redirects", "ls")).Problem["reason"]);
+
+        var check = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main")).Ok().Data!;
+        Assert.Equal(("page", 2), ((string?)check["outcome"], check["steps"]!.AsArray().Count));
+        Assert.Equal("nothing", (string?)(await cli.RunAsync("redirects", "check", "/nowhere", "--site", "main")).Ok().Data!["outcome"]);
+
+        // For a person: from → to, and the way there line by line.
+        var text = (await cli.RunAsync("redirects", "check", "/about-us", "--site", "main", "--text")).Out;
+        Assert.Contains("/about-us  301 (manual, ", text, StringComparison.Ordinal);
+        Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
+        Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Verbs_read_and_write_through_operations_and_an_agents_publish_needs_a_confirmation()
     {
         await using var host = await SampleHost.StartAsync();
