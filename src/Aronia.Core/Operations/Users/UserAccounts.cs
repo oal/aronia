@@ -234,9 +234,9 @@ public sealed partial class UserAccounts(
 
     public static string ProviderSource(string provider) => "provider:" + provider;
 
-    internal void EnsureEmail()
+    internal async ValueTask EnsureEmailAsync(IStorageSession session, CancellationToken ct)
     {
-        if (environment is { OutboundAllowed: false })
+        if (environment is not null && !await environment.AllowsOutboundAsync(session, ct).ConfigureAwait(false))
         {
             throw Fail.Unavailable(UnavailableReason.RestoredDatabase,
                 $"This database was restored from another environment ({environment.Stored?.Name}, {environment.Stored?.Kind}), so no email goes out here until it is adopted.",
@@ -783,13 +783,14 @@ public sealed partial class UserAccounts(
         await store.DeleteFlowAsync(id, ct).ConfigureAwait(false);
         await AppendAsync(session, recovery ? EventTypes.UserRecovered : EventTypes.UserJoined, user.Id,
             new UserSignedUpPayload(user.Id, method) { RevokedOthers = recovery ? revokeOthers : null }, AroniaJson.Context.UserSignedUpPayload, now, ct).ConfigureAwait(false);
+        var sends = environment is null || await environment.AllowsOutboundAsync(session, ct).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         foreach (var hash in revoked?.TokenHashes ?? [])
         {
             authenticator.Forget(hash);
         }
         authenticator.ForgetUser(user.Id);
-        if (recovery && sender is not null && links?.BaseUrl is { } baseUrl && environment is not { OutboundAllowed: false })
+        if (recovery && sender is not null && links?.BaseUrl is { } baseUrl && sends)
         {
             try
             {

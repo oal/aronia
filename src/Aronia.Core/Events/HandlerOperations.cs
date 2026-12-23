@@ -201,7 +201,7 @@ internal sealed class ListHandlersHandler(EventHandlers handlers, HostInfo? host
                 count.GetValueOrDefault(HandlerFailureStates.Parked), count.GetValueOrDefault(HandlerFailureStates.Retrying), count.GetValueOrDefault(HandlerFailureStates.Replay),
                 waiting.TryGetValue(name, out var w) ? HandlerFailureView.From(w) : null));
         }
-        var restored = environment is not null && !await environment.AllowsOutboundAsync(ct).ConfigureAwait(false);
+        var restored = environment is not null && !await environment.AllowsOutboundAsync(ctx.Session, ct).ConfigureAwait(false);
         return new HandlerList(items, handlers.Options.Enabled && (host?.Roles ?? ["worker"]).Contains("worker", StringComparer.Ordinal), restored);
     }
 }

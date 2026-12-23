@@ -744,7 +744,7 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         }
         else
         {
-            accounts.EnsureEmail();
+            await accounts.EnsureEmailAsync(ctx.Session, ct).ConfigureAwait(false);
         }
         var grants = await UserViews.GrantsAsync(ctx, access, op.Roles, op.Grants, ct).ConfigureAwait(false);
         var roles = grants.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
@@ -834,7 +834,7 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
         }
         else
         {
-            accounts.EnsureEmail();
+            await accounts.EnsureEmailAsync(ctx.Session, ct).ConfigureAwait(false);
             if (!users.BuiltInUsers)
             {
                 throw Fail.Usage(UsageReason.NotSupported, "Built-in users are off (Aronia:Identity:BuiltInUsers): people recover their sign-in at the identity provider.", "Ask them to recover it there.");
