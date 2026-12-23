@@ -91,6 +91,108 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(0, await CountAsync(setup, $"SELECT count(*) FROM aronia.authorizations WHERE user_id = '{Ola}' AND revoked_at IS NULL"));
     }
 
+    private static async Task<(string Id, string Secret)> ServiceClientAsync(AroniaTestHost host)
+    {
+        var created = (await host.Authoring.PostJson("clients", new JsonObject { ["name"] = "Pipeline", ["roles"] = new JsonArray("admin"), ["scopes"] = new JsonArray("content:read") }))
+            .Expect(HttpStatusCode.Created).Json;
+        return ((string)created["client"]!["id"]!, (string)created["secret"]!);
+    }
+
+    private static Dictionary<string, string> ClientCredentials((string Id, string Secret) client) =>
+        new() { ["grant_type"] = "client_credentials", ["client_id"] = client.Id, ["client_secret"] = client.Secret };
+
+    [Theory]
+    [InlineData("rotate-secret")]
+    [InlineData("delete")]
+    public async Task A_preview_token_a_service_client_made_ends_with_its_secret(string how)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var client = await ServiceClientAsync(host);
+        var (_, issued) = await TokenAsync(setup, ClientCredentials(client));
+        using var ci = host.CreateAuthoringClient((string)issued["access_token"]!);
+        var preview = (string)(await ci.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        void AsPreview(HttpRequestMessage request) => request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", preview);
+        (await host.Query.GetJson("sites/main/routes", AsPreview)).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"clients/{client.Id}/{how}")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson("sites/main/routes", AsPreview)).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenRevoked");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_client_credentials_request_that_waited_for_a_rotation_or_deletion_gets_nothing(bool rotate)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var client = await ServiceClientAsync(host);
+        Task<(HttpStatusCode Status, JsonObject Body)> asking;
+        await using (var changing = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await changing.Operations.LockTokensAsync(Ct);
+            asking = await StartWaitingAsync(host, () => TokenAsync(setup, ClientCredentials(client)));
+            await changing.Identity.RevokeClientTokensAsync(client.Id, host.Clock.GetUtcNow(), Ct);
+            if (rotate)
+            {
+                await changing.Identity.SetClientSecretAsync(client.Id, OAuthClients.Hash("arcs_another"), "arcs_anoth…", host.Clock.GetUtcNow(), Ct);
+            }
+            else
+            {
+                await changing.Identity.DeleteClientAsync(client.Id, Ct);
+            }
+            await changing.CommitAsync(Ct);
+        }
+        var (status, body) = await asking;
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+        Assert.Equal("invalid_client", (string?)body["error"]);
+    }
+
+    [Fact]
+    public async Task A_session_token_asked_for_while_signing_out_is_refused()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Access:Grants:ola@example.com:Roles:0"] = "editor" });
+        var host = setup.Host;
+        using var reviewer = await ReviewerAsync(setup);
+        var session = Guid.Parse((await Database.ScalarTextAsync(host, $"SELECT id::text FROM aronia.user_sessions WHERE user_id = '{Ola}'"))!);
+        Task<JsonObject> asking;
+        await using (var signingOut = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await signingOut.Operations.LockTokensAsync(Ct);
+            asking = await StartWaitingAsync(host, () => reviewer.SessionTokenAsync(host.Address!, Ct));
+            await signingOut.Identity.EndSessionAsync(session, host.Clock.GetUtcNow(), Ct);
+            await signingOut.CommitAsync(Ct);
+        }
+        Assert.Equal(401, (await Assert.ThrowsAsync<SignInBrowserException>(() => asking)).Status);
+        Assert.Equal(0, await CountAsync(setup, $"SELECT count(*) FROM aronia.api_tokens WHERE user_id = '{Ola}'"));
+    }
+
+    [Fact]
+    public async Task A_code_or_refresh_token_that_was_refused_for_what_came_with_it_still_works()
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var (url, verifier, _) = AuthorizeUrl(setup);
+        var code = Param(await browser.AuthorizeAsync(url, new Uri(setup.RedirectUri)), "code");
+        Dictionary<string, string> Exchange(string client, string proof) => new()
+        {
+            ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = setup.RedirectUri, ["client_id"] = client, ["code_verifier"] = proof,
+        };
+        Assert.Equal("invalid_grant", (string?)(await TokenAsync(setup, Exchange("https://another.example.com/client.json", verifier))).Body["error"]);
+        Assert.Equal("invalid_grant", (string?)(await TokenAsync(setup, Exchange(setup.ClientId, new string('x', 43)))).Body["error"]);
+        var (status, tokens) = await TokenAsync(setup, Exchange(setup.ClientId, verifier));
+        Assert.True(status == HttpStatusCode.OK, tokens.ToJsonString());
+
+        Dictionary<string, string> Refresh(string scope) => new()
+        {
+            ["grant_type"] = "refresh_token", ["refresh_token"] = (string)tokens["refresh_token"]!, ["client_id"] = setup.ClientId, ["scope"] = scope,
+        };
+        Assert.Equal("invalid_scope", (string?)(await TokenAsync(setup, Refresh("content:publish"))).Body["error"]);
+        (status, var refreshed) = await TokenAsync(setup, Refresh("content:read"));
+        Assert.True(status == HttpStatusCode.OK, refreshed.ToJsonString());
+    }
+}
+
 /// <summary>Work done as a stored actor, and secrets in stored results.</summary>
 public sealed class TokenLifetimeTests
 {
