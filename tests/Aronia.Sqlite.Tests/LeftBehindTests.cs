@@ -238,7 +238,8 @@ public sealed class LeftBehindTests : IDisposable
 
         var from = Stopwatch.GetTimestamp();
         await host.Services.GetRequiredService<EventHandlers>().RunAsync(Ct);
-        Assert.InRange(Stopwatch.GetElapsedTime(from).TotalSeconds, 0.1, 2);
+        // Half the deadline at least: .NET's timers go by a coarser clock than Stopwatch, and can end a little early by it.
+        Assert.InRange(Stopwatch.GetElapsedTime(from).TotalSeconds, 0.05, 2);
         Assert.Contains("took longer than its timeout", await host.HandlerErrorAsync(), StringComparison.Ordinal);
         // Others write while it sleeps on, and what it then tries is refused.
         await storage.Connections.WriteAsync(db => db.Execute("DELETE FROM test_rows"), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(1), Ct);
