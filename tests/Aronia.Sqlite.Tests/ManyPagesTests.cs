@@ -47,6 +47,57 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
         Assert.True(tooMany.Count == 0, string.Join("\n", tooMany));
     }
 
+    /// <summary>
+    /// The visibility sources of a page several levels deep are read through the entries' and placements' own keys,
+    /// whatever else the site holds (#353), on the connection's statistics as the host writes them.
+    /// </summary>
+    [Fact]
+    public async Task Reading_a_deep_pages_visibility_sources_does_not_read_the_site()
+    {
+        const int Small = 1_000, Times = 4;
+        await using var host = await SqliteHost.StartAsync();
+        var pages = new List<Guid>();
+        async Task SeedAsync(int count)
+        {
+            await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            await session.BecomeWriterAsync(Ct);
+            for (var i = 0; i < count; i++)
+            {
+                var id = Guid.CreateVersion7();
+                var parent = pages.Count is > 0 and < 5 ? pages[^1] : host.Home;
+                pages.Add(id);
+                session.Db.Execute(
+                    "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision) VALUES ($1,$2,$3,'active','2027-01-01T00:00:00Z','{}',$4)",
+                    Sql.Uuid(id), Sql.Text("landingPage"), Sql.Text("main"), Sql.Int(100000 + pages.Count));
+                session.Db.Execute(
+                    "INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path) VALUES ($1,$2,$3,$4,$5)",
+                    Sql.Uuid(id), Sql.Uuid(parent), Sql.Text((100000 + pages.Count).ToString()), Sql.Text("main"), Sql.Text("/x" + (100000 + pages.Count)));
+            }
+            await session.CommitAsync(Ct);
+        }
+        async Task<(int Rows, int Steps, string[] Plan)> ReadAsync(Guid leaf)
+        {
+            await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+            var plan = read.Db.List("EXPLAIN QUERY PLAN " + SqliteContentStore.VisibilitySourcesSql, r => r.GetString(3), Sql.UuidArray([leaf])).ToArray();
+            Steps(read.Db);
+            read.Db.List(Marker, r => r.GetString(0));
+            var rows = (await read.Content.GetVisibilitySourcesAsync([leaf], Ct)).Count;
+            return (rows, Steps(read.Db).Values.Sum(), plan);
+        }
+
+        await SeedAsync(Small);
+        var leaf = pages[4];
+        var few = await ReadAsync(leaf);
+        await SeedAsync(Small * (Times - 1));
+        var many = await ReadAsync(leaf);
+        output.WriteLine($"{few.Rows} rows, {few.Steps} steps for {Small} pages; {many.Rows} rows, {many.Steps} steps for {Small * Times} pages");
+        Assert.Equal(few.Rows, many.Rows);
+        Assert.True(many.Steps <= 2 * few.Steps, $"{many.Steps} steps for {Small * Times} pages, {few.Steps} for {Small}");
+        Assert.DoesNotContain(few.Plan, step => step.Contains("SCAN e", StringComparison.Ordinal) || step.Contains("AUTOMATIC", StringComparison.Ordinal));
+        Assert.Contains(few.Plan, step => step.StartsWith("SEARCH e USING INDEX", StringComparison.Ordinal));
+        Assert.Contains(few.Plan, step => step.StartsWith("SEARCH p USING INDEX", StringComparison.Ordinal));
+    }
+
     /// <summary>The steps of each statement, for each way to move the pages.</summary>
     private static async Task<Dictionary<string, Dictionary<string, int>>> StepsAsync(int pages)
     {
