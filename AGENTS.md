@@ -743,6 +743,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   one quiet machine. `--save "label"` writes `docs/perf/history/` and `trend.md`; commit them with the change. `--project <folder>` measures a real site,
   whose results are never saved in the repository. The numbers inside .NET come from a startup hook (`scripts/perf/probe`). Ports 5217 to 5219
   (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
+- **Before every release, measure it on benchy** (`scripts/perf/release.sh <version>`; the `benchy` skill, `.claude/skills/benchy/SKILL.md`, says how and what
+  counts as worse): `perf.sh` on a small old machine kept for that, compared with the release before. Commit `docs/perf/releases`; `nuget.yml` publishes no
+  version without it, and tags the commit `v<version>` afterwards. `--try <commit>` measures a branch the same way.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
   compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last

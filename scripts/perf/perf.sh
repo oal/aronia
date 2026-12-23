@@ -63,7 +63,10 @@ cleanup() {
     sleep 1
   fi
   "$PERF_CONTAINER_CLI" rm -f -v "$PERF_CONTAINER-host" "$PERF_CONTAINER-pg" >/dev/null 2>&1
-  [[ "${PERF_KEEP:-0}" == 1 ]] || rm -rf "$PERF_WORK"/data-*
+  if [[ "${PERF_KEEP:-0}" != 1 ]] && ! rm -rf "$PERF_WORK"/data-* 2>/dev/null; then
+    # With docker the host's files are root's.
+    "$PERF_CONTAINER_CLI" run --rm -v "$PERF_WORK:/work" --entrypoint sh "${PERF_IMAGE:-mcr.microsoft.com/dotnet/aspnet:10.0}" -c 'rm -rf /work/data-*'
+  fi
   exit $status
 }
 trap cleanup EXIT INT TERM
@@ -88,6 +91,8 @@ if [[ -n "$PROJECT" ]]; then
 else
   PERF_DLL=Example.Razor.dll
   export PERF_BOOTSTRAP_DLL=Example.Cms.dll
+  # A release from before the Razor front end, published by release.sh: the CMS alone.
+  if [[ "${PERF_HEADLESS:-0}" == 1 ]]; then PERF_DLL=Example.Cms.dll; else unset PERF_HEADLESS; fi
   publish "$ROOT/samples/Example.Razor" "$PERF_APP"
   publish "$ROOT/samples/Example.Cms" "$PERF_BOOTSTRAP"
 fi
