@@ -196,6 +196,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
   actors) through `packages/admin/src/model/rights.ts`, never a limit rule of its own; People's limited grants are
   `pages/Grants.tsx`. `M21AFixTests` holds the verification fixes; `E2E_ONLY=m21b` runs its admin flow.
+- An operation reads and writes through `ctx.Session` only: one that waits for another connection of its own pool while it holds its own stops every
+  operation once as many run at once as the pool has connections (#427). The two tests that run every operation do so with one connection
+  (`OneOperationsConnection`), where such a wait fails with "The connection pool has been exhausted" (not for one they
+  only see refused, as the passkeys' are: #441).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
@@ -341,8 +345,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
   in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
   revision, so a plan step that gives a key away rewrites both. `SchemaPlannerTests`' random programs of renames, removals and reuse check every version, draft and document;
-  `ReusedFieldKeyTests` the surfaces. An enum member's key is the same (#352, `SchemaHistoryData.MembersTaken`, by field, since a field can move to another enum; `ReusedEnumMemberTests`), but nothing in a draft is moved for it afterwards. A removed component type's record stays (#419, `SchemaHistoryData.Removed`) until a type has its key or names it, which is refused where a value could be misread (`SchemaPlanner.PlanFormerTypes`; `LateComponentRenameTests`). Databases an earlier version left are put right once (`SchemaRepair`), drafts only where it is certain (`SchemaHistory.Repair`): a draft's `updated_at` doesn't say
-  what is under a key, since plans rewrite drafts and keep it. `HistoryBefore345` is that version's reading, for the tests' random programs; keep it unchanged.
+  `ReusedFieldKeyTests` the surfaces. An enum member's key is the same (#352, `SchemaHistoryData.MembersTaken`, by field, since a field can move to another enum; `ReusedEnumMemberTests`), but nothing in a draft is moved for it afterwards. A removed component type's record stays (#419, `SchemaHistoryData.Removed`) until a type has its key or names it, which is refused where a value could be misread (`SchemaPlanner.PlanFormerTypes`; `LateComponentRenameTests`). What nothing
+  stored can tell apart is refused, whatever is stored: a field renamed in the deploy that gives its key to another (`SchemaPlanner.ReusedAtOnce`), and plain object classes with different key histories that become one (`PlanMergedObjects`).
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.

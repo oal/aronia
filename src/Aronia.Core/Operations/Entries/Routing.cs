@@ -995,10 +995,13 @@ internal static class Routing
         }
 
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
-        // person wrote is compared as the path a visitor sent there asks for; a page's path is one already.
-        static string? Led(string? address) => address is not null && address.StartsWith('/') ? RequestedPath.AsGiven(address).Normalized : null;
+        // person wrote is compared as the path a visitor sent there asks for, resolved against where they were as a browser does (a
+        // backslash is a slash to it, and .NET throws on some addresses with two; the host stands for the site's own); a page's path is one already.
+        static string? Led(string? address, string from) =>
+            Uri.TryCreate(new Uri("https://site.invalid" + RequestedPath.OfServer(from, null).Written), address?.Replace('\\', '/'), out var url) && url.Host == "site.invalid"
+                ? RequestedPath.OfUrl(url).Normalized : null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var next = row.Location is { } written ? Led(written) : target; next is not null && seen.Add(next);)
+        for (var next = row.Location is { } written ? Led(written, prefix ? RouteRow.Join(path, "*") : path) : target; next is not null && seen.Add(next);)
         {
             if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
             {
@@ -1009,7 +1012,7 @@ internal static class Routing
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(next) : locale;
             var hop = await state.ManualRedirectAsync(site.Id, hopLocale, next, prefix: false, entry.Id, ct).ConfigureAwait(false);
-            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location)) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location), next) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);

@@ -57,7 +57,11 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
     }
 
     /// <summary>A site-only host doesn't stamp the database: it reads whose it is.</summary>
-    public Task RunSiteOnlyAsync(CancellationToken cancellationToken) => RefreshAsync(cancellationToken).AsTask();
+    public async Task RunSiteOnlyAsync(CancellationToken cancellationToken)
+    {
+        await using var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshAsync(read, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Whether outbound work may run now. While the database is restored the identity is read again (at most every few
@@ -90,13 +94,12 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
     }
 
     /// <summary>Reads the database's identity again (what <c>system.status</c> reports: another replica may have adopted it).</summary>
-    public async ValueTask RefreshAsync(CancellationToken cancellationToken)
+    public async ValueTask RefreshAsync(IStorageSession read, CancellationToken cancellationToken)
     {
         if (host is null)
         {
             return;
         }
-        await using var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
         if (await read.Platform.GetEnvironmentAsync(cancellationToken).ConfigureAwait(false) is { } stored)
         {
             Set(stored);

@@ -695,7 +695,8 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         try
         {
             var lagLimit = configuration.GetValue<TimeSpan?>("Aronia:Health:MaxOutboxLag") ?? TimeSpan.FromMinutes(10);
-            var consumers = await storage.EventLog.GetConsumersAsync(1, cancellationToken).ConfigureAwait(false);
+            await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+            var consumers = await session.Events.GetConsumersAsync(1, cancellationToken).ConfigureAwait(false);
             var now = clock.GetUtcNow();
             var lagging = consumers.Where(c => c.OldestPendingAt is { } oldest && now - oldest > lagLimit).Select(c => c.Name).ToList();
             var optional = advisory.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);

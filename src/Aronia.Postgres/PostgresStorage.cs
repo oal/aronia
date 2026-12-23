@@ -204,10 +204,11 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
 
     public IEventLog EventLog { get; }
 
-    public async ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(CancellationToken cancellationToken)
+    public async ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(IStorageSession session, CancellationToken cancellationToken)
     {
-        await using var command = _dataSource.CreateCommand(
-            "SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int + coalesce(nullif(current_setting('reserved_connections', true), '')::int, 0)");
+        await using var command = new NpgsqlCommand(
+            "SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int + coalesce(nullif(current_setting('reserved_connections', true), '')::int, 0)",
+            ((PostgresSession)session).Connection);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         // Outside the budget's pools: the wake-up listener, and the event consumers' claims.
@@ -313,8 +314,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) =>
         new(_migrator.IsMigratedAsync(cancellationToken));
 
-    public async ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken) =>
-        await _migrator.FindNewerAsync(cancellationToken).ConfigureAwait(false) is { } newer ? new StorageStatus("postgres", [newer]) : null;
+    public async ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken) =>
+        await _migrator.FindNewerAsync(((PostgresSession)session).Connection, cancellationToken).ConfigureAwait(false) is { } newer ? new StorageStatus("postgres", [newer]) : null;
 
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);
@@ -374,6 +375,8 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     private bool _completed;
 
     private bool _aborted;
+
+    public NpgsqlConnection Connection => connection;
 
     public async ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {

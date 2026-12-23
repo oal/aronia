@@ -206,7 +206,7 @@ public sealed record SyncAppliedPayload(string Source, string Direction, string 
 // Handlers
 // ---------------------------------------------------------------------------------------------------------------------
 
-internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions options, Hosting.EnvironmentState? environment = null, Operations.HostInfo? host = null)
+internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.EnvironmentState? environment = null, Operations.HostInfo? host = null)
     : IOperationHandler<GetSyncChanges, SyncChanges>
 {
     private const int EventPage = 1000;
@@ -239,7 +239,7 @@ internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions option
             }
             return new SyncChanges(self, ctx.Schema.Hash, op.Since, listed, SyncCursor.Format(since), false) { Scrubbed = scrub };
         }
-        if (!await storage.EventLog.KnowsAsync(since, ct).ConfigureAwait(false))
+        if (!await ctx.Session.Events.KnowsAsync(since, ct).ConfigureAwait(false))
         {
             throw SyncCursor.MovedSince(op.Since!);
         }
@@ -249,7 +249,7 @@ internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions option
         var more = false;
         while (!more)
         {
-            var events = await storage.EventLog.ReadAsync(next, EventPage, ct).ConfigureAwait(false);
+            var events = await ctx.Session.Events.ReadEventsAsync(next, EventPage, ct).ConfigureAwait(false);
             foreach (var logged in events)
             {
                 if (logged.Event.Type == EventTypes.ContentReset.Name && since != EventCursor.Start)

@@ -39,7 +39,7 @@ public sealed class WithheldResultTests
 
     private static readonly Actor Withholding = Person with { WithholdsPersonalData = true };
 
-    private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics());
+    private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics().WithSmallestBudget());
 
     /// <summary>An author whose email changed both in a changeset and in published content.</summary>
     private static async Task<(Guid Author, Guid Changeset)> ConflictAsync(AroniaTestHost host)
@@ -115,6 +115,7 @@ public sealed class WithheldResultTests
             }
         }
 
+        await using var held = await OneOperationsConnection.HoldAsync(host);
         var shown = new HashSet<string>(StringComparer.Ordinal);
         foreach (var operation in host.Services.GetRequiredService<OperationCatalog>().Operations.Where(o => o.Metadata.Examples.Count > 0))
         {

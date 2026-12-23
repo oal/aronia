@@ -1119,9 +1119,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of
   Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
-  rules here go by the decoded path, and for loops a path in `to` is read the same way (its query and fragment left out), while visitors
-  are sent to it as it was written. Control characters in an address (a line
-  break at its end) are left out when it is published, so `/x` to `/x` and a line break is a loop. Only the publish of the redirect is refused, an edit of a live one included: a
+  rules here go by the decoded path, and for loops a path in `to` is read the same way (its query and fragment left out),
+  resolved against `from` as a browser does it: from `/x`, `x`, `?page=2` and `/a/../x` all lead back to `/x`. Visitors are sent to it as it
+  was written, without control characters (a line break at its end) and the spaces around it. Only the publish of the redirect is refused, an edit of a live one included: a
   page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
   waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
   from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that

@@ -62,14 +62,14 @@ public interface IStorage
     /// <summary>Whether an exception is a statement cancelled by the Query API's <c>statement_timeout</c>.</summary>
     bool IsStatementTimeout(Exception exception) => false;
 
-    /// <summary>The most connections this process opens beside what the server takes (null where storage keeps no pools).</summary>
-    ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(CancellationToken cancellationToken) => ValueTask.FromResult<ConnectionBudget?>(null);
+    /// <summary>The most connections this process opens beside what the server takes, read by <paramref name="session"/> (null where storage keeps no pools).</summary>
+    ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(IStorageSession session, CancellationToken cancellationToken) => ValueTask.FromResult<ConnectionBudget?>(null);
 
     /// <summary>
     /// What the provider has to say about the health of its own database, for <c>system.status</c> and <c>aronia doctor</c>:
-    /// null where the operator watches the database server itself.
+    /// null where the operator watches the database server itself. A provider with a pool of connections reads with <paramref name="session"/>.
     /// </summary>
-    ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
+    ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
 
     /// <summary>The read model for the Query API, read outside the executor.</summary>
     IQueryStore Query { get; }
@@ -152,8 +152,8 @@ public interface ISchemaStore
 {
     /// <summary>Serialises schema changes across replicas for the rest of the transaction.</summary>
     /// <param name="waits">
-    /// Called when another session has the lock, before waiting for it. The wait has no limit of its own: a plan (or putting right what an earlier version of
-    /// Aronia misread, #345) takes as long as there is content to write.
+    /// Called when another session has the lock, before waiting for it. The wait has no limit of its own: a plan takes as long as there is content
+    /// to write.
     /// </param>
     ValueTask AcquireSchemaLockAsync(Action? waits, CancellationToken cancellationToken);
 
@@ -161,13 +161,10 @@ public interface ISchemaStore
 
     ValueTask<bool> HasRevisionAsync(string hash, CancellationToken cancellationToken);
 
-    /// <summary>Every applied revision in order; manifests (and histories) only when <paramref name="withManifests"/>, else empty strings.</summary>
-    ValueTask<IReadOnlyList<SchemaRevisionRow>> GetRevisionsAsync(bool withManifests, CancellationToken cancellationToken);
+    /// <summary>The manifest hash and number of every applied revision, in order.</summary>
+    ValueTask<IReadOnlyList<(string Hash, int Number)>> GetRevisionsAsync(CancellationToken cancellationToken);
 
     ValueTask InsertRevisionAsync(SchemaRevisionRow revision, CancellationToken cancellationToken);
-
-    /// <summary>Records a revision's key history again, completed from the manifests: one written by a version of Aronia that recorded less.</summary>
-    ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken cancellationToken);
 
     ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken cancellationToken);
 
@@ -1076,9 +1073,6 @@ public interface IContentStore
     /// <summary>Entries of the type whose published documents share a non-empty value of the field with another entry's, in one site and locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>A page of the entries of a type, deleted ones included, that have a draft in any layer, after <paramref name="after"/>, in id order.</summary>
-    ValueTask<IReadOnlyList<Guid>> GetEntriesWithDraftsAsync(string type, Guid? after, int limit, CancellationToken cancellationToken);
-
     /// <summary>
     /// The published values under some keys, as stored, of the published parts (the invariant parts, and the variants with
     /// <paramref name="variants"/>) of a page of active entries of a type after <paramref name="after"/>: an object of the keys the
@@ -1226,6 +1220,15 @@ public interface IEventStore
 
     /// <summary>Up to <paramref name="limit"/> events after <paramref name="after"/>, as consumers read them (finished transactions below the horizon).</summary>
     ValueTask<IReadOnlyList<LoggedEvent>> ReadEventsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
+
+    /// <summary><see cref="IEventLog.KnowsAsync"/>, for an operation, which waits for no other connection than its own.</summary>
+    ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every consumer with how far behind it is: the events it can't have read yet (counted up to
+    /// <paramref name="countLimit"/>) and when the oldest of them happened.
+    /// </summary>
+    ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken cancellationToken);
 
     /// <summary>An event by id (null once retention removed it).</summary>
     ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken cancellationToken);

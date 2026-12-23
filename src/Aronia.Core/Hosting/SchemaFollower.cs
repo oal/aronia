@@ -109,7 +109,7 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
         SchemaHistory history;
         try
         {
-            var (data, revisions, _) = await SchemaHistories.LoadAsync(store, latest, ct).ConfigureAwait(false);
+            var (data, revisions) = await SchemaHistories.LoadAsync(store, latest, ct).ConfigureAwait(false);
             history = new SchemaHistory(data, revisions);
         }
         catch (Exception ex) when (ex is JsonException or InvalidManifestException)

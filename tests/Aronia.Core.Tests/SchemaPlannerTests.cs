@@ -435,20 +435,8 @@ public sealed class SchemaPlannerTests
 
         // A field added under the pruned key in the deploy that renames the class doesn't take the old values.
         history = History(Holding("a:Link", "Link label note"), Holding("a:Link", "Link label"), Holding("a:Nav", "Nav label note"));
-        Assert.Equal(new Dictionary<string, int> { ["note"] = 3 }, history.ObjectValidFrom!["Nav"]);
-    }
-
-    [Fact]
-    public void The_key_history_of_two_classes_that_become_one_reads_no_key_as_the_wrong_field()
-    {
-        // 'text' was the caption in one and the title in the other, and 'note' was pruned from one alone.
-        var history = History(Holding("a:Link b:Card", "Link text note; Card text note"), Holding("a:Link b:Card", "Link caption<text more note; Card title<text note"),
-            Holding("a:Link b:Card", "Link caption; Card title note"), Holding("a:Nav b:Nav", "Nav caption title note"));
-
-        Assert.False(history.ObjectFields?.ContainsKey("Nav") ?? false);
-        Assert.Contains("text", history.ObjectPruned!["Nav"].Keys);
-        // The other's notes were its own all along.
-        Assert.False(history.ObjectValidFrom?.ContainsKey("Nav") ?? false);
+        var reading = Assert.Single(history.ObjectTaken!["Nav"]["note"]);
+        Assert.Equal((3, 0), (reading.Until, reading.Fields.Count));
     }
 
     /// <summary>
@@ -955,360 +943,6 @@ public sealed class SchemaPlannerTests
         }
     }
 
-    /// <summary>
-    /// Databases that versions of Aronia before #345 have run on: they recorded the key history (<see cref="HistoryBefore345"/>), read and published through it,
-    /// in every other seed after a newer one had completed the history and was rolled back. What the history says once it is completed changes
-    /// nothing they read right, and only ever to the value the field had.
-    /// </summary>
-    [Fact]
-    public void A_completed_history_changes_no_value_that_an_earlier_version_read_right()
-    {
-        string[] keys = ["p", "q", "r", "s", "t"];
-        var healed = 0;
-        for (var seed = 0; seed < 1000; seed++)
-        {
-            var random = new Random(seed);
-            var fields = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
-            // The field a field was added with a copy of: its values are right in it too.
-            var copies = new HashSet<(int Id, int Of, string Key)>();
-            var next = 2;
-            var (rows, revisions, versions, log) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new List<(JsonObject Data, string Hash)>(), new List<string>());
-            var keysOf = new Dictionary<string, Dictionary<int, string>>();
-            ContentSchema? previous = null;
-            var recorded = new SchemaHistoryData();
-            var written = 0;
-            for (var revision = 1; revision <= 7; revision++)
-            {
-                if (revision > 1)
-                {
-                    fields = NextModel(random, keys, fields, copies, ref next);
-                }
-                var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
-                log.Add(spec);
-                var model = Hashed($"{spec} o:Link", revision, $"Link {spec}");
-                recorded = HistoryBefore345.Fold(recorded, previous, model, revision);
-                revisions[model.Hash] = revision;
-                rows.Add(Row(model, revision, recorded));
-                if (seed % 2 == 1 && random.Next(5) == 0)
-                {
-                    rows[^1] = Row(model, revision, SchemaHistories.Complete(rows));
-                    recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
-                }
-                previous = model;
-                keysOf[model.Hash] = fields.ToDictionary(f => f.Id, f => f.Key);
-                var type = model.FindType("article")!;
-                var earlier = new HistoryBefore345(recorded, revisions);
-                // Some are published again: what was read of a field is its own from then on, whatever it was.
-                for (var i = 0; i < versions.Count; i++)
-                {
-                    if (random.Next(6) == 0)
-                    {
-                        var again = earlier.Read(type, versions[i].Data, versions[i].Hash);
-                        foreach (var values in new[] { again, again["o"] as JsonObject })
-                        {
-                            foreach (var field in fields.Where(f => values?[f.Key] is not null))
-                            {
-                                values![field.Key] = $"{field.Id}@{written++}";
-                            }
-                        }
-                        versions[i] = (again, model.Hash);
-                    }
-                }
-                JsonObject Values() => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)$"{f.Id}@{written++}")));
-                var data = Values();
-                data["o"] = Values();
-                versions.Add((data, model.Hash));
-
-                var code = model.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
-                var read = code.FindType("article")!;
-                foreach (var version in versions)
-                {
-                    var (old, now) = (earlier.Read(type, version.Data, version.Hash), read.Upgrade(code.History.Rekey(read, version.Data, version.Hash)));
-                    foreach (var field in fields)
-                    {
-                        // What was stored as the field's own, under the key it had then.
-                        var its = keysOf[version.Hash].GetValueOrDefault(field.Id, "");
-                        foreach (var (was, then, own, nested) in new[]
-                        {
-                            ((string?)old[field.Key], (string?)now[field.Key], (string?)version.Data[its], false),
-                            ((string?)old["o"]?[field.Key], (string?)now["o"]?[field.Key], (string?)version.Data["o"]?[its], true),
-                        })
-                        {
-                            // What the field with an id had in the version.
-                            bool Has(int id, string? value) => value is not null && (string?)(nested ? version.Data["o"] : version.Data)?[keysOf[version.Hash].GetValueOrDefault(id, "")] == value;
-                            bool Of(string? value, int id) => value?.StartsWith($"{id}@", StringComparison.Ordinal) == true;
-                            var right = Of(was, field.Id) || !keysOf[version.Hash].ContainsKey(field.Id) && copies.Any(c => c.Id == field.Id && Has(c.Of, was) && (!nested || keysOf[version.Hash][c.Of] == c.Key));
-                            healed += was is null && then is not null ? 1 : 0;
-                            // A copy: an entry's own field had it while its attribute stayed, one inside an object only once the other field had left the key.
-                            var copied = copies.Any(c => c.Id == field.Id && Has(c.Of, then) && (nested ? !fields.Any(f => f.Key == c.Key && f.Id == c.Of) : field.From.Contains(c.Key)));
-                            // What was missing or another field's may become what was stored as this one's.
-                            Assert.True(was == then || (then == own && !right) || (copied && !right),
-                                $"Seed {seed}: '{(nested ? "o." : "")}{field.Key}' of {version.Data.ToJsonString()} from {version.Hash} was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
-                                $"(it is field {field.Id}{string.Concat(copies.Where(c => c.Id == field.Id).Select(c => $", a copy of {c.Of}"))}). Models: {string.Join(" / ", log)}");
-                        }
-                    }
-                }
-            }
-        }
-        Assert.True(healed > 1000, $"Only {healed} values were read otherwise.");
-    }
-
-    /// <summary>
-    /// Drafts of such databases, edited now and then, in every other seed after a newer version had put them right and was rolled back. A plan of an earlier version
-    /// that rewrote drafts kept the time they were last edited, so a value under a key can be another field's than its age says. What is changed becomes what
-    /// the field was last given; nothing that version read right is changed, and nothing a person emptied comes back.
-    /// </summary>
-    [Fact]
-    public void Drafts_an_earlier_version_left_are_changed_only_where_it_is_certain()
-    {
-        string[] keys = ["p", "q", "r", "s", "t"];
-        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var healed = 0;
-        for (var seed = 0; seed < 1000; seed++)
-        {
-            var random = new Random(seed);
-            var fields = new List<(int Id, string Key, string[] From)> { (0, "p", []), (1, "q", []) };
-            var (copies, copied) = (new HashSet<(int Id, int Of, string Key)>(), new HashSet<(int Id, int Of, string Key)>());
-            var (next, written) = (2, 0);
-            var (rows, revisions, log, appliedAt) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new List<string>(), new Dictionary<int, DateTimeOffset>());
-            var versions = new Dictionary<Guid, VersionRow>();
-            // With what each field was last given, in the entry's own fields and in its object's.
-            var drafts = new List<(DraftRow Draft, Dictionary<int, string?>[] Given)>();
-            ContentSchema? previous = null;
-            var recorded = new SchemaHistoryData();
-            for (var revision = 1; revision <= 7; revision++)
-            {
-                var had = fields;
-                if (revision > 1)
-                {
-                    fields = NextModel(random, keys, fields, copies, ref next);
-                    copied.UnionWith(copies);
-                }
-                var spec = string.Join(' ', fields.Select(f => f.Key + (f.From.Length > 0 ? "<" + string.Join('|', f.From) : "")));
-                log.Add(spec);
-                var model = Hashed($"{spec} o:Link", revision, $"Link {spec}");
-                recorded = HistoryBefore345.Fold(recorded, previous, model, revision);
-                revisions[model.Hash] = revision;
-                appliedAt[revision] = start.AddHours(revision);
-                rows.Add(Row(model, revision, recorded));
-                previous = model;
-                var type = model.FindType("article")!;
-                var earlier = new HistoryBefore345(recorded, revisions);
-                // A plan that removes an attribute or a field rewrites the drafts; that any other may makes no difference to the rule.
-                if (random.Next(3) == 0 || had.Any(h => !fields.Any(f => f.Id == h.Id)))
-                {
-                    drafts = [.. drafts.Select(d => (d.Draft with { Data = earlier.ReadDraft(type, d.Draft.Data) }, d.Given))];
-                }
-                for (var i = 0; i < drafts.Count; i++)
-                {
-                    if (random.Next(4) == 0)
-                    {
-                        drafts[i] = (Edited(earlier.ReadOver(type, versions[drafts[i].Draft.EntryId], drafts[i].Draft), drafts[i].Draft, drafts[i].Given), drafts[i].Given);
-                    }
-                }
-                var given = new[] { new Dictionary<int, string?>(), new Dictionary<int, string?>() };
-                JsonObject Values(int place) => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)(given[place][f.Id] = $"{f.Id}@{written++}"))));
-                var data = Values(0);
-                data["o"] = Values(1);
-                var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, data, null, model.Hash, [], null, Aronia.Operations.Actor.System.ToRef(), appliedAt[revision]);
-                versions[version.Id] = version;
-                // As it was published, or edited.
-                // The version it is based on goes for its entry's id here.
-                var draft = new DraftRow(version.Id, "", null, 1, (JsonObject)data.DeepClone(), null, [], [], [], Aronia.Operations.Actor.System.ToRef(), appliedAt[revision].AddMinutes(30))
-                {
-                    Bases = new JsonObject(fields.Select(f => f.Key).Append("o").Select(k => KeyValuePair.Create(k, (JsonNode?)version.Id.ToString()))),
-                };
-                drafts.Add((random.Next(2) == 0 ? draft : Edited(data, draft, given), given));
-
-                var code = model.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
-                var read = code.FindType("article")!;
-                var repaired = drafts.Select(d => code.History.Repair(read, d.Draft, new CompletedHistory(appliedAt, recorded), versions)).ToList();
-                foreach (var ((stored, last), now) in drafts.Zip(repaired))
-                {
-                    var (based, mended) = (versions[stored.EntryId], Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(read, now));
-                    // What the entry is read as: the changed fields over the version.
-                    var (old, reads) = (earlier.ReadOver(type, based, stored),
-                        read.Upgrade(Aronia.Content.Drafts.Overlay(code.History.Rekey(read, based.Data, based.SchemaHash), mended.Data, mended.ChangedFields)));
-                    foreach (var (field, place) in fields.SelectMany(f => new[] { (f, 0), (f, 1) }))
-                    {
-                        var (was, then) = place == 0 ? ((string?)old[field.Key], (string?)reads[field.Key]) : ((string?)old["o"]?[field.Key], (string?)reads["o"]?[field.Key]);
-                        var its = last[place].GetValueOrDefault(field.Id);
-                        var right = was?.StartsWith($"{field.Id}@", StringComparison.Ordinal) == true || (was is null && last[place].ContainsKey(field.Id) && its is null);
-                        // One that started with a copy has what the other had then, which can have been a copy too.
-                        var others = Sources(field.Id).Any(of => then?.StartsWith($"{of}@", StringComparison.Ordinal) == true);
-                        var copy = others && !last[place].ContainsKey(field.Id);
-                        // It had another's, which that one has got back: it reads what an earlier version left under its own earlier key.
-                        var moved = was is not null && fields.Any(f => (string?)(place == 0 ? reads : reads["o"])![f.Key] == was);
-                        // The version has its own, where nothing or another's was read: the draft doesn't say the field changed.
-                        var published = others || then?.StartsWith($"{field.Id}@", StringComparison.Ordinal) == true;
-                        healed += was != then && then is not null && then == its ? 1 : 0;
-                        Assert.True(was == then || (last[place].ContainsKey(field.Id) && then == its) || (!right && (then is null || copy || moved)) || (published && (was is null || !right)),
-                            $"Seed {seed}: '{(place == 1 ? "o." : "")}{field.Key}' of a draft edited at {stored.UpdatedAt:HH:mm}, {stored.Data.ToJsonString()} with {string.Join(",", stored.ChangedFields)} changed of " +
-                            $"{based.Data.ToJsonString()} (revision {revisions[based.SchemaHash]}), was read as {was ?? "empty"}, and is now {then ?? "empty"} " +
-                            $"{now.Data.ToJsonString()} with {string.Join(",", now.ChangedFields)} changed, {code.History.Serialize()} (field {field.Id} was last given {(last[place].ContainsKey(field.Id) ? its ?? "nothing, on purpose" : "nothing")}). Models, an hour apart: {string.Join(" / ", log)}");
-                    }
-                }
-                if (seed % 2 == 1 && random.Next(5) == 0)
-                {
-                    rows[^1] = Row(model, revision, SchemaHistories.Complete(rows));
-                    recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
-                    drafts = [.. drafts.Zip(repaired, (d, now) => (Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(read, now) is var its ? its with { Data = read.Upgrade(its.Data) } : now, d.Given))];
-                }
-
-                IEnumerable<int> Sources(int id) => copied.Where(c => c.Id == id).SelectMany(c => Sources(c.Of).Append(c.Of));
-
-                DraftRow Edited(JsonObject view, DraftRow edited, Dictionary<int, string?>[] last)
-                {
-                    foreach (var (place, values) in new[] { (0, view), (1, view["o"] as JsonObject) })
-                    {
-                        foreach (var field in fields.Where(_ => values is not null && random.Next(3) == 0))
-                        {
-                            values![field.Key] = last[place][field.Id] = random.Next(3) == 0 ? null : $"{field.Id}@{written++}";
-                        }
-                    }
-                    var published = versions[edited.EntryId];
-                    var changed = Aronia.Content.Drafts.ChangedFields(type, view, earlier.Read(type, published.Data, published.SchemaHash));
-                    return edited with
-                    {
-                        Data = view,
-                        ChangedFields = changed,
-                        Bases = new JsonObject(changed.Select(f => KeyValuePair.Create(f, (JsonNode?)published.Id.ToString()))),
-                        UpdatedAt = appliedAt[revision].AddMinutes(30),
-                    };
-                }
-            }
-        }
-        Assert.True(healed > 500, $"Only {healed} values were put right.");
-    }
-
-    /// <summary>
-    /// What an earlier version left in a draft, model by model: a value that another field's rename put under the key, and one emptied since, are as they should be, whatever
-    /// the draft's age and the version it is based on say; an entry's own fields and those of its object alike.
-    /// </summary>
-    [Theory]
-    // A plan moved 's' to 'p' after the draft's last edit, with what the renamed field held kept, or emptied.
-    [InlineData("p s / q<p s / q p<s", """{ "q": "Q2", "p": "S2" }""", 2, false)]
-    [InlineData("p s / q<p s / q p<s", """{ "q": null, "p": "S2" }""", 2, false)]
-    // The same text as the version has under the key.
-    [InlineData("p s / q<p s / q p<s", """{ "q": null, "p": "P1" }""", 2, false)]
-    // It may be from before the rename too, or another plan may have moved it there since.
-    [InlineData("p s / q<p s / q<p p<s", """{ "q": null, "p": "P2" }""", 1, false)]
-    // Written since, with the renamed field emptied.
-    [InlineData("p s / q<p s / q<p p s", """{ "q": null, "p": "P1", "s": "S1" }""", 4, false)]
-    // From before the rename: as it was, and as a plan that removed the attribute left it.
-    [InlineData("p s / q<p s / q<p p s", """{ "p": "P2", "s": "S1" }""", 1, true)]
-    [InlineData("p s / q<p s / q p s", """{ "q": null, "p": "P2", "s": "S1" }""", 1, true)]
-    public void A_draft_is_put_right_only_when_nothing_else_can_have_come_under_the_key(string models, string held, int editedAfter, bool moves)
-    {
-        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var (rows, revisions, recorded, previous) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new SchemaHistoryData(), (ContentSchema?)null);
-        foreach (var spec in models.Split(" / "))
-        {
-            var model = Hashed($"{spec} o:Link", rows.Count + 1, $"Link {spec}");
-            recorded = HistoryBefore345.Fold(recorded, previous, model, rows.Count + 1);
-            revisions[model.Hash] = rows.Count + 1;
-            rows.Add(Row(model, rows.Count + 1, recorded));
-            previous = model;
-        }
-        var code = previous!.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
-        static JsonObject Both(string json) { var data = JsonNode.Parse(json)!.AsObject(); data["o"] = data.DeepClone(); return data; }
-        var version = new VersionRow(Guid.NewGuid(), Guid.Empty, "", 1, VersionRow.Published, Both("""{ "p": "P1", "s": "S1" }"""), null, rows[0].Hash, [], null, Aronia.Operations.Actor.System.ToRef(), start);
-        var id = version.Id.ToString();
-        // An edit names the fields it changed by their keys in the model it was made in, and a plan that rewrites the draft leaves those.
-        List<string> changed = [.. models.Split(" / ")[Math.Min(editedAfter, rows.Count) - 1].Split(' ').Select(f => f.Split('<')[0]), "o"];
-        var draft = new DraftRow(Guid.Empty, "", null, 1, Both(held), null, changed, new JsonObject(changed.Select(k => KeyValuePair.Create(k, (JsonNode?)id))), [], Aronia.Operations.Actor.System.ToRef(), start.AddHours(editedAfter).AddMinutes(30));
-
-        var now = code.History.Repair(code.FindType("article")!, draft, new CompletedHistory(rows.ToDictionary(r => r.Number, r => start.AddHours(r.Number)), recorded), new Dictionary<Guid, VersionRow> { [version.Id] = version });
-
-        // As the entry is read, with the draft over the version it is based on.
-        var (type, was) = (code.FindType("article")!, new HistoryBefore345(recorded, revisions).ReadOver(code.FindType("article")!, version, draft));
-        var its = Aronia.Operations.Entries.EntryLoader.WithCurrentKeys(type, now);
-        var reads = type.Upgrade(Aronia.Content.Drafts.Overlay(code.History.Rekey(type, version.Data, version.SchemaHash), its.Data, its.ChangedFields));
-        foreach (var (old, values) in new[] { (was, reads), (was["o"]!.AsObject(), reads["o"]!.AsObject()) })
-        {
-            Assert.Equal(moves ? ("P2", null) : ((string?)old["q"], (string?)old["p"]), ((string?)values["q"], (string?)values["p"]));
-        }
-    }
-
-    /// <summary>A later model: fields renamed, removed, added, or added with a copy of another's values, with their attributes kept or not.</summary>
-    private static List<(int Id, string Key, string[] From)> NextModel(Random random, string[] keys, List<(int Id, string Key, string[] From)> fields, HashSet<(int Id, int Of, string Key)> copies, ref int next)
-    {
-        var before = fields.Select(f => f.Key).ToHashSet();
-        var now = new List<(int Id, string Key, string[] From)>();
-        string? Free() => keys.Where(k => !before.Contains(k) && now.All(f => f.Key != k)).OrderBy(_ => random.Next()).FirstOrDefault();
-        foreach (var field in fields)
-        {
-            var from = random.Next(3) == 0 ? [] : field.From;
-            switch (random.Next(12))
-            {
-                case 0 or 1 or 2 when Free() is { } key:
-                    now.Add((field.Id, key, [field.Key, .. from.Where(k => k != key)]));
-                    break;
-                case 3 or 4 when fields.Count > 1:
-                    break;
-                case 5 when Free() is { } copy:
-                    // Renamed and its key used again at once, or a new field that starts as a copy.
-                    now.Add(field with { From = from });
-                    copies.Add((next, field.Id, field.Key));
-                    now.Add((next++, copy, [field.Key]));
-                    break;
-                default:
-                    now.Add(field with { From = from });
-                    break;
-            }
-        }
-        if (random.Next(2) == 0 && Free() is { } added)
-        {
-            now.Add((next++, added, []));
-        }
-        if (now.Count == 0)
-        {
-            now.Add(fields[0]);
-        }
-        // It is one only as long as the attribute that made it stays.
-        copies.RemoveWhere(c => !now.Any(f => f.Id == c.Id && f.From.Contains(c.Key)));
-        return now;
-    }
-
-    /// <summary>
-    /// Keys that went round (#345): a version of Aronia before it read what is stored now right, though the history it recorded has the key as pruned. So
-    /// does one that applies a new model after a newer version, which had completed the history, was rolled back.
-    /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_field_renamed_to_a_pruned_key_keeps_what_an_earlier_version_published(bool rolledBack)
-    {
-        var (rows, revisions, recorded) = (new List<SchemaRevisionRow>(), new Dictionary<string, int>(), new SchemaHistoryData());
-        ContentSchema? previous = null;
-        foreach (var spec in new[] { "blurb teaser", "blurb", "teaser<blurb", "lede<teaser", "lede<teaser extra" })
-        {
-            var model = Hashed(spec, rows.Count + 1);
-            recorded = HistoryBefore345.Fold(recorded, previous, model, rows.Count + 1);
-            revisions[model.Hash] = rows.Count + 1;
-            rows.Add(Row(model, rows.Count + 1, recorded));
-            if (rolledBack && rows.Count == 4)
-            {
-                rows[^1] = Row(model, 4, SchemaHistories.Complete(rows));
-                recorded = SchemaHistory.Parse(rows[^1].HistoryJson) with { Taken = null, ObjectTaken = null, TypesTaken = null };
-            }
-            previous = model;
-        }
-        var code = previous!.With(new SchemaHistory(SchemaHistories.Complete(rows), revisions));
-        var type = code.FindType("article")!;
-
-        // The first is read as the pruned field's by the earlier version, and heals.
-        foreach (var (revision, stored, was, now) in new[]
-        {
-            (1, """{ "blurb": "one", "teaser": "gone" }""", "gone", "one"), (3, """{ "teaser": "two" }""", "two", "two"), (4, """{ "lede": "three" }""", "three", "three"),
-        })
-        {
-            var data = JsonNode.Parse(stored)!.AsObject();
-            Assert.Equal(was, (string?)new HistoryBefore345(recorded, revisions).Read(type, data, $"sha256:{revision}")["lede"]);
-            Assert.Equal(now, (string?)type.Upgrade(code.History.Rekey(type, data, $"sha256:{revision}"))["lede"]);
-        }
-    }
-
     private static ContentSchema Hashed(string spec, int revision, string link = "Link url")
     {
         var manifest = JsonNode.Parse(Holding(spec, link).Json)!;
@@ -1316,95 +950,46 @@ public sealed class SchemaPlannerTests
         return ContentSchema.Parse(manifest.ToJsonString());
     }
 
-    /// <summary>A revision with the history that was recorded with it, which goes through storage.</summary>
-    private static SchemaRevisionRow Row(ContentSchema model, int number, SchemaHistoryData history) =>
-        new(Guid.Empty, number, model.Hash, model.Json, "", default, Aronia.Operations.Actor.System.ToRef()) { HistoryJson = new SchemaHistory(history, new Dictionary<string, int>()).Serialize() };
-
-    /// <summary>What a plan says of a key that goes to another field: whose the stored values are, and what to do where nothing tells (#345).</summary>
+    /// <summary>What a plan says of a key that goes to another field: whose the stored values are (#345).</summary>
     [Theory]
-    [InlineData("p -> q<p", "q<p p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q': values stored under it before this stay that field's, and drafts move to 'q'", true)]
-    [InlineData("p -> q<p", "q p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q'", true)]
-    [InlineData("p -> q<p", "p r<q", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'r'", true)]
-    [InlineData("p s -> q<p s", "q p<s", SchemaStepKind.Rename, "p", "'p' was an earlier key of 'q'", true)]
-    // At once: both keep the values, unless they can't be the renamed one's.
-    [InlineData("p", "q<p p", SchemaStepKind.AddField, "q", "starts with a copy of the values of 'p'", true)]
-    [InlineData("p", "q=enum<p p", SchemaStepKind.AddField, "q", "", true)]
-    [InlineData("p", "q<p p=enum", SchemaStepKind.Unsupported, "p", "if 'q' is that field renamed, deploy the rename first and add the new 'p' in a later deploy", false)]
-    public void A_plan_says_whose_the_values_under_a_key_used_again_are(string revisions, string now, SchemaStepKind kind, string key, string says, bool applies)
+    [InlineData("p -> q<p", "q<p p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q': values stored under it before this stay that field's, and drafts move to 'q'")]
+    [InlineData("p -> q<p", "q p", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'q'")]
+    [InlineData("p -> q<p", "p r<q", SchemaStepKind.AddField, "p", "'p' was an earlier key of 'r'")]
+    [InlineData("p s -> q<p s", "q p<s", SchemaStepKind.Rename, "p", "'p' was an earlier key of 'q'")]
+    public void A_plan_says_whose_the_values_under_a_key_used_again_are(string revisions, string now, SchemaStepKind kind, string key, string says)
     {
         var models = revisions.Split(" -> ").Append(now).Select(f => Holding($"{f} o:Link", $"Link {f}")).ToArray();
         models[^2].AttachHistory(new SchemaHistory(History(models[..^1]), new Dictionary<string, int>()));
 
         var plan = SchemaPlanner.Plan(models[^2], models[^1]);
 
-        Assert.Equal(applies, plan.CanApply);
+        Assert.True(plan.CanApply);
         Assert.DoesNotContain(plan.Steps, s => s.Destructive);
-        var own = Assert.Single(plan.Steps, s => s.Type == "article" && s.Field == key && s.Kind == kind);
-        Assert.Contains(says.Length > 0 ? says : "it starts empty: 'p', which it names with [RenamedFrom], is still a field", own.Description, StringComparison.Ordinal);
-        if (says.Length > 0)
+        foreach (var step in new[] { Assert.Single(plan.Steps, s => s.Type == "article" && s.Field == key && s.Kind == kind), Assert.Single(plan.Steps, s => s.Object == "Link" && s.Field == key && s.Kind == kind) })
         {
-            var step = Assert.Single(plan.Steps, s => s.Object == "Link" && s.Field == key && s.Kind == kind);
             Assert.Contains(says, step.Description, StringComparison.Ordinal);
-            Assert.All(applies ? [own, step] : Array.Empty<SchemaStep>(), s => Assert.Contains(s.Actions, a => a.Kind == SchemaActionKind.RewriteDrafts));
+            Assert.Contains(step.Actions, a => a.Kind == SchemaActionKind.RewriteDrafts);
         }
     }
 
-    /// <summary>
-    /// A field that starts with a copy of another's values: where the other has a rule about who gets them or changes them that the copy doesn't keep,
-    /// adding it is confirmed, as taking the rule away is.
-    /// </summary>
+    /// <summary>A field renamed in the deploy that gives its key to another field: nothing stored says which of the two a value is of.</summary>
     [Theory]
-    [InlineData("""{ "visibility": ["members"] }""", "{}", "who reads them goes from readers in members to every reader")]
-    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["members", "press"] }""", "who reads them goes from readers in members to readers in members or press")]
-    [InlineData("""{ "visibility": ["nobody"] }""", """{ "visibility": ["members"] }""", "who reads them goes from no reader (authoring only) to readers in members")]
-    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["members"] }""", null)]
-    [InlineData("""{ "visibility": ["members"] }""", """{ "visibility": ["nobody"] }""", null)]
-    [InlineData("{}", """{ "visibility": ["members"], "personalData": true, "requiresPermission": "staff" }""", null)]
-    [InlineData("""{ "personalData": true }""", "{}", "they are no longer marked as personal data")]
-    [InlineData("""{ "requiresPermission": "staff" }""", "{}", "changing them no longer takes the permission staff")]
-    [InlineData("""{ "requiresPermission": "staff" }""", """{ "requiresPermission": "editor" }""", "changing them no longer takes the permission staff")]
-    public void A_copy_of_values_more_people_would_get_is_confirmed(string source, string copy, string? widens)
+    [InlineData("p", "q<p p")]
+    [InlineData("p", "q=enum<p p")]
+    [InlineData("p", "q<p p=enum")]
+    [InlineData("p s", "q<p p<s")]
+    public void A_field_renamed_as_its_key_goes_to_another_is_refused(string before, string now)
     {
-        // In both ways the plan can say it: the new field beside the other, and the other's key used again as it is renamed.
-        foreach (var renamed in new[] { false, true })
+        var (applied, code) = (Holding($"{before} o:Link", $"Link {before}"), Holding($"{now} o:Link", $"Link {now}"));
+
+        var plan = SchemaPlanner.Plan(applied, code);
+
+        Assert.False(plan.CanApply);
+        foreach (var (path, step) in new[] { ("article", Assert.Single(plan.Steps, s => s is { Type: "article", Field: "q", Supported: false })), ("Link", Assert.Single(plan.Steps, s => s is { Object: "Link", Field: "q", Supported: false })) })
         {
-            var before = With("p", ("p", source));
-            var after = renamed ? With("q<p p", ("q", source), ("p", copy)) : With("q<p p", ("q", copy), ("p", source));
-
-            var plan = SchemaPlanner.Plan(before, after);
-
-            // Who reads a value is a rule of an entry type's own fields only.
-            foreach (var step in plan.Steps.Where(s => s.Kind == SchemaStepKind.AddField && s.Field == "q" && (s.Type == "article" || !source.Contains("visibility", StringComparison.Ordinal))))
-            {
-                Assert.Equal(widens is not null, step.Destructive);
-                Assert.Equal(widens is null && step.Type is not null, step.ExpandCompatible);
-                if (widens is not null)
-                {
-                    Assert.Contains(widens, step.Description, StringComparison.Ordinal);
-                    Assert.Contains("confirm it with allowDestructive", step.Description, StringComparison.Ordinal);
-                }
-            }
-            Assert.Single(plan.Steps, s => s.Kind == SchemaStepKind.AddField && s.Type == "article" && s.Field == "q");
-            Assert.Single(plan.Steps, s => s.Kind == SchemaStepKind.AddField && s.Object == "Link" && s.Field == "q");
-            Assert.Equal(widens is null, plan.CanApply);
-        }
-
-        static ContentSchema With(string spec, params (string Key, string Rules)[] rules)
-        {
-            var manifest = JsonNode.Parse(Holding($"{spec} o:Link", $"Link {spec}").Json)!;
-            manifest["visibilityGroups"] = new JsonArray([.. new[] { "members", "press" }.Select(g => new JsonObject { ["key"] = g, ["name"] = g })]);
-            var sets = new[] { manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!, manifest["objects"]![0]! };
-            foreach (var (set, own) in sets.Zip([true, false]))
-            {
-                foreach (var (key, json) in rules)
-                {
-                    foreach (var (name, value) in JsonNode.Parse(json)!.AsObject().Where(r => own || r.Key != "visibility"))
-                    {
-                        set["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)![name] = value?.DeepClone();
-                    }
-                }
-            }
-            return ContentSchema.Parse(manifest.ToJsonString());
+            Assert.Equal((SchemaStepKind.Unsupported, false, false), (step.Kind, step.ConsumerSafe, step.ExpandCompatible));
+            Assert.Equal($"Rename '{path}.p' to 'q' and use the key 'p' for another field in the same deploy: nothing stored says which of the two a value is of (deploy the rename first, and add the new 'p' " +
+                "in a later deploy; or, if 'p' is still the same field, take [RenamedFrom(\"p\")] off 'q')", step.Description);
         }
     }
 
@@ -1419,29 +1004,33 @@ public sealed class SchemaPlannerTests
         return (SchemaPlanner.Plan(applied, code), applied, code);
     }
 
+    /// <summary>Two object classes that read a stored key differently, now or before: which of them a value is of is stored nowhere, so they don't become one.</summary>
     [Theory]
     // An earlier key of a field in one is a field in the other, whether the attribute is still there or not.
-    [InlineData("Link label; Card label -> Link label; Card caption<label", "Nav label caption", "label", "Card",
-        "the stored key 'label' is the field 'Link.label' and an earlier key of 'Card.caption', and 'Nav' would read every value stored under it as 'label' (keep 'Card' on")]
-    [InlineData("Link label; Card label -> Link label; Card caption<label -> Link label; Card caption", "Nav label caption", "label", "Card", "an earlier key of 'Card.caption'")]
+    [InlineData("Link label; Card label -> Link label; Card caption<label", "Nav label caption", "label")]
+    [InlineData("Link label; Card label -> Link label; Card caption<label -> Link label; Card caption", "Nav label caption", "label")]
     // An earlier key of two fields, one of which the class still names, or neither.
-    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y<x z", "x", "Card", "an earlier key of 'Link.y' and an earlier key of 'Card.z', and 'Nav' would read every value stored under it as 'y'")]
-    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y z", "x", "Link Card", "would drop every value stored under it")]
+    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y<x z", "x")]
+    [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y z", "x")]
+    // Two fields of the one class name it, in either order.
+    [InlineData("Link label; Card label -> Link text<label; Card label", "Nav text<label caption<label", "label")]
+    [InlineData("Link label; Card label -> Link text<label; Card label", "Nav caption<label text<label", "label")]
     // Removed from one, a field in the other; removed and added again in one, always a field in the other.
-    [InlineData("Link label note; Card label note -> Link label note; Card label", "Nav label note", "note", "Card", "the field 'Link.note' and a removed field of 'Card'")]
-    [InlineData("Link note; Card label note -> Link note; Card label -> Link note; Card label note", "Nav label note", "note", "Card", "the field 'Card.note' (since revision 3)")]
+    [InlineData("Link label note; Card label note -> Link label note; Card label", "Nav label note", "note")]
+    [InlineData("Link note; Card label note -> Link note; Card label -> Link note; Card label note", "Nav label note", "note")]
     // Removed from one by the merge itself, an earlier key in the other.
-    [InlineData("Link x y; Card x -> Link x y; Card y<x -> Link x y; Card y", "Nav y", "x", "Link", "would read every value stored under it as 'y'")]
-    // The class that keeps its name is the one misread: the other stays apart.
-    [InlineData("Link note label; Card note label -> Link label; Card note label", "Link note label", "note", "Link", "(keep 'Card' on")]
-    public void Two_plain_object_classes_that_read_a_key_differently_do_not_become_one(string revisions, string merged, string key, string misread, string says)
+    [InlineData("Link x y; Card x -> Link x y; Card y<x -> Link x y; Card y", "Nav y", "x")]
+    // One of the classes keeps its name.
+    [InlineData("Link note label; Card note label -> Link label; Card note label", "Link note label", "note")]
+    public void Two_plain_object_classes_that_read_a_key_differently_do_not_become_one(string revisions, string merged, string key)
     {
         var (plan, _, _) = Merge(revisions, merged);
 
         var step = Assert.Single(plan.Steps, s => !s.Supported);
-        Assert.Equal((SchemaStepKind.Unsupported, merged.Split(' ')[0], key), (step.Kind, step.Object, step.Field));
-        Assert.Equal((SchemaCheck.MergedObjects, misread), (step.Check, string.Join(' ', step.StoredObjects)));
-        Assert.Contains(says, step.Description, StringComparison.Ordinal);
+        var name = merged.Split(' ')[0];
+        Assert.Equal((SchemaStepKind.Unsupported, name), (step.Kind, step.Object));
+        Assert.Equal($"Make the object types 'Link' and 'Card' one, '{name}': the stored key '{key}' isn't the same in each of them (renamed, removed or used again in one), and nothing stored says which of them " +
+            $"a value is of (keep them apart, add new fields of type '{name}', migrate the content with a content migration, then retire the old fields)", step.Description);
         Assert.False(plan.CanApply || step.ConsumerSafe || step.ExpandCompatible || step.Destructive);
 
         // What it says to do instead: the classes stay apart, and a new field has the new one.
@@ -1453,6 +1042,7 @@ public sealed class SchemaPlannerTests
         Assert.DoesNotContain(SchemaPlanner.Plan(applied, Holding(held, string.Join("; ", objects.Append(merged)))).Steps, s => !s.Supported);
     }
 
+    /// <summary>Classes that do become one, with the field each stored key is read as, and until which revision it was another's or none's (<c>key:field@revision</c>).</summary>
     [Theory]
     [InlineData("Link label; Card label", "Nav label", "label:label")]
     [InlineData("Link label; Card title", "Nav label title", "label:label title:title")]
@@ -1470,10 +1060,10 @@ public sealed class SchemaPlannerTests
         var (plan, applied, code) = Merge(revisions, merged);
 
         Assert.DoesNotContain(plan.Steps, s => !s.Supported);
-        var history = new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, 4), new Dictionary<string, int>());
-        var obj = code.With(history).Objects.Single();
-        Assert.Equal(reads.Split(' '), reads.Split(' ').Select(r => r.Split(':')[0]).Select(k => (k, history.ReadingsOf(obj, k)) is var (key, readings)
-            ? $"{key}:{string.Join('+', readings[^1].Fields)}{(readings.Count > 1 ? $"@{readings[^2].Until}" : "")}" : ""));
+        var history = SchemaHistory.Fold(applied.History.Data, applied, code, 4);
+        var obj = code.With(new SchemaHistory(history, new Dictionary<string, int>())).Objects.Single();
+        Assert.Equal(reads, string.Join(' ', reads.Split(' ').Select(r => r.Split(':')[0]).Select(key =>
+            $"{key}:{obj.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key))?.Key}{(history.ObjectTaken?.GetValueOrDefault(obj.Name)?.GetValueOrDefault(key) is { } taken ? $"@{taken[^1].Until}" : "")}")));
     }
 
     [Fact]
@@ -1819,14 +1409,14 @@ public sealed class SchemaPlannerTests
     }
 
     /// <summary>
-    /// Two plain object classes, each with an enum field that can move between enums, become one (#402): every version is read as the member it was written as (or no member, once that is
-    /// gone), but for the keys the plan refuses to have stored in one of them, which would be misread there.
+    /// Two plain object classes, each with an enum field that can move between enums, become one (#402): unless the plan refuses it, every version is read as the member it was written as (or no
+    /// member, once that is gone).
     /// </summary>
     [Fact]
-    public void Object_classes_that_become_one_read_every_member_key_right_but_those_the_plan_refuses()
+    public void Object_classes_that_become_one_read_every_member_key_right()
     {
         string[] keys = ["p", "q", "r", "s"];
-        var (accepted, refusals, advised) = (0, 0, 0);
+        var (accepted, refusals) = (0, 0);
         for (var seed = 0; seed < 600; seed++)
         {
             var random = new Random(seed);
@@ -1871,10 +1461,14 @@ public sealed class SchemaPlannerTests
                 }
                 var bare = Model(enums);
                 var refused = SchemaPlanner.Plan(applied, bare).Steps.Where(s => !s.Supported).ToList();
-                Assert.All(refused, s => Assert.Equal((SchemaCheck.MergedMembers, last), (s.Check, revision)));
+                Assert.All(refused, s => Assert.Equal(("Nav", last), (s.Object, revision)));
                 revisions[bare.Hash] = revision;
-                var before = history;
-                history = SchemaHistory.Fold(before, applied, bare, revision);
+                if (refused.Count > 0)
+                {
+                    refusals++;
+                    break;
+                }
+                history = SchemaHistory.Fold(history, applied, bare, revision);
                 var code = bare.With(new SchemaHistory(SchemaHistory.Parse(new SchemaHistory(history, revisions).Serialize()), revisions));
                 foreach (var (hash, field, key, now, gone) in versions.Where(v => v.Now is not null || v.Gone is not null))
                 {
@@ -1882,18 +1476,8 @@ public sealed class SchemaPlannerTests
                     string at = field == 0 ? "a" : "b", from = field == 0 ? "Link" : "Card";
                     var read = (string)article.FindField(at)!.UpgradeValue(code.History.Rekey(article, new JsonObject { [at] = new JsonObject { ["mood"] = key } }, hash)[at])!["mood"]!;
                     var right = now is not null ? read == now : enums[of[field]].All(m => m.Key != read);
-                    var step = refused.FirstOrDefault(s => s.From == key && s.StoredObjects.Contains(from));
-                    accepted += step is null && revision == last ? 1 : 0;
-                    refusals += step is null ? 0 : 1;
-                    Assert.True(right || step is not null, $"seed {seed}, {hash} {from} '{key}' is '{read}', not '{now}': {string.Join(" / ", log)}");
-                }
-                foreach (var step in refused.Where(s => s.Description.Contains("put [RenamedFrom", StringComparison.Ordinal)))
-                {
-                    // What the step says to do instead makes the plan pass, for this key.
-                    advised++;
-                    var advice = step.Description.Split("put [RenamedFrom(\"")[1].Split('"', '\'');
-                    var with = enums.ToDictionary(e => e.Key, e => e.Key == of[0] ? e.Value.Select(m => m.Key == advice[2] ? (m.Key, [.. m.From, advice[0]]) : m).ToList() : e.Value);
-                    Assert.False(SchemaPlanner.Plan(applied, Model(with)).Steps.Any(s => !s.Supported && (s.From, s.StoredObjects[0]) == (step.From, step.StoredObjects[0])), $"seed {seed}, {step.Description}: {string.Join(" / ", log)}");
+                    accepted += revision == last ? 1 : 0;
+                    Assert.True(right, $"seed {seed}, {hash} {from} '{key}' is '{read}', not '{now}': {string.Join(" / ", log)}");
                 }
                 for (var field = 0; field < 2 && revision < last; field++)
                 {
@@ -1902,7 +1486,7 @@ public sealed class SchemaPlannerTests
                 applied = code;
             }
         }
-        Assert.True(accepted > 1000 && refusals > 1000 && advised > 20, $"{accepted} versions read, {refusals} refused, {advised} times with the attribute as the way out");
+        Assert.True(accepted > 1000 && refusals > 100, $"{accepted} versions read, {refusals} refused");
     }
 
     /// <summary>
@@ -1951,10 +1535,7 @@ public sealed class SchemaPlannerTests
         }
     }
 
-    /// <summary>
-    /// Object types that become one, of an enum that renamed a member before one of them had it (#402): the key is the member of the type that knows it, and the other is refused where it
-    /// has the key stored, also when the enum it had isn't known to have had it (it can have been pruned). Putting the attribute back is the other way out.
-    /// </summary>
+    /// <summary>Object types that become one, of an enum that renamed a member before one of them had it (#402): refused, until the model says with the attribute that it is the same member.</summary>
     [Theory]
     [InlineData("calm loud", "Pace", "")]
     [InlineData("slow loud", "Pace", "")]
@@ -1962,40 +1543,36 @@ public sealed class SchemaPlannerTests
     [InlineData("calm loud", "Mood", "")]
     [InlineData("slow loud", "Mood", "")]
     [InlineData("calm loud", "Mood", "<calm")]
-    public void Object_classes_become_one_of_an_enum_that_renamed_a_key_one_of_them_didnt_have_as_the_one_that_did(string pace, string moved, string attribute)
+    public void Object_classes_of_an_enum_that_renamed_a_key_one_of_them_didnt_have_become_one_only_with_the_attribute(string pace, string moved, string attribute)
     {
         ContentSchema Model(string mood, string card) => Holding("a:Link b:Card", $"Link mood=Mood; Card mood={card}", mood: "Unused", enums: [$"Mood {mood}", $"Pace {pace}"]);
         var code = Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: [$"Mood quiet{attribute} loud"]);
         ContentSchema[] models = [Model("calm loud", "Pace"), Model("quiet<calm loud", "Pace"), Model("quiet loud", "Pace"), Model("quiet loud", moved)];
 
         var steps = Become(models, code, out var after).Where(s => !s.Supported).ToList();
-        Assert.Equal("quiet", after.Objects.Single().FindField("mood")!.EnumRenames["calm"]);
         if (attribute.Length > 0)
         {
             Assert.Empty(steps);
+            Assert.Equal("quiet", after.Objects.Single().FindField("mood")!.EnumRenames["calm"]);
             return;
         }
         var step = Assert.Single(steps);
-        Assert.Equal(("Card", "calm", SchemaCheck.MergedMembers), (step.StoredObjects.Single(), step.From, step.Check));
-        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", step.Description, StringComparison.Ordinal);
-        Assert.EndsWith("or, if they are the same member, put [RenamedFrom(\"calm\")] back on 'quiet')", step.Description, StringComparison.Ordinal);
+        Assert.Contains("'Nav': the member key 'calm' in 'mood' isn't the same in each of them", step.Description, StringComparison.Ordinal);
     }
 
-    /// <summary>Object types whose fields moved to the enum in different deploys say the same of the key: it is no member's, whenever that began. Nor is it when the member that had it is gone.</summary>
-    [Theory]
-    [InlineData("Pace", "quiet loud", false)]
-    [InlineData("Mood", "loud", true)]
-    public void Object_classes_that_read_a_key_as_no_member_become_one(string link, string mood, bool known)
+    /// <summary>Object types whose fields moved to the enum in different deploys say the same of the key: it is no member's, whenever that began.</summary>
+    [Fact]
+    public void Object_classes_that_read_a_key_as_no_member_become_one()
     {
         ContentSchema Model(string of, string card, string members) =>
             Holding("a:Link b:Card", $"Link mood={of}; Card mood={card}", mood: "Unused", enums: [$"Mood {members}", "Pace calm loud"]);
         ContentSchema[] models =
         [
-            Model(link, "Pace", "calm loud"), Model(link, "Pace", "quiet<calm loud"), Model(link, "Pace", "quiet loud"), Model("Mood", "Pace", "quiet loud"), Model("Mood", "Mood", mood),
+            Model("Pace", "Pace", "calm loud"), Model("Pace", "Pace", "quiet<calm loud"), Model("Pace", "Pace", "quiet loud"), Model("Mood", "Pace", "quiet loud"), Model("Mood", "Mood", "quiet loud"),
         ];
 
-        Assert.DoesNotContain(Become(models, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: [$"Mood {mood}"]), out var after), s => !s.Supported);
-        Assert.Equal(known, after.History.MembersTakenIn(after.Objects.Single(), "mood") is null);
+        Assert.DoesNotContain(Become(models, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud"]), out var after), s => !s.Supported);
+        Assert.NotNull(after.History.MembersTakenIn(after.Objects.Single(), "mood"));
         Assert.False(after.Objects.Single().FindField("mood")!.EnumRenames.ContainsKey("calm"));
     }
 
@@ -2093,8 +1670,8 @@ public sealed class SchemaPlannerTests
         applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
 
         var step = Assert.Single(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
-        Assert.Equal((SchemaStepKind.Unsupported, "Nav", "mood", SchemaCheck.MergedMembers, "Card"), (step.Kind, step.Object, step.Field, step.Check, string.Join(' ', step.StoredObjects)));
-        Assert.Contains("would read values stored under it in 'Card.mood' as 'quiet'", step.Description, StringComparison.Ordinal);
+        Assert.Equal((SchemaStepKind.Unsupported, "Nav"), (step.Kind, step.Object));
+        Assert.Contains("the member key 'calm' in 'mood' isn't the same in each of them", step.Description, StringComparison.Ordinal);
 
         // With the same enum in both, they read alike.
         static ContentSchema Same(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Mood", mood: "Unused", enums: [$"Mood {mood}"]);
@@ -2102,25 +1679,6 @@ public sealed class SchemaPlannerTests
         applied = models[^1];
         applied.AttachHistory(new SchemaHistory(History(models), new Dictionary<string, int>()));
         Assert.DoesNotContain(SchemaPlanner.Plan(applied, Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])).Steps, s => !s.Supported);
-    }
-
-    /// <summary>A version of Aronia before #345 made such classes one without a word. Completing its history leaves what they hold as that version read it, since only one of them says otherwise.</summary>
-    [Fact]
-    public void Object_classes_an_earlier_version_made_one_keep_their_members()
-    {
-        static ContentSchema Model(string mood) => Holding("a:Link b:Card", "Link mood=Mood; Card mood=Pace", mood: "Unused", enums: [$"Mood {mood}", "Pace calm quiet"]);
-        ContentSchema[] models = [Model("calm loud"), Model("quiet<calm loud"), Model("quiet<calm loud calm"),
-            Holding("a:Nav b:Nav", "Nav mood=Mood", mood: "Unused", enums: ["Mood quiet loud calm"])];
-        var (history, revisions) = (new SchemaHistoryData(), new Dictionary<string, int>());
-        for (var i = 0; i < models.Length; i++)
-        {
-            history = SchemaHistory.Fold(history, i == 0 ? null : models[i - 1], models[i], i + 1, before345: true);
-            revisions[models[i].Hash] = i + 1;
-        }
-
-        var read = new SchemaHistory(history, revisions).Rekey(models[^1].FindType("article")!, new JsonObject { ["b"] = new JsonObject { ["mood"] = "calm" } }, models[0].Hash);
-
-        Assert.Equal("calm", (string?)read["b"]!["mood"]);
     }
 
     /// <summary>The model with one field of a type (<c>article.own</c>) or an object type (<c>Link.label</c>) changed.</summary>

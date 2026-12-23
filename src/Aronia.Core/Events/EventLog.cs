@@ -69,12 +69,6 @@ public interface IEventLog
 
     /// <summary>A consumer's cursor, or null when it has never claimed.</summary>
     ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Every consumer with how far behind it is: the events it can't have read yet (counted up to
-    /// <paramref name="countLimit"/>) and when the oldest of them happened.
-    /// </summary>
-    ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken cancellationToken);
 }
 
 /// <summary>A consumer's lag: <see cref="Pending"/> events after its cursor (at most the count limit asked for), the oldest at <see cref="OldestPendingAt"/>.</summary>

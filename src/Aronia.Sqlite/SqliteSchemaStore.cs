@@ -27,13 +27,8 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
             r => new SchemaRevisionRow(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetActor(6)) { HistoryJson = r.GetText(7) },
             ct);
 
-    public async ValueTask<IReadOnlyList<SchemaRevisionRow>> GetRevisionsAsync(bool withManifests, CancellationToken ct) =>
-        await ListAsync(
-            withManifests
-                ? "SELECT id, number, hash, manifest, '', applied_at, applied_by, history FROM schema_revisions ORDER BY number"
-                : "SELECT id, number, hash, '', '', applied_at, applied_by, NULL FROM schema_revisions ORDER BY number",
-            r => new SchemaRevisionRow(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetActor(6)) { HistoryJson = r.GetText(7) },
-            ct).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<(string Hash, int Number)>> GetRevisionsAsync(CancellationToken ct) =>
+        await ListAsync("SELECT hash, number FROM schema_revisions ORDER BY number", r => (r.GetString(0), r.GetInt32(1)), ct).ConfigureAwait(false);
 
     public async ValueTask<bool> HasRevisionAsync(string hash, CancellationToken ct) =>
         (await ListAsync("SELECT 1 FROM schema_revisions WHERE hash = $1 LIMIT 1", r => r.GetInt32(0), ct, Sql.Text(hash)).ConfigureAwait(false)).Count > 0;
@@ -43,9 +38,6 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
             "INSERT INTO schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             ct, Sql.Uuid(revision.Id), Sql.Int(revision.Number), Sql.Text(revision.Hash), Sql.Jsonb(revision.ManifestJson),
             Sql.Jsonb(revision.PlanJson), Sql.Time(revision.AppliedAt), Sql.Actor(revision.AppliedBy), Sql.Jsonb(revision.HistoryJson ?? "{}")).ConfigureAwait(false);
-
-    public async ValueTask SetHistoryAsync(Guid revisionId, string historyJson, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE schema_revisions SET history = $2 WHERE id = $1", ct, Sql.Uuid(revisionId), Sql.Jsonb(historyJson)).ConfigureAwait(false);
 
     public async ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken ct)
     {
