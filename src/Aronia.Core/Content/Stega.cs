@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Aronia.Content;
@@ -131,8 +132,10 @@ public static class Stega
 
     /// <summary>
     /// The value without its well-formed marks (those that decode to an address), for writes: text dragged or pasted out
-    /// of the preview pane mustn't carry addresses into stored content. Anything else, junk marks included, is left as
-    /// written (it may be text someone meant). Linear, and free for a value without U+2064.
+    /// of the preview pane mustn't carry addresses into stored content. None is left: taking one out can bring the parts
+    /// of another together, which then goes too. Anything else, junk marks included, is left as written (it may be text
+    /// someone meant). Linear (each character is decoded once, whatever is taken out around it), and free for a value
+    /// without U+2064.
     /// </summary>
     public static string Unmark(string value)
     {
@@ -140,29 +143,74 @@ public static class Stega
         {
             return value;
         }
-        var text = new StringBuilder(value.Length);
-        var i = 0;
-        while (i < value.Length)
+        var kept = new char[value.Length];
+        var length = 0;
+        // The kept delimiters a mark can still start at: only data characters and delimiters since the first of them.
+        var open = new Stack<OpenMark>();
+        foreach (var c in value)
         {
-            if (value[i] != Delimiter)
+            if (c == Delimiter)
             {
-                text.Append(value[i++]);
-                continue;
+                if (open.TryPeek(out var mark) && mark.IsAddress(kept.AsSpan(mark.Start + 1, length - mark.Start - 1)))
+                {
+                    length = mark.Start;
+                    open.Pop();
+                    continue;
+                }
+                open.Push(new OpenMark(length));
             }
-            var j = i + 1;
-            while (j < value.Length && Digit(value[j]) >= 0)
+            else if (Digit(c) < 0)
             {
-                j++;
+                open.Clear();
             }
-            if (j < value.Length && value[j] == Delimiter && AddressOf(value.AsSpan(i + 1, j - i - 1)) is not null)
-            {
-                i = j + 1;
-                continue;
-            }
-            // Not a mark: keep the delimiter and look again from the next character (another mark may start in the run).
-            text.Append(value[i++]);
+            kept[length++] = c;
         }
-        return text.ToString();
+        return length == value.Length ? value : new string(kept, 0, length);
+    }
+
+    /// <summary>
+    /// A delimiter that may open a mark, with how far the data after it has been read: the data can grow when a mark
+    /// after it is taken out, and is read on from there, never again from the start.
+    /// </summary>
+    private sealed class OpenMark(int start)
+    {
+        private int _read;
+        private int _first = -1;
+        private int _second = -1;
+        private bool _invalid;
+
+        public int Start { get; } = start;
+
+        /// <summary>Whether the data (what was given before, and any more) is an address, as <see cref="AddressOf"/> says.</summary>
+        public bool IsAddress(ReadOnlySpan<char> data)
+        {
+            var bytes = data.Length / 4;
+            Span<byte> rune = stackalloc byte[4];
+            while (!_invalid && _read < bytes)
+            {
+                var count = Math.Min(4, bytes - _read);
+                for (var i = 0; i < count; i++)
+                {
+                    rune[i] = ByteAt(data, _read + i);
+                }
+                switch (Rune.DecodeFromUtf8(rune[..count], out var value, out var consumed))
+                {
+                    case OperationStatus.Done:
+                        if (value.Value == ':' && _second < 0)
+                        {
+                            (_first, _second) = _first < 0 ? (_read, -1) : (_first, _read);
+                        }
+                        _read += consumed;
+                        break;
+                    case OperationStatus.NeedMoreData:
+                        return false;
+                    default:
+                        _invalid = true;
+                        break;
+                }
+            }
+            return !_invalid && data.Length % 4 == 0 && _first > 0 && _second > _first + 1 && _second != bytes - 1;
+        }
     }
 
     private static int Digit(char c) => c switch
@@ -174,6 +222,17 @@ public static class Stega
         _ => -1,
     };
 
+    /// <summary>The byte that four data characters hold.</summary>
+    private static byte ByteAt(ReadOnlySpan<char> data, int index)
+    {
+        var b = 0;
+        foreach (var c in data.Slice(index * 4, 4))
+        {
+            b = (b << 2) | Digit(c);
+        }
+        return (byte)b;
+    }
+
     private static string? AddressOf(ReadOnlySpan<char> data)
     {
         if (data.Length == 0 || data.Length % 4 != 0)
@@ -183,12 +242,7 @@ public static class Stega
         var bytes = new byte[data.Length / 4];
         for (var i = 0; i < bytes.Length; i++)
         {
-            var b = 0;
-            for (var j = 0; j < 4; j++)
-            {
-                b = (b << 2) | Digit(data[i * 4 + j]);
-            }
-            bytes[i] = (byte)b;
+            bytes[i] = ByteAt(data, i);
         }
         string address;
         try

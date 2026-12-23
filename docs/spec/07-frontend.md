@@ -1507,7 +1507,8 @@ admin's origin and the site must let the admin frame it.
   ([Component views](#component-views)). `entryScope` and `componentScope` are the rule for code that builds an address
   itself; the engine's marks, Razor's `ViewOf.ScopeOf` and these run the same fixture (`tests/fixtures/addresses`). Clicking a region in the admin's iframe posts
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
-  framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
+  framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (only when the address holds
+  an entry's id, a locale and a field's path as the CMS writes them, since the command is pasted into a terminal; regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
   styles sit in a cascade layer (`@layer aronia`), so any rule of the site's wins (but for the colour of the
   badge's link, which a site's `a { color }` would make unreadable), and take the regions' look from custom properties
@@ -1658,7 +1659,7 @@ frame without a confirmed admin origin never carry it.
   text up to each mark, marks removed, with its UTF-16 span in the marked string; text after the last mark is a piece
   with a null address); `stegaClean` removes every `U+2064` with the run of mark characters after it and a closing
   `U+2064`, so a mark that doesn't decode, or one cut short by a `slice`, goes too, while a zero-width joiner in an
-  emoji stays. A mark that doesn't decode is junk: removed by all three, never an address. The C# side is
+  emoji stays. Nothing that is left holds a `U+2064`, so no mark is either, also where one was inside another. A mark that doesn't decode is junk: removed by all three, never an address. The C# side is
   `Aronia.Content.Stega` (`Mark`, `Encode`, `Decode`, `Split`, `Clean`); both suites run the fixtures
   (`StegaFixtureTests`, `stega.test.ts`).
 - **The engine.** `ReadScope.Stega` (only ever true for a preview stack) is set from the header and
@@ -1690,7 +1691,8 @@ frame without a confirmed admin origin never carry it.
   `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
   every well-formed mark (one that decodes to an address) from text, link fields, rich-text text nodes and rich text's
   attributes (a link's `title`, `href`, `anchor` and `query`, a heading's `id`, a code block's `language`) on every write
-  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`), and one that taking
+  out another brings together, so nothing stored holds an address (the fixtures' `nested` cases); junk is kept, as text
   someone may have meant.
 - **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
   fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
