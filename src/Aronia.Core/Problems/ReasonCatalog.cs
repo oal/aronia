@@ -43,6 +43,7 @@ public static class ReasonCatalog
     public static IReadOnlyList<ReasonRef> Common { get; } =
     [
         ReasonRef.From(UsageReason.BadInput),
+        ReasonRef.From(UsageReason.TooComplex),
         ReasonRef.From(UsageReason.BadConfirmToken),
         ReasonRef.From(UnauthenticatedReason.MissingToken),
         ReasonRef.From(UnauthenticatedReason.InvalidToken),

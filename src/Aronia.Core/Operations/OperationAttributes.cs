@@ -44,6 +44,15 @@ public sealed class OperationAttribute(string name) : Attribute
 
     /// <summary>The operation can return a run (202) instead of its result, for work applied in chunks.</summary>
     public bool LongRunning { get; set; }
+
+    /// <summary>
+    /// The most bytes of JSON its input may have (<see cref="InputSizes"/>), which every surface holds it to: a larger one is
+    /// refused (<c>usage</c>/<c>tooComplex</c>) without being read. Declare the smallest that takes what the operation is for.
+    /// </summary>
+    public int MaxInputBytes { get; set; } = InputSizes.Default;
+
+    /// <summary>The configuration key a host can change <see cref="MaxInputBytes"/> with, where some sites need more (<c>Aronia:Plans:MaxRequestBytes</c>).</summary>
+    public string? MaxInputBytesSetting { get; set; }
 }
 
 /// <summary>

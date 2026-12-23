@@ -186,20 +186,32 @@ public sealed partial class OperationExecutor(
     /// </summary>
     public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, Actor actor, CancellationToken cancellationToken)
     {
-        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
-        {
-            await RecordRefusalAsync(operation, actor, refusal, null, () => input).ConfigureAwait(false);
-            throw new ProblemException(refusal);
-        }
+        await EnsureMayAsync(operation, input, actor, cancellationToken).ConfigureAwait(false);
         RefuseNul(operation, input); // before the aliases, which look paths up
         await Content.EntryAliases.ResolveAsync(storage, registry, actor, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
             catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
         return BindInput(operation, input);
     }
 
+    /// <summary>How large each operation's input may be here.</summary>
+    public OperationLimits Limits { get; } = services.GetService(typeof(OperationLimits)) as OperationLimits ?? new();
+
+    /// <summary>
+    /// Refuses an actor who may not run the operation whatever its input: what a surface asks before it reads a body, whose size is then
+    /// that of what the actor may do. <paramref name="known"/> is what the surface has of the input already (a route's values).
+    /// </summary>
+    public async Task EnsureMayAsync(OperationDescriptor operation, JsonObject known, Actor actor, CancellationToken cancellationToken)
+    {
+        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            await RecordRefusalAsync(operation, actor, refusal, null, () => known).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
+    }
+
     /// <summary>
     /// Binds JSON input (from any surface) to an operation's input record: validated against the operation's input
-    /// JSON Schema, every error reported with a pointer, then deserialized.
+    /// JSON Schema, its errors reported with pointers, then deserialized.
     /// </summary>
     public object BindInput(OperationDescriptor operation, JsonObject input)
     {
@@ -208,7 +220,7 @@ public sealed partial class OperationExecutor(
         if (errors.Count > 0)
         {
             var reason = errors.All(e => e.Code == "badRef") ? UsageReason.BadRef : UsageReason.BadInput;
-            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal),
+            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal) + errors.More,
                 $"See GET /api/authoring/v1/operations/{operation.Name} for the input schema.", errors);
         }
         try
@@ -302,9 +314,9 @@ public sealed partial class OperationExecutor(
             throw new ProblemException(refusal);
         }
 
-        if (input is IValidatableOperation validatable && validatable.Validate().ToList() is { Count: > 0 } errors)
+        if (input is IValidatableOperation validatable && ProblemErrors.Of(validatable.Validate()) is { Count: > 0 } errors)
         {
-            throw Fail.Usage(UsageReason.BadInput, errors[0].Message, errors: errors);
+            throw Fail.Usage(UsageReason.BadInput, errors[0].Message + errors.More, errors: errors);
         }
 
         var isRead = operation.Metadata.Effect == Effect.Read;

@@ -23,6 +23,7 @@ public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValida
     public required Guid Changeset { get; init; }
 
     /// <summary>A note for the reviewer (at most 2000 characters).</summary>
+    [MaxLength(2000)]
     public string? Comment { get; init; }
 
     public long? Version { get; init; }
@@ -50,6 +51,7 @@ public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableO
     /// <summary>The content hash the approver reviewed (from changesets.get or changesets.diff): the approval binds to it.</summary>
     public required string ContentHash { get; init; }
 
+    [MaxLength(2000)]
     public string? Comment { get; init; }
 
     public IEnumerable<ProblemError> Validate()
@@ -72,6 +74,7 @@ public sealed record RejectChangeset : IOperation<ChangesetView>, IValidatableOp
     public required Guid Changeset { get; init; }
 
     /// <summary>Why (1 to 2000 characters): the author reads it.</summary>
+    [MaxLength(2000)]
     public required string Comment { get; init; }
 
     public IEnumerable<ProblemError> Validate()

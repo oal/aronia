@@ -25,7 +25,19 @@ public sealed record Problem
     /// <summary>A machine-applicable next step: an operation with its input.</summary>
     public ProblemFix? Fix { get; init; }
 
+    /// <summary>What is wrong where. A surface gets the first <see cref="ProblemErrors.Most"/> at most (<see cref="Listed"/>).</summary>
     public IReadOnlyList<ProblemError> Errors { get; init; } = [];
+
+    /// <summary>How many errors there were, when <see cref="Errors"/> doesn't list them all.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ErrorCount { get; init; }
+
+    /// <summary>
+    /// The problem as a surface answers it, with a bounded list of errors. Asked for last: what must be withheld from an actor
+    /// (<c>EntryLoader.Withhold</c>) is decided by all of them.
+    /// </summary>
+    public Problem Listed() =>
+        Errors.Count <= ProblemErrors.Most ? this : this with { Errors = [.. Errors.Take(ProblemErrors.Most)], ErrorCount = ErrorCount ?? Errors.Count };
 
     /// <summary>Values specific to the problem, such as the conflicting fields.</summary>
     public JsonObject? Extensions { get; init; }

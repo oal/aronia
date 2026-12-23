@@ -178,7 +178,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (its dry run must equal its real call). Then regenerate the OpenAPI document (`ARONIA_UPDATE_SNAPSHOTS=1` on
   `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`. The generator does the binding; the HTTP route appears
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
-  contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
+  contract sets every init-only property. An input that takes more than 1 MiB says so (`MaxInputBytes`), and a list or text that work grows with has
+  `[MaxItems]` or `[MaxLength]` ([06](docs/spec/06-api.md#input-limits)). A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
   `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
   keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
@@ -561,7 +562,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `aronia.graphql` files would not change.
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
-  maxBytes)`).
+  limit)`).
 - A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
   others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd` (a text that ends with a newline must match with another after it too). `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate

@@ -134,7 +134,7 @@ public sealed record SyncPull : IOperation<SyncResult>
     public bool? Reset { get; init; }
 }
 
-[Operation("sync.push", Effect = Effect.Write, Scope = Scopes.ContentWrite, Permissions = [Operations.Access.Permissions.ContentWrite],
+[Operation("sync.push", Effect = Effect.Write, Scope = Scopes.ContentWrite, Permissions = [Operations.Access.Permissions.ContentWrite], MaxInputBytes = InputSizes.Bulk, MaxInputBytesSetting = "Aronia:Sync:MaxRequestBytes",
     Summary = "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages.")]
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]

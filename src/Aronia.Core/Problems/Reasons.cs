@@ -499,6 +499,7 @@ public static class Fail
             Detail = detail,
             Hint = hint,
             Errors = errors ?? [],
+            ErrorCount = errors is ProblemErrors found && found.Total > found.Count ? found.Total : null,
             Extensions = extensions,
             Fix = fix,
         });

@@ -225,10 +225,15 @@ public sealed partial class AssistantTools
 
     private static ToolOutcome.Refused Problem(Problem p)
     {
+        p = p.Listed();
         var error = new JsonObject { ["code"] = p.Code.WireName(), ["reason"] = p.Reason, ["message"] = p.Detail ?? p.Title, ["hint"] = p.Hint };
         if (p.Errors.Count > 0)
         {
             error["errors"] = new JsonArray([.. p.Errors.Select(e => (JsonNode)new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message })]);
+            if (p.ErrorCount is { } count)
+            {
+                error["errorCount"] = count;
+            }
         }
         if (p.Extensions?["pages"] is { } pages)
         {

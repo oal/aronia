@@ -73,7 +73,7 @@ internal static class GraphQLEndpoint
         JsonObject body;
         try
         {
-            body = await AuthoringEndpoints.ReadBodyAsync(context, context.RequestServices.GetRequiredService<QueryOptions>().MaxRequestBytes).ConfigureAwait(false);
+            body = await AuthoringEndpoints.ReadBodyAsync(context, AuthoringEndpoints.BodyLimit.Query(context.RequestServices.GetRequiredService<QueryOptions>())).ConfigureAwait(false);
         }
         catch (ProblemException ex)
         {

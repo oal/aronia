@@ -14,8 +14,14 @@ namespace Aronia.Operations.Changesets;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateChangeset : IOperation<ChangesetView>, IValidatableOperation
 {
+    public const int MaxTitle = 500;
+
+    public const int MaxDescription = 10_000;
+
+    [MaxLength(MaxTitle)]
     public required string Title { get; init; }
 
+    [MaxLength(MaxDescription)]
     public string? Description { get; init; }
 
     /// <summary><c>named</c> (the default) or <c>migration</c>. Agents' per-client changesets are created on their first write.</summary>
@@ -190,8 +196,10 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 {
     public required Guid Changeset { get; init; }
 
+    [MaxLength(CreateChangeset.MaxTitle)]
     public string? Title { get; init; }
 
+    [MaxLength(CreateChangeset.MaxDescription)]
     public string? Description { get; init; }
 
     /// <summary>The row version the caller last saw.</summary>

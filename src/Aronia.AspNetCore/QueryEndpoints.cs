@@ -900,7 +900,7 @@ internal static class QueryApi
             async context =>
             {
                 CheckKnown(context, []);
-                var body = await AuthoringEndpoints.ReadBodyAsync(context, context.RequestServices.GetRequiredService<QueryOptions>().MaxRequestBytes).ConfigureAwait(false);
+                var body = await AuthoringEndpoints.ReadBodyAsync(context, AuthoringEndpoints.BodyLimit.Query(context.RequestServices.GetRequiredService<QueryOptions>())).ConfigureAwait(false);
                 await BatchEndpoint.RunAsync(context, body, cacheable: false).ConfigureAwait(false);
             }) { Method = "POST", Body = "BatchRequest" },
         new("graphql", "graphql", "GraphQL (docs/spec/06-api.md#graphql): a read-only document run on the same engine as REST, with REST's caching headers and extensions.cacheTags. A trusted document (registered with graphql.registerDocuments) runs by its id for anyone; ad-hoc documents run in development, and elsewhere with a read or preview token on a site that enables them.",

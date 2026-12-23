@@ -10,7 +10,7 @@ using Aronia.Storage;
 
 namespace Aronia.Plans;
 
-[Operation("plans.apply", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
+[Operation("plans.apply", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true, MaxInputBytes = InputSizes.Bulk, MaxInputBytesSetting = "Aronia:Plans:MaxRequestBytes",
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]

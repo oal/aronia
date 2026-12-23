@@ -72,7 +72,7 @@ changeset's `version`), and `?dryRun=true` or `Aronia-Dry-Run: true` asks for a 
 any other value is `usage`/`badInput`, so a mistyped dry run never writes; both MCP servers treat a tool's `dryRun`,
 `full` and `diff` that aren't JSON booleans the same way). An empty body is the same as
 `{}`. A string or property name holding U+0000 anywhere in the input is `usage`/`badInput` (with its pointer) before
-anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (every error reported, each with a
+anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (its errors reported together, [the first 100](#input-limits), each with a
 JSON Pointer; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
 deserializing it, for every surface. An unknown property is refused at every depth (an op of `entries.update`, a grant,
 a plan and its steps), naming it and the ones the object takes, except in the page `sync.push` receives, which a host
@@ -85,7 +85,7 @@ OpenAPI document and the MCP tools' annotations (M5-B and M7):
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
-    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false)]
+    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, MaxInputBytes = InputSizes.Content)]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field", """{ "entry": "0195…", "set": { "heading": "Hello" } }""")]
 [OperationReasons(ConflictReason.FieldConflict, UsageReason.BadPath /* the typed reasons it can return */)]
@@ -822,10 +822,26 @@ The resources and operations below are an outline; the catalog is the authority.
 | GraphQL | `POST /graphql/documents`, `GET /graphql/documents` | As built (M9-B2): `graphql.registerDocuments` (`POST /graphql/documents`: trusted documents, each checked against the read schema as a request's document is, stored by the SHA-256 of its text; idempotent; one that doesn't check refuses the whole call, `usage`/`badDocument` with a pointer per document) and `graphql.listDocuments` (`GET /graphql/documents`: newest first, each checked against the schema served now, `valid` and `problem`; `text` for their texts), both needing `graphql.register` with the `admin` scope ([GraphQL](#graphql)) |
 | Platform | `webhooks`, `jobs`, `runs` | As built (M6-A): `webhooks.create` (`POST /webhooks`), `webhooks.list`, `webhooks.get`, `webhooks.update` (`PATCH /webhooks/{id}`), `webhooks.delete`, `webhooks.test`, `webhooks.deliveries`, `webhooks.redeliver` (`POST /webhooks/deliveries/{id}/redeliver`); `jobs.list`, `jobs.get`, `jobs.run` (`POST /jobs/{name}/run`, 202), `jobs.getRun` (`GET /jobs/runs/{id}`) ([10](10-platform.md)) |
 
-Request bodies (JSON) are read up to the server's request limit, Kestrel's `MaxRequestBodySize` (30 000 000 bytes by
-default; `Kestrel:Limits:MaxRequestBodySize`), which bounds a rich-text document's size too: rich text has no byte
-limit of its own, but a node limit per part ([Field patches](#field-patches)). A larger body is `usage`/`tooComplex` and a body the server can't read (shorter than its
-`Content-Length`) `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
+### Input limits
+
+How large an operation's input may be is part of its definition (`MaxInputBytes`), so it is the same over HTTP and for the remote MCP server's tools, and `GET /operations`
+(`maxInputBytes`) and OpenAPI (`x-aronia-max-input-bytes`) say it:
+
+| Operations | Bytes of JSON |
+|---|---|
+| `plans.apply`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` and `Aronia:Sync:MaxRequestBytes` |
+| `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
+| Every other | 1 MiB |
+
+- A larger body is `usage`/`tooComplex`. An actor who may not run the operation whatever its input is refused before the body is read.
+- The web server's own limit (Kestrel's `MaxRequestBodySize`) follows the operation's on each request, so a raised setting is enough. A proxy in front has its own.
+- A refusal lists the first 100 errors. When there were more, `errorCount` and the `detail` say how many.
+- A list's and a text's limits are in the input schema (`maxItems`, `maxProperties`, `maxLength`, from `[MaxItems]` and `[MaxLength]` on the input's property) and are checked before what is inside: a
+  patch has at most 1 000 `ops`, and 2 000 paths in `set` and `unset` together; a token, a client or a user at most 100 scopes, roles, grants or groups; a
+  changeset's title 500 characters and its description 10 000, a review's comment 2 000; a plan step's key 200.
+
+Rich text has no byte limit of its own, but a node limit per part ([Field patches](#field-patches)). A body the server can't read (shorter than its
+`Content-Length`) is `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
 well formed is `usage`/`badInput` too, for the whole request (a batch's or a GraphQL request's included), and so are bytes that aren't
 UTF-8, half a surrogate pair (`"\ud800"`) in a string or a name, and a property given twice in one object. A tool call's
 arguments are held to these rules by the MCP servers too ([08](08-agents.md#tools)). Uploads stream past it to their kind's own limit.

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +55,9 @@ public sealed partial class McpToolset
         _schema = schema;
         Build();
     }
+
+    /// <summary>The largest message a client may send: what the tool that takes the most does, and room for what is around the arguments.</summary>
+    internal int MaxMessageBytes => _tools.Where(t => t.Operation is not null).Select(t => _executor.Limits.MaxInputBytes(t.Operation!)).DefaultIfEmpty(InputSizes.Default).Max() + (64 * 1024);
 
     /// <summary>The tool definitions, in order.</summary>
     public IReadOnlyList<Tool> Tools => [.. _tools.Select(t => t.Tool)];
@@ -163,13 +167,18 @@ public sealed partial class McpToolset
         {
             return Result(Error("not_found", "tool", $"There is no tool '{name}'.", "List the tools again."), isError: true);
         }
-        var args = new JsonObject();
-        foreach (var (key, value) in arguments ?? new Dictionary<string, JsonElement>())
-        {
-            args[key] = JsonNode.Parse(value.GetRawText());
-        }
         try
         {
+            // What the call sent, before it is made into an input: the same limit as the operation's own over HTTP.
+            if (entry.Operation is { } limited)
+            {
+                _executor.Limits.Check(limited, arguments?.Sum(a => (long)JsonMarshal.GetRawUtf8Value(a.Value).Length) ?? 0);
+            }
+            var args = new JsonObject();
+            foreach (var (key, value) in arguments ?? new Dictionary<string, JsonElement>())
+            {
+                args[key] = JsonNode.Parse(value.GetRawText());
+            }
             var result = entry.Composite is { } composite
                 ? await composite(actor, server, args, cancellationToken).ConfigureAwait(false)
                 : await RunMappedAsync(actor, server, entry.Tool.Name, entry.Operation!, args, cancellationToken).ConfigureAwait(false);
@@ -197,7 +206,7 @@ public sealed partial class McpToolset
         }
         catch (ProblemException ex)
         {
-            var p = ex.Problem;
+            var p = ex.Problem.Listed();
             var error = Error(p.Code.WireName(), p.Reason ?? "", p.Detail ?? p.Title, p.Hint);
             if (p.Reason is "approvalRequired" or "approvalStale" && (string?)p.Extensions?["approvalPath"] is { } path && origin is not null)
             {
@@ -225,6 +234,10 @@ public sealed partial class McpToolset
                     }
                     return (JsonNode)item;
                 })]);
+                if (p.ErrorCount is { } count)
+                {
+                    error["error"]!["errorCount"] = count;
+                }
             }
             if (p.Extensions?["pages"] is { } pages)
             {

@@ -47,6 +47,7 @@ public static class ProblemWriter
 
     private static void Write(Utf8JsonWriter writer, Problem problem, string? traceId)
     {
+        problem = problem.Listed();
         writer.WriteStartObject();
         writer.WriteString("type", TypeBase + problem.Code.WireName());
         writer.WriteString("title", problem.Title);
@@ -86,6 +87,10 @@ public static class ProblemWriter
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
+        if (problem.ErrorCount is { } count)
+        {
+            writer.WriteNumber("errorCount", count);
+        }
         foreach (var (key, value) in problem.Extensions ?? [])
         {
             writer.WritePropertyName(key);
