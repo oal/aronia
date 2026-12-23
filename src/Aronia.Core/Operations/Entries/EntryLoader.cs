@@ -269,7 +269,7 @@ internal static partial class EntryLoader
         if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
             || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false)))
             // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
-            || !ctx.Actor.ReadsSite(entry.SiteId))
+            || !(ctx.ReadsEverySite || ctx.Actor.ReadsSite(entry.SiteId)))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
         }

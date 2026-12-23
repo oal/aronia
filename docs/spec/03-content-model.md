@@ -316,7 +316,7 @@ a parent's route and visibility) drop the approval the same way, including desce
 checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
 for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
 approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
-`changesets.approve`, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
+what approving it asks for every entry in it, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
 approval, and neither does an approval given with a token revoked since (revoking a session-bound token voids the
 approvals given with it, on purpose: the credential may have been stolen; signing out only expires it and voids nothing; see [09](09-security.md#approvals)). The review view counts approvals the same way (an approval is current only while a publish would count it), and shows `in_review` for an `approved` changeset none of whose approvals counts any more. Unscheduling returns a changeset to `approved` when an approval of its content still counts, else to `open`.
 **Authors** are everyone who wrote to the changeset (its drafts or structural changes), recorded once per actor in

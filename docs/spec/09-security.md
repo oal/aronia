@@ -760,7 +760,8 @@ destructive step starts with the schema pending until the approved apply. **Appr
 (every changeset), `Sites` and `Types` (changesets that change entries of them), `Clients` (publishes by `agent`,
 `service` or `person` clients; unset, the environment's default: `agent` in production, so agent clients publish there
 only with a person's approval of the changeset, and nothing elsewhere), and `AgentChangesets` (changesets an agent wrote
-to). Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
+to, in the operation that publishes it too: a plan or a content migration an agent runs with `publish` is refused, and
+applies without it for a person to review). Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included) with their dry run's
@@ -821,8 +822,10 @@ so production can't be mistaken for anything else.
     was: no `auth_time` (confirm with a passkey), or a sign-in that wasn't fresh or didn't meet the rule.
   - The approval records the approver as the whole actor (with the session), the time, the step-up method and a
     comment, bound to the content hash the approver sent (`contentChanged` if it differs). When a publish counts it, the
-    approver is checked again (`StoredActors`: the same user row, enabled, still holding `changesets.approve`, and with
-    four-eyes not an author), so a deleted, disabled or demoted approver's approval no longer counts. Nor does one given
+    approver is checked again (`StoredActors`: the same user row, enabled, still holding what approving this changeset
+    asks, and with four-eyes not an author), so a deleted, disabled or demoted approver's approval no longer counts. What
+    it asks is `changesets.approve` and `content.publish` for every entry where the publish leaves it, and
+    `content.delete` for those it deletes, whether or not the approver's grants are limited (`ApprovalCoverage`). Nor does one given
     with a token that was revoked since (the approver's stored actor names the session-bound token): revoking a token
     (`tokens.revoke`, a connection's revoke, recovery's "sign out everywhere else") voids the approvals given with it, on
     purpose, since a revoked credential may have been a stolen one; the person approves again from a new session.
@@ -846,7 +849,9 @@ so production can't be mistaken for anything else.
     the publish gate (the same function): an approval is `current` only when the publish would count it,
     `review.approved` is true only then (`approvalStale` when approvals of this content no longer count), and they show
     `in_review` for a changeset stored as `approved` whose approvals stopped counting (an approver demoted, disabled
-    meanwhile, or no longer holding `changesets.approve` by configuration; promoted again, their approval counts).
+    meanwhile, or no longer holding what approving asks by configuration; promoted again, their approval counts).
+    `changesets.unschedule` goes back to `approved` by the same count. A published changeset's approvals show as they
+    were given, whatever its approver may do since.
   - **Content changes drop approvals however they happen:** an edit into the changeset, and also another publish that
     rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers), a schema
     plan that rewrites its drafts (nested prunes, type renames, a type's first localized field), and a direct write to
@@ -861,7 +866,8 @@ so production can't be mistaken for anything else.
     it again. Only approved changesets holding an affected entry or its tree descendants are checked and locked when
     shared state changes.
   - **Four-eyes** (`Aronia:Approvals:FourEyes`, default off) refuses an author (`refused`/`authorCannotApprove`):
-    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user. It is
+    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user, and
+    whoever writes in the operation that publishes it. It is
     global, not per site, type or client kind: the policy's other settings are a flat set of reasons an approval is
     needed (any one suffices), not rules with their own settings, so "four-eyes for this type" would need rule objects
     (a type, sites, client kinds and their own four-eyes) and a precedence between overlapping rules. That shape waits
