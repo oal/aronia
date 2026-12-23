@@ -65,4 +65,16 @@ public sealed class ReadRightsTests
         Assert.Equal("Protected title", (string?)copied["entry"]!["fields"]!["seo"]!["title"]);
         Assert.DoesNotContain(copied["warnings"]!.AsArray(), w => (string?)w!["code"] == "fieldNotCopied");
     }
+
+    [Fact]
+    public async Task A_token_is_made_only_for_a_site_its_creator_reads()
+    {
+        await using var host = await StartAsync();
+        using var limited = await ClientAsync(host, MainOnly);
+
+        var refused = await limited.PostJson("tokens", new JsonObject { ["name"] = "Docs", ["kind"] = "read", ["site"] = "docs" });
+        refused.Problem(HttpStatusCode.NotFound, "not_found", "site");
+        Assert.DoesNotContain("docs,", Text(refused), StringComparison.Ordinal);
+        (await limited.PostJson("tokens", new JsonObject { ["name"] = "Main", ["kind"] = "read", ["site"] = "main" })).Expect(HttpStatusCode.Created);
+    }
 }

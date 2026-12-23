@@ -620,7 +620,10 @@ As built (M21-A):
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
-  tokens are their own grants).
+  tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
+  reads: another is `not_found`. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
+  or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses.
 - **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
   site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
   types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
