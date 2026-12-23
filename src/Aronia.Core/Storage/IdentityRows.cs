@@ -311,8 +311,10 @@ public interface IIdentityStore
 
     /// <summary>
     /// A transaction-scoped advisory lock on a user's access: shared by every write the user makes through the operation
-    /// executor (taken before its first write; it assigns no transaction id, ADR 0022), exclusive for <c>users.delete</c>,
-    /// so a deletion waits for the user's writes in flight and the writes after it see that the user is gone.
+    /// executor (taken before its first read; it assigns no transaction id, ADR 0022), exclusive for what changes what they may
+    /// do (<c>users.setRoles</c>, <c>users.invite</c> with roles, <c>users.disable</c>, <c>users.delete</c>, a provider's sign-in that
+    /// changes their mapped roles, a recovery that replaces their ways in): it waits for the user's writes in flight, and
+    /// the writes after it read the user's rights as it left them.
     /// </summary>
     ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct);
 

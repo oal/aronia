@@ -43,7 +43,10 @@ below). The principles below hold in both.
     started, holds a shared advisory lock on the user (taken before its first write); `users.delete` and `users.disable`
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
-    (`unauthenticated`/`tokenRevoked`). **A request goes by its token as it is once its body has arrived**, however long that took:
+    (`unauthenticated`/`tokenRevoked`). **A change of what someone may do excludes their writes the same way**: setting their
+    roles, inviting them again with others, a provider's sign-in that changes their mapped roles, and a recovery that replaces
+    their ways in. What they were writing finishes first, and what comes after goes by the rights left, so nobody gives
+    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. **A request goes by its token as it is once its body has arrived**, however long that took:
     its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
     Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
     (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes
@@ -902,12 +905,12 @@ so production can't be mistaken for anything else.
     expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
     (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
     next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
-    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. An expired token's row stays, revoked or not, while a queued or running
+    `changeset.approvalDropped`, as after `users.disable`, `users.delete` or a recovery that replaces a person's ways in. An expired token's row stays, revoked or not, while a queued or running
     run, a scheduled changeset, a schema approval, an approval that counts or a webhook with documents names it, so that a revoke that
     comes later (a service client's rotated secret, a connection's end) stops them (`tokenRevoked`). It goes once nothing names it, so
     there are never more of them than pieces of waiting work. A run resumed after it failed or was cancelled goes on as the
     sign-in that resumed it. A row that is missing was removed by a version that kept only revoked ones: its work goes on. A schema approval goes once another schema is applied
-    (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's
+    (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable`, `users.delete` and a recovery that replaces a person's ways in hold the user's
     access lock exclusively and don't wait for a changeset row (ADR 0022's lock order): they void the approvals and
     leave the stored state to the next sweep. The review view (`changesets.get`, `changesets.diff`) and the list
     (`changesets.list`, with `?state=approved` and `?state=in_review` filtered by it) count approvals the same way as

@@ -408,16 +408,20 @@ public sealed partial class OperationExecutor(
     /// A write's credential is asked about again as its transaction begins (docs/spec/09-security.md#identity): the request was
     /// authenticated before its body arrived, and by a cache that another host's revoke doesn't reach. The write then goes by the
     /// expiry and the rights read here, and is refused where they don't allow it any more. A user's write excludes the
-    /// user's deletion too: it takes the user's access lock shared before anything is written (<c>users.delete</c> takes it
-    /// exclusive, so it waits for writes in flight and then removes what they made), and a write that got the lock after a deletion
-    /// committed finds the token it came with gone and is refused, so nothing is made for (or names) a deleted user.
+    /// user's deletion and every change of their rights too: it takes the user's access lock shared before anything is read, and
+    /// what changes a user's access (<see cref="IChangesAccess"/>) takes that user's exclusive, so it waits for writes in flight
+    /// (a deletion then removes what they made), and a write that got the lock after it committed goes by the rights left: refused
+    /// when its token is gone, so nothing is made for (or names) a deleted user, and unable to put back what was taken away.
     /// </summary>
     private async ValueTask EnsureStillSignedInAsync(IStorageSession session, Call call, CancellationToken cancellationToken)
     {
         var actor = call.Actor;
-        if (actor.Kind == ActorKind.User)
+        var self = actor.Kind == ActorKind.User ? actor.Id : null;
+        var changed = (call.Input as IChangesAccess)?.AccessOf;
+        // In id order, and once for a user who changes their own access, so two calls never each hold what the other waits for.
+        foreach (var user in new[] { self, changed }.OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+            await session.Identity.LockUserAccessAsync(user, exclusive: user == changed, cancellationToken).ConfigureAwait(false);
         }
         var current = await Authenticator.CurrentAsync(session, actor, cancellationToken).ConfigureAwait(false);
         call.Actor = current;

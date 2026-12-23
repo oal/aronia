@@ -757,6 +757,17 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var flow = await GetFlowAsync(store, id, binding, now, ct).ConfigureAwait(false);
+        var recovery = flow.Link.Kind == RecoveryKind;
+        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
+        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
+        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
+        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
+        if (recovery && revokeOthers)
+        {
+            // As disabling them does: what their sessions and tokens are writing (a passkey, say) finishes first and is
+            // replaced with the rest, and what comes after finds them ended.
+            await store.LockUserAccessAsync(flow.User.Id, exclusive: true, ct).ConfigureAwait(false);
+        }
         // The user before their link, as whoever replaces or ends a user's links locks them (ADR 0022).
         var user = await store.LockUserAsync(flow.User.Id, ct).ConfigureAwait(false);
         if (user is null || user.DisabledAt is not null)
@@ -785,11 +796,6 @@ public sealed partial class UserAccounts(
         {
             throw new ArgumentException("A passkey or a password hash.", nameof(credential));
         }
-        var recovery = flow.Link.Kind == RecoveryKind;
-        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
-        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
-        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
-        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
         RevokedAccess? revoked = null;
         if (recovery && revokeOthers)
         {
@@ -799,7 +805,7 @@ public sealed partial class UserAccounts(
                 await store.PutSecretAsync(new UserSecretRow(user.Id, null, 0, null, now), ct).ConfigureAwait(false);
             }
             revoked = await store.RevokeUserAccessAsync(user.Id, now, keepSession: null, ct).ConfigureAwait(false);
-            await Changesets.ChangesetReviews.VoidRevokedAsync(session, Actor.System, now, ct).ConfigureAwait(false);
+            await Changesets.ChangesetReviews.VoidRevokedAsync(session, Actor.System, now, ct, moveState: false).ConfigureAwait(false);
             foreach (var authorization in revoked.Authorizations)
             {
                 await AppendAsync(session, EventTypes.AuthorizationRevoked, user.Id, AuthorizationPayload.From(authorization), AroniaJson.Context.AuthorizationPayload, now, ct)
@@ -969,6 +975,17 @@ public sealed partial class UserAccounts(
     public async Task<SignedIn> ExternalSignInAsync(ExternalSignIn signIn, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(signIn);
+        // Only a sign-in that changes what the person may do waits for what they are writing.
+        return await ExternalSignInAsync(signIn, changesAccess: false, ct).ConfigureAwait(false)
+            ?? (await ExternalSignInAsync(signIn, changesAccess: true, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// The sign-in, or null (and nothing written) when it changes an existing user's mapped roles without
+    /// <paramref name="changesAccess"/>: with it, the user's access lock is held exclusively, which comes before every other lock (ADR 0022).
+    /// </summary>
+    private async Task<SignedIn?> ExternalSignInAsync(ExternalSignIn signIn, bool changesAccess, CancellationToken ct)
+    {
         var now = clock.GetUtcNow();
         var trusted = signIn.EmailVerified == true || (signIn.EmailVerified is null && signIn.TrustEmailWithoutVerification);
         var email = trusted ? UserEmails.Normalize(signIn.Email) : null;
@@ -982,6 +999,10 @@ public sealed partial class UserAccounts(
         var subjectKey = !reserved && UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
         // An existing user is found by the link (this provider's subject, linked before) or by a trusted email, never by a
         // bare subject: another provider's user with the same id is someone else (subjects are unique per provider only).
+        if (changesAccess && (linked ?? email) is { } changed)
+        {
+            await store.LockUserAccessAsync(changed, exclusive: true, ct).ConfigureAwait(false);
+        }
         var user = linked is not null ? await store.LockUserAsync(linked, ct).ConfigureAwait(false)
             : email is not null ? await store.LockUserAsync(email, ct).ConfigureAwait(false)
             : null;
@@ -990,6 +1011,7 @@ public sealed partial class UserAccounts(
             // The local developer signs in over loopback in development, never through a provider.
             throw new UserAccountException("notInvited", new HostMessage("Account.ReservedKey"));
         }
+        var existing = user is not null;
         if (user is null)
         {
             if (!signIn.Provisioning)
@@ -1037,6 +1059,10 @@ public sealed partial class UserAccounts(
             var before = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source == source).Select(g => g.Role).ToList();
             if (!before.Order(StringComparer.Ordinal).SequenceEqual(roles.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             {
+                if (existing && !changesAccess)
+                {
+                    return null;
+                }
                 await store.SetGrantsAsync(user.Id, source, roles, now, ct).ConfigureAwait(false);
                 await AppendAsync(session, EventTypes.UserRolesChanged, user.Id, new UserRolesChangedPayload(user.Id, source, [.. roles.Order(StringComparer.Ordinal)],
                     [.. roles.Except(before, StringComparer.Ordinal).Order(StringComparer.Ordinal)], [.. before.Except(roles, StringComparer.Ordinal).Order(StringComparer.Ordinal)]),

@@ -174,6 +174,78 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(2, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
     }
 
+    [Theory]
+    [InlineData("roles", true)]
+    [InlineData("disabled", true)]
+    [InlineData("invited", true)]
+    [InlineData("provider", true)]
+    [InlineData("recovered", true)]
+    [InlineData("a provider's sign-in with the same roles", false)]
+    [InlineData("a recovery beside the rest", false)]
+    public async Task What_changes_a_persons_access_waits_for_what_they_are_writing(string what, bool excludes)
+    {
+        const string Ola = "ola@example.com";
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var accounts = host.Services.GetRequiredService<UserAccounts>();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var signIn = new ExternalSignIn("test", "https://id.example.com", "ola", Ola, true, "Ola") { Roles = ["editor"] };
+        Func<Task> change;
+        if (what.Contains("provider", StringComparison.Ordinal))
+        {
+            await accounts.ExternalSignInAsync(signIn, Ct);
+            change = () => accounts.ExternalSignInAsync(what == "provider" ? signIn with { Roles = ["viewer"] } : signIn, Ct);
+        }
+        else
+        {
+            await InviteAsync(setup, Ola, "Ola", "editor");
+            if (what != "invited")
+            {
+                var (joining, joins) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, Ola), "invitation").Query["?token=".Length..], Ct);
+                await accounts.CompleteFlowAsync(joining.Row.Id, joins, new NewCredential(null, "hash"), false, Ct);
+            }
+            if (what.Contains("recover", StringComparison.Ordinal))
+            {
+                await RequestRecoveryAsync(setup, Ola);
+                var (flow, binding) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, Ola), "recovery").Query["?token=".Length..], Ct);
+                change = () => accounts.CompleteFlowAsync(flow.Row.Id, binding, new NewCredential(null, "another"), what == "recovered", Ct);
+            }
+            else
+            {
+                change = async () => (what switch
+                {
+                    "roles" => await host.Authoring.PutJson($"users/{Ola}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") }),
+                    "disabled" => await host.Authoring.PostJson($"users/{Ola}/disable"),
+                    _ => await host.Authoring.PostJson("users", new JsonObject { ["email"] = Ola, ["roles"] = new JsonArray("viewer") }),
+                }).Expect(what == "invited" ? HttpStatusCode.Created : HttpStatusCode.OK);
+            }
+        }
+
+        // What a write of theirs does first (OperationExecutor): it says it goes by their access, and reads it.
+        await using var writing = await storage.BeginAsync(Ct);
+        await writing.Identity.LockUserAccessAsync(Ola, exclusive: false, Ct);
+        await writing.Identity.GetGrantsAsync(Ola, Ct);
+        Task changing;
+        using (ExecutionContext.SuppressFlow())
+        {
+            changing = Task.Run(change, Ct);
+        }
+        if (Aronia.TestStorage.SqliteTestStorage.Selected)
+        {
+            // Nobody waits for a reader there: the write finds out when it comes to write, and starts over.
+            await changing.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            var failure = await Record.ExceptionAsync(async () => await writing.Identity.HitThrottleAsync("test", host.Clock.GetUtcNow(), TimeSpan.FromHours(1), Ct));
+            Assert.Equal(excludes, failure is not null && storage.IsTransient(failure));
+            return;
+        }
+        if (excludes)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => changing.WaitAsync(TimeSpan.FromMilliseconds(500), Ct));
+            await writing.CommitAsync(Ct);
+        }
+        await changing.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    }
+
     /// <summary>Hashes nothing, and holds what it is asked to check until the test lets it go.</summary>
     private sealed class HeldHashing : IPasswordHashing
     {

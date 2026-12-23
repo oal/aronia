@@ -97,19 +97,23 @@ public sealed class HeldRequestTests : IDisposable
         ? new Dictionary<string, string?> { ["Aronia:Statistics:Enabled"] = "true" }
         : new Dictionary<string, string?> { ["Aronia:Statistics:Enabled"] = "true", ["Aronia:Assistant:Models:default:Model"] = "scripted" }, listen: true);
 
-    private static async Task RolesAsync(AroniaTestHost host, params string[] roles) =>
-        (await host.Authoring.PutJson($"users/{Ola}/roles", new JsonObject { ["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]) })).Expect(HttpStatusCode.OK);
+    private static Task RolesAsync(AroniaTestHost host, params string[] roles) => RolesOfAsync(host, Ola, roles);
+
+    private static async Task RolesOfAsync(AroniaTestHost host, string user, params string[] roles) =>
+        (await host.Authoring.PutJson($"users/{user}/roles", Roles(roles))).Expect(HttpStatusCode.OK);
+
+    private static JsonObject Roles(params string[] roles) => new() { ["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]) };
 
     /// <summary>A token of each kind that may write entries: a person's own, their session's page's, or a service's.</summary>
-    private static async Task<string> TokenAsync(AroniaTestHost host, string kind, string role = "editor")
+    private static async Task<string> TokenAsync(AroniaTestHost host, string kind, string role = "editor", string user = Ola)
     {
         var now = host.Clock.GetUtcNow();
         if (kind == "service")
         {
             return (await host.ExecuteAsync(new CreateToken { Name = "Import", Kind = TokenKinds.Service, Roles = [role], Scopes = ["admin"], ExpiresAt = now.AddHours(1) })).Secret!;
         }
-        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at, last_sign_in_at) VALUES ($1, $1, $1, $2, $2)", Ola, now);
-        await RolesAsync(host, role);
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at, last_sign_in_at) VALUES ($1, $1, $1, $2, $2)", user, now);
+        await RolesOfAsync(host, user, role);
         if (kind == "session")
         {
             var session = Guid.CreateVersion7();
@@ -123,7 +127,7 @@ public sealed class HeldRequestTests : IDisposable
         // Made by the person themselves, as their first token is.
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
         var access = host.Services.GetRequiredService<Operations.Access.AccessOptions>();
-        var person = Actor.ForUser(Ola, access, ["*"]).WithGrants((await Operations.Access.AccessGrants.LoadAsync(read.Identity, access, Ola, Ct)).Grants, access);
+        var person = Actor.ForUser(user, access, ["*"]).WithGrants((await Operations.Access.AccessGrants.LoadAsync(read.Identity, access, user, Ct)).Grants, access);
         return (await host.Executor.ExecuteAsync(new CreateToken { Name = "Laptop", Scopes = ["admin"], ExpiresAt = now.AddHours(1) }, new ExecutionOptions(person), Ct)).Secret!;
     }
 
@@ -194,6 +198,61 @@ public sealed class HeldRequestTests : IDisposable
         var (status, text) = await held.FinishAsync("""{"roles":["admin"]}""", Ct);
         Assert.True(status == HttpStatusCode.Forbidden, text);
         Assert.Equal("viewer", await Database.ScalarTextAsync(host, "SELECT role FROM aronia.grants WHERE user_id = $1", Ola));
+    }
+
+    [Fact]
+    public async Task What_is_taken_from_someone_stays_taken_however_often_they_ask_for_it()
+    {
+        await using var host = await StartAsync();
+        var token = await TokenAsync(host, "personal", "admin");
+        for (var round = 0; round < 10; round++)
+        {
+            await RolesAsync(host, "admin");
+            var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var asked = 0;
+            async Task<HttpStatusCode> AskAsync()
+            {
+                using var own = host.CreateAuthoringClient(token);
+                while (true)
+                {
+                    var over = taken.Task.IsCompleted;
+                    var status = (await own.PutJson($"users/{Ola}/roles", Roles("admin"))).Status;
+                    if (status != HttpStatusCode.OK || over)
+                    {
+                        return status;
+                    }
+                    Interlocked.Increment(ref asked);
+                }
+            }
+            var asking = Enumerable.Range(0, 4).Select(_ => Task.Run(AskAsync, Ct)).ToList();
+            while (Volatile.Read(ref asked) < 4 && !asking.Any(a => a.IsCompleted))
+            {
+                await Task.Delay(1, Ct);
+            }
+            await RolesAsync(host, "viewer");
+            taken.SetResult();
+            Assert.All(await Task.WhenAll(asking), status => Assert.Equal(HttpStatusCode.Forbidden, status));
+            Assert.Equal("viewer", await Database.ScalarTextAsync(host, "SELECT role FROM aronia.grants WHERE user_id = $1", Ola));
+        }
+    }
+
+    [Fact]
+    public async Task Of_two_administrators_who_take_each_others_roles_one_does()
+    {
+        const string Nora = "nora@example.com";
+        await using var host = await StartAsync();
+        using var ola = host.CreateAuthoringClient(await TokenAsync(host, "personal", "admin"));
+        using var nora = host.CreateAuthoringClient(await TokenAsync(host, "personal", "admin", Nora));
+        for (var round = 0; round < 10; round++)
+        {
+            await RolesAsync(host, "admin");
+            await RolesOfAsync(host, Nora, "admin");
+            var answers = await Task.WhenAll(
+                Task.Run(async () => (await ola.PutJson($"users/{Nora}/roles", Roles("viewer"))).Status, Ct),
+                Task.Run(async () => (await nora.PutJson($"users/{Ola}/roles", Roles("viewer"))).Status, Ct));
+            Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Forbidden], answers.Order());
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.grants WHERE role = 'admin'"));
+        }
     }
 
     [Theory]

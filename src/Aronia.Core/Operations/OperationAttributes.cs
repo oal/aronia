@@ -79,6 +79,18 @@ public interface IRequiresPermissions
 }
 
 /// <summary>
+/// An operation input that changes what a user may do (their grants, whether they may act at all). The executor takes that
+/// user's access lock exclusively before anything is read (docs/adr/0022-event-consumers-read-in-transaction-order.md, lock
+/// order): the user's writes in flight finish first, and a later one reads their rights as they are then. Never take the lock
+/// in the handler instead: the actor's own is held by then, and the two are taken in one order.
+/// </summary>
+internal interface IChangesAccess
+{
+    /// <summary>The id of the user whose access changes, as stored; null when this call changes nobody's.</summary>
+    string? AccessOf { get; }
+}
+
+/// <summary>
 /// The REST-shaped HTTP projection of an operation. The path is relative to the Authoring API base path; route
 /// parameters bind to input properties of the same (camelCase) name.
 /// </summary>

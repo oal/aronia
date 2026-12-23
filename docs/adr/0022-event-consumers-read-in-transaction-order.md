@@ -47,7 +47,19 @@ events sort after everything already read. Nothing is skipped, whatever order tr
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
 1. The user's access lock (advisory, `user:{id}`): shared by every write a user makes through the executor and by each
-   chunk of their runs, exclusive for `users.delete` and `users.disable`. Re-checking another stored actor (the
+   chunk of their runs, exclusive for whatever changes what they may do: `users.setRoles`, `users.invite` with roles,
+   `users.disable`, `users.delete`, a provider's sign-in that changes their mapped roles, and a recovery that replaces their
+   ways in. A write reads its rights once it has the lock, so a change waits for the writes that go by the old rights, and those
+   after it go by the new: nobody writes back a role that was just taken from them. An operation names the user whose
+   access it changes (`IChangesAccess`), and the executor takes that lock and the actor's own together, before it reads anything, in id
+   order, and once, exclusive, when the two are one user. So two administrators who change each other take turns, and the second goes
+   by the rights the first left. A handler never takes it: it would then hold its actor's and wait for the other.
+   A holder of one can still queue for another's behind someone who waits for it exclusively, whose turn waits for a publish that counts
+   the first one's approval: only the queue's order closes that cycle, which Postgres' deadlock check resolves by changing the order.
+   Removing a site takes its limited grants without these locks, since a schema plan holds the publish lock by then, which
+   a user's write may be waiting for: a limited grant gives no permission of the platform, so its holder can't write it back, and
+   the plan holds the site's entries. Revoking a token, a connection or a client takes none either: what a token was given
+   never changes, and tokens are made and revoked under the token lock (step 3). Re-checking another stored actor (the
    scheduler of a due changeset, an approver when a publish counts their approval) takes that user's lock shared later,
    after the publish lock: nothing holding a user's lock exclusively ever waits for the publish lock, changeset or
    entry locks, so this can't close a cycle.
@@ -115,7 +127,7 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    rewrites of rows elsewhere that name the target) is never held by a transaction waiting for it: the three take it
    before their first write to such rows, and other writers of them don't take it. So it can't close a cycle. The authorization server takes the user's shared access lock (`LockUserAccessAsync(false)`) and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or
    device code or answers a consent page (it learns the user from the connection first, with a plain read), as
-   `users.delete` and `users.disable` lock the access lock exclusively and the row (`FOR UPDATE`) before revoking the user's connections and grants.
+   `users.delete`, `users.disable` and a replacing recovery take the access lock exclusively and lock the row (`FOR UPDATE`) before revoking the user's connections and grants.
    (The access lock keeps a stream of token requests from starving a deletion's row lock: new requests queue behind the
    exclusive one, while the token lock below still serializes what is actually issued or revoked.)
    Token creation and every token revocation (`tokens.revoke`, a connection's or client's revoke, sign-out, disabling
@@ -152,7 +164,7 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    in the shared draft) takes the publish lock before its entry and placement locks, so it waits behind an in-progress
    publish as a move does, and a publish holding a changeset row and waiting for an entry can't deadlock with that
    writer waiting for the changeset row. A transaction that holds a
-   user's access lock exclusively (`users.delete`, `users.disable`) never takes one: it voids the approvals (a column of
+   user's access lock exclusively (`users.delete`, `users.disable`, a replacing recovery) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.
 
