@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
+using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
@@ -77,7 +78,7 @@ internal sealed class DevelopmentTokenAuthenticator(IOptions<AroniaHostOptions> 
         // A form post from a page with Referrer-Policy: no-referrer (the host's sign-in page) carries Origin: null; the
         // browser's Sec-Fetch-Site still says it came from this origin.
         if (request.Headers.Origin.ToString() is { Length: > 0 } origin && !(origin == "null" && sameOrigin) &&
-            !(Uri.TryCreate(origin, UriKind.Absolute, out var originUri) && IsLoopbackHost(originUri.Host is "::1" ? "[::1]" : originUri.Host)))
+            !(RequestUrl.TryParse(origin, out var originUri) && IsLoopbackHost(originUri.Host is "::1" ? "[::1]" : originUri.Host)))
         {
             return ($"The local developer identity isn't for a page from '{origin}'.", "Call it from the CLI or a script, not from a web page.");
         }

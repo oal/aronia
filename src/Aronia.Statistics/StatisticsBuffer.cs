@@ -134,8 +134,8 @@ public sealed class StatisticsBuffer : IStatisticsCollector
     {
         var match = _origins.Configured && e.Host is { Length: > 0 } host
             // Which scheme the site was read on isn't said, and only decides which port a host without one has.
-            ? (Uri.TryCreate($"https://{host}/", UriKind.Absolute, out var secure) ? _origins.Match(secure) : null)
-                ?? (Uri.TryCreate($"http://{host}/", UriKind.Absolute, out var plain) ? _origins.Match(plain) : null)
+            ? (RequestUrl.TryParse($"https://{host}/", out var secure) ? _origins.Match(secure) : null)
+                ?? (RequestUrl.TryParse($"http://{host}/", out var plain) ? _origins.Match(plain) : null)
             : null;
         var site = e.Site is { Length: > 0 } named ? _registry.FindServedSite(named)
             : match?.Site ?? (_registry.ServedSites.Count == 1 ? _registry.ServedSites[0] : null);

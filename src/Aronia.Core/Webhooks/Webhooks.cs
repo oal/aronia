@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
+using Aronia.Content;
 using Aronia.Events;
 using Aronia.Jobs;
 using Aronia.Storage;
@@ -702,7 +703,7 @@ public static partial class WebhookRules
     /// </summary>
     public static string CheckUrl(string url, bool allowPrivate, string what)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
+        if (!RequestUrl.TryParse(url, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
         {
             throw Problems.Fail.Usage(Problems.UsageReason.UnsafeUrl, $"{what} '{url}' isn't an absolute http or https URL (without credentials or a fragment).",
                 "Use a URL like https://www.example.com/__aronia/revalidate.");

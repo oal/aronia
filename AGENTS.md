@@ -542,6 +542,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd` (a text that ends with a newline must match with another after it too). `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate
   pair and a property given twice and throws when they are first read (a 500). Stored JSON keeps `JsonNode.Parse`. `MalformedJsonTests` check the surfaces.
+- A URL that a request or a visitor sends is parsed with `RequestUrl.TryParse` (`src/Aronia.Core/Content`), never `Uri.TryCreate`, which throws on a few malformed ones
+  (or later, when their host is read). `RequestUrlTests` hold it.
 - Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
   `QueryApi` maps routes and generates `docs/openapi/query.v1.json` (accept a change with `ARONIA_UPDATE_SNAPSHOTS=1`).
   Plans name their source (`ReadSource`: published, or a preview `StackSource`); only `QuerySql.Relation` (documents)

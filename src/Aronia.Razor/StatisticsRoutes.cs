@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
+using Aronia.Content;
 using Aronia.Json;
 using Aronia.Statistics;
 
@@ -116,7 +117,7 @@ internal static partial class StatisticsRoutes
     /// <summary>Whether a post comes from the site's own pages: the browser says so, or names an origin on the request's own host.</summary>
     private static bool IsSameOrigin(HttpRequest request) =>
         request.Headers.TryGetValue("Sec-Fetch-Site", out var from) ? from == "same-origin"
-        : Uri.TryCreate(request.Headers.Origin, UriKind.Absolute, out var origin) && origin.Scheme is "http" or "https" && SitePages.UrlOf(request) is { } url && HostOf(origin) == HostOf(url);
+        : RequestUrl.TryParse(request.Headers.Origin, out var origin) && origin.Scheme is "http" or "https" && SitePages.UrlOf(request) is { } url && HostOf(origin) == HostOf(url);
 
     /// <summary>A host name in ASCII, with its port when that isn't the scheme's own.</summary>
     private static string HostOf(Uri url) => url.IsDefaultPort ? url.IdnHost : $"{url.IdnHost}:{url.Port}";

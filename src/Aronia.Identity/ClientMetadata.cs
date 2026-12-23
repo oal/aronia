@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Json;
 using Aronia.Localization;
 using Aronia.Storage;
@@ -74,7 +75,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
     /// <summary>Checks a client id's form: an <c>https</c> URL with a path, no fragment, user info or dot segments (or <c>http</c> loopback when allowed).</summary>
     public static Uri ParseClientId(string? clientId, bool allowLoopback)
     {
-        if (string.IsNullOrEmpty(clientId) || clientId.Length > 2048 || !Uri.TryCreate(clientId, UriKind.Absolute, out var uri))
+        if (string.IsNullOrEmpty(clientId) || clientId.Length > 2048 || !RequestUrl.TryParse(clientId, out var uri))
         {
             throw new OAuthClientException("invalid_client", "The client_id must be the URL of the client's metadata document (Client ID Metadata Documents).");
         }
@@ -180,7 +181,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
     /// </summary>
     public static bool RedirectAllowed(string redirect, IReadOnlyList<string> allowed)
     {
-        if (redirect.Any(char.IsControl) || !Uri.TryCreate(redirect, UriKind.Absolute, out var uri) || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0 ||
+        if (redirect.Any(char.IsControl) || !RequestUrl.TryParse(redirect, out var uri) || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0 ||
             redirect.Contains('#', StringComparison.Ordinal))
         {
             return false;
@@ -389,7 +390,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         var redirects = new List<string>();
         foreach (var node in document["redirect_uris"] as JsonArray ?? [])
         {
-            if (node is not JsonValue value || !value.TryGetValue<string>(out var text) || !Uri.TryCreate(text, UriKind.Absolute, out var redirect) ||
+            if (node is not JsonValue value || !value.TryGetValue<string>(out var text) || !RequestUrl.TryParse(text, out var redirect) ||
                 redirect.Fragment.Length > 0 || !(redirect.Scheme == Uri.UriSchemeHttps || (redirect.Scheme == Uri.UriSchemeHttp && IsLoopbackHost(redirect.Host)) || IsPrivateUseScheme(redirect)))
             {
                 throw new OAuthClientException("invalid_client", "Every redirect URI must be https, http on a loopback address, or an app's own scheme, without a fragment.");
@@ -415,7 +416,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         document[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     private static string? HttpsUri(string? value) =>
-        value is not null && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri.AbsoluteUri : null;
+        value is not null && RequestUrl.TryParse(value, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri.AbsoluteUri : null;
 
     /// <summary>A name as people see it: control, format (invisible and bidirectional) and separator characters out, spaces collapsed.</summary>
     public static string Clean(string? value)

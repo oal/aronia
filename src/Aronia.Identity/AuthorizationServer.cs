@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Text;
 using Microsoft.Extensions.Options;
+using Aronia.Content;
 using Aronia.AspNetCore;
 using Aronia.Events;
 using Aronia.Localization;
@@ -127,7 +128,7 @@ public sealed partial class AuthorizationServer(
         {
             return (CliClient(issuer), true);
         }
-        if (Uri.TryCreate(clientId, UriKind.Absolute, out var uri) && uri.AbsolutePath.TrimEnd('/').EndsWith(CliClientPath, StringComparison.OrdinalIgnoreCase))
+        if (RequestUrl.TryParse(clientId, out var uri) && uri.AbsolutePath.TrimEnd('/').EndsWith(CliClientPath, StringComparison.OrdinalIgnoreCase))
         {
             throw new OAuthClientException("invalid_client", $"This client id names an Aronia CLI client other than this host's ({CliClientId(issuer)}). Sign in with aronia login against this host.");
         }
@@ -160,7 +161,7 @@ public sealed partial class AuthorizationServer(
     /// <summary>The audience a resource indicator names (canonical form: lower-case scheme and host, no trailing slash), or null.</summary>
     public static string? AudienceOf(string issuer, string resource)
     {
-        if (!Uri.TryCreate(resource, UriKind.Absolute, out var uri) || uri.Fragment.Length > 0 || uri.Query.Length > 0)
+        if (!RequestUrl.TryParse(resource, out var uri) || uri.Fragment.Length > 0 || uri.Query.Length > 0)
         {
             return null;
         }
@@ -234,7 +235,7 @@ public sealed partial class AuthorizationServer(
         {
             return true;
         }
-        if (!Uri.TryCreate(registered, UriKind.Absolute, out var a) || !Uri.TryCreate(requested, UriKind.Absolute, out var b))
+        if (!Uri.TryCreate(registered, UriKind.Absolute, out var a) || !RequestUrl.TryParse(requested, out var b))
         {
             return false;
         }

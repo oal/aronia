@@ -79,6 +79,14 @@ public sealed class FixtureTests
             Assert.Equal((string?)c["token"], PreviewRules.TokenFrom(cookies, slot, PreviewRules.ReadsSelector(header)));
         });
         Each("posts", c => Assert.Equal((bool)c["sameOrigin"]!, PreviewRules.IsSameOriginPost(new Uri((string)c["url"]!), Headers(c["headers"]!.AsObject()))));
+        // Two addresses that .NET throws on (a browser sends neither).
+        foreach (var malformed in new[] { "\\\\\u202E", "https://\u200E\u200E\u200E\u2066/" })
+        {
+            var url = new Uri("https://www.example.com/en");
+            Assert.Null(PreviewRules.NormalizeOrigin(malformed));
+            Assert.Null(PreviewRules.RequestedSlot(url, Headers(new JsonObject { ["Referer"] = malformed })));
+            Assert.False(PreviewRules.IsSameOriginPost(url, Headers(new JsonObject { ["Origin"] = malformed })));
+        }
         Each("enter", c =>
         {
             var form = c["form"]!;

@@ -24,7 +24,7 @@ public static class UrlTargets
     /// </summary>
     public static UrlTarget Match(IUrlSites? sites, string? text)
     {
-        if (text is null || !Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.HostNameType == UriHostNameType.Unknown)
+        if (text is null || !RequestUrl.TryParse(text, out var url) || url.Scheme is not ("http" or "https") || url.HostNameType == UriHostNameType.Unknown)
         {
             throw Fail.Usage(UsageReason.BadInput, "url must be an absolute http or https URL.", "Send ?url=https://www.example.com/en/hello (URL-encoded), or resolve by path with sites/{site}/resolve.",
                 [new ProblemError("/url", "badInput", text is null ? "missing" : "not an absolute http(s) URL")]);

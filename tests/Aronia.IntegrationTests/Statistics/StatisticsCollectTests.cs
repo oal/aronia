@@ -26,6 +26,18 @@ public sealed class StatisticsCollectTests
 
     private static StringContent Json(string text) => new(text, Encoding.UTF8, "application/json");
 
+    /// <summary>.NET throws once such a host name is read, which lost the event.</summary>
+    [Fact]
+    public async Task An_event_with_a_malformed_host_is_no_failure()
+    {
+        await using var host = await StartAsync();
+        using var site = host.CreateAuthoringClient(await TokenAsync(host));
+        var (status, body, _) = await SendAsync(site, Json(Body([Missing("/a").On("main", "\u200E\u200E\u200E\u2066"), Missing("/a")]).ToJsonString()));
+        Assert.Equal((HttpStatusCode.NoContent, ""), (status, body));
+        await FlushAsync(host);
+        Assert.Equal(2, (int)Assert.Single((await ReadAsync(host, "missing"))["items"]!.AsArray())!["requests"]!);
+    }
+
     [Fact]
     public async Task Every_event_is_counted_over_http_with_the_sites_token()
     {

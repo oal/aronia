@@ -169,7 +169,7 @@ public static class EntryAliases
         }
         else if (!text.StartsWith('/'))
         {
-            if (!Uri.TryCreate(text, UriKind.Absolute, out var url))
+            if (!RequestUrl.TryParse(text, out var url))
             {
                 throw Fail.Usage(UsageReason.BadRef, $"'{text}' isn't a URL.", "Name the entry by its id, its path (/docs/routes) or its full URL.");
             }

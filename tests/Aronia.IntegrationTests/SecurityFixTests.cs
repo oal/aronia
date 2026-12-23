@@ -104,6 +104,7 @@ public sealed class SecurityFixTests
         // DNS rebinding: a foreign name pointing at 127.0.0.1.
         (await LocalLogin(host, r => r.Headers.Host = "rebind.example.com")).Problem(HttpStatusCode.Forbidden, "refused", "localIdentityNotAllowed");
         (await LocalLogin(host, r => r.Headers.Add("Origin", "https://evil.example.com"))).Problem(HttpStatusCode.Forbidden, "refused", "localIdentityNotAllowed");
+        (await LocalLogin(host, r => r.Headers.TryAddWithoutValidation("Origin", "\\\\\u202E"))).Problem(HttpStatusCode.Forbidden, "refused", "localIdentityNotAllowed");
         (await LocalLogin(host, r => r.Headers.Add("Origin", "null"))).Problem(HttpStatusCode.Forbidden, "refused", "localIdentityNotAllowed");
         (await LocalLogin(host, r => r.Headers.Add("Sec-Fetch-Site", "cross-site"))).Problem(HttpStatusCode.Forbidden, "refused", "localIdentityNotAllowed");
         (await LocalLogin(host, json: false)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
