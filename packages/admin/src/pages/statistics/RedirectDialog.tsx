@@ -2,15 +2,14 @@
 // bots asked for to a page, made where the person's edits go and opened in its editor, where it is published as anything
 // is. The core checks it as it checks any other; its refusal shows as it comes.
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import type { JsonValue } from "@aronia-cms/client";
-import { useApp, useWorkingIn } from "../../app.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Button } from "../../components/ui.js";
 import { EntryPicker } from "../../editor/Picker.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { allowedIn, typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
+import { useCreateRedirect } from "../content/createRedirect.js";
 import type { MissingAddress } from "./actions.js";
 import { useOtherLanguage } from "./Finding.js";
 
@@ -53,37 +52,17 @@ export function RedirectDialog({ isOpen, onClose, model, site, address }: { isOp
 function RedirectForm({ onClose, model, site, address }: { onClose: () => void; model: FormModel; site: string; address: MissingAddress }) {
   const { t } = useI18n();
   const language = useOtherLanguage(site)(address.locale);
-  const { api } = useApp();
-  const { changeset } = useWorkingIn();
   const navigate = useNavigate();
   const [target, setTarget] = useState<{ id: string; type: string; title: string | null } | null>(address.suggestion ?? null);
   const [picking, setPicking] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  // The same attempt sent again (an answer lost on the way) makes no second redirect.
-  const attempt = useRef<{ key: string; input: string } | null>(null);
-  const type = redirectType(model);
+  const { create: make, error, busy, changeset } = useCreateRedirect(redirectType(model), site);
   const pages = [...model.types.values()].filter((ty) => (ty.kind === "page" || ty.hasRoute) && allowedIn(ty, site)).map((ty) => ty.key);
   const create = async () => {
-    if (!target || !type) return;
-    setBusy(true);
-    setError(null);
-    const fields: Record<string, JsonValue> = {
-      from: writtenPath(address.path),
-      to: { kind: "internal", ref: { id: target.id, type: target.type }, anchor: null, query: null },
-      ...(address.locale ? { fromLocale: address.locale } : {}),
-    };
-    const input = { type: type.key, site, ...(changeset ? { changeset } : { target: "shared" }), fields };
-    const signature = JSON.stringify(input);
-    if (attempt.current?.input !== signature) attempt.current = { key: crypto.randomUUID(), input: signature };
-    try {
-      const made = await api.call("entries.create", input, { idempotencyKey: attempt.current.key });
-      onClose();
-      await navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: changeset ? { changeset } : {} });
-    } catch (err) {
-      setError(err);
-      setBusy(false);
-    }
+    if (!target) return;
+    const made = await make({ from: writtenPath(address.path), to: { id: target.id, type: target.type }, fromLocale: address.locale });
+    if (!made) return;
+    onClose();
+    await navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: changeset ? { changeset } : {} });
   };
   return (
     <form

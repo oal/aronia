@@ -95,6 +95,9 @@ const contentTree = createRoute({
   },
 });
 
+/** The model's redirects have a view of their own, which loads when first opened (it makes entries, with the entry picker). */
+const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then((m) => ({ default: m.Redirects })));
+
 /**
  * A type's entries, the filters and sort in the URL. Under All sites only a type whose entries may be shared lists (its
  * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from.
@@ -115,6 +118,13 @@ const typeList = createRoute({
     if (!model) return null;
     if (!type || type.kind === "component") return <NotFound />;
     if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
+    if (type.redirects && site !== null) {
+      return (
+        <Suspense fallback={<Loading label={t("common.loading")} />}>
+          <RedirectsPage key={`${key}|${site}|${changeset ?? ""}`} model={model} type={type} site={site} search={search} />
+        </Suspense>
+      );
+    }
     return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
   },
 });
