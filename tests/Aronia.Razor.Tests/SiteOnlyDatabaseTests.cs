@@ -329,10 +329,10 @@ public sealed class SiteOnlyDatabaseTests
         var user = await ReadOnlyUserAsync(host);
         await using var running = await StartAsync(host, user);
         // One that waits for a database this version doesn't know yet, and finds it past this version.
-        await host.SqlAsync("DELETE FROM aronia.system_migrations WHERE version = 12");
+        await host.SqlAsync("CREATE TABLE aronia.applied AS SELECT * FROM aronia.system_migrations; DELETE FROM aronia.system_migrations");
         await using var waiting = await StartAsync(host, user, "test");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(waiting, "/en/jam")).Status);
-        await host.SqlAsync("INSERT INTO aronia.system_migrations (version, name) VALUES (12, '0012_summary_locale')");
+        await host.SqlAsync("INSERT INTO aronia.system_migrations SELECT * FROM aronia.applied");
         await host.SqlAsync(upgrade);
 
         var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => StartAsync(host, user));
