@@ -225,7 +225,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   language: `<html lang>` follows the run). Tokens live on `:root` in `styles.css` with the dark values twice
   (`data-theme` and the media query); `test/tokens.test.ts` checks them, `pages.css` and AA contrast. The design system as built (tokens, the named rules, the frame and layouts, how to add a component) is
   [packages/admin/DESIGN.md](packages/admin/DESIGN.md) (sidecar `packages/admin/.impeccable/design.json`); keep it in step with `styles.css`. Its hashed files are served under `/admin/static/` (Vite's
-  `assetsDir`); every other `/admin/…` path is the router's (`/admin/assets` is the media library). The host's own pages (`Aronia.Identity`) are styled only by
+  `assetsDir`); every other `/admin/…` path is the router's (`/admin/assets` is the media library). A page loaded when opened is `lazyPage(() => import(…))` in `router.tsx`, never React's `lazy` ([13](docs/spec/13-admin.md#pages-that-load-when-opened)). The host's own pages (`Aronia.Identity`) are styled only by
   `src/Aronia.Identity/Assets/pages.css` (the admin's tokens, embedded, `style-src 'self'`); keep both token sets in step.
   An admin call that writes the draft outside autosave (restore, resolving a marker) goes through
   `EditorSession.serverWrite`, so typed changes are flushed first and rebased after; a dry run's confirm token comes
