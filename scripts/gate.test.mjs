@@ -552,7 +552,19 @@ test("quick is the default, runs by what changed, and never picks a timing test,
   has(quick("unclassified/new.xyz"), [sqlite], []);
   has(quick("README.md"), ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"], [sqlite, "dotnet-test-Aronia.Cli.IntegrationTests"]);
   has(quick("docs/openapi/authoring.v1.json"), [sqlite, "openapi-current", "pnpm-test"], []);
-  assert.deepEqual(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests"]);
+  assert.deepEqual(quick("scripts/gate.mjs"), ["gate-tests"]);
+  const docs = ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"];
+  has(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests", ...docs], [sqlite]);
+  has(quick("packages/client/src/x.ts", "docs/spec/07-frontend.md"), ["pnpm-test", ...docs], [sqlite]);
+  has(quick("scripts/e2e-new.sh"), ["gate-tests"], ["build"]);
+  has(quick("scripts/build-embedded-ui.mjs"), ["build"], [sqlite]);
+  has(quick("src/Aronia.GraphQL/X.cs"), [properties], [postgres]);
+  has(quick("packages/admin/src/x.ts"), ["admin-demo-shots"], []);
+  has(quick("src/Aronia.Testing/AroniaPostgres.cs"), [sqlite, postgres], []);
+  has(quick("tests/Aronia.TestStorage/X.cs"), [postgres, properties], []);
+  const real = (file) => selectSteps({ changedFiles: [file], quick: true, readFile: (f) => fs.readFileSync(path.join(repoRoot, f), "utf8") }).selected.map((i) => i.step.name);
+  has(real("tests/Aronia.IntegrationTests/KeptPlansTests.cs"), [sqlite, postgres], []);
+  has(real("tests/Aronia.IntegrationTests/HostileImageTests.cs"), [sqlite], [postgres]);
   for (const file of ["src/Aronia.Core/X.cs", "src/Aronia.Postgres/X.cs", "packages/client/src/x.ts", "Directory.Build.props", "samples/x"]) {
     for (const { step: s } of selectSteps({ changedFiles: [file], quick: true }).selected) assert.ok(!s.timing && s.kind !== "e2e" && !s.nightlyOnly, `${file}: ${s.name}`);
   }
@@ -574,8 +586,9 @@ test("timing tests: every marked project has a step, and its suites leave them o
   for (const s of STEPS.filter((x) => x.timing)) assert.ok(s.exclusive && s.allSlots, s.name);
   assert.deepEqual(testArguments(timed[0], "DisplayName~A|DisplayName~B"), { filter: "(Timing=true)&(DisplayName~A|DisplayName~B)", runSettings: "xUnit.MaxParallelThreads=1" });
   assert.notDeepEqual(stepDefinition(timed[0]), stepDefinition({ ...timed[0], filter: null }), "the filter is in the key");
-  const npm = fs.globSync("packages/*/test/**/*.test.{ts,tsx}", { cwd: repoRoot }).filter((f) => !f.includes("node_modules") && fs.readFileSync(path.join(repoRoot, f), "utf8").includes('"[timing] '));
-  const names = new Set(npm.map((f) => JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", f.split("/")[1], "package.json"), "utf8")).name));
+  const npm = fs.globSync(["packages/*/test/**/*.test.{ts,tsx}", "samples/web/test/**/*.test.{ts,tsx}"], { cwd: repoRoot })
+    .filter((f) => !f.includes("node_modules") && fs.readFileSync(path.join(repoRoot, f), "utf8").includes("[timing]"));
+  const names = new Set(npm.map((f) => JSON.parse(fs.readFileSync(path.join(repoRoot, ...f.split("/").slice(0, 2), "package.json"), "utf8")).name));
   assert.deepEqual([...names].sort(), [...TIMING_PACKAGES].sort());
 });
 
@@ -642,6 +655,20 @@ test("steps that want every slot share one hold, and a step after them gives it 
   const order = fs.readFileSync(log, "utf8").trim().split("\n");
   assert.deepEqual(order.slice(0, 2), ["a1", "a2"]);
   assert.deepEqual(order.slice(2).sort(), ["a3", "other"]);
+});
+
+test("a hold on every slot is given back while a step waits for memory, and covers the default slots", async (t) => {
+  const repo = makeRepo(t), repoB = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), low = path.join(aux, "low"), log = path.join(aux, "log.txt");
+  const all = { exclusive: true, allSlots: true };
+  const first = runFake(repo, [step("t1", `touch '${low}'; echo t1 >> '${log}'; sleep 0.3`, all), step("t2", `echo t2 >> '${log}'`, all)],
+    { t, aux, sharedDir: shared, slots: 1, minMemoryBytes: 10, memoryPollMs: 50, availableMemoryBytes: () => (fs.existsSync(low) ? 1 : 100) });
+  while (!fs.existsSync(low)) await new Promise((r) => setTimeout(r, 20));
+  // A gate with the default count can't run beside t1, and can while t2 waits for memory.
+  const other = await runFake(repoB, [step("other", `echo other >> '${log}'`)], { t, aux, sharedDir: shared, slots: 3 });
+  assert.equal(other.result.exitCode, 0);
+  fs.rmSync(low);
+  assert.equal((await first).result.exitCode, 0);
+  assert.equal(fs.readFileSync(log, "utf8"), "t1\nother\nt2\n");
 });
 
 test("exclusive steps never overlap; different worktrees' gates share the slot queue and honour it", async (t) => {

@@ -62,7 +62,7 @@ Without an option it is the quick check, which every branch passes before its re
   --base <ref>      compare against <ref> instead of origin/main
   --fresh           ignore kept passes
   -h, --help        show this help
-ARONIA_GATE_SLOTS changes the step queue limit (default 3). The queue and kept results are shared by all worktrees of
+ARONIA_GATE_SLOTS changes the step queue limit (default 3; above 3, set it alike in every worktree, or timing tests don't run alone). The queue and kept results are shared by all worktrees of
 one clone under its git common directory.`;
 function readSlots(options) {
   if (options.slots !== undefined) {
@@ -164,6 +164,8 @@ async function acquireAllSlots(sharedDir, count, stop) {
   } catch (e) { release(); throw e; }
   return { release };
 }
+// Every slot any gate uses: also those of gates with the default count, when this one was given fewer.
+const everySlotCount = (slots) => Math.max(slots, DEFAULT_SLOTS);
 const releaseEverySlot = (ctx) => { const held = ctx.everySlot; ctx.everySlot = null; held?.release(); };
 async function acquireSlot(sharedDir, count, stop) {
   const waiters = [];
@@ -464,6 +466,8 @@ const emptyRow = (name, result, extra = {}) => ({
 async function executeStep(ctx, state) {
   const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [];
   try {
+    // A hold on every slot isn't kept over a wait for memory: the other gates would stop too.
+    if (!memoryOk(ctx)) releaseEverySlot(ctx);
     if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
     for (const name of [...(step.nameLocks || [])].sort()) {
       const lock = await acquireNamedLock(ctx.sharedDir, name, ctx.stop, ctx.write, name);
@@ -474,10 +478,11 @@ async function executeStep(ctx, state) {
     if (!ports) return { aborted: true };
     releases.push(ports.release);
     for (;;) {
+      if (!memoryOk(ctx)) releaseEverySlot(ctx);
       if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
       // Steps that want every slot follow each other on one hold: waiting for all of them again each time would leave slots idle each time.
       if (step.allSlots) {
-        ctx.everySlot ??= await acquireAllSlots(ctx.sharedDir, ctx.slots, ctx.stop);
+        ctx.everySlot ??= await acquireAllSlots(ctx.sharedDir, everySlotCount(ctx.slots), ctx.stop);
         if (!ctx.everySlot) return { aborted: true };
         if (memoryOk(ctx)) break;
         releaseEverySlot(ctx);
@@ -851,7 +856,7 @@ async function runCli(argv, options = {}) {
           return { exitCode: 0, lastLine: line };
         }
       }
-      const selection = selectSteps({ changedFiles, quick: args.quick, all: args.all, nightly: args.nightly, only: args.only });
+      const selection = selectSteps({ changedFiles, quick: args.quick, readFile: (f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return ""; } }, all: args.all, nightly: args.nightly, only: args.only });
       if (!selection.selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0 }; }
       if (args.plan) {
         return await runGate({

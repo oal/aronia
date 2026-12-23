@@ -202,32 +202,34 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
 // storages unless the change is to what only Postgres has. No E2E scripts and no timing tests: those are the full gate's.
 const NPM_PATH = /^(packages|samples\/web)\//;
 const NO_SUITE_PATH = /^(scripts|\.github|\.claude|deploy|packaging)\//;
+const SKIPS_ON_SQLITE = /Skip(?:When|Unless)\(\s*!?SqliteTestStorage\.Selected/;
 const QUICK_DOTNET = ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Generators.Tests", "dotnet-test-Aronia.Cli.Tests", "dotnet-test-Aronia.Sqlite.Tests",
   "dotnet-test-Aronia.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite",
   "openapi-current", "cli-reference-current", "codegen-check"];
 const QUICK_ROWS = [
-  [/^(src\/Aronia\.(Core|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
-  [/^src\/Aronia\.(Postgres|EntityFrameworkCore|Search\.Vector)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
+  [/^(src\/Aronia\.(Core|GraphQL|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
+  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
   [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
   [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
-  [ADMIN_USES, ["storybook"], "admin dependency"],
-  [/^scripts\/gate/, ["gate-tests"], "the gate itself"],
+  [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],
+  [/^scripts\/build-embedded-ui\.mjs$/, ["build"], "run by the build"],
 ];
-function selectQuick(files, add) {
+function selectQuick(files, add, readFile) {
   const code = files.filter((f) => !DOCS_PROSE.test(f) || NOT_PROSE.test(f));
-  if (!code.length) {
+  if (code.length < files.length) {
     for (const name of DOC_STEPS) if (!STORAGE_SUITES.some((p) => name === `dotnet-test-${p}`)) add(name, "docs prose changed; reads docs or is its prerequisite");
-    return;
   }
+  if (code.length) add("gate-tests", "holds the step table to the folders, the E2E scripts and the timing tests");
   for (const file of code) {
     if (!NPM_PATH.test(file) && !NO_SUITE_PATH.test(file)) for (const name of QUICK_DOTNET) add(name, `.NET or shared: ${file}`);
     if (isEverythingPath(file) && !NO_SUITE_PATH.test(file)) add("pnpm-test", `root or config: ${file}`);
+    if (/^tests\/Aronia\.IntegrationTests\/.+\.cs$/.test(file) && SKIPS_ON_SQLITE.test(readFile(file))) add("dotnet-test-Aronia.IntegrationTests", `has tests SQLite skips: ${file}`);
     for (const [re, names, label] of QUICK_ROWS) if (re.test(file)) for (const name of names) add(name, `${label}: ${file}`);
   }
 }
 
 /** Full gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything but the stress scripts. */
-export function selectSteps({ changedFiles = [], quick = false, all = false, nightly = false, only = null } = {}) {
+export function selectSteps({ changedFiles = [], quick = false, all = false, nightly = false, only = null, readFile = () => "" } = {}) {
   const byName = new Map(STEPS.map((s) => [s.name, s])), reasons = new Map();
   const add = (name, reason) => {
     if (!byName.has(name)) throw new Error(`unknown step '${name}'`);
@@ -248,7 +250,7 @@ export function selectSteps({ changedFiles = [], quick = false, all = false, nig
     const files = changedFiles.map((f) => f.replaceAll("\\", "/"));
     const docsOnly = files.every((f) => DOCS_PROSE.test(f) && !NOT_PROSE.test(f));
     if (quick) {
-      selectQuick(files, add);
+      selectQuick(files, add, readFile);
     } else if (docsOnly) {
       for (const name of DOC_STEPS) add(name, "docs prose changed; reads docs or is its prerequisite");
     } else {
