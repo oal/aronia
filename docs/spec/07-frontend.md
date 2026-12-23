@@ -477,7 +477,7 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
   the middleware renders it with status 410 and the cache tags and headers kept: `src/pages/404.astro` when that page is
   on-demand, or a short plain HTML body when it is prerendered, since Astro has no supported way to rewrite an on-demand
-  route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  route to a prerendered one; a `404.astro` that fails is logged, and that answer is never cached). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof

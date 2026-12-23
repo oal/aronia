@@ -151,6 +151,14 @@ function matchesProbeOrigin(origin: string, host: string): boolean {
 }
 
 /**
+ * Whether an error is Astro refusing to rewrite an on-demand route to a prerendered page: a named one with output "server",
+ * a plain Error with output "static" (test/gone.test.ts runs a real build, and fails if Astro changes it).
+ */
+function isPrerenderedRefusal(error: unknown): boolean {
+  return error instanceof Error && (error.name === "ForbiddenRewrite" || error.message.startsWith("Unexpectedly unable to find a component instance"));
+}
+
+/**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
  *
@@ -392,16 +400,23 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         let page: Response | null = null;
         try {
           page = await next("/404");
-        } catch {
-          // The 404 page is prerendered: Astro has no supported way to render it from an on-demand route.
+        } catch (error) {
+          // A prerendered 404 page: Astro has no supported way to render it from an on-demand route. Anything else is the
+          // site's own page failing: said in the log, and the short answer isn't kept.
+          if (!isPrerenderedRefusal(error)) {
+            console.error("Aronia: the 404 page failed for a path that is gone (410):", error);
+            added.set("Cache-Control", "no-store");
+          }
         }
-        response = page?.body != null
-          ? new Response(page.body, { status: 410, statusText: "Gone", headers: page.headers })
-          : new Response("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>410 Gone</title></head><body><h1>Gone</h1></body></html>", {
+        if (page !== null && page.status >= 500) response = page;
+        else if (page?.body != null) response = new Response(page.body, { status: 410, statusText: "Gone", headers: page.headers });
+        else {
+          response = new Response("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>410 Gone</title></head><body><h1>Gone</h1></body></html>", {
             status: 410,
             statusText: "Gone",
             headers: { "Content-Type": "text/html; charset=utf-8" },
           });
+        }
       }
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;

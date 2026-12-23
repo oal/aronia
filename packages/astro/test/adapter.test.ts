@@ -368,6 +368,38 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(cache.size).toBe(0);
   });
 
+  it("answers a short page when Astro refuses the rewrite to a prerendered 404, and never hides a 404 page that fails", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const ask = async (notFoundPage: () => Response) => {
+      const context = contextFor(new Request("https://www.example.com/gone"));
+      return (await middleware(context, async (payload) => {
+        if (payload !== undefined) return notFoundPage();
+        const resolved = await resolvePage(context);
+        if (resolved.kind !== "notFound") throw new Error("expected notFound");
+        return resolved.response;
+      })) as Response;
+    };
+    const refused = await ask(() => {
+      throw Object.assign(new Error("Can't rewrite to a prerendered route."), { name: "ForbiddenRewrite" });
+    });
+    expect(refused.status).toBe(410);
+    expect(await refused.text()).toContain("410 Gone");
+    expect(refused.headers.get("Cache-Control")).toContain("s-maxage");
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const broken = await ask(() => { throw new Error("the page is broken"); });
+      expect(broken.status).toBe(410);
+      expect(broken.headers.get("Cache-Control")).toBe("no-store");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+    const failed = await ask(() => new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html" } }));
+    expect(failed.status).toBe(500);
+    expect(failed.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   it("leaves an empty 410 that resolvePage didn't mark alone", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: null });
     const context = contextFor(new Request("https://www.example.com/endpoint-gone"));
