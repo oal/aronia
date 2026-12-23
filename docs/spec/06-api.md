@@ -1844,7 +1844,8 @@ from that entry's root, so a click opens the shared entry.
 - Every response carries **cache tags**, both in a header (`Cache-Tag` / `Surrogate-Key`, configurable) and in the
   body (`meta.cacheTags`), so an SSR framework can merge the tags of every fetch a page made:
   - `e:{id}` for each entry whose fields the response includes: the entry itself, selected references and shared
-    components;
+    components, and for each page in a resolved page's breadcrumbs, whose title is there (one left out because the reader
+    isn't admitted to it adds its locale's `r:` tag instead, which a visibility change emits, so its id isn't told);
   - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
     or was in (its site's lists, every site's for a shared entry, in each locale whose fallback chain reaches one it is
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
@@ -1863,7 +1864,8 @@ from that entry's root, so a click opens the shared entry.
     anchor or an `r:` tag. Schema changes and `content.reset` emit it for every site they can change.
 - **References returned only as stubs add no tags.** A stub carries only a title and a URL. When a publish changes
   an entry's title or any of its URLs, its event also lists `e:{referrer}` for every entry that references it,
-  found through the reference index. Each page carries its own entry's tag, so pages showing the stub are purged.
+  found through the reference index. So does the event of a page that moves the pages below it, for the entries that reference those,
+  including where the page below shows a fallback's content at its address in that locale. Each page carries its own entry's tag, so pages showing the stub are purged.
   This keeps a page with a large menu from carrying hundreds of tags.
 - **Tag budget.** A response that would carry more than `Aronia:Cache:MaxTags` tags (default 200) carries
   `s:{site}` and `x:{site}` in their place, because CDN header limits (about 16 KB) would otherwise truncate them.
