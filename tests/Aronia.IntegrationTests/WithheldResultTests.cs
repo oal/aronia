@@ -229,7 +229,7 @@ public sealed class WithheldResultTests
         Assert.True(replay.Replayed);
         Assert.DoesNotContain(Mark, Text(host, operation, replay.Result), StringComparison.Ordinal);
         var result = Assert.IsType<EntryWriteResult>(replay.Result);
-        Assert.Equal(["email"], result.Entry.Withheld);
+        Assert.Equal(["email", "emailLine"], result.Entry.Withheld);
         Assert.Equal(["email"], result.Undo!.Withheld);
     }
 

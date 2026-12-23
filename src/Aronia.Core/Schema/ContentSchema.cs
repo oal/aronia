@@ -219,9 +219,13 @@ public sealed class FieldSchema
         }
     }
 
-    /// <summary>A computed value's shape, parsed as a field.</summary>
+    /// <summary>A computed value's shape and rules, parsed as a field.</summary>
     internal FieldSchema(ManifestComputed computed, string owner)
-        : this(new ManifestField { Key = computed.Key, Kind = computed.Kind, Format = computed.Format, Nullable = computed.Nullable, Enum = computed.Enum, Item = computed.Item }, owner)
+        : this(new ManifestField
+        {
+            Key = computed.Key, Kind = computed.Kind, Format = computed.Format, Nullable = computed.Nullable, Enum = computed.Enum, Item = computed.Item,
+            RequiresPermission = computed.RequiresPermission, PersonalData = computed.PersonalData, Visibility = computed.Visibility,
+        }, owner)
     {
     }
 
@@ -497,6 +501,9 @@ public interface IFieldSet
 
 internal static class FieldSets
 {
+    /// <summary>Every field the set's values in a document are of: a content type's computed values too (<see cref="ContentTypeSchema.DocumentFields"/>).</summary>
+    public static IReadOnlyList<FieldSchema> DocumentFields(this IFieldSet set) => set is ContentTypeSchema type ? type.DocumentFields : set.Fields;
+
     /// <summary>
     /// The field of a <paramref name="previous"/> version of the set whose values <paramref name="field"/> takes over: the one under its
     /// key, else the first it was renamed from (<c>[RenamedFrom]</c>) that no field of the set has as its key. Null for an added field.
@@ -640,6 +647,7 @@ public sealed class ContentTypeSchema : IFieldSet
         Fields = [.. (type.Fields ?? []).Select(f => new FieldSchema(f, type.Key))];
         _fieldsByKey = Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
         Computed = [.. (type.Computed ?? []).Select(c => new FieldSchema(c, type.Key))];
+        DocumentFields = Computed.Count == 0 ? Fields : [.. Fields, .. Computed];
         if (Kind == ContentTypeKind.Page)
         {
             Route = RouteSchema.Parse(type.Key, type.Route?.Tokens is { Count: > 0 } tokens ? tokens : ["parent", "slug"]);
@@ -761,9 +769,9 @@ public sealed class ContentTypeSchema : IFieldSet
     internal void FollowRules(ContentTypeSchema? applied)
     {
         Applied = applied;
-        FieldSchema.FollowRules(Fields.Concat(Computed), applied?.Fields);
+        FieldSchema.FollowRules(DocumentFields, applied?.DocumentFields);
         _titleFields = null;
-        _newerPersonalKeys = [.. (applied?.Fields ?? []).Where(f => f.Manifest.PersonalData).SelectMany(f => f.ReadKeys).Where(k => FindField(k) is null)];
+        _newerPersonalKeys = [.. (applied?.DocumentFields ?? []).Where(f => f.Manifest.PersonalData).SelectMany(f => f.ReadKeys).Where(k => DocumentFields.All(f => f.Key != k))];
     }
 
     /// <summary>On a host running an older model than the applied one: that model's type, if it has it.</summary>
@@ -772,16 +780,22 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>Keys of the applied model's personal-data fields that this model has no field for.</summary>
     private HashSet<string> _newerPersonalKeys = [];
 
-    /// <summary>Whether the type has a field with personal data, one only the applied model knows included.</summary>
-    public bool HoldsPersonalData => _newerPersonalKeys.Count > 0 || Fields.Any(f => f.PersonalData);
+    /// <summary>Whether the type has a field or a computed value with personal data, one only the applied model knows included.</summary>
+    public bool HoldsPersonalData => _newerPersonalKeys.Count > 0 || DocumentFields.Any(f => f.PersonalData);
 
-    /// <summary>Whether <paramref name="key"/> is of a field with personal data, under an earlier key or one only the applied model knows included.</summary>
-    public bool IsPersonal(string key) => _newerPersonalKeys.Contains(key) || Fields.Any(f => f.PersonalData && f.IsReadFrom(key, this));
+    /// <summary>Whether <paramref name="key"/> is of a field or a computed value with personal data, under an earlier key or one only the applied model knows included.</summary>
+    public bool IsPersonal(string key) => _newerPersonalKeys.Contains(key) || DocumentFields.Any(f => f.PersonalData && f.IsReadFrom(key, this));
 
     public IReadOnlyList<FieldSchema> Fields { get; }
 
     /// <summary>Values computed from the fields when an entry is published (<c>[Computed]</c>), returned with them.</summary>
     public IReadOnlyList<FieldSchema> Computed { get; }
+
+    /// <summary>
+    /// Everything a document of the type has a value of: the <see cref="Fields"/>, then the <see cref="Computed"/> values. What decides who gets
+    /// a value goes through these, never the fields alone: a computed value has rules of its own.
+    /// </summary>
+    public IReadOnlyList<FieldSchema> DocumentFields { get; }
 
     /// <summary>A taxonomy term type, with a built-in <c>parent</c> reference to another term of its type.</summary>
     public bool IsTerm => Manifest.Term;

@@ -578,7 +578,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             fields.Clear();
             return;
         }
-        foreach (var field in type.Computed.Count == 0 ? type.Fields : type.Fields.Concat(type.Computed))
+        foreach (var field in type.DocumentFields)
         {
             if (field.Visibility is null)
             {

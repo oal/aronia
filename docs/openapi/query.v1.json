@@ -3079,6 +3079,7 @@
               "tooManyEmails",
               "tooManyRequests",
               "tooManyRuns",
+              "tooManySessions",
               "tooManyStreams",
               "treeCycle",
               "treeTooDeep",
