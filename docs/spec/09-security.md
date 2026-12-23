@@ -779,7 +779,8 @@ destructive step starts with the schema pending until the approved apply. **Appr
 `service` or `person` clients; unset, the environment's default: `agent` in production, so agent clients publish there
 only with a person's approval of the changeset, and nothing elsewhere), and `AgentChangesets` (changesets an agent wrote
 to, in the operation that publishes it too: a plan or a content migration an agent runs with `publish` is refused, and
-applies without it for a person to review). Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
+applies without it for a person to review). `AgentChangesets` is about changesets: while it is on, a person with the right to can still
+publish an agent's edits to the shared draft directly, without approval. Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included) with their dry run's
