@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
+using Aronia.AspNetCore;
 
 namespace Aronia.Razor;
 
@@ -9,7 +10,7 @@ namespace Aronia.Razor;
 /// </summary>
 internal sealed class EmbeddedScript
 {
-    private readonly byte[] _content;
+    private readonly EmbeddedFile _file;
 
     private readonly string _hash;
 
@@ -19,8 +20,9 @@ internal sealed class EmbeddedScript
             ?? throw new InvalidOperationException($"Aronia.Razor has no embedded {name}: its build embeds packages/razor/dist (see AGENTS.md).");
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
-        _content = buffer.ToArray();
-        _hash = Convert.ToHexStringLower(SHA256.HashData(_content))[..16];
+        var content = buffer.ToArray();
+        _hash = Convert.ToHexStringLower(SHA256.HashData(content))[..16];
+        _file = new EmbeddedFile(content, "text/javascript; charset=utf-8", _hash);
         Path = path;
         Url = $"{path}?v={_hash}";
     }
@@ -33,22 +35,11 @@ internal sealed class EmbeddedScript
     /// <summary>Its address, which changes with its content.</summary>
     public string Url { get; }
 
-    public async Task WriteAsync(HttpContext context)
+    public Task WriteAsync(HttpContext context)
     {
         var response = context.Response;
         response.Headers.CacheControl = context.Request.Query["v"] == _hash ? "public, max-age=31536000, immutable" : "no-cache";
-        response.Headers.ETag = $"\"{_hash}\"";
         response.Headers.XContentTypeOptions = "nosniff";
-        if (context.Request.Headers.IfNoneMatch == response.Headers.ETag)
-        {
-            response.StatusCode = StatusCodes.Status304NotModified;
-            return;
-        }
-        response.ContentType = "text/javascript; charset=utf-8";
-        response.ContentLength = _content.Length;
-        if (!HttpMethods.IsHead(context.Request.Method))
-        {
-            await response.Body.WriteAsync(_content, context.RequestAborted).ConfigureAwait(false);
-        }
+        return _file.WriteAsync(context);
     }
 }
