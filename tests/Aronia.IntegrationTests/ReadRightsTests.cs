@@ -1,0 +1,68 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Identity;
+using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Tokens;
+using Aronia.Search;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// What an operation answers with, or copies, is what its actor may read and set: a field of a permission, a site a grant's
+/// site limit leaves out, and everything for a token that writes without reading (docs/spec/09-security.md#authorization).
+/// </summary>
+public sealed class ReadRightsTests
+{
+    private const string Editor = "editor@example.com";
+    private const string Seo = "seo@example.com";
+    private const string MainOnly = "main@example.com";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(
+        cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
+        configuration: new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{Editor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Seo}:Roles:0"] = "admin",
+            [$"Aronia:Access:Grants:{MainOnly}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{MainOnly}:Site"] = "main",
+            ["Aronia:Access:Roles:issuer:0"] = "tokens.manage",
+            ["Aronia:Access:Grants:issuer:User"] = MainOnly,
+            ["Aronia:Access:Grants:issuer:Roles:0"] = "issuer",
+        });
+
+    private static async Task<HttpClient> ClientAsync(AroniaTestHost host, string user, params string[] scopes)
+    {
+        var made = await host.Executor.ExecuteAsync(new CreateToken { Name = "Narrow", Scopes = scopes.Length == 0 ? ["admin"] : scopes },
+            new ExecutionOptions(Actor.ForUser(user, host.Services.GetRequiredService<AccessOptions>(), ["*"])), Ct);
+        return host.CreateAuthoringClient(made.Secret);
+    }
+
+    private static string Text(Reply reply) => reply.Json.ToJsonString();
+
+    [Fact]
+    public async Task A_locale_copied_from_another_leaves_out_what_the_actor_may_not_set()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        async Task<string> ArticleAsync(string slug) => await Entries.CreateAsync(host,
+            Entries.Article(slug, "Copied heading", author, root, "en", new JsonObject { ["seo"] = new JsonObject { ["title"] = "Protected title" } }));
+        using var editor = await ClientAsync(host, Editor);
+        using var seo = await ClientAsync(host, Seo);
+        var body = new JsonObject { ["locale"] = "nb", ["from"] = "en" };
+
+        var left = (await editor.PostJson($"entries/{await ArticleAsync("one")}/locales", body.DeepClone())).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal("Copied heading", (string?)left["entry"]!["fields"]!["heading"]);
+        Assert.NotEqual("Protected title", (string?)left["entry"]!["fields"]!["seo"]?["title"]);
+        Assert.Contains(left["warnings"]!.AsArray(), w => (string?)w!["code"] == "fieldNotCopied" && (string?)w["path"] == "/fields/seo");
+
+        var copied = (await seo.PostJson($"entries/{await ArticleAsync("two")}/locales", body.DeepClone())).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal("Protected title", (string?)copied["entry"]!["fields"]!["seo"]!["title"]);
+        Assert.DoesNotContain(copied["warnings"]!.AsArray(), w => (string?)w!["code"] == "fieldNotCopied");
+    }
+}
