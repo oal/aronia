@@ -208,4 +208,39 @@ public sealed class LaterWorkTests
         (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["changeset"] = edit, ["set"] = new JsonObject { ["name"] = "Kari N." } })).Expect(HttpStatusCode.OK);
         (await ScheduleAsync(host, publisher, edit, 2)).Expect(HttpStatusCode.OK);
     }
+
+    [Fact]
+    public async Task A_write_that_names_another_sites_entry_is_refused_as_for_one_that_doesnt_exist()
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("other", site: "main", parent: home));
+        var gone = await Entries.CreateAsync(host, Entries.LandingPage("gone", site: "main", parent: home));
+        (await host.Authoring.PostConfirmed($"entries/{gone}/delete")).Expect(HttpStatusCode.OK);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var nothing = Guid.CreateVersion7().ToString();
+
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var limited = new ExecutionOptions(Actor.ForUser("nils@example.com", access, ["*"]).WithGrants([new GrantedRole("editor", new GrantLimits { Site = "docs" })], access));
+        async Task<string> RefusedAsync(string target, string? parent, JsonObject? extra)
+        {
+            var body = Entries.Article("x", "X", author, parent: parent ?? root, extra: extra);
+            var problem = await Assert.ThrowsAsync<ProblemException>(async () => await host.Executor.ExecuteAsync(
+                System.Text.Json.JsonSerializer.Deserialize(body, Aronia.Json.AroniaJson.Context.CreateEntry)!, limited, Ct));
+            Assert.Null(problem.Problem.Extensions);
+            return $"{problem.Problem.Code} {problem.Problem.Reason} {problem.Problem.Detail} {problem.Problem.Hint} {string.Join(";", (problem.Problem.Errors ?? []).Select(e => e.Pointer + e.Code + e.Message))}"
+                .Replace(target, "…", StringComparison.Ordinal);
+        }
+
+        foreach (var other in new[] { page, gone })
+        {
+            Assert.Equal(await RefusedAsync(nothing, null, new JsonObject { ["related"] = nothing }), await RefusedAsync(other, null, new JsonObject { ["related"] = other }));
+            Assert.Equal(await RefusedAsync(nothing, null, new JsonObject { ["author"] = nothing }), await RefusedAsync(other, null, new JsonObject { ["author"] = other }));
+            Assert.Equal(await RefusedAsync(nothing, nothing, null), await RefusedAsync(other, other, null));
+        }
+        // Whoever reads that site is told what is wrong.
+        (await host.Authoring.PostJson("entries", Entries.Article("x", "X", author, parent: root, extra: new JsonObject { ["related"] = page })))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "crossSite");
+        (await host.Authoring.PostJson("entries", Entries.Article("x", "X", author, parent: page))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "notAllowedChild");
+    }
 }

@@ -634,7 +634,9 @@ As built (M21-A):
   page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
   check; the second is still checked.
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
-  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. `sync.changes` is every
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A write
+  that names an entry of a site the actor doesn't read (a reference, a new page's parent) and is refused for what it is (its type, its
+  site, deleted) is refused as for one that doesn't exist, in the same words. `sync.changes` is every
   site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it
   (`refused`/`missingPermission`): a source's token reads without one. A webhook's documents go by its reader's site limit
   ([10](10-platform.md#documents-in-deliveries-m18-b)). A site
