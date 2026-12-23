@@ -365,7 +365,7 @@ packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Ima
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex, image })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`; the share image's `og:image`, alt,
-size and `twitter:card`).
+size and `twitter:card`, a relative URL made absolute on the site's origin and an absolute one kept).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -408,8 +408,11 @@ has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, n
 `pageHead` builds the head from it over `entry.sys.title`, cleans its text of stega marks and passes `noIndex`,
 `canonical` and `image` on to `seoHead`; `jsonLd(entry, context)` says what the page is about
 ([structured data](#structured-data)). `image` is `{ url, alt?, width?, height? }` or null: `seoHead` writes it as
-`og:image`, absolute on the site's origin (left out without one), with `og:image:alt`, `og:image:width`,
-`og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is written. `noIndex` only ever
+`og:image` (a relative URL made absolute on the site's origin, an absolute one kept; left out without an origin), with
+`og:image:alt`, `og:image:width`, `og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is
+written. `shareImageOf` gives the asset stub's URL, so `og:image` is on `Aronia:Media:BaseUrl` when it is set, an address
+the public must be able to reach; without it, `og:image` is on the site's origin, where only a proxy sending
+`/api/query/v1/assets` to the CMS serves it. `noIndex` only ever
 adds: a page in preview, or of a site that isn't indexable, stays `noindex` whatever a template says, and a route that
 passes its own preview `noIndex` keeps a template's `true` (`preview !== null || head.noIndex === true`).
 
@@ -654,7 +657,10 @@ app.Run();
   `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
   widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
   A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
-  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
+  height, and `twitter:card`): a relative URL is made absolute on the origin of the page's locale, an absolute one (as
+  `Aronia:Media:BaseUrl` gives) is kept, and there are none for a site without an origin, in development too. A Razor host
+  serves relative asset URLs itself under `/__aronia`; an absolute `Aronia:Media:BaseUrl` must be an address the public can
+  reach (or a proxy must send `/api/query/v1/assets` to the CMS).
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
@@ -893,7 +899,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
-  locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
+  locale isn't another's alternate either. If a `HiddenFromSearch` callback catches a read that failed, the sitemap is sent
+  `no-store`. It holds 50 000 URLs, the format's limit, and logs a
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
   preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
@@ -2156,7 +2163,10 @@ against it. TipTap's own export format is not the contract.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`
   for the class to land on. Nothing in the browser signs. Asset URLs are relative
-  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL. In production it must be an
+  address the public can reach, since a share image (`og:image`) on a headless front end uses `Aronia:Media:BaseUrl`;
+  without it, `og:image` is on the site's origin, and a proxy must send `/api/query/v1/assets` to the CMS (a Razor host
+  serves it under `/__aronia`).
   `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
   height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
   Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)
@@ -2248,7 +2258,13 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   host (and to a probe host, `isProbeHost`) only, so a request on an alias reaches the app and its redirect; a host that
   renders the page itself (a proxy that rewrites `Host`, a host the CMS doesn't know) is remembered for the ttl and
   shares the kept page from then on (64 such hosts at most). `purge(tags)` drops every page tagged with one of them
-  (`s:{site}` the whole site; `x:{site}` is an exact tag). The TanStack Start adapter
+  (`s:{site}` the whole site; `x:{site}` is an exact tag), and a page being rendered when one of its tags is purged
+  (or its site, or any `s:` tag when its site isn't known) is sent but not kept. Purges are remembered only while
+  renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
+  keeping a possibly stale page. A cache in a shared store that an app writes itself has the same problem: record a
+  ticket before reading and check it before writing, or a page written after one of its tags was purged stays until
+  its ttl. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
+  check and the write in one atomic step. The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
   the way out (`maxTags`, default 200). Left to its default without a secret outside development, both adapters log once
