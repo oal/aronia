@@ -52,7 +52,7 @@ export function defineTemplates<S extends SchemaShape, X = undefined>() {
 /** The template for a page type (the registry's `fallback` when it has none of its own). */
 export function templateFor<S extends SchemaShape, X = undefined>(templates: Templates<S, X>, type: string): Template<S, S["pageTypes"], X> {
   const registry = templates as Record<string, Template<S, S["pageTypes"], X> | undefined>;
-  const template = registry[type] ?? registry["fallback"];
+  const template = (Object.hasOwn(registry, type) ? registry[type] : undefined) ?? registry["fallback"];
   if (!template) throw new Error(`There is no template for the page type '${type}'.`);
   return template;
 }

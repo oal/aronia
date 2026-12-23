@@ -248,6 +248,8 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
                 $"The entry '{loaded.Entry.Id}' has no draft {(target.Changeset is { } c ? $"in the changeset '{c.Id}'" : "in the shared draft")}{(locale is null ? "" : $" for '{locale}'")}.",
                 "Change the entry first, or name the changeset (or target \"shared\") that holds its draft.");
         }
+        // Grant limits: a version of the parts it keeps, where the entry is in that layer (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, [.. parts.SelectMany(EntryLimits.Of)], ct).ConfigureAwait(false);
         var versions = new List<VersionSummary>();
         var names = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
         foreach (var part in parts)

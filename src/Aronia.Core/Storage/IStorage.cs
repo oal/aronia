@@ -1076,8 +1076,11 @@ public interface IContentStore
     /// <summary>Whether any draft or version of an entry of the type holds a value under the key.</summary>
     ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects).</summary>
-    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
+    /// <summary>
+    /// Whether any version or draft of an entry of the type matches a SQL/JSON path (stored values nested in components and objects), or of the one
+    /// <paramref name="entry"/>, whatever key its type has by now.
+    /// </summary>
+    ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken cancellationToken, Guid? entry = null);
 
     /// <summary>Whether the SQL/JSON path finds anything in a document of the type, published or drafted in any layer: computed values are stored nowhere else.</summary>
     ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
@@ -1112,11 +1115,11 @@ public interface IContentStore
     /// <summary>Moves stored entries, documents and anchor keys from a type's earlier key to its current one.</summary>
     ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken cancellationToken);
 
-    /// <summary>Removes a field's key from the drafts of a type's entries (in every layer) and its rows from the reference index.</summary>
-    ValueTask PruneFieldAsync(string type, string key, CancellationToken cancellationToken);
+    /// <summary>Removes a field's key from the drafts of a type's entries (in every layer) and its rows from the reference index. Returns the entries whose drafts held it, as the removal itself found them.</summary>
+    ValueTask<IReadOnlyList<Guid>> PruneFieldAsync(string type, string key, CancellationToken cancellationToken);
 
-    /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries.</summary>
-    ValueTask PruneTypeAsync(string type, CancellationToken cancellationToken);
+    /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries. Returns the entries whose drafts it removed, as the removal itself found them.</summary>
+    ValueTask<IReadOnlyList<Guid>> PruneTypeAsync(string type, CancellationToken cancellationToken);
 
     /// <summary>
     /// What removing a site would remove, and what stops it (docs/spec/04-schema.md#removing-a-site): its entries (live
@@ -1130,8 +1133,8 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Right before a site's removal: keeps any other transaction from making a new reference to its entries until this one
-    /// ends (on Postgres its entries' rows are locked, which a reference's foreign key check waits for; on SQLite the
+    /// Right before a site's removal: keeps any other transaction from making an entry in it, or a new reference to its entries, until this one
+    /// ends (on Postgres its row and its entries' are locked, which a foreign key check waits for; on SQLite the
     /// transaction is already the only writer), then returns the active entries outside it whose drafts or published
     /// versions refer to one (the first <paramref name="sample"/>), and how many there are. Its entries must be locked.
     /// </summary>

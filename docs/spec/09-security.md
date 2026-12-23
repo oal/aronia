@@ -608,7 +608,9 @@ As built (M21-A):
   (every direct publish, unpublish, delete and move, after the outcomes are prepared), `ChangesetPublishing` (publish,
   schedule, and the scheduled publish as the stored actor), approvals (`changesets.approve`, and an approval counts
   only while its approver's grants cover every entry the publish changes), recorded deletes and restores, restores,
-  discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
+  discards, forks into a changeset, versions saved of a draft (`drafts.checkpoint`), edit leases, removing an entry from
+  a changeset and abandoning one (every entry in it). Asking for a changeset's review isn't: it publishes and changes
+  nothing, and keeps a version of each of its drafts whoever asks. Plans,
   runs, sync, migrations, MCP and the CLI call the same handlers, and each step asks what its own operation asks (a
   plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
   `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. A step is also authorized as a
@@ -776,7 +778,9 @@ destructive step starts with the schema pending until the approved apply. **Appr
 (every changeset), `Sites` and `Types` (changesets that change entries of them), `Clients` (publishes by `agent`,
 `service` or `person` clients; unset, the environment's default: `agent` in production, so agent clients publish there
 only with a person's approval of the changeset, and nothing elsewhere), and `AgentChangesets` (changesets an agent wrote
-to). Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
+to, in the operation that publishes it too: a plan or a content migration an agent runs with `publish` is refused, and
+applies without it for a person to review). `AgentChangesets` is about changesets: while it is on, a person with the right to can still
+publish an agent's edits to the shared draft directly, without approval. Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included) with their dry run's
@@ -837,8 +841,10 @@ so production can't be mistaken for anything else.
     was: no `auth_time` (confirm with a passkey), or a sign-in that wasn't fresh or didn't meet the rule.
   - The approval records the approver as the whole actor (with the session), the time, the step-up method and a
     comment, bound to the content hash the approver sent (`contentChanged` if it differs). When a publish counts it, the
-    approver is checked again (`StoredActors`: the same user row, enabled, still holding `changesets.approve`, and with
-    four-eyes not an author), so a deleted, disabled or demoted approver's approval no longer counts. Nor does one given
+    approver is checked again (`StoredActors`: the same user row, enabled, still holding what approving this changeset
+    asks, and with four-eyes not an author), so a deleted, disabled or demoted approver's approval no longer counts. What
+    it asks is `changesets.approve` and `content.publish` for every entry where the publish leaves it, and
+    `content.delete` for those it deletes, whether or not the approver's grants are limited (`ApprovalCoverage`). Nor does one given
     with a token that was revoked since (the approver's stored actor names the session-bound token): revoking a token
     (`tokens.revoke`, a connection's revoke, recovery's "sign out everywhere else") voids the approvals given with it, on
     purpose, since a revoked credential may have been a stolen one; the person approves again from a new session.
@@ -862,7 +868,11 @@ so production can't be mistaken for anything else.
     the publish gate (the same function): an approval is `current` only when the publish would count it,
     `review.approved` is true only then (`approvalStale` when approvals of this content no longer count), and they show
     `in_review` for a changeset stored as `approved` whose approvals stopped counting (an approver demoted, disabled
-    meanwhile, or no longer holding `changesets.approve` by configuration; promoted again, their approval counts).
+    meanwhile, or no longer holding what approving asks by configuration; promoted again, their approval counts).
+    `changesets.unschedule` goes back to `approved` by the same count. A published changeset's approvals show as they
+    were given, whatever its approver may do since: demoted, disabled or without the grants it took. Counting an approval of an
+    approver with limited grants places every entry of the changeset, read together (`ChainReads`), so the database is
+    asked as often for a changeset of many entries, or a list of many changesets, as for one.
   - **Content changes drop approvals however they happen:** an edit into the changeset, and also another publish that
     rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers), a schema
     plan that rewrites its drafts (nested prunes, type renames, a type's first localized field), and a direct write to
@@ -877,7 +887,8 @@ so production can't be mistaken for anything else.
     it again. Only approved changesets holding an affected entry or its tree descendants are checked and locked when
     shared state changes.
   - **Four-eyes** (`Aronia:Approvals:FourEyes`, default off) refuses an author (`refused`/`authorCannotApprove`):
-    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user. It is
+    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user, and
+    whoever writes in the operation that publishes it. It is
     global, not per site, type or client kind: the policy's other settings are a flat set of reasons an approval is
     needed (any one suffices), not rules with their own settings, so "four-eyes for this type" would need rule objects
     (a type, sites, client kinds and their own four-eyes) and a precedence between overlapping rules. That shape waits
@@ -1351,7 +1362,10 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup,
   per site, when a site's preview origin is the admin's (`AdminPreviewOriginCheck`, comparing every site's and locale's
   preview address, those derived from an origin included, with `Aronia:Admin:Origin`, else the issuer; a site the host
-  renders itself may share the admin's address on purpose, and isn't checked).
+  renders itself may share the admin's address on purpose, which the host warns about outside development: every script on
+  its pages then runs where the admin does, in the frame or not, so give each a host name,
+  [02](02-architecture.md#one-process-two-host-names-m19)). The sandbox can't leave `allow-same-origin` out instead: a frame
+  without an origin has no storage or cookies, posts with `Origin: null`, and can't load module scripts or call its own site.
 - Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)). As built (M10-A): per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against

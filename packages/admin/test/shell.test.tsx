@@ -157,7 +157,7 @@ describe("the UI language", () => {
 
   it("can't be saved for an actor without a user, and says why", async () => {
     renderAt("/admin/settings", fakeHost((call) => (pathOf(call) === `${BASE}/access` ? { status: 200, body: accessOf({ preferences: null }) } : undefined)));
-    expect(await screen.findByText(/signed in without a user of your own/)).toBeTruthy();
+    expect(await screen.findByText(/signed in without a personal user account/)).toBeTruthy();
     const radios = within(screen.getByRole("radiogroup", { name: "Language" })).getAllByRole("radio") as HTMLInputElement[];
     expect(radios.every((r) => r.disabled)).toBe(true);
   });

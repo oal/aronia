@@ -100,7 +100,7 @@ describe("the sites page", () => {
     expect(within(docs).getByText("Not configured")).toBeTruthy();
     expect(within(docs).getByText("Asked not to index")).toBeTruthy();
     expect(within(docs).getByText(/Set Aronia:Sites:docs:Origin\./)).toBeTruthy();
-    expect(screen.getByText(/comes from the host's configuration in this environment/)).toBeTruthy();
+    expect(screen.getByText(/come from this environment's host configuration/)).toBeTruthy();
     // Nothing on the page writes.
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     expect(fake.calls.filter((c) => c.method !== "GET" && c.path.startsWith("/api/")).map((c) => c.path)).toEqual([]);

@@ -355,7 +355,7 @@ describe("the assistant in full screen", () => {
     await waitFor(() => expect(within(screen.getByRole("toolbar", { name: "Preview" })).getByText("Assistant: Make the heading shorter")).toBeTruthy());
     expect((router.state.location.search as { path?: string }).path).toBe("/news/hello");
     // The window stayed, with its conversation and the focus, and says what the changeset's preview shows.
-    expect((await within(panel).findByTestId("assistant-followed")).textContent).toContain("Drafts in the shared drafts that aren't published don't show here");
+    expect((await within(panel).findByTestId("assistant-followed")).textContent).toContain("Unpublished shared drafts aren't shown here");
     expect(screen.getByTestId("assistant-panel")).toBe(panel);
     await within(panel).findByText("Done.");
     expect(panel.contains(document.activeElement)).toBe(true);
@@ -429,7 +429,7 @@ describe("the assistant in full screen", () => {
     expect(choice.textContent).toContain("A new changeset");
     fireEvent.click(within(choice).getByRole("button"));
     fireEvent.click(await screen.findByRole("option", { name: "Spring campaign" }));
-    await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("becomes one of this changeset's authors"));
+    await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("added as a contributor to this changeset"));
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
     await within(panel).findByText("Hello.");

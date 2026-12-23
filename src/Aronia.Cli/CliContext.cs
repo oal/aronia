@@ -10,6 +10,12 @@ internal sealed class CliContext
 
     public required TextWriter Error { get; init; }
 
+    /// <summary>
+    /// A line for a person on stderr, written so that nothing in it acts on the terminal
+    /// (<see cref="Aronia.Cli.Output.TerminalText"/>). Everything that says something of its own goes through here, not <see cref="Error"/>.
+    /// </summary>
+    public void Say(string line) => Error.WriteLine(Aronia.Cli.Output.TerminalText.Safe(line));
+
     /// <summary>True when stdout is a terminal (not piped or redirected): readable output instead of JSON.</summary>
     public required bool IsTerminal { get; init; }
 

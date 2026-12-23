@@ -58,7 +58,11 @@ internal static class PreviewRoutes
             await RefuseAsync(context, StatusCodes.Status403Forbidden, "Preview is entered from this site's own preview link only.").ConfigureAwait(false);
             return;
         }
-        var posted = await PostedAsync(context).ConfigureAwait(false);
+        if (await PostedAsync(context).ConfigureAwait(false) is not { } posted)
+        {
+            await RefuseAsync(context, StatusCodes.Status413PayloadTooLarge, "The posted form is too large.").ConfigureAwait(false);
+            return;
+        }
         if (posted("token") is not { } token || !PreviewRules.IsToken(token))
         {
             await RefuseAsync(context, StatusCodes.Status400BadRequest, "Post a preview token (arp_…) as 'token'.").ConfigureAwait(false);
@@ -138,16 +142,21 @@ internal static class PreviewRoutes
 
     private static string? CookieHeader(HttpContext context) => context.Request.Headers.Cookie is { Count: > 0 } cookies ? string.Join("; ", cookies.AsEnumerable()) : null;
 
-    private static async Task<Func<string, string?>> PostedAsync(HttpContext context)
+    /// <summary>What was posted, by name; null when it is longer than <see cref="MaxForm"/>.</summary>
+    private static async Task<Func<string, string?>?> PostedAsync(HttpContext context)
     {
         var request = context.Request;
         if (request.ContentLength > MaxForm)
         {
-            return _ => null;
+            return null;
         }
         using var reader = new StreamReader(request.Body, Encoding.UTF8);
-        var buffer = new char[MaxForm];
+        var buffer = new char[MaxForm + 1];
         var read = await reader.ReadBlockAsync(buffer, context.RequestAborted).ConfigureAwait(false);
+        if (read > MaxForm)
+        {
+            return null;
+        }
         var text = new string(buffer, 0, read);
         if (request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {

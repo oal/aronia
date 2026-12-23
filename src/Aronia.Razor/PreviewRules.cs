@@ -152,7 +152,7 @@ internal static partial class PreviewRules
     /// <summary>
     /// Whether a POST comes from this site: another site must not put a browser into a preview of its choosing.
     /// <c>Sec-Fetch-Site</c> decides when the browser sends it, else a sent <c>Origin</c> must name this host (or the one a
-    /// proxy says it forwarded for). A request with neither isn't a browser's.
+    /// proxy says it forwarded for: another site's page can't add that header to a form post). A request with neither isn't a browser's.
     /// </summary>
     public static bool IsSameOriginPost(Uri url, Func<string, string?> header)
     {

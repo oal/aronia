@@ -120,7 +120,11 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
-    /** The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`. */
+    /**
+     * The page's share image (`shareImageOf(asset, preset)`): `og:image` and its alt text and size, and `twitter:card`.
+     * A relative URL is made absolute on the site's origin and an absolute one is kept, and that address must be
+     * reachable by the public (or a proxy must send `/api/query/v1/assets` to the CMS).
+     */
     image?: ShareImage | null;
     /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;

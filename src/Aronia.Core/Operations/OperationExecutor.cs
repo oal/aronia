@@ -145,7 +145,7 @@ public sealed partial class OperationExecutor(
                 await RunCommittedAsync(operation.Name, context, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            catch (Exception ex) when (attempt < MaxAttempts && ex is not ProblemException && storage.IsTransient(ex))
+            catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
                 LogRetrying(logger, operation.Name, attempt);
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
@@ -336,7 +336,7 @@ public sealed partial class OperationExecutor(
             {
                 return await RunOnceAsync(call, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (attempt < MaxAttempts && ex is not ProblemException && storage.IsTransient(ex))
+            catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
                 LogRetrying(logger, operation.Name, attempt);
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
@@ -371,8 +371,10 @@ public sealed partial class OperationExecutor(
         }
     }
 
-    /// <summary>Attempts per operation when the database reports a deadlock or a serialization failure.</summary>
+    /// <summary>Attempts per operation when the database reports a deadlock or a serialization failure, or what the operation decided by changed (<see cref="ProblemException.RunAgain"/>).</summary>
     public const int MaxAttempts = 4;
+
+    private bool RunsAgain(Exception ex) => ex is ProblemException problem ? problem.RunAgain : storage.IsTransient(ex);
 
     private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, string? inputHash)
     {

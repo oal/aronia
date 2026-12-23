@@ -276,7 +276,7 @@ internal static partial class EntryLoader
         if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
             || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false)))
             // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
-            || !ctx.Actor.ReadsSite(entry.SiteId))
+            || !(ctx.ReadsEverySite || ctx.Actor.ReadsSite(entry.SiteId)))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
         }
@@ -645,9 +645,11 @@ internal static partial class EntryLoader
     internal static HashSet<string> SummaryKeys(ContentSchema schema) =>
         [.. from type in schema.Types
             from field in type.Fields
+            let mounts = schema.Types.Any(t => t.Route?.Mount is { } mount && mount.SettingsType == type.Key && mount.Field == field.Key)
             where type.TitleFields.Contains(field.Key) // Title
                 || field.Kind == FieldKind.Blob // an asset's file, whose name its title may be
                 || field.Key == type.Route?.Reference?.Field // the anchor a content hash and grant limits go by
+                || mounts // the page a mount hangs under, which grant limits go by too
             from key in field.VersionKeys
             select key];
 

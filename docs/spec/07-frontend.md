@@ -365,7 +365,7 @@ packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Ima
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex, image })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`; the share image's `og:image`, alt,
-size and `twitter:card`).
+size and `twitter:card`, a relative URL made absolute on the site's origin and an absolute one kept).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -398,15 +398,21 @@ size and `twitter:card`).
   and the handler's `site` option names it for pages that don't use `withRequest`, so an over-budget page whose tags
   are only `e:` tags still collapses to its site's `s:` and `x:` tags. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
-  another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
+  another site can't put a browser into a preview of its choosing (its page can't add `X-Forwarded-Host` to a form post, and a client
+  that can isn't a browser to protect); a body that isn't a form or JSON is a 400, and one over 16 KiB a 413.
+  Leaving (`…/exit`) and the stream (`…/stream`) answer GET only. The token check, and the stream's start, wait at most ten seconds for the CMS
+  (`timeoutMs` in `PreviewOptions`).
 
 `defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
 has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, noIndex?, canonical?, image? }`, where
 `pageHead` builds the head from it over `entry.sys.title`, cleans its text of stega marks and passes `noIndex`,
 `canonical` and `image` on to `seoHead`; `jsonLd(entry, context)` says what the page is about
 ([structured data](#structured-data)). `image` is `{ url, alt?, width?, height? }` or null: `seoHead` writes it as
-`og:image`, absolute on the site's origin (left out without one), with `og:image:alt`, `og:image:width`,
-`og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is written. `noIndex` only ever
+`og:image` (a relative URL made absolute on the site's origin, an absolute one kept; left out without an origin), with
+`og:image:alt`, `og:image:width`, `og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is
+written. `shareImageOf` gives the asset stub's URL, so `og:image` is on `Aronia:Media:BaseUrl` when it is set, an address
+the public must be able to reach; without it, `og:image` is on the site's origin, where only a proxy sending
+`/api/query/v1/assets` to the CMS serves it. `noIndex` only ever
 adds: a page in preview, or of a site that isn't indexable, stays `noindex` whatever a template says, and a route that
 passes its own preview `noIndex` keeps a template's `true` (`preview !== null || head.noIndex === true`).
 
@@ -432,12 +438,23 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
   `Host` header only for host names matched by `security.allowedDomains`, and otherwise falls back to `localhost`; the
-  `Host` header itself still arrives. When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address)
-  and `Host` names another host, the middleware takes the header's host and port on Astro's scheme; otherwise it keeps
-  Astro's URL, which `allowedDomains` has then validated. That URL is used for the preview routes (GET and HEAD wrap the
-  request with it; other methods keep their request so the page still reads its body, and pass the URL beside it),
-  `siteOfRequest`, the page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with
-  `no-store` on an indexable site, and a probe host still gets the first site. The starter's `astro.config.mjs` sets
+  `Host` header itself still arrives. The revalidate endpoint is answered before this lookup (it needs only the path).
+  When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address) and `Host` names another host, the
+  middleware takes the header's host and port on Astro's scheme; when the header's host is itself a probe host
+  (`docs.localhost:3000`, a bare `localhost:<port>`) it takes it only if host and port match a configured origin of a
+  served site (any locale's), and otherwise keeps Astro's URL; a header naming the same host as Astro's URL needs no
+  lookup. Probe hosts compare the port exactly, an origin without one using its scheme's default port (`80` for `http`,
+  `443` for `https`; the origin's scheme decides it behind a TLS proxy, not Astro's). Otherwise it keeps Astro's URL,
+  which `allowedDomains` has then validated. The origins come from the client's site answer (kept a minute); after that
+  the middleware uses its last known origins at once and refreshes them in the background, so only the first lookup
+  waits. The first lookup waits at most a second, then takes the failed path below while the read continues in the
+  background; after a failure or timeout, later lookups take that path at once for a few seconds, and an in-flight
+  read still supplies the origins when it succeeds. That failed path keeps Astro's URL for the request with
+  `no-store`, bypassing the page cache. That URL is used for the preview routes (GET and HEAD wrap the request with it;
+  other methods keep their request so the page still reads its body, and pass the URL beside it), `siteOfRequest`, the
+  page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with `no-store` on an
+  indexable site, and a probe host that is no configured origin still gets the first site. The starter's
+  `astro.config.mjs` sets
   `security.allowedDomains` from `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default), which still
   decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
   proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
@@ -500,8 +517,11 @@ request's client to that site with `cms.forSite(site)`, so a page's own reads (m
 GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
 (`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
 site as before. On Astro the request's public URL comes from the `Host` header when Astro's own URL is a probe host
-(the Node adapter's `localhost` without a matching `security.allowedDomains`), so a production build picks each site by
-host too, and an alias on that header redirects to its origin. A server route outside a page's server function
+(the Node adapter's `localhost` without a matching `security.allowedDomains`) and the header names a host that isn't a
+probe host or is a configured origin of a served site (host and exact port, an origin without one using its scheme's
+default port), so a production build picks each site by host too, and an alias on that header redirects to its origin;
+a probe `Host` that is no configured origin keeps Astro's URL and the first site, as before. A failed origin read keeps
+Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
 `robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
@@ -639,7 +659,10 @@ app.Run();
   `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
   widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
   A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
-  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
+  height, and `twitter:card`): a relative URL is made absolute on the origin of the page's locale, an absolute one (as
+  `Aronia:Media:BaseUrl` gives) is kept, and there are none for a site without an origin, in development too. A Razor host
+  serves relative asset URLs itself under `/__aronia`; an absolute `Aronia:Media:BaseUrl` must be an address the public can
+  reach (or a proxy must send `/api/query/v1/assets` to the CMS).
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
@@ -866,7 +889,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
   and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
-  and host names that aren't the site's. What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
+  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
@@ -877,8 +901,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
-  locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
-  warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
+  locale isn't another's alternate either. If a `HiddenFromSearch` callback catches a read that failed, the sitemap is sent
+  `no-store`. It holds 50 000 URLs, the format's limit, and logs a
+  warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
+  preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
   in the page's text and the attributes the overlay reads (`alt`, `title`, `aria-label`): they are taken out of the head,
@@ -1113,7 +1139,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
   says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
   site's configured origin are rendered each time; so are redirects, 404s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
   varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
-  follows a publish later than its purge), and requests of a user ASP.NET Core has signed in are too.
+  follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
   sets `Cache-Control: private` or `no-store`. A CDN needs the same.
 - **Publishing** drops the pages that read what changed, on every host, usually within milliseconds: each host follows the event log. It is at most about two seconds where
@@ -1653,8 +1679,9 @@ frame without a confirmed admin origin never carry it.
 - **Marks never reach stored content.** A drag out of the frame (`dragstart`) carries the selection cleaned as text and
   HTML, as a copy does, and both drop the tail of a mark a selection starts inside (its digits up to the closing
   `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
-  every well-formed mark (one that decodes to an address) from text and rich-text text nodes on every write
-  (`Stega.Unmark` in `FieldValues` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  every well-formed mark (one that decodes to an address) from text, link fields, rich-text text nodes and rich text's
+  attributes (a link's `title`, `href`, `anchor` and `query`, a heading's `id`, a code block's `language`) on every write
+  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
   someone may have meant.
 - **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
   fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
@@ -2075,14 +2102,17 @@ against it. TipTap's own export format is not the contract.
     rows) or copying (a long link target over thousands of text nodes) can't blow up. Whitespace is one explicit class in both
     implementations (`isMarkdownSpace`: tab to carriage return, space, U+0085, the Unicode space separators, U+2028 and
     U+2029; not U+FEFF), and `isSafeHref` is the validator's rule (an empty destination isn't a link; a
-    protocol-relative one needs a host). `fromMarkdown` also returns `issues`: each unsupported construct with its
+    protocol-relative one needs a host; one that browsers read as something else than it looks like, another host's
+    written with `\` for a `/`, or a control character before it, isn't a link; `tests/fixtures/links/cases.json`, run by both). `fromMarkdown` also returns `issues`: each unsupported construct with its
     line, column (a tab counts as four) and top-level block. `markdown/adversarial/cases.json` builds inputs up to the
     server's 200 000-character limit from repeated parts (nested markers, unclosed brackets and destinations, delimiter
     runs, long whitespace, nested images and links, table padding), and both parsers must agree on each and parse it
     in time linear in its size. Rich text nests at most 20 levels and holds at most 50 000 nodes by default (the server's validator refuses deeper or larger documents).
     `RichText<C>` takes the union of component types a field allows, and has no `component` nodes when it allows
-    none. `toHtml` also renders a link with an unsafe scheme as plain text, a second line of defence behind the
-    validator.
+    none. `toHtml` also renders a link with an unsafe scheme as plain text, leaves out a span or list start that isn't a
+    whole number, and renders no heading of a level other than 1 to 6, a second line of defence behind the
+    validator (React's and Razor's `RichText` do the same). That goes for a link stored before the rule refused its address too: its text stays, and the
+    entry's other fields can still be edited.
 
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
@@ -2137,7 +2167,10 @@ against it. TipTap's own export format is not the contract.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`
   for the class to land on. Nothing in the browser signs. Asset URLs are relative
-  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL. In production it must be an
+  address the public can reach, since a share image (`og:image`) on a headless front end uses `Aronia:Media:BaseUrl`;
+  without it, `og:image` is on the site's origin, and a proxy must send `/api/query/v1/assets` to the CMS (a Razor host
+  serves it under `/__aronia`).
   `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
   height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
   Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)
@@ -2229,7 +2262,13 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   host (and to a probe host, `isProbeHost`) only, so a request on an alias reaches the app and its redirect; a host that
   renders the page itself (a proxy that rewrites `Host`, a host the CMS doesn't know) is remembered for the ttl and
   shares the kept page from then on (64 such hosts at most). `purge(tags)` drops every page tagged with one of them
-  (`s:{site}` the whole site; `x:{site}` is an exact tag). The TanStack Start adapter
+  (`s:{site}` the whole site; `x:{site}` is an exact tag), and a page being rendered when one of its tags is purged
+  (or its site, or any `s:` tag when its site isn't known) is sent but not kept. Purges are remembered only while
+  renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
+  keeping a possibly stale page. A cache in a shared store that an app writes itself has the same problem: record a
+  ticket before reading and check it before writing, or a page written after one of its tags was purged stays until
+  its ttl. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
+  check and the write in one atomic step. The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
   the way out (`maxTags`, default 200). Left to its default without a secret outside development, both adapters log once

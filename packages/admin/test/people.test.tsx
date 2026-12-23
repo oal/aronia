@@ -100,14 +100,14 @@ describe("the last role manager's refusal", () => {
       errors: [],
     });
     expect(describeProblem(refusal, createI18n("en"))).toMatchObject({
-      title: "Someone must be able to give people roles",
-      message: "This person is the last one who can give people roles, and must keep that ability.",
-      hint: "First give someone else who has signed in a role that manages roles.",
+      title: "At least one person must be able to manage roles",
+      message: "This user is the last person who can manage roles and must keep that permission.",
+      hint: "Assign a role-management role to another active user first.",
       reason: "lastRoleManager",
     });
     expect(describeProblem(refusal, createI18n("nb"))).toMatchObject({
-      title: "Noen må kunne gi andre roller",
-      message: "Denne personen er den siste som kan gi andre roller, og må derfor beholde den muligheten.",
+      title: "Minst én person må kunne administrere roller",
+      message: "Denne brukeren er den siste som kan administrere roller, og må beholde den tillatelsen.",
     });
   });
 });
@@ -122,7 +122,7 @@ describe("People", () => {
     expect(kari.textContent).toContain("Invited");
     expect(kari.textContent).toContain("Editorfrom configuration");
     expect(kari.textContent).toContain("Author");
-    expect(kari.textContent).toContain("Nothing yet");
+    expect(kari.textContent).toContain("None");
     expect(kari.textContent).toMatch(/Invitation open until/);
     const per = within(table).getByText("Per Hansen").closest("tr")!;
     expect(per.textContent).toContain("Administrator");
@@ -203,7 +203,7 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByTestId("roles-save"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "PUT")?.body).toEqual({ roles: ["editor"], grants: [] }));
     // The admin's own words for the refusal, not the core's (which name the permission).
-    expect(await within(dialog).findByText(/It would take away your own access, or your own way to give people roles/)).toBeTruthy();
+    expect(await within(dialog).findByText(/This would remove your own access or ability to manage roles/)).toBeTruthy();
     expect(within(dialog).queryByText(/roles\.manage/)).toBeNull();
     refuse = false;
     fireEvent.click(within(dialog).getByTestId("roles-save"));
@@ -291,7 +291,7 @@ describe("People", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Send the invitation again…" }));
     fireEvent.click(within(await screen.findByTestId("resend-dialog")).getByTestId("resend-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.body).toEqual({ email: "kari@example.com" }));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("A new invitation went to kari@example.com.");
+    expect((await screen.findByTestId("people-done")).textContent).toBe("Sent a new invitation to kari@example.com.");
 
     menu = await openActions("Kari Nordmann");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Revoke the invitation…" }));
@@ -333,7 +333,7 @@ describe("People", () => {
     expect(posts[0]!.body).toMatchObject({ email: "anne@example.com", name: "Anne Larsen", delivery: "link" });
     expect(posts[1]!.confirmToken).toBe("ct_invite");
     expect(posts[1]!.idempotencyKey).toBeTruthy();
-    expect(within(dialog).getByTestId("handed-link").textContent).toMatch(/It works once, until .*2099/);
+    expect(within(dialog).getByTestId("handed-link").textContent).toMatch(/Single-use link, valid until .*2099/);
     expect(within(dialog).getByTestId("handed-link-trust").textContent).toBe("Anyone who opens it signs in as Anne Larsen. Share it only over a channel you trust.");
     expect(within(dialog).getByRole("textbox", { name: "Invitation link for Anne Larsen" })).toBe(url);
     expect(await axeViolations()).toEqual([]);
@@ -341,7 +341,7 @@ describe("People", () => {
     await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toBe("Copied"));
     expect(writeText).toHaveBeenCalledWith(link);
     fireEvent.click(within(dialog).getByTestId("invite-done"));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("An invitation link for Anne Larsen was made.");
+    expect((await screen.findByTestId("people-done")).textContent).toBe("Invitation link created for Anne Larsen.");
     await waitFor(() => expect(screen.queryByTestId("invite-dialog")).toBeNull());
   });
 
@@ -416,7 +416,7 @@ describe("People", () => {
     await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toContain("the link is selected"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-done"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("A recovery link for Per Hansen was made."));
+    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Recovery link created for Per Hansen."));
   });
 
   it("sends an invitation again as a link to share instead", async () => {
@@ -437,7 +437,7 @@ describe("People", () => {
       [`${BASE}/users`, { email: "kari@example.com", delivery: "link" }, "ct_resend"],
     ]);
     fireEvent.click(within(dialog).getByTestId("resend-done"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("An invitation link for Kari Nordmann was made."));
+    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Invitation link created for Kari Nordmann."));
   });
 
   it("speaks Norwegian", async () => {
