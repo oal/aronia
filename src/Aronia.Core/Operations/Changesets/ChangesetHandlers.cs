@@ -509,7 +509,7 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
-        var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
+        var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct, deciding: true).ConfigureAwait(false);
         if (problem is not null)
         {
             throw new ProblemException(problem);

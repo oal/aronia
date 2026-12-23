@@ -151,4 +151,61 @@ public sealed class LaterWorkTests
         await host.Services.GetRequiredService<Aronia.Plans.RunProcessor>().RunPendingAsync(Ct);
         Assert.Equal("succeeded", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.runs WHERE id = $1", run));
     }
+
+    private static async Task<(AroniaTestHost Host, HttpClient Publisher)> PublisherAsync()
+    {
+        // Publishes, and neither deletes nor makes anything more public.
+        var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:publisher:0"] = "content.read", ["Aronia:Access:Roles:publisher:1"] = "content.write", ["Aronia:Access:Roles:publisher:2"] = "content.publish",
+        });
+        var token = await host.ExecuteAsync(new CreateToken { Name = "Publisher", Kind = "service", Scopes = ["content:read", "content:write", "content:publish"], Roles = ["publisher"] });
+        return (host, host.CreateAuthoringClient(token.Secret));
+    }
+
+    private static async Task<string> ChangesetAsync(AroniaTestHost host, string title) =>
+        (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = title })).Expect(HttpStatusCode.Created).Json["id"]!;
+
+    private static Task<Reply> ScheduleAsync(AroniaTestHost host, HttpClient client, string changeset, double hours) =>
+        client.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(hours) });
+
+    [Fact]
+    public async Task Scheduling_a_changeset_that_deletes_needs_the_right_to_delete_as_publishing_it_does()
+    {
+        var (host, publisher) = await PublisherAsync();
+        await using var _ = host;
+        using var client = publisher;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var changeset = await ChangesetAsync(host, "Leaving");
+        (await host.Authoring.PostJson($"entries/{author}/delete", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+
+        (await publisher.PostJson($"changesets/{changeset}/publish")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ScheduleAsync(host, publisher, changeset, 1)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ScheduleAsync(host, host.Authoring, changeset, 1)).Expect(HttpStatusCode.OK);
+        // Whoever couldn't schedule it doesn't take it off the schedule either.
+        (await publisher.PostJson($"changesets/{changeset}/unschedule")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await host.Authoring.PostJson($"changesets/{changeset}/unschedule")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Scheduling_a_changeset_that_makes_an_entry_public_needs_the_right_to_as_publishing_it_does()
+    {
+        var (host, publisher) = await PublisherAsync();
+        await using var _ = host;
+        using var client = publisher;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.PostJson($"entries/{author}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        var opening = await ChangesetAsync(host, "Opening");
+        (await host.Authoring.PostConfirmed($"entries/{author}/visibility", new JsonObject { ["visibility"] = new JsonArray("public"), ["changeset"] = opening })).Expect(HttpStatusCode.OK);
+
+        (await publisher.PostJson($"changesets/{opening}/publish")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ScheduleAsync(host, publisher, opening, 1)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ScheduleAsync(host, host.Authoring, opening, 1)).Expect(HttpStatusCode.OK);
+
+        // An edit due after the entry was opened opens nothing.
+        var edit = await ChangesetAsync(host, "Edit");
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["changeset"] = edit, ["set"] = new JsonObject { ["name"] = "Kari N." } })).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(host, publisher, edit, 2)).Expect(HttpStatusCode.OK);
+    }
 }
