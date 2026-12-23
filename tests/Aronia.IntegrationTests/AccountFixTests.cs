@@ -343,4 +343,25 @@ public sealed partial class RemoteMcpTests
             Assert.True(status == HttpStatusCode.BadRequest && text.Contains("badInput", StringComparison.Ordinal), $"{body}: {(int)status} {text}");
         }
     }
+
+    [Fact]
+    public async Task An_https_issuer_makes_every_cookie_of_the_pages_Secure_whatever_the_request_arrived_as()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Identity:Issuer"] = "https://cms.example.com" });
+        var host = setup.Host;
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
+        var token = LinkIn(LastTo(setup, "ola@example.com"), "invitation").Query;
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false });
+        foreach (var path in new[] { "/auth/invitation" + token, "/auth/recover", "/oauth/device", "/auth/signin?return=%2Fauth%2Fdone" })
+        {
+            using var response = await http.GetAsync(new Uri(host.Address!, path), Ct);
+            var cookies = response.Headers.TryGetValues("Set-Cookie", out var values) ? values.ToList() : [];
+            Assert.True(cookies.Count > 0, $"{path}: {(int)response.StatusCode}");
+            Assert.All(cookies, c => Assert.Contains("; secure", c, StringComparison.OrdinalIgnoreCase));
+        }
+        var oidc = host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>().Get("aronia.oidc");
+        Assert.Equal(Microsoft.AspNetCore.Http.CookieSecurePolicy.Always, oidc.CorrelationCookie.SecurePolicy);
+        Assert.Equal(Microsoft.AspNetCore.Http.CookieSecurePolicy.Always, oidc.NonceCookie.SecurePolicy);
+    }
 }

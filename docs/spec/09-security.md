@@ -209,7 +209,8 @@ below). The principles below hold in both.
     `oidc:{provider}`, `local`) and when the person signed in, and (M8-B2) when it last stepped up. The cookie is
     `aronia_session`, or `Aronia:Identity:SessionCookie` when set (used as it is, in every environment; blank is unset;
     a `__Host-` or `__Secure-` prefix is refused, since the cookie is Secure over https only, and so is a name of
-    Aronia's other cookies). Browsers keep
+    Aronia's other cookies). "Over https" is the request's scheme or the issuer's: with an https `Aronia:Identity:Issuer` every
+    cookie of these pages is Secure, also where a proxy that ends TLS isn't named in `Aronia:ForwardedHeaders`. Browsers keep
     cookies per host name, not per port, so in development (without the setting) a request on a port other than 80 or
     443 gets the request's port in the name (`aronia_session_5280`): two hosts on one machine (`http://localhost:5280`
     and `http://localhost:5380`) then don't sign each other out. The other identity cookies that aren't per flow (the

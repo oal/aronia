@@ -35,7 +35,7 @@ internal sealed partial class IdentityEndpoints
     private static CookieOptions FlowCookieOptions(HttpContext context, TimeSpan lifetime) => new()
     {
         HttpOnly = true,
-        Secure = context.Request.IsHttps,
+        Secure = IdentityCookies.Secure(context),
         SameSite = SameSiteMode.Strict,
         Path = $"{context.Request.PathBase}/auth",
         MaxAge = lifetime,
