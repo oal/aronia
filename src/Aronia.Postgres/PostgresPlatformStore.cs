@@ -651,6 +651,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             ct, Sql.Text(reason), Sql.Time(now)).ConfigureAwait(false);
         // Runs' input came with the copy and may hold another environment's data: it goes with the runs it was for.
         await ExecuteAsync("UPDATE job_runs SET input = NULL WHERE input IS NOT NULL", ct).ConfigureAwait(false);
+        await ExecuteAsync("UPDATE runs SET input = '{}', checkpoint = '{}' WHERE state IN ('succeeded', 'failed', 'cancelled')", ct).ConfigureAwait(false);
         var recoveries = await ExecuteAsync("DELETE FROM recovery_requests", ct).ConfigureAwait(false);
         return (webhooks, deliveries, runs, recoveries);
     }

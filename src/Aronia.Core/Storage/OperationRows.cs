@@ -164,6 +164,9 @@ public interface IOperationStore
     /// <summary>Deletes expired idempotency keys and expired confirm tokens (used or not); returns how many rows went.</summary>
     ValueTask<int> PruneExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>Removes runs (their input, a plan's content, included) that finished before <paramref name="before"/>; one that waits or runs stays. Returns how many went.</summary>
+    ValueTask<int> PruneRunsAsync(DateTimeOffset before, CancellationToken cancellationToken);
+
     ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken cancellationToken);
 
     /// <summary>

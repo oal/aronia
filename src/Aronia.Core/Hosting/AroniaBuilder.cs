@@ -164,6 +164,7 @@ public sealed class AroniaBuilder
         AddJob<Jobs.ExpiredKeysJob>();
         AddJob<Jobs.RetentionJob>();
         AddJob<Jobs.VersionPruneJob>();
+        AddJob<Jobs.RunPruneJob>();
         AddJob<Jobs.VersionOverlayPruneJob>();
         AddJob<Media.BlobCollectJob>();
         AddJob<Media.TransformCleanupJob>();

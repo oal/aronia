@@ -821,7 +821,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   and, outside production, quiets what came with the copy: webhooks made through the API are disabled
   (`disabledReason` names the source; their URLs were the other environment's; enable them again with
   `webhooks.update` once checked), deliveries not sent are dropped, the webhook consumer moves to the end of the log
-  (nothing from before the adoption goes out), queued and running job runs fail, and pending recovery requests are
+  (nothing from before the adoption goes out), queued and running job runs fail, the input of job runs and of finished runs (a plan's content) is cleared, and pending recovery requests are
   removed. The credentials that came with the copy are revoked too (before v1): every API token (personal, service,
   read, preview, agent and OAuth), every OAuth connection with its unused codes and refresh tokens, every session, and
   every service client's secret (rotate one, `clients.rotateSecret`, to use it here), and every invitation and recovery

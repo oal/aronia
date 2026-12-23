@@ -387,7 +387,8 @@ A small scheduler kept in the database, with no external dependency.
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
-  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `blobs.collect` (04:00,
+  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
+  `Aronia:Retention:Runs` ago, 30 days, with their plans), `blobs.collect` (04:00,
   destructive: blobs nothing references, after a day's grace, and their cached transforms), `transforms.cleanup`
   (04:15: cached transforms unused for 30 days, except AVIF preset renders the background job made) and `transforms.avif` (M10-A, every 15 minutes and queued with the
   trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: queued account emails —
