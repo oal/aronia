@@ -133,10 +133,11 @@ function editorOf(field: string): { dom: HTMLElement; editor: Editor } {
 }
 
 async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
-  renderAt(path, fake, languages ? { browserLanguages: languages } : {});
+  const rendered = renderAt(path, fake, languages ? { browserLanguages: languages } : {});
   await screen.findByRole("textbox", { name: /Heading/ });
   // The editor is its own chunk: the field shows the text read-only until it has loaded.
   await waitFor(() => expect(document.querySelectorAll(".rt .ProseMirror")).toHaveLength(2));
+  return rendered;
 }
 
 const toolbarOf = (name: RegExp) => screen.getByRole("toolbar", { name });
@@ -382,6 +383,7 @@ describe("the rich-text editor", () => {
     };
     expect(linkAttrs(0)).toMatchObject({ kind: "external", href: "https://example.com/more", newTab: true });
     act(() => editor.commands.setTextSelection(5));
+    expect(screen.getByTestId("rt-linkbar").textContent).toContain("Opens in a new tab");
     fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
     dialog = await screen.findByTestId("link-dialog");
     const again = within(dialog).getByRole("checkbox", { name: "Open in a new tab" });
@@ -394,6 +396,7 @@ describe("the rich-text editor", () => {
     const attrs = linkAttrs(1) as { [key: string]: Json };
     expect(attrs["newTab"]).toBeUndefined();
   });
+
 
   it("reads pasted Markdown into nodes (a directive becomes a component), and reduces it to what a field allows", async () => {
     const fake = host();

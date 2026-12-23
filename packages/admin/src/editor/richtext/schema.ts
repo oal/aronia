@@ -183,7 +183,8 @@ function linkRefFrom(el: HTMLElement): LinkRef | null {
 /**
  * The format's link: `{ kind: "external", href, title?, newTab? }` (a safe scheme or a relative path, `isSafeHref`) or
  * `{ kind: "internal", ref, title?, newTab? }` (a reference to an entry). `newTab: true` opens in a new tab; false is
- * left out. Pasted HTML links with an unsafe scheme lose the mark.
+ * left out. Only the editor's own `data-aronia-new-tab` marker sets it, never a foreign `target`; pasted HTML links
+ * with an unsafe scheme lose the mark.
  */
 const AroniaLink = Mark.create({
   name: "link",
@@ -198,15 +199,11 @@ const AroniaLink = Mark.create({
       title: hidden<string | undefined>(undefined),
       anchor: hidden<string | undefined>(undefined),
       query: hidden<string | undefined>(undefined),
-      newTab: {
-        default: false,
-        parseHTML: (el: HTMLElement) => el.getAttribute("target")?.toLowerCase() === "_blank",
-        renderHTML: (attrs: { newTab?: boolean }) => (attrs.newTab ? { target: "_blank", rel: "noopener" } : {}),
-      },
+      newTab: hidden<boolean>(false),
     };
   },
   parseHTML() {
-    const newTabOf = (el: HTMLElement) => (el.getAttribute("target")?.toLowerCase() === "_blank" ? { newTab: true } : {});
+    const newTabOf = (el: HTMLElement) => (el.hasAttribute("data-aronia-new-tab") ? { newTab: true } : {});
     return [
       {
         tag: "a[data-aronia-ref]",
@@ -241,7 +238,7 @@ const AroniaLink = Mark.create({
   renderHTML({ mark }) {
     const a = mark.attrs as { kind: string; href?: string; ref?: LinkRef; title?: string; anchor?: string; query?: string; newTab?: boolean };
     const title = a.title ? { title: a.title } : {};
-    const newTab = a.newTab ? { target: "_blank", rel: "noopener" } : {};
+    const newTab = a.newTab ? { target: "_blank", rel: "noopener", "data-aronia-new-tab": "" } : {};
     if (a.kind === "internal" && a.ref) {
       return [
         "a",
@@ -259,7 +256,17 @@ const AroniaLink = Mark.create({
         0,
       ];
     }
-    return ["a", { class: "rt-link", href: a.href ?? "", rel: "noopener noreferrer nofollow", ...(a.newTab ? { target: "_blank" } : {}), ...title }, 0];
+    return [
+      "a",
+      {
+        class: "rt-link",
+        href: a.href ?? "",
+        rel: "noopener noreferrer nofollow",
+        ...(a.newTab ? { target: "_blank", "data-aronia-new-tab": "" } : {}),
+        ...title,
+      },
+      0,
+    ];
   },
 });
 

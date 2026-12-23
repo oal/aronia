@@ -38,8 +38,6 @@ import { sizeText } from "../model/assets.js";
 /** Entries referenced in a diff, by id: their title and type, or null when they couldn't be read. */
 export type Titles = ReadonlyMap<string, { title: string | null; type: string } | null>;
 
-/** A link in reviewed rich text: an external one opens in a new tab; an internal one names the entry it links to. A link
- * that opens in a new tab in the content says so with a mark, so a reviewer sees that choice and screen readers hear it. */
 function NewTabMark() {
   const { t } = useI18n();
   return (
@@ -53,6 +51,8 @@ function NewTabMark() {
   );
 }
 
+/** A link in reviewed rich text: an external one opens in a new tab; an internal one names the entry it links to. A link
+ * that opens in a new tab in the content says so with a mark, so a reviewer sees that choice and screen readers hear it. */
 function ReviewLink({ mark, children }: { mark: Extract<Mark, { type: "link" }>; children: React.ReactNode }) {
   if (mark.attrs.kind === "external") {
     if (!isSafeHref(mark.attrs.href)) return <>{children}</>;

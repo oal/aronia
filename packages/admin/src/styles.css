@@ -4274,6 +4274,9 @@ img.ProseMirror-separator {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.rt-linkbar-note {
+  white-space: nowrap;
+}
 .rt-content {
   min-width: 0;
 }

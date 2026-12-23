@@ -2029,8 +2029,10 @@ against it. TipTap's own export format is not the contract.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
   - Links carry either an internal reference or an external URL with a safe scheme, and an optional boolean
     `newTab`. `newTab: true` renders `target="_blank" rel="noopener"`; absent and `false` mean the same, and a stored
-    link never has `newTab: false`. There is no free `target` or `rel`, and every renderer lets a site replace the link
-    mark (which gets `newTab`, so a site can add an icon or a note for screen readers). An internal link's optional
+    link never has `newTab: false`. There is no free `target` or `rel`. React's `RichText` (`marks.link`) and Razor's
+    `RichTextView` (`<Mark>`, with `RichTextMark.NewTab`) let a site replace the link mark to add an icon or a note for
+    screen readers; `toHtml` and Astro's `RichText.astro` render the fixed markup, where a site can style
+    `a[target="_blank"]` or add a note with CSS. An internal link's optional
     `anchor` and `query` hold no `#`, whitespace, control characters, `(`, `)`, `<` or `>` (a leading `#` or `?` is
     stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`.
   - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
@@ -2077,7 +2079,7 @@ against it. TipTap's own export format is not the contract.
     their resolved URL (`url` beside `ref`, or `ref.sys.url` from an older host), or as `aronia:` refs with `internalLinks: "ref"` for
     agents that edit and send back (with `keyOf`, a function from id to key, an entry that has a key is written as a key link with
     its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link), and a link's `newTab` is left out
-    (`warnings: string[]` names the kinds dropped). The shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
+    (`warnings: string[]` receives `newTab` when it was dropped). The shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
     for the key links' ids) are run by
     the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and
     the valid AST fixtures carry their expected Markdown too. `toHtml` renders components through `components`
