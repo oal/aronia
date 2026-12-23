@@ -2241,7 +2241,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
   keeping a possibly stale page. A cache in a shared store that an app writes itself has the same problem: record a
   ticket before reading and check it before writing, or a page written after one of its tags was purged stays until
-  its ttl. The TanStack Start adapter
+  its ttl. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
+  check and the write in one atomic step. The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
   the way out (`maxTags`, default 200). Left to its default without a secret outside development, both adapters log once
