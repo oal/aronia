@@ -15,7 +15,6 @@ import {
   isAroniaError,
   isDevelopment,
   isProbeHost,
-  localeFromHost,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -109,31 +108,46 @@ function tagsOf(value: string | null): string[] {
   return (value ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
 }
 
-/**
- * The request's public URL. Astro's Node adapter builds `request.url` from the `Host` header only when
- * `security.allowedDomains` matches it, and otherwise falls back to `localhost`; the `Host` header itself still arrives.
- * When Astro's host is a probe host (`localhost`, an IP address) and `Host` names another host, take the header's host
- * (and port) on Astro's scheme unless that host is a probe host that is no configured origin of a served site, when
- * Astro's URL gives the first site as before; otherwise keep Astro's URL, which `allowedDomains` has then validated.
- */
-async function publicUrlOf<S extends SchemaShape>(cms: AroniaClient<S>, request: Request): Promise<URL> {
-  const url = new URL(request.url);
-  const host = request.headers.get("host")?.trim();
-  if (host === undefined || host.length === 0 || !isProbeHost(url.hostname) || /[\s/\\?#@,]/.test(host)) return url;
-  let named: URL;
-  try {
-    named = new URL(`${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`);
-  } catch {
-    return url;
+/** A response that must never be cached, whatever the page's own headers said. */
+function withNoStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** The parts of a served site (`GET /sites`) the probe-Host lookup reads: its configured origins. */
+interface OriginSite {
+  readonly origin: string | null;
+  readonly origins?: Readonly<Record<string, string>>;
+}
+
+function originsOf(sites: readonly OriginSite[]): readonly string[] {
+  const origins = new Set<string>();
+  for (const site of sites) {
+    if (typeof site.origin === "string" && site.origin.length > 0) origins.add(site.origin);
+    for (const origin of Object.values(site.origins ?? {})) {
+      if (typeof origin === "string" && origin.length > 0) origins.add(origin);
+    }
   }
-  if (!isProbeHost(named.hostname)) return named;
-  // The served sites are kept a minute by the client, so a probe Host costs no CMS call per request.
-  const sites = cms.siteId !== null ? [await cms.site()] : (await cms.sites()).items;
-  const matches = sites.some((site) => {
-    const origins = { ...(site.origins ?? {}), ...(typeof site.origin === "string" && site.origin.length > 0 ? { "": site.origin } : {}) };
-    return localeFromHost(named, { origins }) !== null;
-  });
-  return matches ? named : url;
+  return [...origins];
+}
+
+/**
+ * Whether the `Host` header is `origin`: host and port exactly, an origin without a port using its scheme's default
+ * port (`80` or `443`). For a probe host, the origin's scheme decides the default, not Astro's internal URL's scheme.
+ */
+function matchesProbeOrigin(origin: string, host: string): boolean {
+  let parsed: URL;
+  let target: URL;
+  try {
+    parsed = new URL(origin);
+    target = new URL(`${parsed.protocol}//${host}`);
+  } catch {
+    return false;
+  }
+  if (parsed.hostname.toLowerCase() !== target.hostname.toLowerCase()) return false;
+  const fallback = parsed.protocol === "https:" ? "443" : parsed.protocol === "http:" ? "80" : "";
+  return (parsed.port || fallback) === (target.port || fallback);
 }
 
 /**
@@ -201,6 +215,60 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
+  // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
+  // that, the last known origins answer at once while a refresh runs in the background, so only the first lookup waits.
+  const ORIGINS_MS = 60_000;
+  let knownOrigins: readonly string[] | null = null;
+  let knownOriginsUntil = 0;
+  let originsLoading: Promise<readonly string[]> | null = null;
+  const readOrigins = async (): Promise<readonly string[]> => {
+    const sites = cms.siteId !== null ? [await cms.site()] : (await cms.sites()).items;
+    return originsOf(sites);
+  };
+  const loadOrigins = (): Promise<readonly string[]> => {
+    originsLoading ??= readOrigins()
+      .then((origins) => {
+        knownOrigins = origins;
+        knownOriginsUntil = Date.now() + ORIGINS_MS;
+        return origins;
+      })
+      .finally(() => {
+        originsLoading = null;
+      });
+    return originsLoading;
+  };
+  const matchesOrigins = (origins: readonly string[], host: string): boolean => origins.some((origin) => matchesProbeOrigin(origin, host));
+  /**
+   * The request's public URL. Astro's Node adapter builds `request.url` from the `Host` header only when
+   * `security.allowedDomains` matches it, and otherwise falls back to `localhost`; the `Host` header itself still arrives.
+   * When Astro's host is a probe host (`localhost`, an IP address) and `Host` names another host, take the header's host
+   * (and port) on Astro's scheme unless that host is a probe host that is no configured origin of a served site, when
+   * Astro's URL gives the first site as before; otherwise keep Astro's URL, which `allowedDomains` has then validated.
+   * A failed origin read keeps Astro's URL and says so, so the response stays out of caches.
+   */
+  const publicUrlOf = async (request: Request): Promise<{ url: URL; failed: boolean }> => {
+    const url = new URL(request.url);
+    const host = request.headers.get("host")?.trim();
+    if (host === undefined || host.length === 0 || !isProbeHost(url.hostname) || /[\s/\\?#@,]/.test(host)) return { url, failed: false };
+    let named: URL;
+    try {
+      named = new URL(`${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      return { url, failed: false };
+    }
+    if (named.host === url.host) return { url, failed: false };
+    if (!isProbeHost(named.hostname)) return { url: named, failed: false };
+    if (knownOrigins !== null) {
+      if (Date.now() >= knownOriginsUntil && originsLoading === null) void loadOrigins().catch(() => {});
+      return { url: matchesOrigins(knownOrigins, host) ? named : url, failed: false };
+    }
+    try {
+      const origins = await loadOrigins();
+      return { url: matchesOrigins(origins, host) ? named : url, failed: false };
+    } catch {
+      return { url, failed: true };
+    }
+  };
 
   return async (context, next) => {
     if (context.isPrerendered) {
@@ -214,7 +282,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       );
     }
     const request = context.request;
-    const url = await publicUrlOf(cms, request);
+    const requestUrl = new URL(request.url);
+    const revalidating = requestUrl.pathname === revalidatePath;
+    const { url, failed: originsUnread } = revalidating ? { url: requestUrl, failed: false } : await publicUrlOf(request);
     // A GET or HEAD has no body, so it can be wrapped with the public URL (the page cache keys on the request's URL). Any
     // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
     const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
@@ -225,7 +295,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       ...(options.fetch ? { fetch: options.fetch } : {}),
     });
     if (preview) return preview;
-    if (url.pathname === revalidatePath) {
+    if (revalidating) {
       const secret = configuredSecret();
       if (!secret) return new Response("Revalidation isn't configured (ARONIA_REVALIDATE_SECRET).", { status: 404 });
       if (!revalidate || revalidateSecret !== secret) {
@@ -321,7 +391,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     };
 
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
-    const response = cache && !inPreview && !signedIn ? await cache.handle(address, render) : await render();
+    // A request whose origin lookup failed may have fallen back to the first site, so it is never kept or answered from it.
+    const response = cache && !inPreview && !signedIn && !originsUnread ? await cache.handle(address, render) : await render();
     // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
     // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
     if (collector && !missed.has(request)) {
@@ -330,6 +401,6 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
       collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
     }
-    return capped(response, renderedSite);
+    return capped(originsUnread ? withNoStore(response) : response, renderedSite);
   };
 }

@@ -1,6 +1,7 @@
 // SEO and i18n helpers (docs/spec/07-frontend.md#seo-and-i18n-helpers): framework-free, from what the Query API
 // returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing, the site from `sites`).
 
+import { isProbeHost } from "./cache.js";
 import { withoutMarks } from "./marks.js";
 import type { ResolvedRedirect, RouteItem } from "./types.js";
 
@@ -220,17 +221,32 @@ export function localeFromPath(
   return { locale: site.defaultLocale, path };
 }
 
+/** The explicit port in a URL string's authority, before URL normalizes a scheme's default port away. */
+function explicitPortOf(url: string): string | null {
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(url)?.[1];
+  if (authority === undefined) return null;
+  const host = authority.includes("@") ? authority.slice(authority.lastIndexOf("@") + 1) : authority;
+  return /:(\d+)$/.exec(host)?.[1] ?? null;
+}
+
 /**
  * The locale whose origin a URL is on (a request's URL; with a host per locale each locale has its own), from the
- * site's `origins` (`cms.site()`): the scheme doesn't matter, nor does the port where the origin names none. Null when
- * the URL is on none of them (an alias the host redirects, or a host the site isn't configured for here).
+ * site's `origins` (`cms.site()`): the scheme doesn't matter, nor does the port where the origin names none on a host
+ * that isn't a probe host. A probe host compares the port exactly, an origin without one using its scheme's default
+ * port (`80` or `443`). Null when the URL is on none of them (an alias the host redirects, or a host the site isn't
+ * configured for here).
  */
 export function localeFromHost(url: string | URL, site: { readonly origins: Readonly<Record<string, string>> }): string | null {
   const target = typeof url === "string" ? new URL(url) : url;
+  const explicit = typeof url === "string" ? explicitPortOf(url) : null;
   for (const [locale, origin] of Object.entries(site.origins)) {
     const parsed = new URL(origin);
     if (parsed.hostname.toLowerCase() !== target.hostname.toLowerCase()) continue;
-    if (parsed.port !== "" && parsed.port !== target.port) continue;
+    if (isProbeHost(target.hostname)) {
+      const fallback = parsed.protocol === "https:" ? "443" : parsed.protocol === "http:" ? "80" : "";
+      const targetPort = explicit ?? (target.port || fallback);
+      if ((parsed.port || fallback) !== targetPort) continue;
+    } else if (parsed.port !== "" && parsed.port !== target.port) continue;
     return locale;
   }
   return null;

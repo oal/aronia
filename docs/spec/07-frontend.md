@@ -435,15 +435,20 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
   `Host` header only for host names matched by `security.allowedDomains`, and otherwise falls back to `localhost`; the
-  `Host` header itself still arrives. When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address)
-  and `Host` names another host, the middleware takes the header's host and port on Astro's scheme; when the header's
-  host is itself a probe host (`docs.localhost:3000`, a bare `localhost:<port>`) it takes it only if host and port match
-  a configured origin of a served site (any locale's), and otherwise keeps Astro's URL. Otherwise it keeps Astro's URL,
-  which `allowedDomains` has then validated. That URL is used for the preview routes (GET and HEAD wrap the request with
-  it; other methods keep their request so the page still reads its body, and pass the URL beside it),
-  `siteOfRequest`, the page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with
-  `no-store` on an indexable site, and a probe host that is no configured origin still gets the first site. The starter's
-  `astro.config.mjs` sets
+  `Host` header itself still arrives. The revalidate endpoint is answered before this lookup (it needs only the path).
+  When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address) and `Host` names another host, the
+  middleware takes the header's host and port on Astro's scheme; when the header's host is itself a probe host
+  (`docs.localhost:3000`, a bare `localhost:<port>`) it takes it only if host and port match a configured origin of a
+  served site (any locale's), and otherwise keeps Astro's URL; a header naming the same host as Astro's URL needs no
+  lookup. Probe hosts compare the port exactly, an origin without one using its scheme's default port (`80` for `http`,
+  `443` for `https`; the origin's scheme decides it behind a TLS proxy, not Astro's). Otherwise it keeps Astro's URL,
+  which `allowedDomains` has then validated. The origins come from the client's site answer (kept a minute); after that
+  the middleware uses its last known origins at once and refreshes them in the background, so only the first lookup
+  waits. If that read fails, it keeps Astro's URL for this request and the response is `no-store` and bypasses the page
+  cache. That URL is used for the preview routes (GET and HEAD wrap the request with it; other methods keep their request
+  so the page still reads its body, and pass the URL beside it), `siteOfRequest`, the page cache key and `resolvePage`
+  (`Astro.locals.aronia.url`); an unknown host is a 404 with `no-store` on an indexable site, and a probe host that is no
+  configured origin still gets the first site. The starter's `astro.config.mjs` sets
   `security.allowedDomains` from `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default), which still
   decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
   proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
@@ -497,7 +502,8 @@ One TanStack Start or Astro app can serve several sites of a host, as [Razor](#r
 `@aronia-cms/preview`'s `siteOfRequest(cms, request, { site, preview })`: the adapter's `site` option (`RequestOptions.site`,
 `AroniaMiddlewareOptions.site`), else the client's own (`createClient`'s `site`, or the schema's only site), else the
 host's only served site (`cms.sites()`, kept a minute), else the preview token's site in preview (the `site` the preview
-check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host, else the
+check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host (a probe
+host compares the port exactly, an origin without one using its scheme's default port), else the
 site the CMS says the host is an alias of (`resolve?url=` for the host's root: a redirect to that site's origin, kept a
 minute per host). A host that is no site's is the first site's on a probe host (an IP address, `localhost`) or where that
 site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store`), so a proxy that rewrites `Host` shows up.
@@ -507,9 +513,10 @@ GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its 
 (`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
 site as before. On Astro the request's public URL comes from the `Host` header when Astro's own URL is a probe host
 (the Node adapter's `localhost` without a matching `security.allowedDomains`) and the header names a host that isn't a
-probe host or is a configured origin of a served site, so a production build picks each site by host too, and an alias
-on that header redirects to its origin; a probe `Host` that is no configured origin keeps Astro's URL and the first
-site, as before. A server route outside a page's server function
+probe host or is a configured origin of a served site (host and exact port, an origin without one using its scheme's
+default port), so a production build picks each site by host too, and an alias on that header redirects to its origin;
+a probe `Host` that is no configured origin keeps Astro's URL and the first site, as before. A failed origin read keeps
+Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
 `robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single

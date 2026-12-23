@@ -1,6 +1,6 @@
 // One Astro app serving two sites (docs/spec/07-frontend.md#which-site-and-locale): the middleware binds each request's
 // client to its site (the request's host name, or the preview token's site in preview), and resolvePage reads it.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { APIContext } from "astro";
 import { createClient, createTagCache, type Entry, type TagCache } from "@aronia-cms/client";
 import { aroniaMiddleware, resolvePage, type AroniaLocals } from "../src/index.js";
@@ -209,14 +209,127 @@ describe("an Astro app serving two sites", () => {
 
   it("takes a probe Host on a locale's own configured origin", async () => {
     const probeCms = fakeCms({
-      main: { origin: null, origins: { en: "https://www.example.com", nb: "http://nb.localhost:3000" } },
-      docs: "https://docs.example.org",
+      main: "https://www.example.com",
+      docs: { origin: null, origins: { en: "https://docs.example.org", nb: "http://nb.localhost:3000" } },
     });
     const probeClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: probeCms });
     const middleware = aroniaMiddleware(probeClient, { baseUrl: "https://cms.example.com", fetch: probeCms, revalidateSecret: "", cache: null });
     const context = contextFor(new Request("http://localhost:4321/", { headers: { host: "nb.localhost:3000" } }));
     const response = (await middleware(context, () => page(context))) as Response;
-    expect(await response.text()).toBe("<h1>Main (main)</h1>");
+    expect(await response.text()).toBe("<h1>Docs (docs)</h1>");
     expect(response.headers.get("Vary")).toBe("Host");
+  });
+
+  it("matches a probe origin's port exactly, using the origin's scheme for a default port", async () => {
+    const httpCms = fakeCms({ main: "https://www.example.com", docs: "http://localhost" });
+    const httpClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: httpCms });
+    const httpMiddleware = aroniaMiddleware(httpClient, { baseUrl: "https://cms.example.com", fetch: httpCms, revalidateSecret: "", cache: null });
+    const getHttp = async (host: string) => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+      return (await httpMiddleware(context, () => page(context))) as Response;
+    };
+    for (const host of ["localhost", "localhost:80"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Docs (docs)</h1>");
+    for (const host of ["localhost:443", "localhost:5001"]) expect(await (await getHttp(host)).text(), host).toBe("<h1>Main (main)</h1>");
+
+    const httpsCms = fakeCms({ main: "https://www.example.com", docs: "https://docs.localhost" });
+    const httpsClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: httpsCms });
+    const httpsMiddleware = aroniaMiddleware(httpsClient, { baseUrl: "https://cms.example.com", fetch: httpsCms, revalidateSecret: "", cache: null });
+    const getHttps = async (host: string) => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+      return (await httpsMiddleware(context, () => page(context))) as Response;
+    };
+    for (const host of ["docs.localhost", "docs.localhost:443"]) expect(await (await getHttps(host)).text(), host).toBe("<h1>Docs (docs)</h1>");
+    for (const host of ["docs.localhost:80", "docs.localhost:444"]) expect(await (await getHttps(host)).text(), host).toBe("<h1>Main (main)</h1>");
+  });
+
+  it("keeps Astro's URL and no-store when the origins can't be read with the site option", async () => {
+    const offline: typeof fetch = async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path === "/api/query/v1/sites") return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+      return cms(input, init);
+    };
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: offline, retries: 0 });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(offlineClient, { baseUrl: "https://cms.example.com", fetch: offline, revalidateSecret: "", cache, site: "main" });
+    const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "docs.localhost:3000" } }));
+    const response = (await middleware(context, async () => new Response("ok", { headers: { "content-type": "text/html", "Cache-Tag": "e:0195-main" } }))) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(cache.size).toBe(0);
+  });
+
+  it("doesn't keep the first site's page when the origin read fails and the CMS returns mid-request", async () => {
+    const probeCms = fakeCms({ main: "https://www.example.com", docs: "http://docs.localhost:3000" });
+    let failOrigins = true;
+    const flaky: typeof fetch = async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (failOrigins && path === "/api/query/v1/sites") {
+        failOrigins = false;
+        return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+      }
+      return probeCms(input, init);
+    };
+    const flakyClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: flaky, retries: 0 });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(flakyClient, { baseUrl: "https://cms.example.com", fetch: flaky, revalidateSecret: "", cache });
+    const get = async () => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host: "docs.localhost:3000" } }));
+      return (await middleware(context, () => page(context))) as Response;
+    };
+    const first = await get();
+    expect(await first.text()).toBe("<h1>Main (main)</h1>");
+    expect(first.headers.get("Cache-Control")).toBe("no-store");
+    expect(cache.size).toBe(0);
+    expect(await (await get()).text()).toBe("<h1>Docs (docs)</h1>");
+  });
+
+  it("answers a page-cache hit on a probe Host from the last known origins while refreshing them", async () => {
+    const probeCms = fakeCms({ main: "https://www.example.com", docs: "http://docs.localhost:3000" });
+    let slow = false;
+    let release = () => {};
+    let blocked = Promise.resolve();
+    let slowReads = 0;
+    const slowCms: typeof fetch = async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path === "/api/query/v1/sites" && slow) {
+        slowReads++;
+        await blocked;
+      }
+      return probeCms(input, init);
+    };
+    const slowClient = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: slowCms });
+    const middleware = aroniaMiddleware(slowClient, { baseUrl: "https://cms.example.com", fetch: slowCms, revalidateSecret: "", cache: createTagCache() });
+    const get = async () => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host: "docs.localhost:3000" } }));
+      return (await middleware(context, () => page(context))) as Response;
+    };
+    const nowSpy = vi.spyOn(Date, "now");
+    let now = nowSpy();
+    nowSpy.mockImplementation(() => now);
+    try {
+      const first = await get();
+      expect(await first.text()).toBe("<h1>Docs (docs)</h1>");
+      expect(first.headers.get("X-Aronia-Cache")).toBe("miss");
+      now += 61_000;
+      slow = true;
+      blocked = new Promise<void>((resolve) => { release = resolve; });
+      const second = get();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const outcome = await Promise.race([
+        second.then((response) => response),
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 250); }),
+      ]);
+      if (timer !== undefined) clearTimeout(timer);
+      release();
+      expect(outcome, "the request waited for the origin refresh").not.toBeNull();
+      const hit = (await second)!;
+      expect(hit.headers.get("X-Aronia-Cache")).toBe("hit");
+      expect(await hit.text()).toBe("<h1>Docs (docs)</h1>");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(slowReads).toBe(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
