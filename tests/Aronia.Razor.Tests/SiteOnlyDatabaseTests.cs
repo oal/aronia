@@ -111,6 +111,22 @@ public sealed class SiteOnlyDatabaseTests
     }
 
     [Fact]
+    public async Task Its_page_cache_drops_what_the_other_host_publishes()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        await using var app = await StartAsync(host, await ReadOnlyUserAsync(host), extra: new Dictionary<string, string?> { ["Aronia:PageCache:Megabytes"] = "8" });
+        var follower = app.Services.GetRequiredService<PageCacheFollower>();
+        await follower.FollowAsync(Ct);
+        await OkAsync(app, "/en/jam");
+        Assert.Equal("hit", (await OkAsync(app, "/en/jam")).Header("X-Aronia-Cache"));
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Plum jam" });
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync($"entries/{Id("jam")}/publish", new JsonObject())).Status);
+        await follower.FollowAsync(Ct);
+        Assert.Contains("Plum jam", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Everything_of_the_site_is_served_by_a_user_that_may_only_read()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");

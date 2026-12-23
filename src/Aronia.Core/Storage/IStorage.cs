@@ -603,9 +603,10 @@ public interface IContentStore
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
     /// rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of an entry in
     /// <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish decides them).
-    /// Returns the entries whose canonical routes moved.
+    /// Returns the entries whose routes moved, and whether each one's was its canonical route: a page that shows a fallback's content there
+    /// has moved too, with no redirect and no document of its own.
     /// </summary>
-    ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
+    ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
     /// <summary>

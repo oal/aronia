@@ -834,6 +834,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with a site of their own (`Site/`); a project in this repository with Razor templates sets `AroniaRazorProject=true`, which
   references the package and its analyzer (`src/Aronia.Razor.Analyzers`, `ARN0034` and `ARN0035`, packed into `Aronia.Razor`; its
   tests are `SiteAnalyzerTests` in the generator tests).
+- The Razor page cache ([07](docs/spec/07-frontend.md#the-page-cache), [design](docs/plans/razor-page-cache.md); `PageCache`, `PageCacheFollower`; off unless
+  `Aronia:PageCache:Megabytes` is set): it keeps what `Cache-Control` lets any shared cache keep and has no rule about content. What a page reads must be in
+  `SiteReader.CacheTags`, and what a write changes in its event's tags, or a kept page goes stale. A page takes its ticket (`Begin`) before its first read. The follower
+  only reads (`IEventLog.ReadTagsAsync`, both providers), so it is a site-only host's second loop. `PageCacheTests` call `FollowAsync` after a publish.
 - `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
   model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
   `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in
@@ -852,7 +856,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`SitePages.ComponentAsync`) asks `On` itself. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
 - A site-only host (`Aronia:Roles=site`) writes nothing: `SchemaFollower` replaces migration and schema plans, and
-  `SchemaFollowService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
+  `SchemaFollowService` is its only loop, beside the page cache's follower where that is on (it only reads). A new background loop must not run there, and a startup task that readers need overrides
   `RunSiteOnlyAsync` without writing. Its database user may have `SELECT` alone: a read path that records something skips that there
   (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
   CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with

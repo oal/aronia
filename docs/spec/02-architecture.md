@@ -190,7 +190,7 @@ preview token used here alone has no "last used", and an image transform that is
 With the [statistics module](10-platform.md#statistics) it sends its counts to the host with the CMS over HTTP, as a JavaScript front end does
 (`Aronia:Statistics:Forward:Url` and `:Token`), and writes none itself; without those settings it counts nothing.
 
-Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
+It reads which content model the database has applied every ten seconds and, with a [page cache](07-frontend.md#the-page-cache), what was published. So the hosts can be deployed in
 either order, the CMS's first being the better one, and the only one when the Aronia version changes:
 
 | The site-only host's model is | Pages |
