@@ -110,13 +110,13 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
             if (endpoints.Device is not null)
             {
                 // No browser here (a server, a container, an SSH session): sign in with a code on another device instead.
-                await context.Error.WriteLineAsync("Couldn't open a browser here: signing in with a code you enter on another device instead.").ConfigureAwait(false);
+                context.Say("Couldn't open a browser here: signing in with a code you enter on another device instead.");
                 listener.Stop();
                 return await DeviceSignInAsync(endpoints, timeout, cancellationToken, scope).ConfigureAwait(false);
             }
-            await context.Error.WriteLineAsync("Couldn't open a browser: open the URL below yourself.").ConfigureAwait(false);
+            context.Say("Couldn't open a browser: open the URL below yourself.");
         }
-        await context.Error.WriteLineAsync($"Sign in to {Origin} in your browser:\n  {url}\nWaiting for the browser (up to {timeout.TotalMinutes:0.#} minutes)…").ConfigureAwait(false);
+        context.Say($"Sign in to {Origin} in your browser:\n  {url}\nWaiting for the browser (up to {timeout.TotalMinutes:0.#} minutes)…");
 
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timer.CancelAfter(timeout);
@@ -158,8 +158,8 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
         var interval = TimeSpan.FromSeconds(Math.Clamp((int?)started.Json["interval"] ?? 5, 1, 60));
         var expires = TimeSpan.FromSeconds(Math.Clamp((int?)started.Json["expires_in"] ?? 600, 30, 3600));
         var complete = (string?)started.Json["verification_uri_complete"] is { } link && SameOrigin(link) ? link : null;
-        await context.Error.WriteLineAsync($"To sign in to {Origin}, open {verification} on any device and enter the code\n\n    {userCode}\n\n" +
-            (complete is null ? "" : $"(or open {complete})\n") + $"Waiting for you to approve it (up to {Math.Min(expires.TotalMinutes, timeout.TotalMinutes):0.#} minutes)…").ConfigureAwait(false);
+        context.Say($"To sign in to {Origin}, open {verification} on any device and enter the code\n\n    {userCode}\n\n" +
+            (complete is null ? "" : $"(or open {complete})\n") + $"Waiting for you to approve it (up to {Math.Min(expires.TotalMinutes, timeout.TotalMinutes):0.#} minutes)…");
         var deadline = DateTimeOffset.UtcNow + (expires < timeout ? expires : timeout);
         while (true)
         {
