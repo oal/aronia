@@ -98,6 +98,8 @@ internal sealed class StatisticsScript : ComponentBase
         builder.OpenElement(0, "script");
         builder.AddAttribute(1, "type", "module");
         builder.AddAttribute(2, "src", StatisticsRoutes.Script.Url);
+        // What the page shows comes first: a browser fetches a module as early as a stylesheet otherwise.
+        builder.AddAttribute(3, "fetchpriority", "low");
         builder.CloseElement();
     }
 }
