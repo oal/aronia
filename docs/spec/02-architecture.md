@@ -486,7 +486,7 @@ language.
   locks for singletons, and wake on `LISTEN/NOTIFY` with a polling fallback.
 - **v0 runs as a single replica.** The web role isn't yet safe to scale out: remote MCP sessions are stateful and
   live in one process (elicitation needs the session's stream), and the token cache (10 seconds) is per replica, so a
-  revoked token can work for that long on another one. Everything else is shared through Postgres: since the v0 gap
+  revoked token can read for that long on another one (a write asks the database, [09](09-security.md#identity)). Everything else is shared through Postgres: since the v0 gap
   phase that includes the ASP.NET Core Data Protection key ring (`data_protection_keys`, wired by `AddAronia` unless
   the host chose its own repository), so the OIDC sign-in's state, correlation and nonce cookies stay valid across a
   restart, a redeploy or a second replica. Persist the blob directory (`UseFileSystemBlobs`) on a volume, so uploaded

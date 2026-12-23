@@ -10,14 +10,23 @@ interface Fixtures {
   encode: { name: string; value: string; marked: string }[];
   encodeBefore: { name: string; value: string; marked: string }[];
   decode: { name: string; input: string; clean: string }[];
+  nested: { name: string; input: string; clean: string }[];
 }
 
 const file = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/stega/cases.json");
 const fixtures = JSON.parse(readFileSync(file, "utf8")) as Fixtures;
 
 describe("withoutMarks, as stegaClean cleans", () => {
-  it.each(fixtures.decode.map((c) => [c.name, c] as const))("%s", (_, c) => {
+  it.each([...fixtures.decode, ...fixtures.nested].map((c) => [c.name, c] as const))("%s", (_, c) => {
     expect(withoutMarks(c.input)).toBe(c.clean);
+  });
+
+  it("leaves nothing of a mark, however many are inside each other, in step with the length", () => {
+    const started = performance.now();
+    for (const input of ["\u2064\u200c\u200d".repeat(300_000) + "\u200b\u2060\u2064".repeat(300_000), "\u2064".repeat(1_000_000), `\u2064${"\u200c".repeat(1_000_000)}`]) {
+      expect(withoutMarks(input)).not.toContain("\u2064");
+    }
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it("gives every encoded value back", () => {

@@ -395,14 +395,18 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
-    /// A user's write excludes the user's deletion (docs/spec/09-security.md#identity): it takes the user's access lock
-    /// shared before anything is written (<c>users.delete</c> takes it exclusive, so it waits for writes in flight and then
-    /// removes what they made), and a write that got the lock after a deletion committed finds the token it came with gone
-    /// and is refused, so nothing is made for (or names) a deleted user.
+    /// A write's credential is asked about again as its transaction begins (docs/spec/09-security.md#identity): the request was
+    /// authenticated before its body arrived, and by a cache that another host's revoke doesn't reach. A user's write excludes the
+    /// user's deletion too: it takes the user's access lock shared before anything is written (<c>users.delete</c> takes it
+    /// exclusive, so it waits for writes in flight and then removes what they made), and a write that got the lock after a deletion
+    /// committed finds the token it came with gone and is refused, so nothing is made for (or names) a deleted user.
     /// </summary>
-    private static async ValueTask ExcludeDeletionAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
+    private static async ValueTask EnsureStillSignedInAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
     {
-        await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        if (actor.Kind == ActorKind.User)
+        {
+            await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        }
         if (actor.TokenId is { } tokenId && await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null })
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked (or its user deleted).", "Sign in again.");
@@ -462,9 +466,9 @@ public sealed partial class OperationExecutor(
         };
         try
         {
-            if (!isRead && options.Actor.Kind == ActorKind.User)
+            if (!isRead)
             {
-                await ExcludeDeletionAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
+                await EnsureStillSignedInAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
             }
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);

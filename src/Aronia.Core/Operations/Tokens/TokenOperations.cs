@@ -697,7 +697,32 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     /// <summary>How long a validated token is trusted without reading it again.</summary>
     public static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(10);
 
-    private readonly ConcurrentDictionary<string, (TokenRow Row, DateTimeOffset Until)> _cache = new(StringComparer.Ordinal);
+    /// <summary>
+    /// How many validations are held, of tokens and of preview tokens by id: when there are as many, all are let go and read
+    /// again as they are asked for, so tokens that aren't used any more (access tokens live an hour) don't stay.
+    /// </summary>
+    internal int Capacity { get; init; } = 10_000;
+
+    /// <summary>
+    /// A validated token, with its user's access where that was read with it (<see cref="AuthenticateAsync"/>): neither is
+    /// trusted after <paramref name="Until"/>. Reading the token alone again (<see cref="FindAsync"/>, which the rate limits come
+    /// to first) never lengthens what was read of its user.
+    /// </summary>
+    private sealed record Validated(TokenRow Row, DateTimeOffset Until, bool HasAccess = false, UserAccess? Access = null);
+
+    private readonly ConcurrentDictionary<string, Validated> _cache = new(StringComparer.Ordinal);
+
+    /// <summary>How many validated tokens are held (a test's view of the cache).</summary>
+    internal int Held => _cache.Count;
+
+    private void Keep<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, TKey key, TValue value) where TKey : notnull
+    {
+        if (cache.Count >= Capacity)
+        {
+            cache.Clear();
+        }
+        cache[key] = value;
+    }
 
     /// <summary>Whether a bearer value looks like one of Aronia's tokens.</summary>
     public static bool IsAroniaToken(string token) => token.Length > 4 && token[..4] is "aru_" or "ars_" or "arr_" or "arp_" or "aro_";
@@ -742,11 +767,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             {
                 row = await session.Operations.GetTokenAsync(id, cancellationToken).ConfigureAwait(false);
             }
-            if (_byId.Count > 10_000)
-            {
-                _byId.Clear();
-            }
-            _byId[id] = (row, now + CacheLifetime);
+            Keep(_byId, id, (row, now + CacheLifetime));
         }
         return row is not null && row.Kind == TokenKinds.Preview && Valid(row, now) && (LocalDeveloperAllowed || !LocalDeveloperCredentials.Made(row));
     }
@@ -811,7 +832,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (row is not null)
         {
-            _cache[key] = (row, now + CacheLifetime);
+            Keep(_cache, key, new Validated(row, now + CacheLifetime));
         }
         return row;
     }
@@ -829,10 +850,10 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         var key = Convert.ToHexString(OperationExecutor.HashToken(token));
         TokenRow? row;
         UserAccess? userAccess;
-        if (_cache.TryGetValue(key, out var cached) && cached.Until > now && _access.TryGetValue(key, out var cachedAccess))
+        if (_cache.TryGetValue(key, out var cached) && cached.Until > now && cached.HasAccess)
         {
             row = cached.Row;
-            userAccess = cachedAccess;
+            userAccess = cached.Access;
         }
         else
         {
@@ -848,8 +869,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             if (row is not null)
             {
-                _cache[key] = (row, now + CacheLifetime);
-                _access[key] = userAccess;
+                Keep(_cache, key, new Validated(row, now + CacheLifetime, true, userAccess));
             }
         }
         if (row is null || !TokenKinds.IsAuthoring(row.Kind))
@@ -903,8 +923,6 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             };
     }
 
-    private readonly ConcurrentDictionary<string, UserAccess?> _access = new(StringComparer.Ordinal);
-
     /// <summary>
     /// Drops the cached tokens of a user whose access changed (roles set, disabled, enabled) at once on this replica;
     /// others see the change within <see cref="CacheLifetime"/>.
@@ -916,7 +934,6 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             if (entry.Row.UserId == userId)
             {
                 _cache.TryRemove(key, out _);
-                _access.TryRemove(key, out _);
             }
         }
         foreach (var (id, entry) in _byId)
@@ -932,7 +949,6 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     public void Forget(byte[] tokenHash)
     {
         _cache.TryRemove(Convert.ToHexString(tokenHash), out _);
-        _access.TryRemove(Convert.ToHexString(tokenHash), out _);
         // A preview token's asset URLs are checked by id (PreviewTokenLiveAsync): they stop working at once too.
         foreach (var (id, entry) in _byId)
         {

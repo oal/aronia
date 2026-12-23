@@ -75,6 +75,27 @@ export const Streaming: Story = {
 /** After a turn: the changeset the first write made (Open and Preview), the tool rows, the answer in Markdown. */
 export const ChangesetAndToolRows: Story = { args: { initial: { conversation: conversations["edited"]! } } };
 
+/** Links in an answer: each says the host it goes to, unless its text does. */
+export const LinksInAnAnswer: Story = {
+  args: {
+    initial: {
+      conversation: EMPTY,
+      live: {
+        person: "Where do people sign up for the garden talk?",
+        waiting: [],
+        answered: {},
+        items: [
+          {
+            kind: "text",
+            key: "l0",
+            text: "The entry links to [the events page](https://events.example.org/garden-talk) and to [a guide to cuttings](https://example.org/cuttings).\n\nThe library's own site is [library.example.com](https://library.example.com/).",
+          },
+        ],
+      },
+    },
+  },
+};
+
 /** The first write made a changeset this tab doesn't work in: the panel offers to switch, so the form shows its changes. */
 export const OffersTheChangeset: Story = { args: { initial: { conversation: conversations["edited"]!, switchOffer: assistantChangeset } } };
 

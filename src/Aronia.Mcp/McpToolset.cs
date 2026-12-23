@@ -8,8 +8,10 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Aronia.AspNetCore;
 using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
+using Aronia.Storage;
 
 namespace Aronia.Mcp;
 
@@ -39,6 +41,8 @@ public sealed partial class McpToolset
     private sealed record ToolEntry(Tool Tool, OperationDescriptor? Operation, Func<Actor, McpServer, JsonObject, CancellationToken, Task<JsonObject>>? Composite);
 
     private readonly OperationExecutor _executor;
+    private readonly IStorage _storage;
+    private readonly AccessOptions _access;
     private readonly HostInfo _host;
     private readonly AroniaMcpOptions _options;
     private readonly Aronia.Schema.SchemaRegistry _schema;
@@ -46,10 +50,12 @@ public sealed partial class McpToolset
 
     private readonly Microsoft.Extensions.Logging.ILogger<McpToolset> _logger;
 
-    public McpToolset(OperationExecutor executor, HostInfo host, IOptions<AroniaMcpOptions> options, Aronia.Schema.SchemaRegistry schema, Microsoft.Extensions.Logging.ILogger<McpToolset> logger)
+    public McpToolset(OperationExecutor executor, IStorage storage, AccessOptions access, HostInfo host, IOptions<AroniaMcpOptions> options, Aronia.Schema.SchemaRegistry schema, Microsoft.Extensions.Logging.ILogger<McpToolset> logger)
     {
         _logger = logger;
         _executor = executor;
+        _storage = storage;
+        _access = access;
         _host = host;
         _options = options.Value;
         _schema = schema;
@@ -331,7 +337,8 @@ public sealed partial class McpToolset
             var done = await RunAsync(actor, operation, input, false, null, ct).ConfigureAwait(false);
             return Serialize(operation, done.Result);
         }
-        if (server.ClientCapabilities?.Elicitation is not null)
+        // A host that only opens URLs shows no forms; the SDK reads a bare elicitation capability as forms.
+        if (server.ClientCapabilities?.Elicitation?.Form is not null)
         {
             var summary = dryData.ToJsonString();
             var answer = await server.ElicitAsync(new ElicitRequestParams
@@ -348,7 +355,9 @@ public sealed partial class McpToolset
             }, ct).ConfigureAwait(false);
             if (answer.Action == "accept" && answer.Content is { } content && content.TryGetValue("confirm", out var confirm) && confirm.ValueKind == JsonValueKind.True)
             {
-                var done = await RunAsync(actor, operation, input, false, dry.ConfirmToken, ct).ConfigureAwait(false);
+                // The answer can take minutes: the call runs with what the person may do now.
+                var current = await RecheckAsync(actor, ct).ConfigureAwait(false);
+                var done = await RunAsync(current, operation, input, false, dry.ConfirmToken, ct).ConfigureAwait(false);
                 return Serialize(operation, done.Result);
             }
             return new JsonObject { ["declined"] = true, ["message"] = "The user didn't confirm, so nothing changed. Don't retry unless they ask." };
@@ -360,6 +369,17 @@ public sealed partial class McpToolset
             ["confirmToken"] = dry.ConfirmToken,
             ["dryRun"] = dryData,
         };
+    }
+
+    /// <summary>
+    /// The actor after waiting for a person, as stored work's actor is read again: the rights they hold now, or an
+    /// <c>unauthenticated</c> problem when their connection was revoked or they were disabled meanwhile.
+    /// </summary>
+    private async Task<Actor> RecheckAsync(Actor actor, CancellationToken ct)
+    {
+        await using var read = await _storage.BeginReadAsync(ct).ConfigureAwait(false);
+        // Without the access lock: nothing is written here, and the executor takes it for the write.
+        return await StoredActors.RecheckAsync(read, _access, actor, ct, lockAccess: false).ConfigureAwait(false);
     }
 
     private async Task<OperationOutcome> RunAsync(Actor actor, OperationDescriptor operation, JsonObject input, bool dryRun, string? confirmToken, CancellationToken ct)
