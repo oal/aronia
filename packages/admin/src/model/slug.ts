@@ -21,7 +21,6 @@ export function slugify(text: string): string {
   return out.replace(/^-+|-+$/g, "");
 }
 
-
 /**
  * Whether a text is a valid slug: lowercase letters and digits, with hyphens and underscores inside, starting and ending
  * with a lowercase letter or digit. The core's rule, shared through tests/fixtures/slugs/valid.json.

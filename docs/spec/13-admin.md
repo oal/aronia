@@ -566,7 +566,7 @@ M12-B (as built below). Decisions the sections here leave open:
   a round trip, and `tests/fixtures/slugs/cases.json` is run by both suites (`slug.test.ts`, `SlugFixtureTests`), so
   the two can't drift: a change to one is a change to both and to the fixtures. The valid-slug rule is shared the same
   way in `tests/fixtures/slugs/valid.json` (`isValidSlug` in `model/slug.ts` and the core's `FieldValues`/`Slug`); the
-  slug editor and the create dialog check it as the author types and keep an invalid slug unsaved. (A read operation
+  slug editor and the create dialog check it as the author types and keep an invalid slug unsaved; `hello-` on the way to `hello-world` is only marked once the field is left. (A read operation
   for one string per keystroke would have been a second surface for nothing the fixtures don't already guard.)
 - **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time. Each
   change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in

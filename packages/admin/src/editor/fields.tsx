@@ -299,8 +299,11 @@ export function SlugEditor(p: FieldEditorProps) {
   const fromTitle = typeof title === "string" ? slugify(title) : "";
   const text = textOf(p.value);
   const [draft, setDraft] = useDraftText(text);
-  const bad = draft.length > 0 && !isValidSlug(draft);
-  useUnfinished(bad);
+  const [typing, setTyping] = useState(false);
+  const invalid = draft.length > 0 && !isValidSlug(draft);
+  useUnfinished(invalid && draft !== text);
+  // `hello-` on the way to `hello-world` isn't a mistake yet.
+  const bad = invalid && !(typing && isValidSlug(`${draft}a`));
   const apply = (value: string) => {
     setDraft(value);
     p.onChange(value);
@@ -324,8 +327,14 @@ export function SlugEditor(p: FieldEditorProps) {
           spellCheck={false}
           autoCapitalize="off"
           value={draft}
+          onFocus={() => setTyping(true)}
+          onBlur={() => {
+            setTyping(false);
+            p.onBlur();
+          }}
           onChange={(e) => {
             const next = e.target.value;
+            setTyping(true);
             setDraft(next);
             if (next.length === 0 || isValidSlug(next)) p.onChange(next);
           }}

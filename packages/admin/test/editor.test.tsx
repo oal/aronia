@@ -312,6 +312,18 @@ describe("autosave", () => {
     expect(updates(fake)[0]!.body).toMatchObject({ set: { slug: "reports_2023--q4" } });
   });
 
+  it("says nothing about a slug that is only half typed until the author leaves it", async () => {
+    const fake = host();
+    await open(fake);
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    fireEvent.focus(slug);
+    fireEvent.change(slug, { target: { value: "hello-" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.blur(slug);
+    expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters");
+    expect(updates(fake)).toHaveLength(0);
+  });
+
   it("says a bad slug in Norwegian too", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
