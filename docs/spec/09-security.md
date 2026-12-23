@@ -1257,7 +1257,8 @@ lists files finds it: make the asset restricted too).
   multicast, documentation and reserved ranges (IPv4-mapped and NAT64 addresses by their IPv4 address; of IPv6, only what is
   routed on the internet is allowed, so neither Teredo nor 6to4), follows no
   redirect, uses no proxy, times out after 10 seconds and reads at most 2 KB of a response. Outside development a
-  webhook URL must be https and not a private literal; `Aronia:Webhooks:AllowPrivateTargets` changes that.
+  webhook URL must be https and not a private literal; `Aronia:Webhooks:AllowPrivateTargets` changes that for all,
+  and `Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets` for one from configuration.
 
 - <a id="unencrypted-connections"></a>**Unencrypted connections.** Outside development a host logs one warning at startup that names the
   settings whose connections may go unencrypted to somewhere that isn't clearly a private network (`UnencryptedConnectionsWarning`): a sync

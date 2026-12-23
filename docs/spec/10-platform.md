@@ -186,7 +186,9 @@ As built (M6-A):
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
   absolute http(s) without credentials, https outside development, and not a private literal address.
   `Aronia:Webhooks:AllowPrivateTargets` allows private targets; unset, it allows them in development only (where the
-  front end runs on localhost).
+  front end runs on localhost). A webhook from configuration can be allowed one by itself, over http too:
+  `Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets`, for a front end on the host's own network. Webhooks made through the API
+  stay with public targets.
 - **Revalidation payload** (the contract `@aronia-cms/tanstack-start` and the other adapters implement in
   `handleRevalidate(request)`): one message per publish, `{ "type": "aronia.revalidate", "timestamp",
   "data": { "tags": ["e:…", "l:main:article:en", "a:…", "r:main:en", …], "event": { "id", "type", "at" },
