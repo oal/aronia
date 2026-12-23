@@ -217,6 +217,39 @@ public sealed class WebhookConnectionTests
         Assert.Equal(2, receiver.Requests.Count);
     }
 
+    [Fact]
+    public async Task A_configured_webhook_may_target_a_private_address_by_itself()
+    {
+        await using var receiver = new RawReceiver(Reply.Send(NoContent), Reply.Send(NoContent));
+        await using var host = await StartAsync();
+        var created = await CreateAsync(host, receiver);
+        var options = new WebhookOptions
+        {
+            AllowPrivateTargets = false,
+            Endpoints = { ["web"] = new() { Url = receiver.Url, Secret = created.Secret, Kind = WebhookKinds.Revalidate, AllowPrivateTargets = true } },
+        };
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await new ConfiguredWebhookSync(storage, options, host.Clock).RunAsync(Ct);
+        WebhookRow configured;
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            configured = (await session.Platform.GetWebhookByNameAsync("web", Ct))!;
+        }
+        using var sender = new WebhookSender(storage, options, host.Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<WebhookSender>.Instance);
+        var delivery = WebhookDispatcher.NewDelivery(configured, "msg_1", null, "webhook.test", [], host.Clock.GetUtcNow());
+        Assert.True((await sender.SendAsync(configured, delivery, Ct)).Success);
+        // One made through the API doesn't get its right, whatever its name.
+        foreach (var other in new[] { created, created with { Name = "web" } })
+        {
+            Assert.Contains("private", (await sender.SendAsync(other, delivery, Ct)).Error, StringComparison.Ordinal);
+        }
+        Assert.Single(receiver.Requests);
+
+        options.Endpoints["web"].AllowPrivateTargets = false;
+        var refused = await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(() => new ConfiguredWebhookSync(storage, options, host.Clock).RunAsync(Ct));
+        Assert.Equal("unsafeUrl", refused.Problem.Reason);
+    }
+
     private static async Task<WebhookRow> CreateAsync(AroniaTestHost host, RawReceiver receiver)
     {
         var id = Guid.Parse((string)(await host.Authoring.PostJson("webhooks", new JsonObject
