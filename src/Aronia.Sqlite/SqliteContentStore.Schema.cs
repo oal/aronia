@@ -194,8 +194,10 @@ internal sealed partial class SqliteContentStore
 
     public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
         await ListAsync(
-            "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
-            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
+            "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id, " +
+            "EXISTS (SELECT 1 FROM parts x WHERE x.entry_id = e.id AND x.first_published_at IS NOT NULL) " +
+            "FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
+            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(6)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {

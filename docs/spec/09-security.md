@@ -997,8 +997,9 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   entry's is written to the entry and applies when it first publishes. The dry run's `visibility` lists `before`,
   `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
   to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
-  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`), and the feed reports the readers'
-  `upsert` or `remove`.
+  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`; it carries the
+  `previous` effective visibility when the entry was published before), and the feed reports the readers' `upsert`, or a `remove` to
+  those who could read it before; an entry a reader never could read isn't in their feed ([06](06-api.md#query-api)).
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
   effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A draft
   document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one, so the drafts of

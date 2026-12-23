@@ -702,7 +702,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <c>GET /feed</c>: the change feed. It reads the event log after the cursor (never skipping a transaction that
     /// commits late) and reports, for each entry of the site (or shared and allowed in it) whose published state changed,
     /// its state now in the site: an <c>upsert</c> per locale where it is live (and the reader may see it), a
-    /// <c>remove</c> per site locale where it isn't and was ever published. <c>since=latest</c> starts at the end of the
+    /// <c>remove</c> per site locale where it isn't, was ever published and the reader could read it. <c>since=latest</c> starts at the end of the
     /// log now (empty items, <c>more</c> false). An event names its entry, the descendants whose URLs moved with it,
     /// a changeset's entries, every page below an anchor it moved, and the entries that refer to it when its title or URL
     /// changed (including going live), so a reader refreshes their answers too. A response names at most <c>limit</c>
@@ -748,6 +748,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         var events = await storage.EventLog.ReadAsync(cursor, size, ct).ConfigureAwait(false);
         var changed = new Dictionary<Guid, DateTimeOffset>();
+        // Entries whose earlier visibility, as these events give it, let the reader in.
+        var seenBefore = new HashSet<Guid>();
         var last = cursor;
         Guid? stoppedAfter = null;
         var stopped = false;
@@ -775,6 +777,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     changed[id] = changed.TryGetValue(id, out var at) && at > logged.Event.At ? at : logged.Event.At;
                     walked = id;
+                    if (id == logged.Event.EntryId && logged.Event.Type == EventTypes.EntryVisibilityChanged.Name && PreviousVisibility(logged.Event) is { } previous && scope.Reader.Sees(previous))
+                    {
+                        seenBefore.Add(id);
+                    }
                 }
                 // The anchors' pages were read only so far: the rest come next time.
                 if (!stopped && through is { } bound)
@@ -803,9 +809,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     continue;
                 }
                 var type = scope.Schema.FindTypeOrAlias(state.Type);
+                // What the reader never saw can't go for them: naming it would only tell them it is there.
+                var seen = scope.Reader.Sees(state.LastVisibility) || seenBefore.Contains(id);
                 foreach (var siteLocale in site.Locales)
                 {
                     var live = state.Visibility.TryGetValue(siteLocale, out var visibility) && scope.Reader.Sees(visibility);
+                    if (!live && !seen)
+                    {
+                        continue;
+                    }
                     if (!live && !WasEverPublished(state, type, siteLocale))
                     {
                         continue;
@@ -825,6 +837,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             last.Position.ToString(System.Globalization.CultureInfo.InvariantCulture)], stoppedAfter ?? Guid.Empty), fingerprint, key);
         return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next, ["more"] = stopped || events.Count >= size }, [], false) { Cacheable = false };
     }
+
+    /// <summary>The effective visibility an entry was published with before an <c>entry.visibilityChanged</c>, stored form; null when it never was, or the event doesn't say.</summary>
+    private static string? PreviousVisibility(EventRecord logged) => logged.Payload["previous"] is JsonArray requirements
+        ? VisibilityRule.Parse(string.Join('&', requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(n => (string?)n))))).Encoded
+        : null;
 
     /// <summary>
     /// Whether a locale's variant (or, for a type without variants, its invariant part) was ever published: a remove is

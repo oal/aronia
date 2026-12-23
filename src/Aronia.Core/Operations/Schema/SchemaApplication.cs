@@ -1142,7 +1142,7 @@ internal static class SchemaApplication
             var rowReferrers = referrers[row.EntryId].ToList();
             var tags = Visibilities.Tags(ctx.Schema, row.EntryId, row.Type, site, type?.IsPage == true, locales, rowReferrers.Select(r => r.Entry));
             tags = [.. Publishing.WithBudgetTag(ctx.Schema, tags, site is null ? null : [site], allSites: site is null || rowReferrers.Any(r => r.Site is null))];
-            Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective, tags);
+            Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective, row.EverPublished ? row.EffectiveVisibility : null, tags);
         }
         var followed = new List<Guid>();
         // The pages under them, all at once so a page of the type under another one reads its parent's new value.

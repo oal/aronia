@@ -35,8 +35,8 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
     public DateTimeOffset? OriginalPublishedAt { get; init; }
 }
 
-/// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility.</summary>
-public sealed record VisibilityTreeRow(Guid EntryId, Guid? ParentId, string Type, string Visibility, string EffectiveVisibility);
+/// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility, and whether it was ever published (a placed page was).</summary>
+public sealed record VisibilityTreeRow(Guid EntryId, Guid? ParentId, string Type, string Visibility, string EffectiveVisibility, bool EverPublished = true);
 
 /// <summary>
 /// An invariant part or a variant. <see cref="Revision"/> is the revision of the part's authoring view (published

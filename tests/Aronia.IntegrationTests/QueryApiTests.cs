@@ -663,24 +663,92 @@ public sealed class QueryApiTests
         Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
         Assert.DoesNotContain(items, i => (string?)i["id"] == article && (string?)i["locale"] == "nb");
 
-        // An entry live but hidden from the reader still gives a remove where it was published.
+        // An entry the reader never could read isn't named at all, then or when it goes. The one published after it is, so the feed
+        // has read past it.
         var hidden = Entries.Article("members", "Members", author, parent: root, locale: "en");
         hidden["visibility"] = new JsonArray("members");
         var hiddenId = await Entries.CreateAndPublishAsync(host, hidden);
-        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "remove"));
-        Assert.Contains(items, i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
-        Assert.DoesNotContain(items, i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "upsert");
-        Assert.DoesNotContain(items, i => (string?)i["id"] == hiddenId && (string?)i["locale"] == "nb");
+        (await host.Authoring.PostJson($"entries/{hiddenId}/unpublish")).Expect(HttpStatusCode.OK);
 
         // A type without variants: its invariant part's publish covers every locale, and its unpublish removes every locale.
         var plain = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "docs", ["fields"] = new JsonObject() });
         (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Count(i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert") == 2);
+        Assert.DoesNotContain(items, i => (string?)i["id"] == hiddenId);
         Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
         Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "nb");
         (await host.Authoring.PostJson($"entries/{plain}/unpublish")).Expect(HttpStatusCode.OK);
         (items, _) = await FeedFromAsync(host, "docs", next, seen => seen.Count(i => (string?)i["id"] == plain && (string?)i["kind"] == "remove") == 2);
         Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
         Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "remove" && (string?)i["locale"] == "nb");
+    }
+
+    /// <summary>A reader hears that an entry went when they could read it, however the going is spread over the events read; never of one they couldn't.</summary>
+    [Fact]
+    public async Task The_feed_reports_a_remove_only_to_readers_who_could_read_the_entry()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        async Task<string> ArticleAsync(string slug, params string[] visibility)
+        {
+            var body = Entries.Article(slug, slug, author, parent: root, locale: "en");
+            if (visibility.Length > 0)
+            {
+                body["visibility"] = new JsonArray([.. visibility.Select(v => (JsonNode)v)]);
+            }
+            return await Entries.CreateAndPublishAsync(host, body);
+        }
+        async Task SetAsync(string id, string visibility) =>
+            (await host.Authoring.PostConfirmed($"entries/{id}/visibility", new JsonObject { ["visibility"] = new JsonArray(visibility) })).Expect(HttpStatusCode.OK);
+        async Task UnpublishAsync(string id) => (await host.Authoring.PostJson($"entries/{id}/unpublish")).Expect(HttpStatusCode.OK);
+
+        var narrowed = await ArticleAsync("narrowed");
+        var taken = await ArticleAsync("taken");
+        var both = await ArticleAsync("both");
+        var whileDown = await ArticleAsync("while-down");
+        var members = await ArticleAsync("members", "members");
+        var membersTaken = await ArticleAsync("members-taken", "members");
+        var membersNarrowed = await ArticleAsync("members-narrowed", "members");
+        var since = await FeedCursorAfterAsync(host, "docs", await Entries.CreateAndPublishAsync(host, Entries.Author("Before")));
+
+        await SetAsync(narrowed, "members");
+        await UnpublishAsync(taken);
+        await SetAsync(both, "members");
+        await UnpublishAsync(both);
+        await UnpublishAsync(whileDown);
+        await SetAsync(whileDown, "members");
+        (await host.Authoring.PostJson($"entries/{whileDown}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{members}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["summary"] = "New" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{members}/publish")).Expect(HttpStatusCode.OK);
+        await UnpublishAsync(membersTaken);
+        await SetAsync(membersNarrowed, "staff");
+        var created = await ArticleAsync("created", "members");
+        var marker = await Entries.CreateAndPublishAsync(host, Entries.Author("Marker"));
+
+        var seen = await FeedItemsUntilAsync(host, "docs", since, marker);
+        string[] Removed(IEnumerable<JsonNode> items) => [.. items.Where(i => (string?)i["kind"] == "remove").Select(i => (string)i["id"]!).Distinct().Order(StringComparer.Ordinal)];
+        Assert.Equal(new[] { narrowed, taken, both, whileDown }.Order(StringComparer.Ordinal), Removed(seen));
+        Assert.DoesNotContain(seen, i => new[] { members, membersTaken, membersNarrowed, created }.Contains((string?)i["id"]));
+
+        // A member hears of what members could read, and gets what they can.
+        var token = (string)(await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Members", ["site"] = "docs", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var feed = (await host.Query.GetJson($"feed?site=docs&limit=500&since={Uri.EscapeDataString(since)}",
+            r => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token))).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => i!).ToList();
+        Assert.Equal(new[] { taken, both, membersTaken, membersNarrowed }.Order(StringComparer.Ordinal), Removed(feed));
+        Assert.All(new[] { narrowed, whileDown, members, created }, id => Assert.Contains(feed, i => (string?)i["id"] == id && (string?)i["kind"] == "upsert"));
+
+        // One event a response: what went is told whichever response its events come in.
+        var one = new List<JsonNode>();
+        for (var (cursor, more) = (since, true); more;)
+        {
+            var page = (await host.Query.GetJson($"feed?site=docs&limit=1&since={Uri.EscapeDataString(cursor)}")).Expect(HttpStatusCode.OK).Json;
+            one.AddRange(page["items"]!.AsArray().Select(i => i!));
+            (cursor, more) = ((string)page["next"]!, (bool)page["more"]!);
+        }
+        Assert.Equal(Removed(seen), Removed(one));
+        Assert.DoesNotContain(one, i => new[] { members, membersTaken, membersNarrowed, created }.Contains((string?)i["id"]));
     }
 
     [Fact]
@@ -726,14 +794,13 @@ public sealed class QueryApiTests
         var body = Entries.Article("members", "Members", author, parent: root, extra: new JsonObject { ["related"] = target });
         body["visibility"] = new JsonArray("members");
         var article = await Entries.CreateAndPublishAsync(host, body);
-        var since = await FeedCursorAfterAsync(host, "docs", article);
+        var since = await FeedCursorAfterAsync(host, "docs", await Entries.CreateAndPublishAsync(host, Entries.Author("Marker")));
 
-        // The target going live changes the hidden article's stub, but an anonymous reader cannot see the article: a remove, never an upsert.
+        // The target going live changes the hidden article's stub, but an anonymous reader never could see the article: it isn't named.
         (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
         var seen = await FeedItemsUntilAsync(host, "docs", since, target);
         Assert.Contains(seen, i => (string?)i["id"] == target && (string?)i["kind"] == "upsert");
-        Assert.DoesNotContain(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
-        Assert.Contains(seen, i => (string?)i["id"] == article && (string?)i["kind"] == "remove");
+        Assert.DoesNotContain(seen, i => (string?)i["id"] == article);
     }
 
     [Fact]

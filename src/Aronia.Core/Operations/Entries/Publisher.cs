@@ -1104,7 +1104,8 @@ internal static class Publisher
                 liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? visibilityReferrers : null);
             visibilityTags = [.. Publishing.WithBudgetTag(ctx.Schema, visibilityTags, entry.SiteId is null ? null : [entry.SiteId],
                 allSites: entry.SiteId is null || visibilityReferrers.Any(id => Shared(writes.Inputs.ReferrerSites, id)))];
-            Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
+            Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective,
+                before.AllParts.Any(p => p.Part?.FirstPublishedAt is not null) ? before.Entry.EffectiveVisibility : null, visibilityTags);
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }
