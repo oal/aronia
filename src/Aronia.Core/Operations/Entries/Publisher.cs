@@ -539,9 +539,9 @@ internal static class Publisher
         var widened = new List<EntryOutcome>();
         foreach (var outcome in outcomes)
         {
-            if (!outcome.Before.AllParts.Any(p => p.Published is not null) || state.LiveKeys(outcome.After).Count == 0)
+            if (state.LiveKeys(outcome.Before).Count == 0 || state.LiveKeys(outcome.After).Count == 0)
             {
-                continue; // nobody reads it now, or nobody will
+                continue; // nobody reads it now (its last locale was taken down, say), or nobody will
             }
             var before = VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility);
             var after = await state.EffectiveVisibilityAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);

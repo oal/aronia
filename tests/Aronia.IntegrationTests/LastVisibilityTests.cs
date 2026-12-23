@@ -315,4 +315,49 @@ public sealed class LastVisibilityTests
         Assert.Empty(await NamingAsync(false));
         Assert.Equal([Guid.Parse(page)], await NamingAsync(true));
     }
+
+    /// <summary>
+    /// A page nobody reads any more, whether it was taken down whole or its last locale was, is published by who may publish:
+    /// that where it is now more readers read it widens nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Publishing_again_where_more_readers_read_needs_no_right_to_widen(bool byLocale, bool moved)
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:publisher:0"] = "content.read", ["Aronia:Access:Roles:publisher:1"] = "content.write", ["Aronia:Access:Roles:publisher:2"] = "content.publish",
+        });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var body = Entries.Article("section", "Section", author, parent: root);
+        body["visibility"] = new JsonArray("members");
+        var section = await Entries.CreateAndPublishAsync(host, body);
+        var inside = await Entries.CreateAndPublishAsync(host, Entries.Article("inside", "Inside", author, parent: section));
+        var live = await Entries.CreateAndPublishAsync(host, Entries.Article("live", "Live", author, parent: section));
+        var secret = (string)(await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "service", ["name"] = "Publisher", ["roles"] = new JsonArray("publisher"), ["scopes"] = new JsonArray("content:read", "content:write", "content:publish"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        using var publisher = host.CreateAuthoringClient(secret);
+
+        await PostAsync(host, inside, "unpublish", byLocale ? new JsonObject { ["locales"] = new JsonArray("en") } : null);
+        if (moved)
+        {
+            await PostAsync(host, inside, "move", new JsonObject { ["parent"] = root });
+            // A live page moved out of the section does need it.
+            var refused = await publisher.PostJson($"entries/{live}/move", new JsonObject { ["parent"] = root });
+            Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
+        }
+        else
+        {
+            await PostAsync(host, section, "visibility", Visible("public"));
+        }
+        Assert.Equal("members", await EffectiveAsync(host, inside));
+
+        (await publisher.PostJson($"entries/{inside}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal("public", await EffectiveAsync(host, inside));
+    }
 }
