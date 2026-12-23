@@ -509,6 +509,10 @@ internal static class FieldSets
     /// </summary>
     public static FieldSchema? EarlierField(this IFieldSet set, FieldSchema field, IFieldSet previous) =>
         previous.FindField(field.Key) ?? field.RenamedFrom.Where(k => set.FindField(k) is null).Select(previous.FindField).FirstOrDefault(f => f is not null);
+
+    /// <summary>The keys of the fields of another set that this one has no field for, nor one renamed from it.</summary>
+    public static IEnumerable<string> Lacks(this IFieldSet set, IFieldSet other) =>
+        other.Fields.Select(f => f.Key).Where(k => set.FindField(k) is null && !set.Fields.Any(f => f.RenamedFrom.Contains(k)));
 }
 
 /// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>
