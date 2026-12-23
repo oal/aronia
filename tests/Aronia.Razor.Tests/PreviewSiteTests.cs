@@ -64,6 +64,7 @@ public sealed class PreviewSiteTests
             (await EnterAsync(host, "arp_no-such-token-here", "/"), HttpStatusCode.Unauthorized),
             (await EnterAsync(host, "nonsense", "/"), HttpStatusCode.BadRequest),
             (await host.GetAsync("/__aronia/preview", HttpMethod.Put), HttpStatusCode.MethodNotAllowed),
+            (await EnterAsync(host, token, "/" + new string('a', 17 * 1024)), HttpStatusCode.RequestEntityTooLarge),
             (await host.GetAsync("/__aronia/preview/stream"), HttpStatusCode.Unauthorized),
         })
         {
@@ -79,6 +80,10 @@ public sealed class PreviewSiteTests
             Assert.Equal(HttpStatusCode.BadRequest, (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new StringContent(malformed, System.Text.Encoding.UTF8, "application/json"))).Status);
         }
 
+        foreach (var other in new[] { HttpMethod.Post, HttpMethod.Head, HttpMethod.Delete })
+        {
+            Assert.Empty((await host.GetAsync($"/__aronia/preview/exit?slot={Slot}", other, headers: Cookie(entered))).Cookies);
+        }
         var exit = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: Cookie(entered));
         Assert.Equal((HttpStatusCode.SeeOther, "/en/jam"), (exit.Status, exit.Header("Location")));
         Assert.All(exit.Cookies, c => Assert.Contains("Max-Age=0", c, StringComparison.Ordinal));
@@ -201,6 +206,32 @@ public sealed class PreviewSiteTests
         host.Clock.Advance(TimeSpan.FromDays(400));
         Assert.Contains("<h1>Jam</h1>", (await host.GetAsync("/en/jam", headers: ("Cookie", "aronia_preview=" + token))).Text, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/__aronia/preview/stream", headers: ("Cookie", "aronia_preview=" + token))).Status);
+    }
+
+    [Fact]
+    public async Task No_cache_keeps_the_sitemap_or_robots_of_a_preview()
+    {
+        // Two sites on one host name: the preview's token names the one that is answered.
+        await using var host = await StartAsync(site: null);
+        foreach (var path in new[] { "/sitemap.xml", "/robots.txt" })
+        {
+            var published = await host.GetAsync("https://www.example.com" + path);
+            Assert.Contains("s-maxage=3600", published.Header("Cache-Control"), StringComparison.Ordinal);
+            foreach (var site in new[] { "main", "hosts" })
+            {
+                var entered = await EnterAsync(host, await TokenAsync(host, site), "/en/jam");
+                var previewed = await host.GetAsync($"https://www.example.com{path}?aronia_slot={Slot}", headers: Cookie(entered));
+                Assert.Equal((HttpStatusCode.OK, "private, no-store"), (previewed.Status, previewed.Header("Cache-Control")));
+                if (path == "/robots.txt")
+                {
+                    Assert.Contains("Disallow: /", previewed.Text, StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Equal("noindex", previewed.Header("X-Robots-Tag"));
+                }
+            }
+        }
     }
 
     [Fact]

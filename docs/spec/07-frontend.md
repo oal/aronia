@@ -398,7 +398,9 @@ size and `twitter:card`).
   and the handler's `site` option names it for pages that don't use `withRequest`, so an over-budget page whose tags
   are only `e:` tags still collapses to its site's `s:` and `x:` tags. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
-  another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
+  another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400, and one over 16 KiB a 413.
+  Leaving (`…/exit`) and the stream (`…/stream`) answer GET only. The token check, and the stream's start, wait at most ten seconds for the CMS
+  (`timeoutMs` in `PreviewOptions`).
 
 `defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
 has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, noIndex?, canonical?, image? }`, where
@@ -878,7 +880,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
   locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
-  warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
+  warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
+  preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
   in the page's text and the attributes the overlay reads (`alt`, `title`, `aria-label`): they are taken out of the head,
