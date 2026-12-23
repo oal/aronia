@@ -129,8 +129,20 @@ breadcrumbs, routes, singletons and referenced entries. `KeptPlans` (`Aronia.Pos
   server that has another under its name. The host asks each new connection once for the server's process id: PgBouncer gives its clients
   ids of its own, and the first difference turns preparing off. For a pooler that passes the server's id on, set `PrepareStatements = false`.
 - **To prepare behind PgBouncer anyway**, set `PrepareStatements = true`, `max_prepared_statements` above 0 in PgBouncer and `No Reset On Close=true` in the
-  connection string. Without `max_prepared_statements`, reads fail or **answer with another statement's rows**; without `No Reset On Close`, Npgsql's reset between
-  requests drops statements PgBouncer counts on, and reads fail now and then.
+  connection string. Without `max_prepared_statements`, reads fail or **answer with another statement's rows**. The connection string's
+  `No Reset On Close` is for the operations, which share PgBouncer's servers with the reads (below): in PgBouncer 1.21 their reset drops the statements it counts on, and most reads fail.
+
+### Connections without a reset
+
+Npgsql resets a pooled connection each time it is taken again: one statement (`DISCARD ALL`), or seven once it holds prepared ones. **The Query API's connections aren't
+reset** (`NoResetOnClose`, set on their pool whatever the connection string says), as a read leaves nothing behind.
+
+- **A read sets nothing for longer than its transaction:** only `SET LOCAL` or `set_config(…, true)`, temporary tables with `ON COMMIT DROP`, and no session locks or `LISTEN`. A new
+  read must keep to that: `ReadConnectionTests` looks at the connection after each kind of read. Settings from the connection string are the connection's defaults, and stay.
+- **However a read ends,** Npgsql rolls back a transaction left open when the connection is closed. That isn't part of the reset.
+- **Other pools are reset** as before, unless the connection string says otherwise: operations, event consumers, and those of modules and of an app's own code. None of them uses the reads' connections.
+- **Behind PgBouncer** reads need no reset either: in session mode a server is the connection's own until it closes, and in transaction mode a
+  reset went to whichever server came next.
 
 ### One process, two host names (M19)
 
