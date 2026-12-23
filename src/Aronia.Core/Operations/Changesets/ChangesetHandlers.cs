@@ -197,6 +197,8 @@ internal sealed class UpdateChangesetHandler : IOperationHandler<UpdateChangeset
     {
         var row = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: true, ct).ConfigureAwait(false);
         ChangesetRules.CheckVersion(row, op.Version);
+        // What a changeset is called is part of what was scheduled, published or abandoned: it changes only while its content can.
+        ChangesetRules.EnsureWritable(row);
         var title = op.Title?.Trim() ?? row.Title;
         var description = op.Description ?? row.Description;
         if (title == row.Title && description == row.Description)
