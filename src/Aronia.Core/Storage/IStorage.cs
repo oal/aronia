@@ -757,6 +757,9 @@ public interface IContentStore
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
+    /// <summary>The shared components the published versions of any of these entries hold, in any locale, each once for the entry that holds it. One statement.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Component)>> GetPublishedSharedComponentsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// A page of reference rows to an entry (<see cref="ReferencePageQuery.Incoming"/>) or from it, in key order after the
     /// query's <c>After</c>: published rows, and unless published only, the shared drafts' and one changeset's rows; rows

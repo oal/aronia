@@ -434,7 +434,10 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   Rules:
   - `*` means all own fields, which is the default.
   - References are stubs unless selected.
-  - Components and shared components are always resolved, because they are part of the entry.
+  - Components and shared components are always resolved, because they are part of the entry. Shared components inside
+    shared components are resolved five levels deep, and at most 1,000 for one entry (an expanded reference is an entry
+    of its own): the outer levels first, each in the entry's order. The rest come back as they are stored, `{ key, type,
+    ref }` without `sys` and `fields`. This holds for every read, authoring reads, previews, GraphQL and webhook documents too.
   - `sys` selects system data only.
   - *M9-A, M9-B1:* `...article{heading}` at an entry's level selects per entry type (as GraphQL's `... on Article`): on a
     query of several types (`?type=article,author`, the tree, search, `resolve`, an entry by id, a reference to several

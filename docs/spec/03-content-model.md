@@ -698,6 +698,13 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   pattern, so it has no URL and `resolve` never returns it. Content that pages reference and that should have its own
   URL, or be a reference target of its own (an author, a product, a downloadable report), belongs in an entry or page
   type, referenced with `Ref<T>`.
+- **Shared components in shared components.** A standalone component can hold others, where its fields allow them. Reads
+  expand them five levels deep, and at most 1,000 in one entry ([06](06-api.md#paging-selection-filtering)). In published content
+  **a shared component can't hold itself**, directly or through others, in any locale: publishing refuses it
+  (`validation`/`fieldInvalid`, naming the field that leads back to it). It is checked against the whole future
+  published state, so two changesets that are each fine alone can't make a circle together, scheduled ones included. A
+  draft may hold one until it is published. Content published before this rule is still served, to the same depth, and is
+  refused when one of its components is published again with the circle in it.
 - **A components list holds components only.** To place an entry in one (an article among a page's sections), give
   the list a component that references it, such as a teaser with a `Ref<Article>` and the fields that frame it
   (a heading, a layout); the reference index sees it like any other reference.
