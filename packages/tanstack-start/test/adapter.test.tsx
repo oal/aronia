@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createClient, RestrictedError, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
@@ -21,14 +21,14 @@ vi.mock("@tanstack/react-start/server", () => ({
 }));
 const { loadPage, aroniaHandler, createTagCache, withRequest } = await import("../src/server.js");
 
-type Page = Entry<"landingPage", { heading: string }>;
+type Page = Entry<"landingPage", { heading: string }, "en" | "nb">;
 interface Schema {
   types: { landingPage: Page };
   pageTypes: "landingPage";
   sites: { main: { locales: "en" | "nb" } };
 }
 
-const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" as const };
 const token = "arp_abcdefghijklmnop";
 
 /** A CMS: resolve answers by path (and from the preview stack with the token), and the preview check knows one token. */
@@ -99,6 +99,9 @@ describe("loadPage", () => {
   it("resolves a page with its cache tags and public caching", async () => {
     const { page, preview } = await loadPage(client, "/", options);
     expect(page.entry.fields.heading).toBe("Home");
+    expectTypeOf(page.entry.locale).toEqualTypeOf<"en" | "nb">();
+    expectTypeOf(page.route.locale).toEqualTypeOf<"en" | "nb">();
+    expectTypeOf(page.breadcrumbs[0]?.sys.locale).toEqualTypeOf<"en" | "nb" | null | undefined>();
     expect(preview).toBeNull();
     expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     expect(headers.get("Cache-Control")).toContain("s-maxage");

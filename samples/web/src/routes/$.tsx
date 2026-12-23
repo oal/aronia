@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageTemplate, AroniaPreview, AroniaStatistics } from "@aronia-cms/tanstack-start";
 import type { Schema } from "../aronia.gen";
-import { isLocale } from "../i18n";
 import { headOf } from "../seo";
 import { articleDetails } from "../server/articleDetails";
 import { latestArticles } from "../server/articles";
@@ -33,7 +32,7 @@ export const Route = createFileRoute("/$")({
       listsArticles ? latestArticles({ data: locale }).then((list) => list.items) : [],
       // The article page's author and tags come through GraphQL (a trusted document in production).
       type === "article" ? articleDetails({ data: { id: page.entry.id, locale } }) : null,
-      section !== null && isLocale(locale) ? sectionNav({ data: { root: section, locale } }) : null,
+      section !== null ? sectionNav({ data: { root: section, locale } }) : null,
     ]);
     return { page, preview, site, latest, details, nav };
   },

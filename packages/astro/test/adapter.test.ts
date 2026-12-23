@@ -6,14 +6,14 @@ import { toHtml, type RichText } from "@aronia-cms/richtext";
 import { stegaEncode } from "@aronia-cms/preview";
 import { defineTemplates, editableFor, pageHead, pageOf, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
 
-type Page = Entry<"landingPage", { heading: string }>;
+type Page = Entry<"landingPage", { heading: string }, "en" | "nb">;
 interface Schema {
   types: { landingPage: Page };
   pageTypes: "landingPage";
   sites: { main: { locales: "en" | "nb" } };
 }
 
-const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" as const };
 const token = "arp_abcdefghijklmnop";
 
 /** A CMS: resolve answers by path (and from the preview stack with the token), and the preview check knows one token. */
@@ -97,9 +97,9 @@ describe("aroniaMiddleware and resolvePage", () => {
     // Templates declared with the page's select get the entry as it returns it.
     const pageSelect = { heading: true } as const;
     const templates = defineTemplates<Schema, typeof pageSelect>()({ landingPage: { component: (props: TemplateProps<Schema, "landingPage", typeof pageSelect>) => props.entry.fields.heading } });
-    expectTypeOf<Parameters<typeof templates.landingPage.component>[0]["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+    expectTypeOf<Parameters<typeof templates.landingPage.component>[0]["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }, "en" | "nb">>();
     // A layout names the page by the same select.
-    expectTypeOf<ResolvedPage<Schema, typeof pageSelect>["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+    expectTypeOf<ResolvedPage<Schema, typeof pageSelect>["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }, "en" | "nb">>();
   });
 
   it("resolves a page through the request's client and tags the response, publicly cached", async () => {
@@ -295,7 +295,7 @@ describe("aroniaMiddleware and resolvePage", () => {
   });
 
   it("types the page from the schema's page types", () => {
-    type Other = Entry<"other", { heading: string }>;
+    type Other = Entry<"other", { heading: string }, "en" | "nb">;
     interface TwoPages {
       types: { landingPage: Page; other: Other };
       pageTypes: "landingPage" | "other";
@@ -304,7 +304,13 @@ describe("aroniaMiddleware and resolvePage", () => {
     const locals: { aronia?: AroniaLocals<TwoPages> } = {};
     expectTypeOf<AroniaLocals<TwoPages>["page"]>().toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
     expectTypeOf(pageOf(locals)).toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
+    expectTypeOf(pageOf(locals)?.entry.locale).toEqualTypeOf<"en" | "nb" | undefined>();
+    expectTypeOf(pageOf(locals)?.route.locale).toEqualTypeOf<"en" | "nb" | undefined>();
+    expectTypeOf(pageOf(locals)?.breadcrumbs[0]?.sys.locale).toEqualTypeOf<"en" | "nb" | null | undefined>();
     expectTypeOf(pageOf(locals)?.entry.type).toEqualTypeOf<"landingPage" | "other" | undefined>();
+    expectTypeOf<ResolvedPage<TwoPages>["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<ResolvedPage<TwoPages>["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<ResolvedPage<TwoPages>["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | "nb" | null | undefined>();
   });
 
   it("returns a redirect's response and an empty 404, still tagging the miss", async () => {

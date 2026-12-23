@@ -77,7 +77,7 @@ public sealed class TypingRuleTests
         var code = TypeScriptGenerator.Generate(manifest);
         Assert.Contains("    \"landing-page\": LandingPage;\n", code, StringComparison.Ordinal);
         Assert.Contains("    \"docs-site\": { locales: \"en\" | \"nb-NO\" };\n", code, StringComparison.Ordinal);
-        Assert.Contains("export type LandingPage = Aronia.Entry<\"landing-page\", LandingPageFields>;", code, StringComparison.Ordinal);
+        Assert.Contains("export type LandingPage = Aronia.Entry<\"landing-page\", LandingPageFields, Locale>;", code, StringComparison.Ordinal);
     }
 
     [Fact]
