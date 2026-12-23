@@ -299,6 +299,8 @@ below). The principles below hold in both.
 - **Tokens.**
   - Authoring API access tokens are opaque reference tokens, stored hashed, validated with a short in-process cache.
     Revoking a connection therefore takes effect within seconds.
+    The cache holds at most 10 000 validated tokens per process and starts over when it is full, which only means reading
+    a token again.
   - Typed prefixes (`aru_` user, `ars_` service, `arr_` read, `arp_` preview, `aro_` OAuth access, `aror_` OAuth
     refresh) make leaked tokens recognisable to secret scanners.
 - **Data Protection keys and signing keys** (preview tokens, image signatures, confirm tokens) are stored in
@@ -520,7 +522,8 @@ the first change, lacks the permission). Roles mapped from an identity provider 
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
-changing a user's roles or state drops that cache at once on the replica that changed it. The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
+changing a user's roles or state drops that cache at once on the replica that changed it, and another replica goes by the
+old ones for those 10 seconds at most (the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a

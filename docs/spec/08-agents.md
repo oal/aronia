@@ -121,6 +121,11 @@ Aronia enforces every rule in the domain core.
   the same rule on the catalogs they read: the CLI refuses the call (`internal`/`unsafeCatalogPath`) and sends no
   request to a URL off the host it signed in to, and M7's remote MCP binds tools by the same rule. A cached catalog is
   keyed by the host and the catalog hash, and used only when its content matches the SHA-256 recorded with it.
+- **An answer never sends a person elsewhere.** An address the CLI and `aronia mcp` make from a host's answer, to open, to
+  print or for the MCP host to open, comes from one rule (`HostAddresses`): an approval page is on the host signed in to, whatever
+  its `approvalPath` says (`cs approve` and `schema approve` answer `internal`/`addressElsewhere` otherwise; `cs review`, `sync` and
+  the MCP tools leave `approvalUrl` out), and a link to another place (a site's preview, an invitation) is an http or https
+  address, or left out. The CLI opens nothing but http and https in a browser.
 - **The server declares what an environment is** (`development`, `test`, `staging`, `production`). The CLI shows it
   on every terminal response and in every JSON `meta`. Its production policy is enforced on the server and nowhere
   else. Roles kept in the user's config file could be
@@ -776,7 +781,10 @@ metadata.
   `GET /operations`, so there is one definition; its developer tools (`schema_status`, `schema_plan`, `codegen`) and
   `upload_asset` (a file from the project folder) stay in the CLI. Calls run through the executor as the token's actor.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form
-  elicitation when the host declares it, or returns `{ needsConfirmation, confirmToken, dryRun }`; the user can also
+  elicitation when the host declares it (`elicitation.form`, or a bare `elicitation`; one that declares only `elicitation.url`
+  shows no forms), or returns `{ needsConfirmation, confirmToken, dryRun }`. Once the user answered, the call runs with the
+  rights they hold then, read again as stored work's are ([09](09-security.md#identity)): who lost the
+  right, was disabled or was disconnected while the question was open publishes nothing. The user can also
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
   reason, message, hint and fix. Arguments that aren't well-formed JSON by the API's rules ([06](06-api.md#authoring-api): half a
   surrogate pair, a property given twice, bytes that aren't UTF-8) are `usage`/`badInput`, with the place as a JSON Pointer, before

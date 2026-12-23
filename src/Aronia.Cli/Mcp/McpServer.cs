@@ -313,8 +313,10 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
     private async Task<JsonObject> InitializeAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
         var requested = (string?)parameters["protocolVersion"];
-        CanElicit = parameters["capabilities"]?["elicitation"] is JsonObject;
-        CanElicitUrl = parameters["capabilities"]?["elicitation"]?["url"] is JsonObject;
+        // A bare elicitation capability means forms (as before MCP had modes); one that names its modes has those only.
+        var elicitation = parameters["capabilities"]?["elicitation"] as JsonObject;
+        CanElicitUrl = elicitation?["url"] is JsonObject;
+        CanElicit = elicitation is not null && (elicitation["form"] is JsonObject || !elicitation.ContainsKey("url"));
         string instructions;
         try
         {
