@@ -722,7 +722,7 @@ renamed class keeps its history, one class split in two gives it to both, and a 
 compares with the class it had, so a field only the earlier class has is a `prune`. A class only new fields hold starts
 empty, and one no matched field holds goes by its name. When classes become one (a field that takes a class another field
 already has is the same thing), a stored value doesn't say which of them it was written with, so the classes must have the same history: a key
-that two of them have must be the same in each, now and in every revision (a field, an earlier key of a field, or a pruned one, and an enum member's key in a field both have).
+that two of them have must be the same in each (a field, an earlier key of the same field, or a pruned one, used again in the same revisions if at all, and an enum member's key in a field both have).
 Where one isn't, the plan has an `unsupported` step that names the classes and the key, whatever is stored. Renaming a field first doesn't help, since versions keep the
 key: keep the classes apart, add new fields of the class they were to become, migrate the content with a content migration, then retire the old ones. `[RenamedFrom]` itself decides
 only how long the old key is served as an alias and accepted in input. That is all v1 does at read time, and it's a cheap lookup.

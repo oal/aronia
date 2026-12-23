@@ -991,9 +991,9 @@ public static class SchemaPlanner
                 });
             }
 
-            // The field of the one type that has what one of these stored under a key; none when it is dropped.
-            string? Reads(ObjectSchema of, string key) =>
-                (of.FindField(key) ?? of.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key))) is { } old ? obj.Fields.FirstOrDefault(f => obj.EarlierField(f, of) == old)?.Key : null;
+            // The fields of the one type that take what one of these stored under a key; none when it is dropped.
+            string Reads(ObjectSchema of, string key) =>
+                (of.FindField(key) ?? of.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key))) is { } old ? string.Join(' ', obj.Fields.Where(f => obj.EarlierField(f, of) == old).Select(f => f.Key)) : "";
         }
     }
 

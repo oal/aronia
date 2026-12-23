@@ -1012,6 +1012,9 @@ public sealed class SchemaPlannerTests
     // An earlier key of two fields, one of which the class still names, or neither.
     [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y<x z", "x")]
     [InlineData("Link x; Card x -> Link y<x; Card z<x", "Nav y z", "x")]
+    // Two fields of the one class name it, in either order.
+    [InlineData("Link label; Card label -> Link text<label; Card label", "Nav text<label caption<label", "label")]
+    [InlineData("Link label; Card label -> Link text<label; Card label", "Nav caption<label text<label", "label")]
     // Removed from one, a field in the other; removed and added again in one, always a field in the other.
     [InlineData("Link label note; Card label note -> Link label note; Card label", "Nav label note", "note")]
     [InlineData("Link note; Card label note -> Link note; Card label -> Link note; Card label note", "Nav label note", "note")]
