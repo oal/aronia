@@ -262,6 +262,35 @@ public sealed class DraftMountTests
         }
     }
 
+    /// <summary>
+    /// A page nobody published has no slug once its draft is discarded, and so no address: a mount drafted at it has none either,
+    /// and nor do the stories below, published or drafted (#425).
+    /// </summary>
+    [Fact]
+    public async Task A_mount_at_a_page_without_a_slug_has_no_path()
+    {
+        await using var host = await Routes.StartAsync();
+        var at = await SetupAsync(host, inChangeset: false);
+        var told = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var page = await PageInAsync(host, at, "drafted");
+        await PointAsync(host, at, page);
+        var drafted = await StoryAsync(host, "new", null);
+        Assert.Equal("/drafted/2027/told", await DraftedAtAsync(host, told, null));
+
+        await DiscardAsync(host, page, null);
+
+        Assert.Equal("", await DraftedAtAsync(host, page, null));
+        Assert.Equal("", await DraftedAtAsync(host, told, null));
+        Assert.Null(await DraftedAtAsync(host, drafted, null));
+        var shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Null(await PreviewAddressTests.AtAsync(host, shared, "/news/2027/told"));
+
+        (await Routes.SlugAsync(host, page, "again")).Expect(HttpStatusCode.OK);
+        shared = await PreviewAddressTests.TokenAsync(host, null);
+        Assert.Equal(told, await PreviewAddressTests.AtAsync(host, shared, "/again/2027/told"));
+        Assert.Equal(drafted, await PreviewAddressTests.AtAsync(host, shared, "/again/2027/new"));
+    }
+
     [Fact]
     public async Task Abandoning_a_changeset_removes_its_mount()
     {

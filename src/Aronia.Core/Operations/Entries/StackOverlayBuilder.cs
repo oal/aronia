@@ -153,7 +153,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             foreach (var document in await Queries.GetDocumentsInLocalesAsync(stack, site.Id, unrouted, site.Locales, ct, Cut(ctx.Schema.Types.Where(t => t.IsTreePage), ["slug"]))
                 .ConfigureAwait(false))
             {
-                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document.DocumentJson)["slug"] is { } slug)
+                if (ctx.Schema.FindType(document.Type) is { IsTreePage: true } type && (string?)Fields(type, document.DocumentJson)["slug"] is { Length: > 0 } slug)
                 {
                     _slugs[(document.Locale, document.EntryId)] = slug;
                 }
@@ -326,7 +326,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                 {
                     continue;
                 }
-                var route = routes.FirstOrDefault(r => r.Locale == document.Locale && r.Kind == RouteRow.Canonical);
+                var route = routes.FirstOrDefault(r => r.Locale == document.Locale && r.Kind == RouteRow.Canonical && r.Path != DraftProjection.NoPath);
                 string? anchorPath = null;
                 if (route?.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal))
                 {

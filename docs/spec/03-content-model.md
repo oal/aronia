@@ -1137,7 +1137,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   (a menu) can be deleted: its key is freed for a new entry, and restoring it takes the key back unless another entry
   has it (`singletonExists`).
 - **Draft routes per layer.** A drafted page's draft route is its path in the layer (under its parent's path there,
-  under the layer's mount). A tree page whose path in a layer differs from its published one writes derived routes for
+  under the layer's mount). A tree page without a slug in a layer (cleared there, or a page nobody published whose draft
+  was discarded) has a route without a path: it has no address there, nor has any page below it, or a mount at it. A tree page whose path in a layer differs from its published one writes derived routes for
   its descendants in that layer (drafted descendants are projected again, and so are pages drafted below a descendant
   it moves; when a descendant is published, moved or taken out of the layer, its own route and those of the pages that
   moved with it are derived again, from the nearest page above each that the layer drafts; the rest of the section

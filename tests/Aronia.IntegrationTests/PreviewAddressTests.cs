@@ -33,6 +33,50 @@ public sealed class PreviewAddressTests
             : layer is null ? await host.Authoring.PostConfirmed($"entries/{entry}/drafts/discard", new JsonObject { ["target"] = "shared" })
             : await host.Authoring.PostJson($"entries/{entry}/drafts/discard", new JsonObject { ["changeset"] = layer })).Expect(HttpStatusCode.OK);
 
+    /// <summary>A page whose slug a layer clears has no address there, and nor has any page below it, until it has a slug again (#425).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_without_a_slug_in_a_layer_has_no_address_there_nor_have_those_below_it(bool shared)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var setup = await Routes.PageAsync(host, "setup", guides);
+        var layer = await LayerAsync(host, shared);
+        var child = await Entries.CreateAsync(host, In(Entries.LandingPage("child", "Child", "main", guides), layer));
+        var deeper = await Entries.CreateAsync(host, In(Entries.LandingPage("deeper", "Deeper", "main", setup), layer));
+        var pages = new[] { (guides, ""), (setup, "/setup"), (child, "/child"), (deeper, "/setup/deeper") };
+        async Task<string?> UrlAsync(string token, string page) =>
+            (string?)(await host.Query.GetJson($"entries/{page}?site=main", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["sys"]!["url"];
+
+        (await Cs.PatchAsync(host, guides, layer, new JsonObject { ["slug"] = null })).Expect(HttpStatusCode.OK);
+
+        var above = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, guides, above, new JsonObject { ["heading"] = "Above" })).Expect(HttpStatusCode.OK);
+        var stack = layer is null ? await PreviewTests.PreviewTokenAsync(host, "main", shared: true, above) : await PreviewTests.PreviewTokenAsync(host, "main", shared: false, layer, above);
+        foreach (var token in new[] { await TokenAsync(host, layer), stack })
+        {
+            foreach (var (page, below) in pages)
+            {
+                Assert.Null(await AtAsync(host, token, "/guides" + below));
+            }
+            foreach (var page in new[] { guides, child, deeper })
+            {
+                Assert.Null(await UrlAsync(token, page));
+            }
+        }
+
+        (await Routes.SlugAsync(host, guides, "manuals", layer)).Expect(HttpStatusCode.OK);
+        foreach (var token in new[] { await TokenAsync(host, layer), stack })
+        {
+            foreach (var (page, below) in pages)
+            {
+                Assert.Equal(page, await AtAsync(host, token, "/manuals" + below));
+            }
+        }
+    }
+
     [Theory]
     [InlineData(true, "discard")]
     [InlineData(false, "discard")]

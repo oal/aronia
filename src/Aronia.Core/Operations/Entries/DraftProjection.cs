@@ -19,7 +19,8 @@ internal static class DraftProjection
 {
     /// <summary>
     /// The path of a layer's own mount where the layer has none and the published state has one (its settings point at no
-    /// page there), and of the routes it derives for the pages below the published one: they have no address in the layer.
+    /// page there), of the routes it derives for the pages below the published one, and of a tree page the layer drafts without
+    /// a slug, with every page below it: they have no address in the layer.
     /// </summary>
     internal const string NoPath = "";
 
@@ -174,7 +175,7 @@ internal static class DraftProjection
             if (type.IsPage && site is not null && site.Locales.Contains(locale) &&
                 await DraftRouteAsync(ctx, layerId, loaded, site, locale, fields, parentPath, mountPath, ct).ConfigureAwait(false) is { } route)
             {
-                url = route.Path;
+                url = route.Path == NoPath ? null : route.Path;
                 routes.Add(route);
             }
 
@@ -430,7 +431,7 @@ internal static class DraftProjection
                     derived.AddRange(from move in Moved(layer, [.. publishedAbove[ancestor].Where(r => r.Kind == RouteRow.Canonical)])
                                      from route in published[id]
                                      where route.Kind == RouteRow.Canonical && route.SiteId == move.Own.SiteId && route.Locale == move.Own.Locale
-                                     select new DraftRouteRow(layer.Key, route.SiteId, route.Locale, FutureState.Rewrite(route.Path, move.Published.Path, move.Own.Path), id, RouteRow.Canonical, ctx.Now)
+                                     select new DraftRouteRow(layer.Key, route.SiteId, route.Locale, Follow(route.Path, move.Published.Path, move.Own.Path), id, RouteRow.Canonical, ctx.Now)
                                      {
                                          DerivedFrom = ancestor,
                                      });
@@ -477,8 +478,11 @@ internal static class DraftProjection
         }
     }
 
-    /// <summary>Whether a path is one segment below a parent's.</summary>
-    private static bool IsChildPath(string path, string parent) => path.LastIndexOf('/') is var at and >= 0 && at < path.Length - 1 && (at == 0 ? "/" : path[..at]) == parent;
+    /// <summary>Where a page below one a layer moves goes with it: nowhere when that one has no address there.</summary>
+    private static string Follow(string path, string from, string to) => to == NoPath ? NoPath : FutureState.Rewrite(path, from, to);
+
+    /// <summary>Whether a path is one segment below a parent's; below <see cref="NoPath"/> only that is.</summary>
+    private static bool IsChildPath(string path, string parent) => parent == NoPath ? path == NoPath : path.LastIndexOf('/') is var at and >= 0 && at < path.Length - 1 && (at == 0 ? "/" : path[..at]) == parent;
 
     /// <summary>
     /// The layers whose own mounts refreshing some entries can change: the ones with a mount at one of the pages (it may have
@@ -583,12 +587,13 @@ internal static class DraftProjection
 
     /// <summary>The path a page's values in <paramref name="loaded"/> give it in a layer; null when it has none there.</summary>
     internal static async ValueTask<string?> PathAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, string locale, CancellationToken ct) =>
-        (await DraftRouteAsync(ctx, layerId, loaded, site, locale, loaded.CurrentFields(locale), null, null, ct).ConfigureAwait(false))?.Path;
+        await DraftRouteAsync(ctx, layerId, loaded, site, locale, loaded.CurrentFields(locale), null, null, ct).ConfigureAwait(false) is { Path: not NoPath and var path } ? path : null;
 
     /// <summary>
     /// A page's route in a layer, from its values there: a tree page under its parent's route in the layer (or its
     /// published route); a mounted page under the layer's mount (or the published one); a reference prefix from the
-    /// referenced entry's published value. Null when it has no path in the layer yet.
+    /// referenced entry's published value. Null when it has no path in the layer yet; at <see cref="NoPath"/> for a tree page
+    /// without a slug there, or below one.
     /// </summary>
     private static async ValueTask<DraftRouteRow?> DraftRouteAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, string locale, JsonObject fields,
         ParentPath? parentPath, MountPath? mountPath, CancellationToken ct)
@@ -607,7 +612,7 @@ internal static class DraftProjection
                 ? await parentPath(parentId, locale, ct).ConfigureAwait(false)
                 : await ctx.Content.GetDraftRouteAsync(layerId, site.Id, locale, parentId, ct).ConfigureAwait(false)
                   ?? (await ctx.Content.GetCanonicalRouteAsync(site.Id, locale, parentId, ct).ConfigureAwait(false))?.Path;
-            return parent is null ? null : Make(RoutePaths.TreePath(site, locale, parent, slug));
+            return parent is null ? null : Make(parent == NoPath || slug.Length == 0 ? NoPath : RoutePaths.TreePath(site, locale, parent, slug));
         }
 
         string? anchorPath = null;
@@ -694,7 +699,7 @@ internal static class DraftProjection
                     reproject.Add(descendant.EntryId);
                     continue;
                 }
-                derived.Add(new DraftRouteRow(layerId, site.Id, route.Locale, FutureState.Rewrite(descendant.Path, stored.Path, route.Path), descendant.EntryId,
+                derived.Add(new DraftRouteRow(layerId, site.Id, route.Locale, Follow(descendant.Path, stored.Path, route.Path), descendant.EntryId,
                     RouteRow.Canonical, ctx.Now) { DerivedFrom = entryId });
             }
         }
@@ -751,6 +756,7 @@ internal static class DraftProjection
                     page = pageId;
                     path = await ctx.Content.GetDraftRouteAsync(layerId, site.Id, locale, pageId, ct).ConfigureAwait(false)
                         ?? (await ctx.Content.GetCanonicalRouteAsync(site.Id, locale, pageId, ct).ConfigureAwait(false))?.Path;
+                    path = path == NoPath ? null : path;
                 }
                 var current = published.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == group.Key && a.Locale == locale);
                 var before = await ctx.Content.GetLayerMountAsync(layerId, site.Id, locale, group.Key, ct).ConfigureAwait(false);

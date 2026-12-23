@@ -1795,7 +1795,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             {
                 var key = (reader.GetGuid(0), reader.GetGuid(1));
                 var into = Convert.ToInt64(reader.GetValue(2)) == 0 ? own : derived;
-                Expect(into.TryAdd(key, reader.GetString(3)), $"{key.Item2} has more than one {(into == own ? "own" : "derived")} route in {key.Item1} ({locale}).");
+                var at = reader.GetString(3);
+                Expect(at is "" or "/" || Aronia.Content.RoutePaths.Normalize(at) == at, $"{key.Item2} is at '{at}' in {key.Item1} ({locale}), which no request can ask for.");
+                Expect(into.TryAdd(key, at), $"{key.Item2} has more than one {(into == own ? "own" : "derived")} route in {key.Item1} ({locale}).");
             }
         }
         // The pages each changeset moves or creates: where its own changes put them.
