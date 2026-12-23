@@ -89,6 +89,7 @@ public static class IdentityBuilderExtensions
         });
         services.TryAddSingleton<DevelopmentEmailSender>();
         services.TryAddSingleton<IEmailSender>(SelectEmailSender);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, IdentityConnections>());
 
         // Passkeys and passwords: ASP.NET Core Identity's passkey handler and password hasher over Aronia's own store.
         services.AddIdentityCore<AroniaIdentityUser>().AddUserStore<AroniaUserStore>();
@@ -128,5 +129,22 @@ public static class IdentityBuilderExtensions
             // None: invitations and recovery are unavailable (UserAccounts takes a null sender).
             _ => null!,
         };
+    }
+}
+
+/// <summary>The SMTP server when mail goes to it in plain text, and identity providers signed in with over http.</summary>
+internal sealed class IdentityConnections(EmailOptions email, IOptions<AroniaIdentityOptions> identity) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find()
+    {
+        if (email.Smtp.Host is { Length: > 0 } host && SmtpEmailSender.SecurityOf(email.Smtp) == MailKit.Security.SecureSocketOptions.None)
+        {
+            yield return new UnencryptedConnection("Aronia:Email:Smtp:Security", host);
+        }
+        var providers = identity.Value.Providers.Select(p => ($"Aronia:Identity:Providers:{p.Key}:Authority", p.Value)).Append(("Aronia:Identity:Oidc:Authority", identity.Value.Oidc));
+        foreach (var connection in providers.SelectMany(p => UnencryptedConnection.OfUrl(p.Item1, p.Item2.Authority)))
+        {
+            yield return connection;
+        }
     }
 }

@@ -105,7 +105,11 @@ public sealed class PreviewSiteTests
         {
             Assert.Empty((await host.GetAsync($"/__aronia/preview/exit?slot={Slot}", other, headers: Cookie(entered))).Cookies);
         }
-        var exit = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: Cookie(entered));
+        // Another site's link or redirect doesn't end anyone's preview.
+        var elsewhere = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: [Cookie(entered), ("Sec-Fetch-Site", "cross-site")]);
+        Assert.Equal(HttpStatusCode.Forbidden, elsewhere.Status);
+        Assert.Empty(elsewhere.Cookies);
+        var exit = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: [Cookie(entered), ("Sec-Fetch-Site", "same-origin")]);
         Assert.Equal((HttpStatusCode.SeeOther, "/en/jam"), (exit.Status, exit.Header("Location")));
         Assert.All(exit.Cookies, c => Assert.Contains("Max-Age=0", c, StringComparison.Ordinal));
     }

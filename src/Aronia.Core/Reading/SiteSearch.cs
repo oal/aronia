@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
+using Aronia.Plans;
 using Aronia.Query;
 using Aronia.Schema;
 
@@ -78,6 +79,7 @@ public sealed class SiteSearch<T> where T : class
     private readonly SiteReader _reader;
     private readonly IReadOnlyList<ContentTypeSchema> _types;
     private readonly string _text;
+    private readonly TypedWhere _where;
     private readonly List<IReadOnlyList<string>> _include = [];
     private bool _prefix;
     private bool _snippets;
@@ -89,6 +91,71 @@ public sealed class SiteSearch<T> where T : class
         _reader = reader;
         _types = types;
         _text = text;
+        _where = new TypedWhere(reader, types);
+    }
+
+    /// <summary>Hits whose field is the value; null finds those without one.</summary>
+    public SiteSearch<T> Where<TValue>(Expression<Func<T, TValue>> field, TValue value) => Where(field, Is.EqualTo, value);
+
+    /// <summary>Hits whose field compares with the value: <c>.Where(a =&gt; a.PublishedOn, Is.AtLeast, from)</c>.</summary>
+    public SiteSearch<T> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, comparison, value);
+        return this;
+    }
+
+    /// <summary>Hits whose system field is the value: <c>.Where("parent", id)</c>.</summary>
+    public SiteSearch<T> Where(string systemField, object value) => Where(systemField, Is.EqualTo, value);
+
+    /// <summary>Hits whose system field compares with the value: <c>.Where("publishedAt", Is.AtLeast, from)</c>.</summary>
+    public SiteSearch<T> Where(string systemField, Is comparison, object value)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(systemField);
+        ArgumentNullException.ThrowIfNull(value);
+        _where.Add(systemField, true, comparison, value);
+        return this;
+    }
+
+    /// <summary>Hits whose field is one of the values (at most 100).</summary>
+    public SiteSearch<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, "in", values);
+        return this;
+    }
+
+    /// <summary>Hits whose <c>id</c> or <c>parent</c> is one of the ids (at most 100): <c>.WhereIn("id", ids)</c>.</summary>
+    public SiteSearch<T> WhereIn(string systemField, params IEnumerable<Guid> ids)
+    {
+        _where.Add(SystemIn(systemField, "id", "parent"), true, "in", ids);
+        return this;
+    }
+
+    /// <summary>Hits whose <c>type</c> or <c>locale</c> is one of the values: <c>.WhereIn("locale", "nb", "nn")</c>.</summary>
+    public SiteSearch<T> WhereIn(string systemField, params IEnumerable<string> values)
+    {
+        _where.Add(SystemIn(systemField, "type", "locale"), true, "in", values);
+        return this;
+    }
+
+    private static string SystemIn(string systemField, params string[] allowed)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(systemField);
+        return allowed.Contains(systemField, StringComparer.Ordinal) ? systemField
+            : throw new ArgumentException($"This WhereIn takes the system field {string.Join(" or ", allowed)}; a content field is named with a lambda.", nameof(systemField));
+    }
+
+    /// <summary>Hits whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
+    public SiteSearch<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values)
+    {
+        _where.Add(PlanValues.KeyOf(field), false, "contains", values);
+        return this;
+    }
+
+    /// <summary>Hits whose field has a value, or with <paramref name="exists"/> false, none.</summary>
+    public SiteSearch<T> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
+    {
+        _where.Exists(PlanValues.KeyOf(field), false, exists);
+        return this;
     }
 
     /// <summary>Search as you type: the last word, when the text doesn't end in a space, also finds the words it begins.</summary>
@@ -165,6 +232,7 @@ public sealed class SiteSearch<T> where T : class
         {
             Q = _text,
             Type = string.Join(",", keys),
+            Where = _where.WhereOf(),
             Prefix = _prefix,
             Snippet = _snippets,
             Limit = _limit,
@@ -194,6 +262,69 @@ public sealed class SiteSearch<T, TResult> where T : class
     {
         _search = search;
         _projection = projection;
+    }
+
+    /// <summary>Hits whose field is the value; null finds those without one.</summary>
+    public SiteSearch<T, TResult> Where<TValue>(Expression<Func<T, TValue>> field, TValue value)
+    {
+        _search.Where(field, value);
+        return this;
+    }
+
+    /// <summary>Hits whose field compares with the value: <c>.Where(a =&gt; a.PublishedOn, Is.AtLeast, from)</c>.</summary>
+    public SiteSearch<T, TResult> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value)
+    {
+        _search.Where(field, comparison, value);
+        return this;
+    }
+
+    /// <summary>Hits whose system field is the value: <c>.Where("parent", id)</c>.</summary>
+    public SiteSearch<T, TResult> Where(string systemField, object value)
+    {
+        _search.Where(systemField, value);
+        return this;
+    }
+
+    /// <summary>Hits whose system field compares with the value: <c>.Where("publishedAt", Is.AtLeast, from)</c>.</summary>
+    public SiteSearch<T, TResult> Where(string systemField, Is comparison, object value)
+    {
+        _search.Where(systemField, comparison, value);
+        return this;
+    }
+
+    /// <summary>Hits whose field is one of the values (at most 100).</summary>
+    public SiteSearch<T, TResult> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values)
+    {
+        _search.WhereIn(field, values);
+        return this;
+    }
+
+    /// <summary>Hits whose <c>id</c> or <c>parent</c> is one of the ids (at most 100).</summary>
+    public SiteSearch<T, TResult> WhereIn(string systemField, params IEnumerable<Guid> ids)
+    {
+        _search.WhereIn(systemField, ids);
+        return this;
+    }
+
+    /// <summary>Hits whose <c>type</c> or <c>locale</c> is one of the values.</summary>
+    public SiteSearch<T, TResult> WhereIn(string systemField, params IEnumerable<string> values)
+    {
+        _search.WhereIn(systemField, values);
+        return this;
+    }
+
+    /// <summary>Hits whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
+    public SiteSearch<T, TResult> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values)
+    {
+        _search.WhereContains(field, values);
+        return this;
+    }
+
+    /// <summary>Hits whose field has a value, or with <paramref name="exists"/> false, none.</summary>
+    public SiteSearch<T, TResult> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
+    {
+        _search.WhereExists(field, exists);
+        return this;
     }
 
     /// <summary>Search as you type, as <see cref="SiteSearch{T}.AsYouType"/>.</summary>

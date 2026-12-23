@@ -60,6 +60,11 @@ public sealed partial class RemoteMcpTests
         var metadata = (await new HttpClient().GetFromJsonNodeAsync(new Uri(host.Address!, "/.well-known/oauth-authorization-server")))!;
         Assert.Equal(host.Address!.ToString().TrimEnd('/') + "/oauth/register", (string?)metadata["registration_endpoint"]);
 
+        using (var answer = await new HttpClient().GetAsync(new Uri(host.Address!, "/.well-known/oauth-authorization-server"), Ct))
+        {
+            Assert.Equal("nosniff", Assert.Single(answer.Headers.GetValues("X-Content-Type-Options")));
+        }
+
         // Strictly validated: a confidential client, a redirect host nobody allowed, no name.
         var (status, refused) = await RegisterClientAsync(setup, new JsonObject
         {

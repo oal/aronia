@@ -100,6 +100,48 @@ public sealed class GrantLimitTests
         }
     }
 
+    [Fact]
+    public async Task What_a_rule_in_a_handler_refuses_is_recorded_too_once_a_minute()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        Task<long> RecordedAsync(string entry) => Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE type = 'operation.refused' AND entry_id = $1 AND actor ->> 'id' = 'blogger@example.com' AND payload ->> 'operation' = 'entries.update' AND payload ->> 'reason' = 'missingPermission'",
+            Guid.Parse(entry));
+        async Task EditAsync(string entry) =>
+            RefusedFor(await blogger.PatchJson($"entries/{entry}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "No" } }), entry);
+
+        await EditAsync(site.About);
+        await EditAsync(site.About);
+        await EditAsync(site.Home);
+        Assert.Equal(1, await RecordedAsync(site.About));
+        Assert.Equal(1, await RecordedAsync(site.Home));
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await EditAsync(site.About);
+        Assert.Equal(2, await RecordedAsync(site.About));
+
+        // What the policy refuses is recorded once, not by the policy and the operation both.
+        using var reader = host.CreateAuthoringClient((await host.Executor.ExecuteAsync(new CreateToken { Name = "Reader", Scopes = ["content:read"] },
+            new ExecutionOptions(Actor.ForUser(Blogger, host.Services.GetRequiredService<AccessOptions>(), ["*"])), Ct)).Secret!);
+        (await reader.PatchJson($"entries/{site.Post}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "No" } })).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'operation.refused' AND entry_id = $1", Guid.Parse(site.Post)));
+    }
+
+    [Fact]
+    public async Task An_actor_records_so_many_refusals_a_minute_and_no_more()
+    {
+        await using var host = await StartAsync();
+        var limit = new RefusalLimit(host.Clock);
+        Assert.Equal(RefusalLimit.PerActor, Enumerable.Range(0, 100).Count(_ => limit.Takes("a", "entries.update", "missingPermission", Guid.NewGuid(), null)));
+        Assert.True(limit.Takes("b", "entries.update", "missingPermission", null, null));
+        Assert.False(limit.Takes("b", "entries.update", "missingPermission", null, null));
+        Assert.True(limit.Takes("b", "entries.update", "selfApproval", null, null));
+        Assert.Equal(RefusalLimit.Total - RefusalLimit.PerActor - 2, Enumerable.Range(0, 10_000).Count(i => limit.Takes("c" + i, "entries.update", null, null, null)));
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(limit.Takes("a", "entries.update", "missingPermission", null, null));
+    }
+
     [Theory]
     // As users.list shows a grant's limits, the CLI's word for ownOnly, and a misspelt limit.
     [InlineData("limits", """{ "site": "docs" }""")]
