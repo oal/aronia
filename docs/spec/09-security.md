@@ -463,6 +463,7 @@ below). The principles below hold in both.
   changed. The fields' values are left out and named in `withheld`, titles are null, a change, a conflict and a problem's
   message say `withheld` instead of a value, and there is no `undo` that would hold one. Dry runs, replays and problems go
   the same way (`EntryLoader.Withhold`, run by the executor on every result). Problems about the input itself are whole.
+  A write grant limited to a site is the exception: it needs `content.read` there too, since an entry of a site the actor doesn't read is `not_found`.
 
 ### Effective rights
 
