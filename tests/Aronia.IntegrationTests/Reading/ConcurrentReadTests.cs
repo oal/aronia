@@ -179,7 +179,7 @@ public sealed class ConcurrentReadTests
             for (var i = 0; i < answers.Length; i++)
             {
                 Assert.Equal(expected[i % 4].Answer, answers[i].Answer);
-                // In the order the reads were started, whichever ended first.
+                // In the same order, whichever read ended first.
                 Assert.Equal(expected[i % 4].Tags, answers[i].Tags);
             }
         }

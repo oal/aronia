@@ -1261,7 +1261,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
   `l:{site}:{type}:{locale}` per queried type (every type without `type`); trees, routes and resolve misses
   `r:{site}:{locale}`; singletons `s:{site}` and `l:{site}:{type}:{locale}`. Over `Aronia:Cache:MaxTags` (200) the
-  response carries `s:{site}` and `x:{site}`.
+  response carries `s:{site}` and `x:{site}`. Each tag comes once, in ordinal order, in the header and the body (REST, each
+  batch sub-query, the batch and GraphQL), so equal answers are equal bytes and keep their `ETag` whichever read ended first.
   Every publish of an entry (published, unpublished, deleted, moved) emits `l:{site}:{type}:{locale}` for the lists
   it is or was live in: its site's (every site of the model for a shared entry) in each locale whose fallback chain
   reaches a locale it is or was live in, so a type without variants has them in every locale of its site. A list
@@ -1519,7 +1520,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `tree`, `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
-  unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the sorted
+  unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the
   union of the sub-queries' tags with the budget applied once (over it, each site's `s:{site}` and `x:{site}`); `Cache-Control` is the
   strictest of theirs; the ETag covers the whole body. Sub-queries run concurrently as separate engine calls (at most
   `Aronia:Query:BatchConcurrency`, default 4, at a time) and share the request's reference cache (a stub or expansion

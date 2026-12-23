@@ -328,6 +328,17 @@ public sealed class RouteProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The settings, never published, point to a page nobody published, whose draft is discarded: the page is left without a slug,
+    /// and so without an address. The layer has no mount then, and no row for one, since no published mount is there to hide (#471).
+    /// </summary>
+    [Fact]
+    public async Task A_drafted_mount_whose_page_loses_its_address_leaves_no_row_where_none_is_published()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+        await new RouteRunner(host).RunAsync([new AddDraftPage(0, 1, -1), new Mount(1), new DiscardEdit(1, TakeDown: false)]);
+    }
 }
 
 /// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>

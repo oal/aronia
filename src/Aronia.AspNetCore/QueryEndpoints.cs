@@ -677,8 +677,7 @@ internal static class BatchEndpoint
                 body[item.Name] = sub;
             }
         }
-        // Sorted, so the same batch carries the same tags whatever order its sub-queries were written in.
-        var merged = options.Budget(tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), sites.Count == 0 ? [] : sites);
+        var merged = options.Budget(tags, sites);
         var batchMeta = new JsonObject { ["cacheTags"] = new JsonArray([.. merged.Select(t => (JsonNode)t)]) };
         QueryEndpoints.AddOverlayWarning(context, batchMeta, items.Select(i => i.Scope?.Cache).OfType<QueryCache>().Distinct().Sum(c => c.OverlayLeftOut));
         body["meta"] = batchMeta;
