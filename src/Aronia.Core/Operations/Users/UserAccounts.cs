@@ -125,7 +125,10 @@ public sealed class UserAccountException : Exception
     /// </summary>
     public const string SignInElsewhere = "signInElsewhere";
 
-    /// <summary><c>disabled</c>, <c>notInvited</c>, <c>badLink</c>, <c>locked</c>, <c>badPassword</c>, <c>throttled</c>, <c>unavailable</c>, <c>badPasskey</c>, <c>signInElsewhere</c>, <c>conflict</c>.</summary>
+    /// <summary>The invitation's person has signed in since it was sent, so it has done its job: they sign in as they do now.</summary>
+    public const string SignedIn = "signedIn";
+
+    /// <summary><c>disabled</c>, <c>notInvited</c>, <c>badLink</c>, <c>locked</c>, <c>badPassword</c>, <c>throttled</c>, <c>unavailable</c>, <c>badPasskey</c>, <c>signInElsewhere</c>, <c>signedIn</c>, <c>conflict</c>.</summary>
     public string Reason { get; }
 
     /// <summary>The message in the host's text, which the pages show in the person's language (<see cref="MessageIn"/>).</summary>
@@ -600,7 +603,7 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        await EnsureRecoverableAsync(store, link, user, ct).ConfigureAwait(false);
+        await EnsureStillMeantAsync(store, link, user, ct).ConfigureAwait(false);
         EnsureNotLocalDeveloperInvitation(link);
         return (link, user);
     }
@@ -643,18 +646,34 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        await EnsureRecoverableAsync(store, link, user, ct).ConfigureAwait(false);
+        await EnsureStillMeantAsync(store, link, user, ct).ConfigureAwait(false);
         EnsureNotLocalDeveloperInvitation(link);
         return new UserFlow(row, link, user);
     }
 
-    /// <summary>A recovery link stops working when the user was linked to an identity provider since (unless that is allowed).</summary>
-    private async ValueTask EnsureRecoverableAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
+    /// <summary>
+    /// A link stops working when what it was sent for has changed: an invitation once its person has signed in, whichever
+    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link when
+    /// the user was linked to an identity provider since (unless that is allowed).
+    /// </summary>
+    private async ValueTask EnsureStillMeantAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
     {
+        if (link.Kind == InvitationKind && user.LastSignInAt is not null)
+        {
+            throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.InvitationDone"));
+        }
         if (link.Kind == RecoveryKind && !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
         {
             throw new UserAccountException("disabled", new HostMessage("Account.RecoverAtProvider"));
         }
+    }
+
+    /// <summary>Ends a user's unused invitation and recovery links and the queued emails that would make one. The user's row is locked first.</summary>
+    internal static async ValueTask EndLinksAsync(IIdentityStore store, string userId, CancellationToken ct)
+    {
+        await store.DeleteUnusedLinksAsync(userId, InvitationKind, ct).ConfigureAwait(false);
+        await store.DeleteUnusedLinksAsync(userId, RecoveryKind, ct).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(userId, PendingEmailKinds, ct).ConfigureAwait(false);
     }
 
     /// <summary>Keeps a flow's passkey ceremony state (between the creation options and the browser's answer).</summary>
@@ -733,17 +752,21 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var flow = await GetFlowAsync(store, id, binding, now, ct).ConfigureAwait(false);
-        if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
-        {
-            throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
-        }
+        // The user before their link, as whoever replaces or ends a user's links locks them (ADR 0022).
         var user = await store.LockUserAsync(flow.User.Id, ct).ConfigureAwait(false);
         if (user is null || user.DisabledAt is not null)
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        // Checked again under the user's lock: a provider linked to them since the flow was read stops a recovery.
-        await EnsureRecoverableAsync(store, flow.Link, user, ct).ConfigureAwait(false);
+        // Checked again under the user's lock: a sign-in since the flow was read ends an invitation, a provider linked since a recovery.
+        await EnsureStillMeantAsync(store, flow.Link, user, ct).ConfigureAwait(false);
+        if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
+        {
+            throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
+        }
+        // The person has their way in: no recovery link sent to them before, or queued, adds another. (Signing in ends their invitation.)
+        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(user.Id, PendingEmailKinds, ct).ConfigureAwait(false);
         var method = credential.Passkey is not null ? "passkey" : "password";
         if (credential.Passkey is { } passkey)
         {
@@ -852,13 +875,22 @@ public sealed partial class UserAccounts(
         }
         var now = clock.GetUtcNow();
         var address = UserEmails.Normalize(email);
+        if (ip is not null)
+        {
+            // Counted and committed first: attempts from one network wait for each other to be counted, not for the hashing.
+            int attempts;
+            await using (var counting = await storage.BeginAsync(ct).ConfigureAwait(false))
+            {
+                attempts = await counting.Identity.HitThrottleAsync("password-ip:" + Aronia.RateLimits.ClientNetwork.Of(ip), now, TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+                await counting.CommitAsync(ct).ConfigureAwait(false);
+            }
+            if (attempts > options.PasswordAttemptsPerIp)
+            {
+                throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
+            }
+        }
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
-        if (ip is not null && await store.HitThrottleAsync("password-ip:" + Aronia.RateLimits.ClientNetwork.Of(ip), now, TimeSpan.FromMinutes(15), ct).ConfigureAwait(false) > options.PasswordAttemptsPerIp)
-        {
-            await session.CommitAsync(ct).ConfigureAwait(false);
-            throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
-        }
         var user = address is null ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
         var secret = user is null ? null : await store.GetSecretAsync(user.Id, ct).ConfigureAwait(false);
         if (user is null || secret?.PasswordHash is null)
@@ -910,7 +942,7 @@ public sealed partial class UserAccounts(
     /// provider's subject is linked to; the user whose id is the provider's trusted email (verified, or trusted by the
     /// provider's <c>TrustEmailWithoutVerification</c>) when that user has no way to sign in yet (invited, or created for a
     /// configured grant), or whatever way they sign in when the provider links by email (<c>LinkByEmail</c>); or, with just-in-time provisioning, a new user keyed by that email (or by
-    /// the subject without one, when it isn't email-shaped). A bare subject never finds an existing user (another
+    /// the subject without one, when it isn't email-shaped or an id of Aronia's own). A bare subject never finds an existing user (another
     /// provider's user can have the same id), so a new subject-keyed user whose id is taken is refused. Without
     /// provisioning an unknown person is refused. Disabled users are refused. A provider that maps roles replaces that
     /// provider's grants with what the claims map to now.
@@ -925,14 +957,20 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var linked = await store.FindLoginAsync(signIn.Issuer, signIn.Subject, ct).ConfigureAwait(false);
-        // Without a trusted email the subject is the key of a new user, but never an email-shaped one: a subject that
-        // looks like an address could otherwise become (or sign in as) the user that address is.
-        var subjectKey = UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
+        // Without a trusted email the subject is the key of a new user, but never an email-shaped one (a subject that
+        // looks like an address could otherwise become, or sign in as, the user that address is), nor an id Aronia gives itself.
+        var reserved = Actor.IsReservedId(signIn.Subject);
+        var subjectKey = !reserved && UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
         // An existing user is found by the link (this provider's subject, linked before) or by a trusted email, never by a
         // bare subject: another provider's user with the same id is someone else (subjects are unique per provider only).
         var user = linked is not null ? await store.LockUserAsync(linked, ct).ConfigureAwait(false)
             : email is not null ? await store.LockUserAsync(email, ct).ConfigureAwait(false)
             : null;
+        if (user?.Id == Actor.LocalDeveloperId)
+        {
+            // The local developer signs in over loopback in development, never through a provider.
+            throw new UserAccountException("notInvited", new HostMessage("Account.ReservedKey"));
+        }
         if (user is null)
         {
             if (!signIn.Provisioning)
@@ -941,7 +979,7 @@ public sealed partial class UserAccounts(
             }
             if ((email ?? subjectKey) is not { } id)
             {
-                throw new UserAccountException("notInvited", new HostMessage("Account.NoUsableKey"));
+                throw new UserAccountException("notInvited", new HostMessage(reserved ? "Account.ReservedKey" : "Account.NoUsableKey"));
             }
             user = new UserRow(id, email, name, now, null);
             if (!await store.InsertUserAsync(user, ct).ConfigureAwait(false))
@@ -1007,6 +1045,10 @@ public sealed partial class UserAccounts(
 
     private async Task<SignedIn> StartSessionAsync(IIdentityStore store, UserRow user, string method, DateTimeOffset now, CancellationToken ct, DateTimeOffset? stepUpAt = null)
     {
+        if (!MaySignIn(user))
+        {
+            throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
+        }
         var secret = Secret();
         // A passkey sign-in (user verification is required) and the local developer (development only) are step-ups
         // themselves, now; an identity provider's sign-in is when it meets the provider's step-up rule (amr/acr) and the
@@ -1036,8 +1078,11 @@ public sealed partial class UserAccounts(
             return null;
         }
         var user = await session.Identity.GetUserAsync(row.UserId, ct).ConfigureAwait(false);
-        return user is null || user.DisabledAt is not null ? null : new SessionInfo(user, row);
+        return user is null || user.DisabledAt is not null || !MaySignIn(user) ? null : new SessionInfo(user, row);
     }
+
+    /// <summary>The local developer has sessions on a development host only (docs/spec/09-security.md#identity): a copied database's are nobody's elsewhere.</summary>
+    private bool MaySignIn(UserRow user) => user.Id != Actor.LocalDeveloperId || access.LocalDeveloperAllowed;
 
     /// <summary>
     /// Signs a session out (the host's pages' sign-out): the session ends and the session-bound tokens issued for it (and
@@ -1077,6 +1122,10 @@ public sealed partial class UserAccounts(
     /// </summary>
     public async Task<bool> PasskeySteppedUpAsync(Guid sessionId, string userId, byte[] credentialId, long signCount, bool backedUp, CancellationToken ct)
     {
+        if (!options.BuiltInUsers)
+        {
+            throw new UserAccountException("unavailable", new HostMessage("Passkey.NotUsed"));
+        }
         var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;

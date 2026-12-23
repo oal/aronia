@@ -38,10 +38,120 @@ internal static class SkillGenerator
         "When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).",
     ];
 
-    public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema, bool hasModel = false)
+
+    /// <summary>The C# field types and the kinds they become (docs/spec/08-agents.md#skills-and-agent-documentation); tests check the rows against the generator.</summary>
+    internal static class FieldTypeTable
+    {
+        public static readonly IReadOnlyList<FieldTypeRow> Rows =
+        [
+            new("`string`, `Slug`", ["text", "slug"], ""),
+            new("`int`, `long`, `double`, `decimal`, `bool`", ["number", "decimal", "boolean"], "`long` is accepted within ±2^53; use `decimal` or `string` beyond; `decimal` is a string on the wire; `[Range]` compares exactly"),
+            new("`DateOnly`, `TimeOnly`, `DateTimeOffset`, `GeoPoint`", ["date", "time", "instant", "geo"], "never `DateTime`; instants are UTC; geo is `{ lat, lng }`"),
+            new("enum", ["enum"], "no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values"),
+            new("`RichText`, `RichText<T>`, `[AllowComponents<…>]`", ["richText"], ""),
+            new("`Link`", ["link"], "a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>`"),
+            new("`Ref<T>`, `Refs<T>`", ["ref", "refs"], "`T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>`"),
+            new("`Asset<T>`, `AssetBlob`", ["asset", "blob"], "one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type"),
+            new("`Component<T>`, `Components<T>`", ["component", "components"], "never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets"),
+            new("plain record, `IReadOnlyList<PlainRecord>`, `JsonElement`", ["object", "objects", "json"], "lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record"),
+            new("`IReadOnlyList<T>` of a primitive", ["list"], "primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null"),
+        ];
+    }
+
+    internal sealed record FieldTypeRow(string CSharp, IReadOnlyList<string> Kinds, string Notes);
+
+    private static string FrontEndExample(SkillFrontEnd frontEnd)
+    {
+        var heading = frontEnd switch
+        {
+            SkillFrontEnd.TanStack => "In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):",
+            SkillFrontEnd.Astro => "In this Astro project, for example (made-up types; `ComponentList` gives each view `edit` from `componentEdit`, and `pageOf`/`editableFor` are typed):",
+            SkillFrontEnd.Razor => "In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):",
+            _ => "",
+        };
+        if (heading.Length == 0)
+        {
+            return "";
+        }
+        return frontEnd == SkillFrontEnd.TanStack
+            ? $"{heading}\n\n```tsx\n{ReactExample}\n```\n"
+            : $"{heading}\n\n" + Blocks(frontEnd == SkillFrontEnd.Astro ? "astro" : "razor", frontEnd == SkillFrontEnd.Astro ? AstroExample : RazorExample);
+    }
+
+    private static string Blocks(string language, (string File, string Code)[] files) =>
+        string.Concat(files.Select(file => $"`{file.File}`:\n```{language}\n{file.Code}\n```\n"));
+
+    internal const string ReactExample = """
+        // Example: made-up types; yours come from ../aronia.gen.
+        import type { AroniaClient } from "@aronia-cms/client";
+        import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/react";
+        import type { Article, Hero, Locale, Quote, Schema } from "../aronia.gen";
+        const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+        function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
+          const page = usePage(); // the resolved page, or null
+          return <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>;
+        }
+        export function ArticleTemplate({ entry }: { entry: Article }) {
+          const editable = useEditable();
+          return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
+        }
+        export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => client.batch({
+          menu: client.q.singleton("menu", { key: "main", locale }),
+          siteSettings: client.q.singleton("siteSettings", { locale }),
+        });
+        """;
+
+    internal static readonly (string File, string Code)[] AstroExample =
+    [
+        ("HeroView.astro", """
+            ---
+            import { pageOf, type ComponentViewProps } from "@aronia-cms/astro"; import type { Hero } from "./aronia.gen";
+            const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
+            ---
+            <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
+            """),
+        ("ArticleTemplate.astro", """
+            ---
+            import { editableFor, type ComponentViews } from "@aronia-cms/astro"; import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+            import type { Article, Hero, Quote } from "./aronia.gen";
+            const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
+            const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+            ---
+            <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+            """),
+        ("Layout.astro", """
+            ---
+            const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale; const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+            ---
+            """),
+    ];
+
+    internal static readonly (string File, string Code)[] RazorExample =
+    [
+        ("HeroView.razor", """
+            @inherits ComponentView<Hero>
+            <h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
+            """),
+        ("ArticleTemplate.razor", """
+            @inherits PageTemplate<Article>
+            <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1><ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+            """),
+        ("Layout.razor", """
+            @using Aronia.Navigation
+            @inherits LayoutComponentBase
+            @inject SiteRequest Request
+            <nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
+            @code {
+                private Menu? _menu; private SiteSettings? _settings;
+                protected override async Task OnInitializedAsync() { _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry; _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry; }
+            }
+            """),
+    ];
+
+    public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema, bool hasModel = false, SkillFrontEnd frontEnd = SkillFrontEnd.Unknown)
     {
         var reference = Reference(catalog, schema);
-        var body = Body(root, schema, hasModel);
+        var body = Body(root, schema, hasModel, frontEnd);
         var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body + "\n\u0000\n" + reference)))[..32];
         var front = $"""
             ---
@@ -55,7 +165,7 @@ internal static class SkillGenerator
         return new GeneratedSkill(front.Replace("\r\n", "\n", StringComparison.Ordinal) + body, reference, hash);
     }
 
-    private static string Body(Command root, SchemaManifest schema, bool hasModel)
+    private static string Body(Command root, SchemaManifest schema, bool hasModel, SkillFrontEnd frontEnd)
     {
         var text = new StringBuilder();
         text.Append("# Aronia\n\n");
@@ -85,18 +195,27 @@ internal static class SkillGenerator
             text.Append("Save a model file while `aronia dev` runs: it rebuilds, writes the manifest and runs `aronia codegen`, which updates the front end's types.\n\n");
             text.Append("- A **page** (`[Page]`) has a URL; an **entry** (`[Entry]`) is content others refer to; a **component** (`[Component]`) lives inside a field. ");
             text.Append("`[Component(Standalone = true)]` lets the same component also be an entry of its own, shared by several pages. A **plain record** groups fields with no type of its own.\n");
-            text.Append("- Lists are `Components<T>`, `Refs<T>` or `IReadOnlyList<T>` of a primitive or plain record, never `IReadOnlyList<Ref<T>>`.\n");
             text.Append("- Localization is per field on pages, entries, assets and standalone components (`[Localized]` on the type or a field; `[Invariant]` on a field opts out); an embedded component or plain object's fields follow the field that holds it (`ARN0021`).\n");
             text.Append("- Shared fields go in an abstract base record; attributes such as `[Filterable]` there apply to every type deriving from it, and each gets its own index.\n");
-            text.Append("- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.\n");
             text.Append("- Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.\n");
             text.Append("- The analyzer's `ARNxxxx` messages name the fix.\n\n");
+            text.Append("Field types (choose the C# type; a non-nullable field needs a default or `required`, `ARN0012`; anything else is `ARN0001`):\n\n");
+            text.Append("| C# field type | Kind | Not allowed / use instead |\n|---|---|---|\n");
+            foreach (var row in FieldTypeTable.Rows)
+            {
+                text.Append($"| {row.CSharp} | {string.Join(", ", row.Kinds.Select(k => $"`{k}`"))} | {row.Notes} |\n");
+            }
+            text.Append('\n');
             text.Append($"For the whole story read [The content model]({DocsBase}/topics/content-model.md), [Field types and attributes]({DocsBase}/ref/field-types.md) and [Schema migrations]({DocsBase}/topics/schema-migrations.md).\n\n");
         }
         text.Append("## The front end\n\n");
         text.Append("Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). ");
         text.Append("Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. ");
-        text.Append("Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. ");
+        text.Append("Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.\n\n");
+        if (FrontEndExample(frontEnd) is { Length: > 0 } example)
+        {
+            text.Append(example).Append('\n');
+        }
         text.Append($"See [Front ends]({DocsBase}/topics/front-ends.md), [Headless front ends]({DocsBase}/topics/headless.md), the [JavaScript packages reference]({DocsBase}/ref/js.md) and [Razor sites]({DocsBase}/topics/razor-sites.md).\n\n");
         text.Append("## Output\n\n");
         text.Append("When piped, every command prints one line of JSON: `{\"ok\":true,\"data\":…,\"meta\":…}` or `{\"ok\":false,\"error\":{\"code\",\"reason\",\"message\",\"hint\",\"fix\",\"details\"},\"meta\":…}`. ");

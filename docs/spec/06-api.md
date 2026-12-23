@@ -680,6 +680,10 @@ the first one's id and number at the top for single-part entries, the locales th
   warns `unplacedChildren` with how many and the first 20 ids, in the shared draft and when the delete is recorded in a
   changeset (the changeset's view of its children), on the dry run and the real call alike: deleted, it hides them
   from the tree until it is restored or they are moved under another page. They stay drafts and aren't deleted.
+- *As built (issue 506)*: a plan written into an existing open changeset warns `unnamedEntries` for entries created in
+  that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
+  run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
+  its type and id only.
 
 ### Long-running operations
 

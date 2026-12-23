@@ -418,6 +418,15 @@ publish: true
   because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
   `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
   line per problem with the entry's id and type, and the count when it stops at 100.
+- **Entries the plan doesn't name (issue 506).** *As built:* a plan applied into an existing open changeset (its
+  `changeset.id`) warns `unnamedEntries` for every entry created in that changeset (its `create` changes) that no step
+  of the plan names or touches. A `$key` renamed between applies gets a new id, and the old entry's draft stays in the
+  changeset; a removed step leaves the entry it created behind; an edit of an entry that existed before the changeset
+  doesn't warn. `count` is the total, `entries` the first 10 ids in id order, and the message lists up to 10 by type
+  and id only (`article (id)`), then how many more, and names `aronia cs show <changeset>` (`changesets.get`, which
+  shows the changeset with its titles under the reader's rights) and `changesets.removeEntry` (`aronia op
+  changesets.removeEntry changeset=… entry=…`). Nothing is removed or refused; a dry run shows the same warning; a
+  plan into a new changeset doesn't warn; a plan applied as a run reports it once at its end, not per chunk.
 - `$key` refers forward or backward within the plan: the entries the plan's create steps make are created, without
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a
@@ -1314,7 +1323,7 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
 
 ## Skills and agent documentation
 
-- `aronia skill install [--user|--repo]` writes a `SKILL.md` and a reference generated from the operation catalog **plus
+- `aronia skill install [--user|--repo|--out <dir>]` writes a `SKILL.md` and a reference generated from the operation catalog **plus
   this project's schema** (its types and fields), so an agent knows the model without exploring.
   - The installed copy records its version and hash, and is never overwritten with local edits without `--force`.
   - `aronia doctor` warns when it is stale.
@@ -1331,17 +1340,32 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   model; with `--user`, or where there is no aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions
   read. The "Changing the model" section covers choosing pages, entries, standalone components and plain records, lists,
   localization (`ARN0021`), abstract base records, dates and instants, `[RenamedFrom]` and `[Retired]`, schema plans and
-  analyzer diagnostics; "The front end" points at `codegen.output`, page templates and component views (a missing one is a
-  type error), `resolvePage` and the adapter documentation. Links to the website share `SkillGenerator.DocsBase` and
-  point at the Markdown form of each page (`…/topics/content-model.md`). A test
-  applies every shape in the Values table to the test model without a refusal, expects the shapes marked "Not" (and a
-  null list item) to be refused, and checks that every `FieldKind` has a row. Agents prefer
+  analyzer diagnostics, plus a **field types** table from C# type to field kind with what isn't accepted and what to use
+  instead (a list of links is a list of a plain record with a `Link` and a text; several assets are `Refs<T>`).
+  "The front end" points at `codegen.output`, page templates and component views (a missing one is a type error),
+  `resolvePage` and the adapter documentation, and for a project whose front end it can tell from the files (TanStack
+  Start/React or Astro from package.json dependencies read as JSON, Razor from the host csproj's
+  PackageReference/ProjectReference items, staying inside the project's git root or aronia.json's folder) prints one
+  fixed short example for that front end with made-up types — `ComponentViews`, page context, edit addresses and
+  singleton menus/settings in the layout; a headless project, one with more than one front end or a malformed
+  package.json gets the short pointer only. Links to the website share `SkillGenerator.DocsBase` and point at the
+  Markdown form of each page (`…/topics/content-model.md`). A test applies every shape in the Values table to the test
+  model without a refusal, expects the shapes marked "Not" (and a null list item) to be refused, checks that every
+  `FieldKind` has a row, and compiles the field types table's accepted rows and refused shapes against the generator
+  (`SkillGeneratorTests`); `SkillGeneratorTests` also checks the generated examples equal their committed fixtures,
+  which are typechecked with `samples/web` (TanStack/React), `astro check` in `packages/astro` (Astro) and built in
+  `Aronia.Razor.Tests` (Razor). `SkillCommandTests` check the example chosen, the JSON/csproj detection, malformed and
+  multiple front ends, `--out` refusals and the subfolder warning. `--out <dir>` writes the skill into a chosen folder
+  instead of beside aronia.json; when `aronia.json` is in a subfolder of a git repository, installing beside it warns
+  that an agent started at the root won't find the skill (unless a copy is already there) and gives the exact `skill
+  install --out` command that writes one at the root (through `Invocation`, never writing there unasked). `aronia
+  doctor` checks a skill at the repository root too when one exists. Agents prefer
   that copy over a project's, so installing beside aronia.json warns while there is one, and `aronia doctor` says to remove
   it when a project has both. SKILL.md's front matter
   records `aronia-skill-version` and `aronia-skill-hash` (of what was generated); an installed copy whose files no longer
   match its hash has local edits and is kept unless `--force`, and `aronia doctor` reports a copy as current, stale or
   edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's
-  starter and blog starter commit theirs too (`check_skill` in `scripts/e2e-template.sh`).
+  starter and blog starter commit theirs too (`check_skills` in `scripts/e2e-template.sh`).
 
 ## Rules agents are given
 

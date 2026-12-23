@@ -981,7 +981,8 @@ internal sealed class DisableUserHandler(AccessOptions access, UserOptions users
             return new UserDisabled(await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false), 0, 0, 0);
         }
         await store.SetUserDisabledAsync(user.Id, ctx.Now, ct).ConfigureAwait(false);
-        await store.DeletePendingEmailsAsync(user.Id, UserAccounts.PendingEmailKinds, ct).ConfigureAwait(false);
+        // Enabling them again brings no old link back.
+        await UserAccounts.EndLinksAsync(store, user.Id, ct).ConfigureAwait(false);
         user = user with { DisabledAt = ctx.Now };
         var revoked = await store.RevokeUserAccessAsync(user.Id, ctx.Now, keepSession: null, ct).ConfigureAwait(false);
         await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct, moveState: false).ConfigureAwait(false);

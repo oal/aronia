@@ -9,7 +9,7 @@ namespace Aronia.Identity;
 /// <summary>
 /// Sessions on the host's own pages (docs/spec/09-security.md#identity): signing in on them (a passkey, a password, an
 /// identity provider, an invitation or recovery link) starts one, kept in the session cookie (HttpOnly,
-/// <c>SameSite=Strict</c>, Secure over https; only a hash of its secret is stored). A session records how and when the
+/// <c>SameSite=Strict</c>, Secure over https and with an https issuer; only a hash of its secret is stored). A session records how and when the
 /// person signed in, which later steps (approvals' step-up) check; it never authenticates the APIs. The cookie's name
 /// is <see cref="CookieName"/>'s.
 /// </summary>
@@ -39,7 +39,7 @@ public static class IdentitySessions
         context.Response.Cookies.Delete(CookieName(context), new CookieOptions
         {
             HttpOnly = true,
-            Secure = context.Request.IsHttps,
+            Secure = IdentityCookies.Secure(context),
             SameSite = SameSiteMode.Strict,
             Path = context.Request.PathBase.HasValue ? context.Request.PathBase.Value : "/",
         });
@@ -48,7 +48,7 @@ public static class IdentitySessions
         context.Response.Cookies.Append(CookieName(context), signedIn.SessionSecret, new CookieOptions
         {
             HttpOnly = true,
-            Secure = context.Request.IsHttps,
+            Secure = IdentityCookies.Secure(context),
             SameSite = SameSiteMode.Strict,
             Path = context.Request.PathBase.HasValue ? context.Request.PathBase.Value : "/",
             // Relative, so a browser whose clock differs from the server's keeps it as long.
@@ -67,6 +67,16 @@ public static class IdentitySessions
 /// </summary>
 internal static class IdentityCookies
 {
+    /// <summary>
+    /// Whether a cookie is <c>Secure</c>: the request came over https, or the issuer, the address people sign in at, is https.
+    /// A proxy that ends TLS and isn't a known one (<c>Aronia:ForwardedHeaders</c>) makes every request look like http.
+    /// </summary>
+    public static bool Secure(HttpContext context) =>
+        context.Request.IsHttps || HttpsIssuer(context.RequestServices.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value);
+
+    public static bool HttpsIssuer(AroniaIdentityOptions identity) =>
+        Uri.TryCreate(identity.Issuer, UriKind.Absolute, out var issuer) && issuer.Scheme == Uri.UriSchemeHttps;
+
     public static string Name(HttpContext context, string name)
     {
         ArgumentNullException.ThrowIfNull(context);
