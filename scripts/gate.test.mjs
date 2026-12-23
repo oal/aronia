@@ -905,8 +905,16 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   assert.ok(r.result.worktreeChanged);
   assert.equal(fs.existsSync(file), false, "a later change removes what this run recorded and brings nothing older back");
 
-  // What another gate recorded meanwhile for the same tree stays.
   git(repo2, ["checkout", "--", "tracked.txt"]);
+  // A change that is undone still ends what the run keeps.
+  const undone = await runFake(repo2, [passStep, step("dirty", "printf 'x\\n' >> tracked.txt", { deps: ["early-pass"] }),
+    step("undo", "git checkout -- tracked.txt", { deps: ["dirty"] }), step("late-pass", "true", { deps: ["undo"] }),
+    step("witness", `test ! -e '${resultFile(shared2, tree2, "late-pass")}'`, { deps: ["late-pass"] })], { t, aux: aux2, shared: shared2 });
+  assert.equal(undone.result.exitCode, 1);
+  assert.equal(undone.result.rows.find((r) => r.name === "witness").result, "passed", "nothing is kept meanwhile either");
+  for (const name of ["early-pass", "undo", "late-pass"]) assert.equal(fs.existsSync(resultFile(shared2, tree2, name)), false, name);
+
+  // What another gate recorded meanwhile for the same tree stays.
   const other = await runFake(repo2, [passStep, step("mutates", `printf other > '${file}'; printf 'x\\n' >> tracked.txt`, { deps: ["early-pass"] })],
     { t, aux: aux2, shared: shared2 });
   assert.equal(other.result.exitCode, 1);

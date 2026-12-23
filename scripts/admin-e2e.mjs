@@ -176,13 +176,13 @@ try {
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+      page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
     ]);
     if (outcome === "step-up") {
       await page.screenshot({ path: join(shots, "step-up.png"), fullPage: true });
       await page.getByRole("button", { name: "Confirm with your passkey" }).click();
       await page.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
-      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+      await page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 });
     }
     return outcome;
   };

@@ -350,10 +350,10 @@ on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference che
 screenshots, codegen, and every `scripts/e2e-*.sh`. A branch gate runs the base steps (build, pnpm install/build/test,
 all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) plus the union of matching path rows:
 admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
-`cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything, and docs prose
+`cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything but the stress scripts, and docs prose
 keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
-`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` runs everything but the stress scripts, and `--nightly` those
-too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
+`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
+upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all

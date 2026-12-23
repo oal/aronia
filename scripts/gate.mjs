@@ -47,7 +47,7 @@ Runs the branch gate for files changed against origin/main (the merge base): the
 path rows (docs prose keeps its own rule; unknown paths run everything). What is left out is named in --plan, the
 summary and the last line.
   --all             run every step but the stress scripts
-  --nightly         run every step, the stress scripts too, with longer property runs
+  --nightly         run every step and the load, upgrade and crash scripts, with longer property runs
   --only a,b        run the named steps (and what they need); cannot combine with --all/--nightly
   --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
@@ -580,7 +580,8 @@ async function runGate(options) {
     };
     const recordResult = (state, row, finishedAt) => {
       if (!state || row.reused || row.name === "worktree-check" || row.result === "skipped") return;
-      if (!treeUnchanged()) { changeDetected = true; cleanupRecorded(); return; }
+      // Once changed, nothing more is kept, even if the change is undone: a step may have run on it.
+      if (changeDetected || !treeUnchanged()) { changeDetected = true; cleanupRecorded(); return; }
       const file = resultFile(sharedDir, tree, row.name);
       const payload = {
         version: 2, key: state.key, tree, step: row.name, definition: stepDefinition(state.step, callerEnv), versions,
