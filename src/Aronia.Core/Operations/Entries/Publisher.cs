@@ -663,9 +663,9 @@ internal static class Publisher
         var existing = outcomes.ToDictionary(o => o.After.Entry.Id, o => o.After.Type.IsPage ? (IReadOnlyList<RouteRow>)[.. writes.Inputs.Routes[o.After.Entry.Id]] : []);
         // Tree pages' descendant routes move together, before any entry writes: a non-moving page below two pages that
         // both change belongs to the nearer one, and the others leave its subtree alone (#263).
-        var (movedDescendants, movedIn) = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
+        var (movedDescendants, movedFallbacks, movedIn) = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
         // The entries that link to them show their old addresses.
-        var movedReferrers = await Visibilities.ReferrersAsync(ctx, [.. movedDescendants.Values.SelectMany(m => m).Distinct()], ct).ConfigureAwait(false);
+        var movedReferrers = await Visibilities.ReferrersAsync(ctx, [.. movedDescendants.Values.Concat(movedFallbacks.Values).SelectMany(m => m).Distinct()], ct).ConfigureAwait(false);
         // Reference prefixes the publish's pages leave: removed at the end when nothing is below them any more.
         var released = existing.Values.SelectMany(r => r)
             .Where(r => r.AnchorEntryId is not null && r.AnchorKey?.StartsWith("ref:", StringComparison.Ordinal) == true)
@@ -683,13 +683,13 @@ internal static class Publisher
             var first = ParentsFirst(AppendOrder([.. outcomes.Where(o => o.After.Type.IsTreePage)])).Concat(outcomes.Where(o => !o.After.Type.IsPage)).ToList();
             foreach (var outcome in first)
             {
-                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedReferrers, ct).ConfigureAwait(false);
+                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
             }
             var sites = outcomes.Select(o => o.After.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             var mounts = await Routing.SyncAnchorsAsync(ctx, sites, [], [], earlierPaths, ct).ConfigureAwait(false);
             foreach (var outcome in outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage))
             {
-                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedReferrers, ct).ConfigureAwait(false);
+                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
             }
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
 
@@ -746,12 +746,14 @@ internal static class Publisher
     /// <summary>
     /// Moves the descendant routes of every tree page whose own path changes, before the publish writes its entries. Each
     /// call leaves the subtrees of the publish's other tree pages below it alone: their own call moves what is below them.
-    /// Returns the entries whose canonical routes moved, by the page they moved with and by site and locale.
+    /// Returns the entries whose canonical routes moved, by the page they moved with and by site and locale, and by page also those that moved
+    /// where they show a fallback's content.
     /// </summary>
-    private static async ValueTask<(Dictionary<Guid, SortedSet<Guid>> ByPage, Dictionary<(string Site, string Locale), List<Guid>> ByLocale)> MoveDescendantsAsync(
+    private static async ValueTask<(Dictionary<Guid, SortedSet<Guid>> ByPage, Dictionary<Guid, SortedSet<Guid>> Fallbacks, Dictionary<(string Site, string Locale), List<Guid>> ByLocale)> MoveDescendantsAsync(
         OperationContext ctx, IReadOnlyList<EntryOutcome> tree, PublishWrites writes, IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var movedBy = new Dictionary<Guid, SortedSet<Guid>>();
+        var fallbacksBy = new Dictionary<Guid, SortedSet<Guid>>();
         var movedIn = new Dictionary<(string Site, string Locale), List<Guid>>();
         var placed = tree.Select(o => (Entry: o.After.Entry.Id, Placement: writes.Inputs.Placements.GetValueOrDefault(o.After.Entry.Id)))
             .Where(p => p.Placement is not null)
@@ -794,7 +796,16 @@ internal static class Publisher
                 {
                     continue;
                 }
-                var moved = await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entry.Id, oldPath, newPath, ctx.Now, expiry, exclusions, ct).ConfigureAwait(false);
+                var routes = await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entry.Id, oldPath, newPath, ctx.Now, expiry, exclusions, ct).ConfigureAwait(false);
+                if (routes.Any(r => !r.Canonical))
+                {
+                    if (!fallbacksBy.TryGetValue(entry.Id, out var shown))
+                    {
+                        fallbacksBy[entry.Id] = shown = [];
+                    }
+                    shown.UnionWith(routes.Where(r => !r.Canonical).Select(r => r.Entry));
+                }
+                var moved = routes.Where(r => r.Canonical).Select(r => r.Entry).ToList();
                 if (moved.Count > 0)
                 {
                     if (!movedBy.TryGetValue(entry.Id, out var ids))
@@ -810,7 +821,7 @@ internal static class Publisher
                 }
             }
         }
-        return (movedBy, movedIn);
+        return (movedBy, fallbacksBy, movedIn);
     }
 
     /// <summary>
@@ -881,7 +892,7 @@ internal static class Publisher
     }
 
     private static async ValueTask<EntryPublication> WriteEntryAsync(OperationContext ctx, EntryOutcome outcome, IReadOnlyList<RouteRow> existingRoutes, Guid? changesetId,
-        PublishWrites writes, IReadOnlyDictionary<Guid, SortedSet<Guid>> movedDescendants, ILookup<Guid, (Guid Entry, string? Site)> movedReferrers, CancellationToken ct)
+        PublishWrites writes, IReadOnlyDictionary<Guid, SortedSet<Guid>> movedDescendants, IReadOnlyDictionary<Guid, SortedSet<Guid>> movedFallbacks, ILookup<Guid, (Guid Entry, string? Site)> movedReferrers, CancellationToken ct)
     {
         var plan = outcome.Plan;
         var before = outcome.Before;
@@ -1040,14 +1051,16 @@ internal static class Publisher
             ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths).ConfigureAwait(false)
             : new Routing.RouteChanges([], []);
         var sharedReferrer = false;
-        if (movedDescendants.TryGetValue(entry.Id, out var moved) && moved.Count > 0)
+        var moved = movedDescendants.GetValueOrDefault(entry.Id) ?? [];
+        var below = moved.Concat(movedFallbacks.GetValueOrDefault(entry.Id) ?? []).Distinct().ToList();
+        if (below.Count > 0)
         {
-            var linking = moved.SelectMany(id => movedReferrers[id]).Distinct().ToList();
+            var linking = below.SelectMany(id => movedReferrers[id]).Distinct().ToList();
             sharedReferrer = linking.Any(r => r.Site is null);
             routeChanges = routeChanges with
             {
                 Moved = [.. moved],
-                CacheTags = [.. routeChanges.CacheTags, .. moved.Concat(linking.Select(r => r.Entry).Order()).Distinct().Select(id => $"e:{id}")],
+                CacheTags = [.. routeChanges.CacheTags, .. below.Concat(linking.Select(r => r.Entry).Order()).Distinct().Select(id => $"e:{id}")],
             };
         }
         // The routes just written are the planned ones (when the entry has documents).

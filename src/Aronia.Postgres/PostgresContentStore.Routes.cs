@@ -882,7 +882,7 @@ internal sealed partial class PostgresContentStore
             Sql.TextArray(redirects.Select(r => r.AnchorPath!)), PrefixesOf(redirects.Select(r => r.Path))).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
+    public async ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // The root page's path is the locale prefix ('/' without one), which its children's paths extend.
@@ -932,9 +932,9 @@ internal sealed partial class PostgresContentStore
                 WHERE s.site_id = t.site_id AND s.entry_id = t.entry_id AND s.locale = t.locale
                 RETURNING 1
             )
-            SELECT entry_id FROM moved WHERE kind = 'canonical'
+            SELECT entry_id, kind = 'canonical' FROM moved
             """,
-            r => r.GetGuid(0),
+            r => (r.GetGuid(0), r.GetBoolean(1)),
             ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix), Sql.Time(redirectExpiry), Sql.Time(now),
             Sql.UuidArray([.. excludingSubtrees])).ConfigureAwait(false);
     }

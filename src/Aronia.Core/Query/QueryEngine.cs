@@ -1273,6 +1273,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var crumbs = breadcrumbs.Where(c => scope.Reader.Sees(c.Visibility)).ToList();
         // Their titles are in the answer: renaming one purges the pages below it.
         tags.AddRange(crumbs.Select(c => $"e:{c.EntryId}"));
+        if (crumbs.Count < breadcrumbs.Count)
+        {
+            // One is left out: when more may see it, its event purges the locale's routes. Its own tag would tell its id.
+            tags.Add($"r:{site.Id}:{crumbLocales[0]}");
+        }
         var restricted = shaper.Restricted || crumbs.Any(c => c.Visibility != Reader.PublicVisibility);
         var routeJson = new JsonObject { ["site"] = site.Id, ["locale"] = requestedLocale, ["path"] = path };
         if (canonical is not null)

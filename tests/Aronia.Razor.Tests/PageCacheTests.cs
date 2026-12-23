@@ -113,6 +113,45 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task Moving_a_page_drops_those_that_link_to_a_fallback_below_it()
+    {
+        // "leaf" has no nb variant: it is served at an nb address with en's content.
+        await using var host = await SiteHost.StartAsync(configuration: On(), site: null).SeededAsync(
+            SiteHost.Page("home", "start", null, "Start", site: "hosts"), SiteHost.Variant("start", "nb", "start", "Begynnelsen"),
+            SiteHost.Page("story", "sec", "start", "Section", site: "hosts"), SiteHost.Variant("sec", "nb", "seksjon", "Seksjon"),
+            SiteHost.Page("story", "leaf", "sec", "Leaf", site: "hosts"),
+            SiteHost.Page("story", "links", "start", "Lenker", "\"more\": { \"kind\": \"internal\", \"ref\": { \"$key\": \"leaf\" } }", site: "hosts", locale: "nb"));
+        await FollowAsync(host);
+        Assert.Contains("href=\"/seksjon/leaf\"", (await host.GetAsync("https://example.no/links")).Text, StringComparison.Ordinal);
+        Assert.Equal("hit", await CacheAsync(host, "https://example.no/links"));
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("https://example.no/seksjon/leaf")).Status);
+
+        var edited = await host.SendAsync($"entries/{SiteHost.Id("sec")}", new JsonObject { ["set"] = new JsonObject { ["slug"] = "del" }, ["locale"] = "nb" }, HttpMethod.Patch);
+        Assert.True(edited.Status == HttpStatusCode.OK, edited.Text);
+        var published = await host.SendAsync($"entries/{SiteHost.Id("sec")}/publish", new JsonObject { ["locales"] = new JsonArray("nb") });
+        Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        await FollowAsync(host);
+        Assert.Contains("href=\"/del/leaf\"", (await host.GetAsync("https://example.no/links")).Text, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("https://example.no/del/leaf")).Status);
+        Assert.NotEqual(HttpStatusCode.OK, (await host.GetAsync("https://example.no/seksjon/leaf")).Status);
+    }
+
+    [Fact]
+    public async Task A_page_that_shows_search_results_is_never_kept()
+    {
+        // The search index trails publishing, and no event says when it caught up.
+        await using var host = await SiteHost.StartAsync(configuration: On()).SeededAsync(SiteHost.Page("plain", "find", "home", "Search"));
+        await FollowAsync(host);
+        for (var i = 0; i < 2; i++)
+        {
+            var page = await host.GetAsync("/en/find");
+            Assert.Contains("results", page.Text, StringComparison.Ordinal);
+            Assert.NotEqual("hit", page.Header("X-Aronia-Cache"));
+        }
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+    }
+
+    [Fact]
     public async Task A_page_made_members_only_or_unpublished_is_dropped()
     {
         await using var host = await StartAsync();
@@ -304,6 +343,11 @@ public sealed class PageCacheTests
             Assert.Null(await CacheAsync(host, "/en/jam", own));
         }
         Assert.Equal("private, no-store", (await host.GetAsync("/en/jam", headers: ("X-Basket", "1"))).Header("Cache-Control"));
+
+        // What the middleware varies this answer by stays beside what the kept page varies by.
+        var cors = await host.GetAsync("/en/jam", headers: ("X-Vary", "Origin"));
+        Assert.Equal("hit", cors.Header("X-Aronia-Cache"));
+        Assert.Contains("Origin", cors.Header("Vary"), StringComparison.Ordinal);
     }
 
     [Fact]

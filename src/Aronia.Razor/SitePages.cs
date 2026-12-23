@@ -524,9 +524,15 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private static async Task SendAsync(HttpContext context, KeptPage kept)
     {
         var response = context.Response;
+        var early = response.Headers.Vary.ToString();
         foreach (var (name, value) in kept.Headers)
         {
             response.Headers[name] = value;
+        }
+        if (early.Length > 0)
+        {
+            // What the app's middleware says of this answer stays beside what the page's had.
+            response.Headers.Vary = string.Join(", ", $"{early},{response.Headers.Vary}".Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase));
         }
         response.Headers[PageCache.Header] = "hit";
         if (kept.ETag is { } etag && QueryEndpoints.IfNoneMatch(context.Request, etag))
