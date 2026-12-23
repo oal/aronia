@@ -180,4 +180,85 @@ public sealed class PatchPathTests
         Assert.True((bool)outcome.Snapshot["seo"]!["noIndex"]!);
         Assert.Equal("seo.title seo.noIndex", Paths(outcome.Changes));
     }
+
+    [Fact]
+    public void Ops_on_a_list_give_what_applying_them_one_by_one_gives()
+    {
+        var random = new Random(20261223);
+        for (var round = 0; round < 300; round++)
+        {
+            var before = new JsonObject { ["heading"] = "H", ["links"] = new JsonArray([.. Enumerable.Range(0, random.Next(6)).Select(i => (JsonNode)Link("s" + i))]) };
+            var model = before["links"]!.AsArray().Select(i => (string)i!["key"]!).ToList();
+            var ops = new List<FieldOp>();
+            var refused = false;
+            for (var i = 0; i < 12 && !refused; i++)
+            {
+                // Now and then a key the list doesn't have (any more), or one it has already.
+                string Any() => random.Next(12) == 0 || model.Count == 0 ? "gone" : model[random.Next(model.Count)];
+                var (after, beside) = random.Next(3) switch { 0 => (Any(), null), 1 => (null, Any()), _ => ((string?)null, (string?)null) };
+                var kind = random.Next(3);
+                var key = kind == 0 ? random.Next(12) == 0 ? Any() : "n" + i : Any();
+                ops.Add(kind switch
+                {
+                    0 => new FieldOp("insert", "links", After: after, Before: beside, Value: Link(key)),
+                    1 => new FieldOp("move", "links", key, after, beside),
+                    _ => new FieldOp("remove", "links", key),
+                });
+                refused = kind == 0 ? model.Contains(key) : !model.Remove(key);
+                if (!refused && kind != 2)
+                {
+                    var at = after is not null ? model.IndexOf(after) + 1 : beside is not null ? model.IndexOf(beside) : model.Count;
+                    refused = after is not null ? at == 0 : at < 0;
+                    if (!refused)
+                    {
+                        model.Insert(at, key);
+                    }
+                }
+            }
+            if (refused)
+            {
+                Assert.Throws<ProblemException>(() => FieldOps.Apply(Page, before, null, ops));
+                continue;
+            }
+            Assert.Equal(model, FieldOps.Apply(Page, before, null, ops)!["links"]!.AsArray().Select(i => (string)i!["key"]!));
+        }
+
+        static JsonObject Link(string key) => new() { ["key"] = key, ["fields"] = new JsonObject { ["label"] = key, ["url"] = null } };
+    }
+
+    [Fact]
+    public void A_patch_with_many_paths_and_ops_reads_a_long_list_once()
+    {
+        const int Items = 20_000;
+        var before = Parse(Before);
+        before["links"] = new JsonArray([.. Enumerable.Range(0, Items).Select(i => (JsonNode)new JsonObject
+        {
+            ["key"] = "i" + i, ["fields"] = new JsonObject { ["label"] = "x", ["url"] = null },
+        })]);
+        var set = new JsonObject();
+        for (var i = 1; i <= UpdateEntry.MaxPaths; i++)
+        {
+            set[$"links[k:i{Items - i}].label"] = "y";
+        }
+        var ops = Enumerable.Range(1, UpdateEntry.MaxOps).Select(i => new FieldOp("move", "links", "i" + (Items - i), Before: "i" + (Items - i - 1))).ToList();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Patch(before, new JsonObject { ["links[k:i0].label"] = "y" }, [ops[0]]);
+        var one = clock.Elapsed;
+        clock.Restart();
+        var outcome = Patch(before, set, ops);
+        clock.Stop();
+        Assert.Equal(UpdateEntry.MaxPaths, outcome.Snapshot["links"]!.AsArray().Count(i => (string?)i!["fields"]!["label"] == "y"));
+        // About what one path and one op cost, which is reading the list (paths by items would be a hundred times that).
+        Assert.True(clock.Elapsed < (one * 10) + TimeSpan.FromSeconds(2), $"took {clock.Elapsed}, one {one}");
+    }
+
+    [Fact]
+    public void A_path_far_deeper_than_a_value_can_be_is_refused_at_once()
+    {
+        var deep = "seo" + string.Concat(Enumerable.Repeat(".title", 200_000));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var refused = Assert.Throws<ProblemException>(() => Patch(Parse(Before), new JsonObject { [deep] = "x", [deep + ".title"] = "y" }));
+        Assert.Equal("badPath", refused.Problem.Reason);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+    }
 }

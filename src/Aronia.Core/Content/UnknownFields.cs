@@ -17,6 +17,7 @@ internal sealed class UnknownFields
     private readonly ContentSchema _schema;
     private readonly ContentTypeSchema _type;
     private readonly JsonObject[] _sources;
+    private readonly ItemPositions _positions = new();
     private readonly Dictionary<(int Source, bool Invariant), Dictionary<(string Key, string Type), JsonObject>> _items = [];
     private readonly Dictionary<string, List<(string Key, JsonNode? Value)>> _taken = new(StringComparer.Ordinal);
 
@@ -62,7 +63,7 @@ internal sealed class UnknownFields
             return value;
         }
         var copy = value.DeepClone();
-        Walk(field, copy, [.. _sources.Select(s => RetiredFields.At(s, segments))], path, segments, (set, fields, held, address) =>
+        Walk(field, copy, [.. _sources.Select(s => RetiredFields.At(s, segments, _positions))], path, segments, (set, fields, held, address) =>
         {
             foreach (var key in fields.Select(p => p.Key).Where(k => IsUnknown(set, k)).ToList())
             {
@@ -90,7 +91,7 @@ internal sealed class UnknownFields
             {
                 continue;
             }
-            Walk(field, change.Value, [RetiredFields.At(_sources[0], change.Segments)], change.Path, change.Segments, (set, fields, held, address) =>
+            Walk(field, change.Value, [RetiredFields.At(_sources[0], change.Segments, _positions)], change.Path, change.Segments, (set, fields, held, address) =>
             {
                 foreach (var (key, value) in _taken.GetValueOrDefault(address) ?? [])
                 {

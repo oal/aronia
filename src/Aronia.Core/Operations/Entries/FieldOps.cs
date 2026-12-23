@@ -23,24 +23,42 @@ internal static class FieldOps
         {
             return set;
         }
-        var result = (JsonObject?)set?.DeepClone() ?? [];
+        // The paths the patch also writes, in its order: a refusal names the first.
+        var written = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var path in (set?.Select(p => p.Key) ?? []).Concat(unset ?? []))
+        {
+            written.TryAdd(path, written.Count);
+        }
+        var paths = new HashSet<string>(written.Keys, StringComparer.Ordinal);
+        var positions = new ItemPositions();
+        var lists = new List<(string Path, OpList List)>();
+        var byPath = new Dictionary<string, OpList>(StringComparer.Ordinal);
         for (var i = 0; i < ops.Count; i++)
         {
             var op = ops[i];
             var pointer = $"/ops/{i}";
-            if ((result.ContainsKey(op.Path) && !ops.Take(i).Any(o => o.Path == op.Path)) || unset?.Contains(op.Path, StringComparer.Ordinal) == true)
+            if (!byPath.TryGetValue(op.Path, out var list))
             {
-                throw Fail.Usage(UsageReason.BadPath, $"'{op.Path}' is both set and changed by an op.", "Set the list whole, or change it with ops, not both.",
-                    [new ProblemError($"{pointer}/path", "badPath", "also in set")]);
+                if (paths.Contains(op.Path))
+                {
+                    throw Fail.Usage(UsageReason.BadPath, $"'{op.Path}' is both set and changed by an op.", "Set the list whole, or change it with ops, not both.",
+                        [new ProblemError($"{pointer}/path", "badPath", "also in set")]);
+                }
+                if (Drafts.Outers(op.Path, paths).MinBy(p => written[p]) is { } outer)
+                {
+                    throw Fail.Usage(UsageReason.BadPath, $"'{op.Path}' is inside '{outer}', which the patch also writes whole.",
+                        $"Send '{outer}' with the list as it should be, or change the list with ops and leave '{outer}' out.",
+                        [new ProblemError($"{pointer}/path", "badPath", $"inside '{outer}', also written")]);
+                }
+                byPath[op.Path] = list = new OpList(Read(type, current, op.Path, pointer, positions));
+                lists.Add((op.Path, list));
             }
-            if ((set?.Select(p => p.Key) ?? []).Concat(unset ?? []).FirstOrDefault(p => Drafts.IsInside(op.Path, p)) is { } outer)
-            {
-                throw Fail.Usage(UsageReason.BadPath, $"'{op.Path}' is inside '{outer}', which the patch also writes whole.",
-                    $"Send '{outer}' with the list as it should be, or change the list with ops and leave '{outer}' out.",
-                    [new ProblemError($"{pointer}/path", "badPath", $"inside '{outer}', also written")]);
-            }
-            var list = result[op.Path] is JsonArray pending ? pending : Read(type, current, op.Path, pointer);
-            result[op.Path] = ApplyOne(list, op, pointer);
+            list.Apply(op, pointer);
+        }
+        var result = (JsonObject?)set?.DeepClone() ?? [];
+        foreach (var (path, list) in lists)
+        {
+            result[path] = list.ToArray();
         }
         return result;
     }
@@ -49,7 +67,7 @@ internal static class FieldOps
     /// The list at a path: a top-level field, an object's field, or a field of a component (an item found by key, or a
     /// single <c>component</c> field's value, whose fields are under <c>fields</c> as an item's are).
     /// </summary>
-    private static JsonArray Read(ContentTypeSchema type, JsonObject current, string path, string pointer)
+    private static JsonArray Read(ContentTypeSchema type, JsonObject current, string path, string pointer, ItemPositions positions)
     {
         JsonNode? node = current;
         IFieldSet? fields = type;
@@ -61,7 +79,7 @@ internal static class FieldOps
             if (segment.Key is { } key)
             {
                 var item = (node as JsonObject)?[segment.Field] is JsonArray items
-                    ? items.OfType<JsonObject>().FirstOrDefault(c => (string?)c["key"] == key)
+                    ? positions.Item(items, key)
                         ?? throw Fail.NotFound(NotFoundReason.Component, $"'{segment.Field}' has no item with the key '{key}'.", "Read the entry and use a key it returns.")
                     : null;
                 node = item?["fields"];
@@ -95,50 +113,93 @@ internal static class FieldOps
         };
     }
 
-    private static JsonArray ApplyOne(JsonArray list, FieldOp op, string pointer)
+    /// <summary>
+    /// A list while ops change it: linked, with its items found by key, so an op costs as little in a long list as in a
+    /// short one. Keys are unique in what is stored, and an insert can't take one the list has.
+    /// </summary>
+    private sealed class OpList
     {
-        int IndexOf(string key, string what) =>
-            list.Select((item, index) => (item, index)).FirstOrDefault(p => (string?)p.item?["key"] == key) is { item: not null } found
-                ? found.index
-                : throw Fail.NotFound(NotFoundReason.Component, $"'{op.Path}' has no item with the key '{key}' ({what}).", "Read the entry and use a key it returns.");
-        int Position(JsonNode? moving)
+        private readonly LinkedList<JsonNode?> _items;
+        private readonly Dictionary<string, LinkedListNode<JsonNode?>> _byKey = new(StringComparer.Ordinal);
+
+        public OpList(JsonArray list)
+        {
+            _items = new LinkedList<JsonNode?>(list);
+            // Its items go into another array in the end, so they leave this one.
+            list.Clear();
+            for (var node = _items.First; node is not null; node = node.Next)
+            {
+                if (ItemPositions.KeyOf(node.Value) is { } key)
+                {
+                    _byKey.TryAdd(key, node);
+                }
+            }
+        }
+
+        public JsonArray ToArray() => new([.. _items]);
+
+        public void Apply(FieldOp op, string pointer)
+        {
+            switch (op.Op)
+            {
+                case "insert":
+                {
+                    var value = op.Value!.DeepClone();
+                    var key = ItemPositions.KeyOf(value);
+                    if (key is not null && _byKey.ContainsKey(key))
+                    {
+                        throw Fail.Usage(UsageReason.BadInput, $"'{op.Path}' already has an item with the key '{key}'.", "Leave the key out to get a new one.",
+                            [new ProblemError($"{pointer}/value/key", "badInput", "key taken")]);
+                    }
+                    var node = new LinkedListNode<JsonNode?>(value);
+                    Place(node, op);
+                    if (key is not null)
+                    {
+                        _byKey[key] = node;
+                    }
+                    break;
+                }
+                case "move":
+                {
+                    // Taken out first: an item can't be placed beside itself.
+                    var node = Take(op);
+                    Place(node, op);
+                    _byKey[op.Key!] = node;
+                    break;
+                }
+                default:
+                    Take(op);
+                    break;
+            }
+        }
+
+        private LinkedListNode<JsonNode?> Take(FieldOp op)
+        {
+            var node = Find(op.Key!, "key", op);
+            _items.Remove(node);
+            _byKey.Remove(op.Key!);
+            return node;
+        }
+
+        private void Place(LinkedListNode<JsonNode?> node, FieldOp op)
         {
             if (op.After is { } after)
             {
-                return IndexOf(after, "after") + 1;
+                _items.AddAfter(Find(after, "after", op), node);
             }
-            if (op.Before is { } before)
+            else if (op.Before is { } before)
             {
-                return IndexOf(before, "before");
+                _items.AddBefore(Find(before, "before", op), node);
             }
-            return list.Count;
+            else
+            {
+                _items.AddLast(node);
+            }
         }
 
-        switch (op.Op)
-        {
-            case "insert":
-            {
-                var value = op.Value!.DeepClone();
-                if ((string?)value["key"] is { } key && list.Any(i => (string?)i?["key"] == key))
-                {
-                    throw Fail.Usage(UsageReason.BadInput, $"'{op.Path}' already has an item with the key '{key}'.", "Leave the key out to get a new one.",
-                        [new ProblemError($"{pointer}/value/key", "badInput", "key taken")]);
-                }
-                list.Insert(Position(null), value);
-                return list;
-            }
-            case "move":
-            {
-                var index = IndexOf(op.Key!, "key");
-                var item = list[index];
-                list.RemoveAt(index);
-                list.Insert(Position(item), item);
-                return list;
-            }
-            default:
-                list.RemoveAt(IndexOf(op.Key!, "key"));
-                return list;
-        }
+        private LinkedListNode<JsonNode?> Find(string key, string what, FieldOp op) =>
+            _byKey.TryGetValue(key, out var node) ? node
+                : throw Fail.NotFound(NotFoundReason.Component, $"'{op.Path}' has no item with the key '{key}' ({what}).", "Read the entry and use a key it returns.");
     }
 
     private static IFieldSet? TypeOf(ContentTypeSchema type, JsonObject? component) =>
