@@ -238,11 +238,10 @@ internal static class PlanRuns
                     await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
                     return;
                 }
-                var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false);
                 var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
-                var hasContent = drafts.Count > 0 || changes.Count > 0;
+                var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
                 var resultWarnings = new List<Content.WriteWarning>(warnings);
-                if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), drafts, changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)
+                if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)
                 {
                     resultWarnings.Add(unnamed);
                 }

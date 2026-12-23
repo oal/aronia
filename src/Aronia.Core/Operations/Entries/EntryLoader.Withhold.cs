@@ -192,33 +192,20 @@ internal static partial class EntryLoader
         // A run's result is its operation's, kept as JSON: a plan's, whose warnings may name values.
         JsonNode? StoredWarnings(JsonNode? stored)
         {
-            if (stored is not JsonObject)
-            {
-                return stored;
-            }
-            var redact = personal || !actor.ReadsContent;
-            var namedWarnings = (stored["warnings"] as JsonArray ?? []).OfType<JsonObject>().Any(w => Text(w["code"]) == "unnamedEntries");
-            if (!redact && (actor.ReadableSites is null || !namedWarnings))
+            if (stored is not JsonObject || (!personal && actor.ReadsContent))
             {
                 return stored;
             }
             var shown = (JsonObject)stored.DeepClone();
-            if (redact)
+            foreach (var skipped in (shown["skipped"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                foreach (var skipped in (shown["skipped"] as JsonArray ?? []).OfType<JsonObject>())
-                {
-                    skipped["reason"] = ForeignText(actor);
-                }
+                skipped["reason"] = ForeignText(actor);
             }
             foreach (var warning in (shown["warnings"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                if (redact && Text(warning["path"]) is { } path && Text(warning["message"]) is { } message && HiddenKey(actor, schema, null, path) is { } key && NamesValue(message))
+                if (Text(warning["path"]) is { } path && Text(warning["message"]) is { } message && HiddenKey(actor, schema, null, path) is { } key && NamesValue(message))
                 {
                     warning["message"] = WithheldMessage(actor, key);
-                }
-                else if (Text(warning["code"]) == "unnamedEntries" && (!actor.ReadsContent || actor.ReadableSites is not null))
-                {
-                    warning["message"] = UnnamedEntriesWithheld(actor, (int?)warning["count"] ?? 0);
                 }
             }
             return shown;
@@ -384,22 +371,7 @@ internal static partial class EntryLoader
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
     private static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
-        [.. warnings.Select(w =>
-            w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message)
-                ? w with { Message = WithheldMessage(actor, key) }
-            : w.Code == "unnamedEntries" && !w.RestrictedChecked && (!actor.ReadsContent || actor.ReadableSites is not null)
-                ? w with { Message = UnnamedEntriesWithheld(actor, w.Count ?? 0) }
-            : w)];
-
-    /// <summary>A plan's <c>unnamedEntries</c> warning when the actor may not see the titles its message listed.</summary>
-    private static string UnnamedEntriesWithheld(Actor actor, int count)
-    {
-        var noun = count == 1 ? "entry" : "entries";
-        var why = actor.ReadsContent
-            ? "titles of entries in sites you can't read aren't shown"
-            : "titles aren't shown: reading them needs 'content.read'";
-        return $"The changeset also holds {count} {noun} this plan doesn't name; {why}. Take one out with changesets.removeEntry.";
-    }
+        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key) } : w)];
 
     private static UndoCall? WithholdUndo(Actor actor, Func<string, bool> hidden, UndoCall undo)
     {

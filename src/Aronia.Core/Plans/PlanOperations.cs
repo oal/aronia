@@ -275,7 +275,7 @@ internal static class PlanExecutor
             return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = CapWarnings(warnings) };
         }
         if (!createdHere && hasContent
-            && await UnnamedEntriesAsync(ctx, plan, changesetId, [.. results.Select(r => r.Entry)], drafts, changes, plan.Publish, ct).ConfigureAwait(false) is { } unnamed)
+            && await UnnamedEntriesAsync(ctx, plan, changesetId, [.. results.Select(r => r.Entry)], changes, plan.Publish, ct).ConfigureAwait(false) is { } unnamed)
         {
             warnings.Add(unnamed);
         }
@@ -336,77 +336,40 @@ internal static class PlanExecutor
         step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null;
 
     /// <summary>
-    /// The entries a changeset holds (its drafts and structural changes) that no step of the plan names or touches:
-    /// applying into an open changeset leaves earlier drafts and changes of other entries in it, and a changed plan's
-    /// renamed key leaves its old entry behind. Nothing recorded tells an earlier apply's entries from a person's work
-    /// or another plan's entries in the same changeset, so the warning names only what is certain: the plan doesn't
-    /// name them. It removes nothing and refuses nothing. The warning's text hides titles the actor may not read (its
-    /// sites and <c>content.read</c>); a title that comes from a <c>[PersonalData]</c> field is never put in a stored
-    /// result's warning text at all, so a replay to an actor that withholds personal data shows none.
+    /// Warns for entries the changeset created that no step of the plan names or touches; an edit of an entry that
+    /// existed before the changeset isn't a leftover. Lists type and id only (the changeset view shows titles under
+    /// the reader's rights), removes and refuses nothing.
     /// </summary>
     internal static async ValueTask<WriteWarning?> UnnamedEntriesAsync(OperationContext ctx, PlanDocument plan, Guid changesetId,
-        IReadOnlyCollection<Guid> touched, IReadOnlyList<DraftRow> drafts, IReadOnlyList<ChangeRow> changes, bool published, CancellationToken ct)
+        IReadOnlyCollection<Guid> touched, IReadOnlyList<ChangeRow> changes, bool published, CancellationToken ct)
     {
-        if (drafts.Count == 0 && changes.Count == 0)
+        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Distinct().ToList();
+        if (created.Count == 0)
         {
             return null;
         }
-        var names = new PlanNames(plan);
-        var named = new HashSet<Guid>(touched);
-        foreach (var id in NamedIds(plan, names))
-        {
-            named.Add(id);
-        }
-        var unnamed = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Where(id => !named.Contains(id)).Order().ToList();
+        var named = new HashSet<Guid>([.. touched, .. NamedIds(plan, new PlanNames(plan))]);
+        var unnamed = created.Where(id => !named.Contains(id)).Order().ToList();
         if (unnamed.Count == 0)
         {
             return null;
         }
         var shown = unnamed.Take(MaxNamedUnnamedEntries).ToList();
-        var inputs = await EntryLoader.SummaryInputsAsync(ctx, shown, ct).ConfigureAwait(false);
-        var parts = new List<string>();
-        foreach (var id in shown)
-        {
-            if (!inputs.TryGetValue(id, out var input))
-            {
-                continue;
-            }
-            var typeKey = input.Entry.Type;
-            var type = ctx.Schema.FindType(typeKey);
-            // A title from a personal-data field is never in the warning text: a stored result can be replayed to someone
-            // who withholds personal data.
-            var title = type is not null && type.TitleFields.Any(type.IsPersonal)
-                ? null
-                : EntryLoader.TitleIn(ctx, input, changesetId);
-            if (title is not null && EntryLoader.IsBlank(title))
-            {
-                title = null;
-            }
-            string? label = title is not null ? $"'{title}'" : null;
-            if (label is null && input.Entry.SingletonKey is { Length: > 0 } singleton
-                && ctx.Actor.ReadsContent && ctx.Actor.ReadsSite(input.Entry.SiteId)
-                && type is { SingletonKey: { } keyField } && type.FindField(keyField)?.PersonalData != true)
-            {
-                label = $"key '{singleton}'";
-            }
-            parts.Add(label is null ? $"{typeKey} ({id})" : $"{typeKey} {label} ({id})");
-        }
+        var heads = await ctx.Content.GetEntryHeadsAsync(shown, ct).ConfigureAwait(false);
         var count = unnamed.Count;
-        var noun = count == 1 ? "entry" : "entries";
-        var listed = string.Join(", ", parts);
-        if (parts.Count < count)
+        var listed = string.Join(", ", shown.Select(id => $"{(heads.TryGetValue(id, out var head) ? head.Type : "entry")} ({id})"));
+        if (shown.Count < count)
         {
-            listed += $", and {count - parts.Count} more";
+            listed += $", and {count - shown.Count} more";
         }
-        var message = $"The changeset also {(published ? "held" : "holds")} {count} {noun} this plan doesn't name: {listed}. " +
+        var message = $"The changeset also {(published ? "held" : "holds")} {count} {(count == 1 ? "entry" : "entries")} created in this changeset that this plan doesn't name: {listed}. " +
             (published
-                ? $"They were published with it. To leave one out next time, apply the plan with publish: false and take it out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>) before publishing."
-                : $"Take one out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>); applying the plan again doesn't remove them.");
+                ? $"They were published with it. To leave one out next time, apply the plan with publish: false, show the changeset with aronia cs show {changesetId}, and take it out with changesets.removeEntry before publishing."
+                : $"Show the changeset with aronia cs show {changesetId} (changesets.get); take one out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>).");
         return new WriteWarning("unnamedEntries", null, message)
         {
             Count = count,
             Entries = shown,
-            RestrictedChecked = true,
         };
     }
 
