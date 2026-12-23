@@ -46,7 +46,7 @@ public sealed record ImageTransform(int? Width, int? Height, string? Fit, string
         {
             var parts = fp.Split(',');
             if (parts.Length != 2 || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y)
-                || x is < 0 or > 1 || y is < 0 or > 1)
+                || x is not (>= 0 and <= 1) || y is not (>= 0 and <= 1))
             {
                 throw Bad("'fp' is a focal point x,y with both from 0 to 1 (0.5,0.3).");
             }

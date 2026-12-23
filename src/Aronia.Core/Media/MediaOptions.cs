@@ -85,11 +85,56 @@ public sealed class MediaOptions
     /// </summary>
     public int? LibvipsThreads { get; set; }
 
-    /// <summary>Where uploads are staged while they stream in (default: an aronia-uploads folder in the system's temp folder).</summary>
+    /// <summary>
+    /// What is wrong with <see cref="SigningKey"/>, or null when nothing is. A short key would weaken every signature made with
+    /// it (transforms, restricted files, previews), so the host doesn't start with one.
+    /// </summary>
+    public string? SigningKeyProblem
+    {
+        get
+        {
+            if (SigningKey is not { Length: > 0 } configured)
+            {
+                return null;
+            }
+            var bytes = new byte[configured.Length];
+            return !Convert.TryFromBase64String(configured, bytes, out var length)
+                ? "Aronia:Media:SigningKey isn't base64. Make one with 'openssl rand -base64 32', or leave it out: Aronia then keeps one in the database."
+                : length < 32
+                    ? $"Aronia:Media:SigningKey is {length} bytes; it must be at least 32. Make one with 'openssl rand -base64 32', or leave it out: Aronia then keeps one in the database."
+                    : null;
+        }
+    }
+
+    /// <summary>
+    /// Where uploads are staged while they stream in (default: an aronia-uploads folder in the system's temp folder, which only
+    /// the user the host runs as may enter). A folder that is there keeps its access; a missing one is made private.
+    /// </summary>
     public string? StagingDirectory { get; set; }
 
     /// <summary>The staging folder by its full path, by which an image error's lines about files in it are known.</summary>
     internal string Staging => Path.GetFullPath(string.IsNullOrWhiteSpace(StagingDirectory) ? Path.Combine(Path.GetTempPath(), "aronia-uploads") : StagingDirectory);
+
+    private readonly Lock _staging = new();
+    private string? _ownStaging;
+
+    /// <summary>
+    /// The staging folder, there and ready to write to. When someone else has the default one (another user's host on the same
+    /// machine), this process gets a folder of its own with a name nobody can know beforehand.
+    /// </summary>
+    internal string ReadyStaging()
+    {
+        var staging = Staging;
+        PrivateFiles.CreateFolder(staging);
+        if (!string.IsNullOrWhiteSpace(StagingDirectory) || PrivateFiles.Claim(staging))
+        {
+            return staging;
+        }
+        lock (_staging)
+        {
+            return _ownStaging is not null && Directory.Exists(_ownStaging) ? _ownStaging : _ownStaging = Directory.CreateTempSubdirectory("aronia-uploads-").FullName;
+        }
+    }
 
     public long LimitFor(string mediaType) => MediaTypes.Category(mediaType) switch
     {

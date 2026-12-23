@@ -70,7 +70,10 @@ public static class BlobKeys
         $"transforms/{sha256[..2]}/{sha256}/{paramsHash}.{Guid.NewGuid():N}.{extension}";
 }
 
-/// <summary>The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>).</summary>
+/// <summary>
+/// The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>). A missing root is made so
+/// that only the user the host runs as may enter it, which keeps everything below it private; one that is there keeps its access.
+/// </summary>
 public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
 {
     private readonly string _root;
@@ -79,7 +82,7 @@ public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         _root = Path.GetFullPath(root);
-        Directory.CreateDirectory(_root);
+        PrivateFiles.CreateFolder(_root);
     }
 
     public string Root => _root;
