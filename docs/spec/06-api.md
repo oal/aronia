@@ -708,7 +708,10 @@ claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run conti
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it
 while it works on the run (a long chunk or the final publish can outlast one lease), so another worker, or the same
 host restarted, takes a crashed worker's run over within about half a minute. A chunk the database broke off (a restart or a failover
-while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it. The publish
+while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
+A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
+instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
+five new tries. The publish
 the plan asks for is the last, atomic step. `runs.cancel` stops a run after its current chunk; applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published or abandoned since. A worker writes a run's checkpoint with a fenced update (the run must still be running

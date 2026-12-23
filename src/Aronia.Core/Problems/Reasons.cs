@@ -399,6 +399,9 @@ public enum UnavailableReason
 
     /// <summary>The admin assistant is off on this host (M22): no model configured, a restored database, or a site-only host.</summary>
     AssistantOff,
+
+    /// <summary>A run was taken up several times without getting further: its workers stopped each time.</summary>
+    RunInterrupted,
 }
 
 public enum RateLimitedReason

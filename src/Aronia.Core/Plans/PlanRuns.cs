@@ -61,7 +61,9 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
         }
-        PlanExecutor.ValidatePublishedTimes(plan, new PlanNames(plan));
+        var names = new PlanNames(plan);
+        PlanExecutor.ValidatePublishedTimes(plan, names);
+        PlanExecutor.ValidateParentOrder(ctx, plan, names);
         var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
         var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
@@ -104,6 +106,8 @@ internal static class PlanRuns
                 }
                 var resumed = locked with
                 {
+                    // Its claims count afresh (GiveUpAsync).
+                    Checkpoint = WithClaims((JsonObject)locked.Checkpoint.DeepClone(), locked.Attempts),
                     State = RunStates.Queued, CancelRequested = false, Problem = null, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = null,
                 };
                 await ctx.Session.Operations.UpdateRunAsync(resumed, ct).ConfigureAwait(false);
@@ -151,6 +155,33 @@ internal static class PlanRuns
     /// <summary>The keyless create entries earlier chunks made, kept in the run's checkpoint so a resumed run doesn't report them.</summary>
     private static List<Guid> KeylessIn(JsonObject checkpoint) =>
         [.. (checkpoint["keyless"] as JsonArray ?? []).Select(id => Guid.Parse((string)id!))];
+
+    /// <summary>
+    /// How many times a run is claimed without getting a chunk (or its end) committed before it fails. A worker that dies says
+    /// nothing, so a chunk that ends its worker is only seen by this: without it, the run would do the same to the next one.
+    /// </summary>
+    internal const int MaxClaimsWithoutProgress = 5;
+
+    /// <summary>The checkpoint with the run's claims so far, from which those without progress are counted.</summary>
+    private static JsonObject WithClaims(JsonObject checkpoint, int attempts)
+    {
+        checkpoint["claims"] = attempts;
+        return checkpoint;
+    }
+
+    /// <summary>Fails a run that <see cref="MaxClaimsWithoutProgress"/> workers took up since its last checkpoint and none got any further with.</summary>
+    public static async Task<bool> GiveUpAsync(OperationExecutor executor, RunRow run, TimeProvider clock, CancellationToken ct)
+    {
+        // One asked to stop ends as cancelled.
+        if (run.CancelRequested || run.Attempts - ((int?)run.Checkpoint["claims"] ?? 0) <= MaxClaimsWithoutProgress)
+        {
+            return false;
+        }
+        await FailAsync(executor, run, TreeCycles.ToStored(Fail.Unavailable(UnavailableReason.RunInterrupted,
+            $"The run was taken up {MaxClaimsWithoutProgress} times without finishing its next steps: its worker stopped, or lost the database, each time.",
+            "See the host's log for why it stopped (it may have run out of memory). Applying the plan again resumes the run where it stopped.").Problem), clock, ct).ConfigureAwait(false);
+        return true;
+    }
 
     /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
@@ -204,7 +235,7 @@ internal static class PlanRuns
                     // The checkpoint commits with the chunk's writes: a crash resumes after the last committed chunk.
                     var keyless = KeylessIn(row.Checkpoint);
                     keyless.AddRange(results.Where(r => PlanExecutor.IsKeylessCreate(plan.Steps[r.Index])).Select(r => r.Entry));
-                    var checkpoint = new JsonObject { ["next"] = next + results.Count };
+                    var checkpoint = WithClaims(new JsonObject { ["next"] = next + results.Count }, run.Attempts);
                     if (keyless.Count > 0)
                     {
                         checkpoint["keyless"] = new JsonArray([.. keyless.Distinct().Order().Select(id => (JsonNode)id.ToString())]);
@@ -348,6 +379,11 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
                 return count;
             }
             count++;
+            if (await PlanRuns.GiveUpAsync(executor, run, clock, cancellationToken).ConfigureAwait(false))
+            {
+                LogRunGivenUp(logger, run.Id, PlanRuns.MaxClaimsWithoutProgress);
+                continue;
+            }
             using var beating = new CancellationTokenSource();
             var beater = BeatAsync(run, beating.Token);
             try
@@ -440,6 +476,9 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {Run} was interrupted by the database; it resumes from its last checkpoint when its lease runs out")]
     private static partial void LogRunInterrupted(ILogger logger, Exception exception, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Run {Run} failed: {Claims} workers took it up and stopped before finishing its next steps")]
+    private static partial void LogRunGivenUp(ILogger logger, Guid run, int claims);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Run {Run} failed unexpectedly")]
     private static partial void LogRunFailed(ILogger logger, Exception exception, Guid run);

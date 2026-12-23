@@ -431,6 +431,9 @@ publish: true
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a
   run does this per chunk, along with the entries of later chunks that the chunk refers to.
+  Children may come before their parents (and an entry before the one its route hangs from) through at most 100 later
+  steps: a longer chain is `usage`/`tooComplex`, naming the step, before anything is written. A plan that lists parents
+  first, as an export does, has no such limit.
 - **Key links.** In a plan's `$markdown` (inline, or the file `@texts/hello.md` the CLI reads), `[the routes
   guide](aronia:$routes)` links to the entry the plan names `routes`, forward or backward, as `{ $key: routes }` does: the
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
