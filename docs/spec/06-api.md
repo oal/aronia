@@ -536,7 +536,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
-| `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
+| `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)), `tooManyBytes` (an actor's request bodies in flight, the same) |
 | `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `entriesBusy` (a write waited too long for an operation over very many entries, with `Retry-After`; [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable` |
 | `internal` | 500 | 1 | – |
 
@@ -773,6 +773,11 @@ authenticated, for MCP too):
   limit that applied); a refused request is `429` `rate_limited`/`tooManyRequests` with `Retry-After` and
   `Cache-Control: no-store` (GraphQL answers in its error shape; a CIMD fetch over its limit is the OAuth error
   `invalid_client`). A refused request is counted nowhere.
+- **Bodies in flight.** What one actor's requests hold of JSON bodies at once is capped at `Aronia:RateLimits:BodyBytesPerActor`
+  (64 MiB; 0 is none), over the Authoring API, the assistant and MCP together and per process. It counts bytes as they arrive, not what
+  `Content-Length` says, and lets go of them when the request ends, however it does. A request that goes over is
+  `429` `rate_limited`/`tooManyBytes` with `Retry-After`; one whose body alone is over the cap is `usage`/`tooComplex`, since waiting wouldn't help. Uploads and
+  plans with files (multipart) go to disk and aren't counted. Like the other limits it is off in development unless turned on, and exempt networks are exempt.
 - **Not limited:** the health endpoints, the admin's static files, requests from loopback (`ExemptLoopback`; unset,
   true in development only: outside it a proxy on the same machine would make every client loopback; since M10-B) and
   from `Aronia:RateLimits:ExemptNetworks` (CIDR, say the front end's servers, which otherwise send anonymous requests

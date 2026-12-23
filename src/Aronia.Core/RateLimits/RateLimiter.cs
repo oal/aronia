@@ -105,6 +105,12 @@ public sealed class RateLimitOptions
     public RateLimitPolicyOptions Cimd { get; set; } = new() { PerHost = 30 };
 
     /// <summary>
+    /// The bytes of request bodies one actor may have in flight at once over the Authoring API, the admin assistant and MCP
+    /// together, as they arrive (default 64 MiB). Uploaded files don't count: they go to disk.
+    /// </summary>
+    public long BodyBytesPerActor { get; set; } = 64L * 1024 * 1024;
+
+    /// <summary>
     /// What's wrong with these settings, for startup to refuse: an <see cref="ExemptNetworks"/> entry that isn't a CIDR
     /// network, and a non-positive window, key cap, overflow bucket count or prefix factor.
     /// </summary>
@@ -121,6 +127,10 @@ public sealed class RateLimitOptions
         if (Window <= TimeSpan.Zero || MaxKeys < 1 || OverflowBuckets < 1 || PrefixFactor < 1)
         {
             failures.Add("Aronia:RateLimits needs a positive Window, MaxKeys, OverflowBuckets and PrefixFactor.");
+        }
+        if (BodyBytesPerActor < 1)
+        {
+            failures.Add("Aronia:RateLimits:BodyBytesPerActor must be positive.");
         }
         return failures;
     }
@@ -235,6 +245,52 @@ public sealed class RateLimiter
     public bool ExemptLoopback { get; }
 
     public RateLimitOptions Options => _options;
+
+    private readonly Dictionary<string, long> _bodies = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Counts <paramref name="bytes"/> of a request body that arrived for <paramref name="actor"/>, until <see cref="ReleaseBody"/>;
+    /// false (and nothing counted) when the actor would have more in flight than <see cref="RateLimitOptions.BodyBytesPerActor"/>.
+    /// </summary>
+    public bool TryHoldBody(string actor, long bytes)
+    {
+        lock (_bodies)
+        {
+            var held = _bodies.GetValueOrDefault(actor) + bytes;
+            if (held > _options.BodyBytesPerActor)
+            {
+                return false;
+            }
+            _bodies[actor] = held;
+            return true;
+        }
+    }
+
+    /// <summary>The request ended: its body's bytes are no longer in flight.</summary>
+    public void ReleaseBody(string actor, long bytes)
+    {
+        lock (_bodies)
+        {
+            var left = _bodies.GetValueOrDefault(actor) - bytes;
+            if (left > 0)
+            {
+                _bodies[actor] = left;
+            }
+            else
+            {
+                _bodies.Remove(actor);
+            }
+        }
+    }
+
+    /// <summary>The bytes of request bodies in flight for an actor now (for tests and metrics).</summary>
+    public long BodyBytes(string actor)
+    {
+        lock (_bodies)
+        {
+            return _bodies.GetValueOrDefault(actor);
+        }
+    }
 
     private int _anonymousRefusalWarned;
 

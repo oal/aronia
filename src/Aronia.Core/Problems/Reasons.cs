@@ -409,6 +409,9 @@ public enum UnavailableReason
 
 public enum RateLimitedReason
 {
+    /// <summary>The actor has more bytes of request bodies in flight than <c>Aronia:RateLimits:BodyBytesPerActor</c>.</summary>
+    TooManyBytes,
+
     /// <summary>Too many long-lived streams (preview streams) are open for the token or on the replica.</summary>
     TooManyStreams,
 

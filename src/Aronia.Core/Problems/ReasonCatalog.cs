@@ -229,6 +229,7 @@ public static class ReasonCatalog
         Info(RateLimitedReason.TooManyStreams, "Too many preview streams are open for the token or on the replica.", "Close another preview stream, or wait for one to end."),
         Info(RateLimitedReason.TooManyEmails, "Too many emails went to the address in the last hour.", "Wait an hour, or check the address."),
         Info(RateLimitedReason.BudgetSpent, "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).", "Wait for the next day (UTC), or ask an administrator to raise the budget."),
+        Info(RateLimitedReason.TooManyBytes, "The actor's requests under way hold more bytes of JSON bodies than Aronia:RateLimits:BodyBytesPerActor, over the Authoring API and MCP together.", "Wait for the other requests to be answered (Retry-After), and send large ones one after another."),
         Info(RateLimitedReason.TooManyRequests, "Too many requests from the actor, the client or the network in the rate limit's window.", "Wait for Retry-After (RateLimit says what is left), then send fewer requests."),
     ];
 
