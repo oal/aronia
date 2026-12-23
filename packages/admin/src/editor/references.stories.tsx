@@ -2,11 +2,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { Json } from "../../testing/fakeHost.js";
-import { FieldStates, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
+import { FieldStates, SAMPLE_ID, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
 import { ids } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
+import { CreatedForm } from "./CreatedForm.js";
 import { CreateStep } from "./CreateEntry.js";
 import { EntryPicker } from "./Picker.js";
+import type { Entry } from "./session.js";
 
 function Field(props: FieldStatesProps) {
   return (
@@ -102,7 +104,7 @@ export const AssetPickerDialog: Story = {
   parameters: { fakeHost: formHost(scratch) },
 };
 
-/** Create new, from the picker: the type, title, slug and parent, then the new entry's form. */
+/** Create new, from the picker: the type, title, slug and parent. */
 export const CreateNew: Story = {
   args: Reference.args!,
   render: () => (
@@ -119,3 +121,19 @@ export const CreateNew: Story = {
   parameters: { fakeHost: formHost(scratch) },
 };
 
+/** Create new's second step: the new entry's form, and Done, which picks it. */
+export const CreateNewForm: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={scratch}>
+        {({ session, type }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreatedForm entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(scratch) },
+};
