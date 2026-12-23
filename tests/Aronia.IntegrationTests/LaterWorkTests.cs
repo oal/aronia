@@ -158,8 +158,9 @@ public sealed class LaterWorkTests
         var host = await Hosts.StartAsync(new Dictionary<string, string?>
         {
             ["Aronia:Access:Roles:publisher:0"] = "content.read", ["Aronia:Access:Roles:publisher:1"] = "content.write", ["Aronia:Access:Roles:publisher:2"] = "content.publish",
+            ["Aronia:Access:Roles:publisher:3"] = "changesets.approve",
         });
-        var token = await host.ExecuteAsync(new CreateToken { Name = "Publisher", Kind = "service", Scopes = ["content:read", "content:write", "content:publish"], Roles = ["publisher"] });
+        var token = await host.ExecuteAsync(new CreateToken { Name = "Publisher", Kind = "service", Scopes = ["admin"], Roles = ["publisher"] });
         return (host, host.CreateAuthoringClient(token.Secret));
     }
 
@@ -182,9 +183,10 @@ public sealed class LaterWorkTests
         (await publisher.PostJson($"changesets/{changeset}/publish")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         (await ScheduleAsync(host, publisher, changeset, 1)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         (await ScheduleAsync(host, host.Authoring, changeset, 1)).Expect(HttpStatusCode.OK);
-        // Whoever couldn't schedule it doesn't take it off the schedule either.
-        (await publisher.PostJson($"changesets/{changeset}/unschedule")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
-        (await host.Authoring.PostJson($"changesets/{changeset}/unschedule")).Expect(HttpStatusCode.OK);
+        // Stopping it publishes nothing, and deletes nothing.
+        (await publisher.PostJson($"changesets/{changeset}/unschedule")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+        (await publisher.PostJson($"changesets/{changeset}/reject", new JsonObject { ["comment"] = "Keep it." })).Expect(HttpStatusCode.OK);
     }
 
     [Fact]

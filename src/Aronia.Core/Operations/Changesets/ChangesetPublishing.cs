@@ -347,13 +347,14 @@ internal static class ChangesetPublishing
     }
 
     /// <summary>
-    /// What a changeset's publish asks of whoever decides it without publishing it now (scheduling it, taking it off the schedule,
-    /// rejecting it): the actor may publish every entry where the publish leaves it (ADR 0033), and delete what it deletes. Nothing is
-    /// read for an actor who may do both everywhere.
+    /// What a changeset's publish asks of whoever decides it without publishing it now: the actor may publish every entry where the
+    /// publish leaves it (ADR 0033). With <paramref name="scheduling"/> it will publish as them, so they may delete what it deletes too;
+    /// taking it off the schedule and rejecting it publish nothing, and ask that of a limited grant only. Nothing is read for an
+    /// actor who may do it everywhere.
     /// </summary>
-    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct, bool scheduling = false)
     {
-        if (EntryLimits.Unlimited(ctx, [.. ctx.LimitPermissions, Access.Permissions.ContentDelete]))
+        if (scheduling ? EntryLimits.Unlimited(ctx, [.. ctx.LimitPermissions, Access.Permissions.ContentDelete]) : EntryLimits.Unlimited(ctx))
         {
             return;
         }

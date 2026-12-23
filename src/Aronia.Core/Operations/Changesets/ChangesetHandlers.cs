@@ -505,7 +505,7 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
