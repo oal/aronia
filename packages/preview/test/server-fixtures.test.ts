@@ -11,7 +11,7 @@ interface Cases {
   requests: { name: string; url: string; headers: Record<string, string>; slot: string | null; locale: string | null; slotRead: string | null; token: string | null }[];
   posts: { name: string; url: string; headers: Record<string, string>; sameOrigin: boolean }[];
   enter: { name: string; cookies: string | null; form: Record<string, string>; hostAdmin: string | null; expiresAt: string | null; secure: boolean; location: string; setCookies: string[] }[];
-  exit: { query: string; secure: boolean; location: string; setCookies: string[] }[];
+  exit: { query: string; fetchSite: string | null; secure: boolean; location: string | null; setCookies: string[] }[];
   redirects: { name: string; location: string; redirectLocale: string | null; locale: string | null; preview: boolean; origins: Record<string, string>; to: string }[];
 }
 
@@ -45,8 +45,10 @@ describe("preview's shared cases", () => {
     expect(response.headers.get("location")).toBe(location);
     expect(response.headers.getSetCookie()).toEqual(setCookies);
   });
-  it.each(cases.exit)("exits: $query", ({ query, secure, location, setCookies }) => {
-    const response = exitPreview(new Request(`https://www.example.com/__aronia/preview/exit${query}`), { secureCookie: secure });
+  it.each(cases.exit)("exits: $query ($fetchSite)", ({ query, fetchSite, secure, location, setCookies }) => {
+    const request = { url: `https://www.example.com/__aronia/preview/exit${query}`, headers: new Headers(fetchSite ? { "sec-fetch-site": fetchSite } : {}) } as unknown as Request;
+    const response = exitPreview(request, { secureCookie: secure });
+    expect(response.status).toBe(location === null ? 403 : 303);
     expect(response.headers.get("location")).toBe(location);
     expect(response.headers.getSetCookie()).toEqual(setCookies);
   });

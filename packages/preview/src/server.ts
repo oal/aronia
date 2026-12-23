@@ -460,9 +460,11 @@ function expiredSlots(cookieHeader: string | null, slot: string): string[] {
 
 /**
  * Leaves preview: clears the cookies and redirects to `?path` (same-origin) or `/`. With `?slot=` (the overlay's exit
- * link in the admin's pane), that slot's cookies and the selector; otherwise the plain cookies.
+ * link in the admin's pane), that slot's cookies and the selector; otherwise the plain cookies. Only the site's own pages
+ * link here, so a browser that says it comes from another site (`Sec-Fetch-Site: cross-site`) is refused.
  */
 export function exitPreview(request: Request, options: Pick<PreviewOptions, "secureCookie"> = {}): Response {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return problemResponse(403, "Preview is left from this site's own pages only.");
   const query = new URL(request.url).searchParams;
   const slot = query.get("slot");
   const cookies = isPreviewSlot(slot)
