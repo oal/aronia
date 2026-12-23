@@ -148,6 +148,14 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.
 
+   At commit, before the find-keys lock, a transaction acting as a stored actor looks again at the token rows it relies on
+   (`IOperationStore.RelyOnTokenAsync`; `FOR SHARE NOWAIT`). It takes token rows after changeset rows, against the order above, but
+   never waits for one: a row someone else has, most likely to revoke it, or one revoked since, ends the transaction as a
+   serialization failure, and it runs again from the start, where the check refuses a revoked token. Locking the row when it is
+   first read instead would give the transaction its id before its entry locks, and make a revoke wait for a whole publish. On
+   SQLite the transaction starts over when a token was revoked between its first read and its first write; after that it
+   is the only writer.
+
 5. The find-keys lock (advisory, M11-A2; placed here in M11-C2), last of all, at commit: shared for a writer's refresh
    of its own entries' `entry_find_keys`, exclusive for a schema apply's refresh of a site's entries or a tree type's
    (which covers entries it holds no lock on). Its holder takes no other lock after it, so it can't close a cycle; a

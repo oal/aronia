@@ -25,7 +25,9 @@ public static class StoredActors
     /// (<see cref="LocalDeveloperCredentials"/>; its scheduled changesets fail, its approvals don't count). Signing out, and a session's end, expire the
     /// session's tokens (they never revoke them): what a person did in a session they left still stands; a revoke (an
     /// explicit one, recovery signing the others out, a connection's revoke) is what says a credential was compromised.
-    /// A view that only shows whether stored work would count passes <paramref name="lockAccess"/> false.
+    /// The token is looked at again as the transaction commits (<see cref="IOperationStore.RelyOnTokenAsync"/>): one revoked
+    /// meanwhile makes it start over, and then this refuses. A view that only shows whether stored work would count passes
+    /// <paramref name="lockAccess"/> false.
     /// </summary>
     public static async ValueTask<Actor> RecheckAsync(IStorageSession session, AccessOptions access, Actor actor, CancellationToken cancellationToken, bool lockAccess = true)
     {
@@ -43,7 +45,10 @@ public static class StoredActors
         {
             return access.LocalDeveloperAllowed ? actor : throw Gone(actor, LocalDeveloperOnly);
         }
-        var token = actor.TokenId is { } tokenId ? await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) : null;
+        // Work that acts counts on the token to its commit, so a revoke that finished first is never missed; a view only reads it.
+        var token = actor.TokenId is not { } tokenId ? null
+            : lockAccess ? await session.Operations.RelyOnTokenAsync(tokenId, cancellationToken).ConfigureAwait(false)
+            : await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false);
         if (token?.RevokedAt is not null)
         {
             throw Gone(actor, "the token it acted with was revoked");

@@ -546,7 +546,9 @@ public sealed partial class OperationExecutor(
                 $"The idempotency key '{key}' was used for a different request ({row.Operation}) in the last 24 hours.",
                 "Use a new key for a new request; reuse a key only to retry the same request.");
         }
-        return new OperationOutcome(Deserialize(call.Operation, row.ResultJson), false) { Replayed = true };
+        // A row an earlier version stored can still have the secret in it.
+        var result = Deserialize(call.Operation, row.ResultJson);
+        return new OperationOutcome(result is IShownOnceResult once ? once.WithoutSecret() : result, false) { Replayed = true };
     }
 
     private static void ValidateKey(string key)

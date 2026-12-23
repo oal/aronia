@@ -323,7 +323,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             changed.Add(key);
             if (JsonNode.DeepEquals(start[key], shown[key]))
             {
-                changes.AddRange(patched.Changes.Where(c => EntryWrites.TopField(c.Path) == key));
+                changes.AddRange(patched.Changes.Where(c => EntryWrites.ChangedField(c.Path) == key));
             }
             else
             {

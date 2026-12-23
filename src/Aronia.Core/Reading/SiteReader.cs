@@ -71,8 +71,7 @@ public sealed class SiteReader
     private readonly ReadIncludes _includes;
     private readonly string? _requested;
 
-    /// <summary>The tags of each read, in the order the reads were started: the same whichever ends first.</summary>
-    private readonly List<IReadOnlyList<string>> _tags = [];
+    private readonly HashSet<string> _tags = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
     private bool _restricted;
 
@@ -100,7 +99,7 @@ public sealed class SiteReader
 
     /// <summary>
     /// The cache tags of everything read so far, also of what wasn't found (it may be published later). A response made
-    /// from the reads carries them, within <see cref="QueryOptions.Budget(IEnumerable{string}, string)"/>.
+    /// from the reads carries them, in this order (ordinal, whichever read ended first) and within <see cref="QueryOptions.Budget(IEnumerable{string}, string)"/>.
     /// </summary>
     public IReadOnlyList<string> CacheTags
     {
@@ -108,7 +107,7 @@ public sealed class SiteReader
         {
             lock (_lock)
             {
-                return [.. _tags.SelectMany(t => t).Distinct(StringComparer.Ordinal)];
+                return [.. _tags.Order(StringComparer.Ordinal)];
             }
         }
     }
@@ -375,23 +374,17 @@ public sealed class SiteReader
     {
         lock (_lock)
         {
-            _tags.Add([.. tags]);
+            _tags.UnionWith(tags);
         }
     }
 
-    /// <summary>A read's answer, once its tags are kept: at the place of the read among those started, which this takes at once.</summary>
+    /// <summary>A read's answer, once its tags are kept.</summary>
     private async Task<QueryResult> Track(ValueTask<QueryResult> read)
     {
-        int place;
-        lock (_lock)
-        {
-            place = _tags.Count;
-            _tags.Add([]);
-        }
         var result = await read.ConfigureAwait(false);
         lock (_lock)
         {
-            _tags[place] = result.CacheTags;
+            _tags.UnionWith(result.CacheTags);
             _restricted |= result.Restricted;
         }
         return result;
