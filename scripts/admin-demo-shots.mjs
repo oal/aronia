@@ -26,8 +26,8 @@ const NOW = new Date("2027-03-30T08:00:00Z");
 const VIEWPORT = { width: 1280, height: 800 };
 const SCALE = 2;
 const QUALITY = 0.86;
-/** The smaller files' widths in pixels: a phone's, and the site's column at one pixel per CSS pixel. */
-const WIDTHS = [800, 1280];
+/** The smaller files' widths in pixels: a phone's, the front page's at one pixel per CSS pixel, and the docs column's (up to 756px) at two. */
+const WIDTHS = [800, 1280, 1600];
 
 /**
  * Each shot: the scene it opens, an alt text, the pins (name → selector), and optionally a step before it's taken
@@ -192,10 +192,10 @@ try {
     const png = await page.screenshot({ clip: box, animations: "disabled", caret: "hide" });
     const src = `shots/${name}.webp`;
     const sources = [];
-    for (const { width, data } of await webps(page, png)) {
-      const file = width === null ? `${name}.webp` : `${name}-${width}w.webp`;
+    for (const { width, full, data } of await webps(page, png)) {
+      const file = full ? `${name}.webp` : `${name}-${width}w.webp`;
       writeFileSync(join(out, file), data);
-      sources.push({ src: `shots/${file}`, width: width ?? Math.round(box.width * SCALE) });
+      sources.push({ src: `shots/${file}`, width });
     }
     manifest.shots[name] = { src, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, sources, pins };
     console.log(`  ${name}: ${Object.keys(pins).join(", ")}`);
@@ -230,13 +230,13 @@ async function boxOf(page, what, selector) {
 
 /**
  * The PNG as WebP files, encoded by the browser's own canvas (no image library to install): one for each of WIDTHS
- * narrower than the picture (a cropped one may be small), then its own size (`width` null).
+ * narrower than the picture (a cropped one may be small), then its own size (`full`).
  */
 async function webps(page, png) {
   const files = await page.evaluate(async ({ b64, quality, widths }) => {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
     const encode = async (width) => {
-      const canvas = new OffscreenCanvas(width ?? bitmap.width, width === null ? bitmap.height : Math.round((bitmap.height * width) / bitmap.width));
+      const canvas = new OffscreenCanvas(width, Math.round((bitmap.height * width) / bitmap.width));
       const context = canvas.getContext("2d");
       context.imageSmoothingQuality = "high";
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -245,13 +245,13 @@ async function webps(page, png) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let s = "";
       for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return { width, data: btoa(s) };
+      return { width, full: width === bitmap.width, data: btoa(s) };
     };
     const files = [];
-    for (const width of [...widths.filter((w) => w < bitmap.width), null]) files.push(await encode(width));
+    for (const width of [...widths.filter((w) => w < bitmap.width), bitmap.width]) files.push(await encode(width));
     return files;
   }, { b64: png.toString("base64"), quality: QUALITY, widths: WIDTHS });
-  return files.map(({ width, data }) => ({ width, data: Buffer.from(data, "base64") }));
+  return files.map(({ data, ...file }) => ({ ...file, data: Buffer.from(data, "base64") }));
 }
 
 function round(n) {
