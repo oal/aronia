@@ -25,15 +25,17 @@ public sealed partial class RemoteMcpTests
     private static Task<string?> VoidedAtAsync(Setup setup, string changeset) => Database.ScalarTextAsync(setup.Host,
         "SELECT coalesce(max(voided_at)::text, '') FROM aronia.changeset_reviews WHERE changeset_id = $1::uuid AND kind = 'approved'", changeset);
 
-    /// <summary>After the revoke: the approval is voided and the changeset back in review, and so it stays once the token rows are purged.</summary>
-    private static async Task AssertVoidedForGoodAsync(Setup setup, string changeset, string hash)
+    /// <summary>After the revoke: the approval is voided and the changeset back in review, and so it stays once the token rows are purged. With <paramref name="swept"/> its stored state waits for the next sweep.</summary>
+    private static async Task AssertVoidedForGoodAsync(Setup setup, string changeset, string hash, bool swept = false)
     {
         var host = setup.Host;
         Assert.NotEqual("", await VoidedAtAsync(setup, changeset));
-        Assert.Equal("in_review", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1::uuid", changeset));
+        Assert.Equal(swept ? "approved" : "in_review", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1::uuid", changeset));
+        Assert.Equal("in_review", (string?)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["state"]);
         Assert.Equal("voided", (string?)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["review"]!["history"]!.AsArray().Last()!["kind"]);
         host.Clock.Advance(TimeSpan.FromDays(2));
         await RunRetentionAsync(setup);
+        Assert.Equal("in_review", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1::uuid", changeset));
         var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("in_review", (string?)view["state"]);
         Assert.False((bool)view["review"]!["approved"]!);
@@ -143,7 +145,7 @@ public sealed partial class RemoteMcpTests
         await RequestRecoveryAsync(setup, "ola@example.com");
         using var tablet = new SignInBrowser();
         await tablet.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), revokeOthers: true, cancellationToken: Ct);
-        await AssertVoidedForGoodAsync(setup, changeset, hash);
+        await AssertVoidedForGoodAsync(setup, changeset, hash, swept: true);
     }
 
     [Fact]

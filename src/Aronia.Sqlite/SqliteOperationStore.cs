@@ -33,6 +33,25 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
+    /// <summary>The columns of the token, the user and the grant, in their mappers' order, each named by its table's alias.</summary>
+    private static readonly string SignInSql =
+        $"SELECT {Of("t", TokenColumns)}, {Of("u", SqliteIdentityStore.UserColumns)}, {Of("g", SqliteIdentityStore.RoleGrantColumns)} " +
+        "FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN grants g ON g.user_id = u.id WHERE t.id = $1 ORDER BY g.role, g.source, g.limits_key";
+
+    private static string Of(string alias, string columns) => string.Join(", ", columns.Split(", ").Select(c => alias + "." + c));
+
+    private static readonly int UserAt = TokenColumns.Split(", ").Length;
+
+    private static readonly int GrantAt = UserAt + SqliteIdentityStore.UserColumns.Split(", ").Length;
+
+    public async ValueTask<SignInRows?> GetSignInAsync(Guid tokenId, CancellationToken ct)
+    {
+        // A row per grant, and one for a token without any.
+        var rows = await ListAsync(SignInSql, r => (Token: MapToken(r), User: r.IsDBNull(UserAt) ? null : SqliteIdentityStore.MapUser(r, UserAt),
+            Grant: r.IsDBNull(GrantAt) ? null : SqliteIdentityStore.MapRoleGrant(r, GrantAt)), ct, Sql.Uuid(tokenId)).ConfigureAwait(false);
+        return rows.Count == 0 ? null : new SignInRows(rows[0].Token, rows[0].User, [.. rows.Select(r => r.Grant).OfType<UserGrantRow>()]);
+    }
+
     public ValueTask LockTokensAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
 
     /// <summary>What a revoke changes and <see cref="RelyOnTokenAsync"/> counts on: any token's revocation, since they are few.</summary>

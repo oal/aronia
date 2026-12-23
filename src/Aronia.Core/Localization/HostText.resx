@@ -165,10 +165,7 @@
     <value>Sign-in refused</value>
   </data>
   <data name="SignIn.RemoteFailure" xml:space="preserve">
-    <value>The identity provider's sign-in didn't complete ({0}). Start again from the app.</value>
-  </data>
-  <data name="SignIn.UnknownError" xml:space="preserve">
-    <value>unknown error</value>
+    <value>The identity provider's sign-in didn't complete. Start again from the app; if it keeps happening, ask an administrator to look in the host's log.</value>
   </data>
   <data name="App.CantSignInTitle" xml:space="preserve">
     <value>This app can't sign in</value>
@@ -464,6 +461,9 @@
   <data name="Link.RevokeOthersMade" xml:space="preserve">
     <value>{0} made this link for you, so your other passkeys and password are removed, and you are signed out everywhere else (your tokens and connected apps are revoked).</value>
   </data>
+  <data name="Account.RecoveryDone" xml:space="preserve">
+    <value>You have signed in since this recovery link was sent, so it no longer works. Sign in the way you usually do, or ask for a new link.</value>
+  </data>
   <data name="Account.FlowGone" xml:space="preserve">
     <value>This page isn't valid in this browser any more. Open the link from the email again.</value>
   </data>
@@ -492,10 +492,7 @@
     <value>Too many attempts from here. Try again in 15 minutes.</value>
   </data>
   <data name="Account.BadPassword" xml:space="preserve">
-    <value>The email or password isn't right.</value>
-  </data>
-  <data name="Account.Locked" xml:space="preserve">
-    <value>Too many failed attempts: this user is locked for a while. Try again later, or recover with a passkey by email.</value>
+    <value>The email or password isn't right. After several failed attempts a password stops working for a while: try again later, or ask for a recovery link by email.</value>
   </data>
   <data name="Account.NotInvited" xml:space="preserve">
     <value>There is no user here for {0}. Ask an administrator for an invitation.</value>

@@ -26,14 +26,17 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
         return ValueTask.CompletedTask;
     }
 
-    private const string UserColumns = "id, email, name, created_at, last_sign_in_at, invited_at, invited_by, disabled_at, language";
+    internal const string UserColumns = "id, email, name, created_at, last_sign_in_at, invited_at, invited_by, disabled_at, language";
 
-    private static UserRow MapUser(SqliteDataReader r) => new(r.GetString(0), r.GetText(1), r.GetText(2), r.GetTime(3), r.GetTimeOrNull(4))
+    private static UserRow MapUser(SqliteDataReader r) => MapUser(r, 0);
+
+    /// <summary>A user whose columns start at <paramref name="at"/>.</summary>
+    internal static UserRow MapUser(SqliteDataReader r, int at) => new(r.GetString(at + 0), r.GetText(at + 1), r.GetText(at + 2), r.GetTime(at + 3), r.GetTimeOrNull(at + 4))
     {
-        InvitedAt = r.GetTimeOrNull(5),
-        InvitedBy = r.IsDBNull(6) ? null : r.GetActor(6),
-        DisabledAt = r.GetTimeOrNull(7),
-        Language = r.GetText(8),
+        InvitedAt = r.GetTimeOrNull(at + 5),
+        InvitedBy = r.IsDBNull(at + 6) ? null : r.GetActor(at + 6),
+        DisabledAt = r.GetTimeOrNull(at + 7),
+        Language = r.GetText(at + 8),
     };
 
     public ValueTask<UserRow?> GetUserAsync(string id, CancellationToken ct) =>
@@ -71,20 +74,23 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
 
     public async ValueTask LockRoleManagersAsync(CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
 
-    private const string RoleGrantColumns = "user_id, role, source, created_at, granted_by, local_developer, site, subtree, types, locales, own_only";
+    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by, local_developer, site, subtree, types, locales, own_only";
 
-    private static UserGrantRow MapRoleGrant(SqliteDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetTime(3))
+    private static UserGrantRow MapRoleGrant(SqliteDataReader r) => MapRoleGrant(r, 0);
+
+    /// <summary>A grant whose columns start at <paramref name="at"/>.</summary>
+    internal static UserGrantRow MapRoleGrant(SqliteDataReader r, int at) =>
+        new(r.GetString(at + 0), r.GetString(at + 1), r.GetString(at + 2), r.GetTime(at + 3))
         {
-            GrantedBy = r.IsDBNull(4) ? null : r.GetActor(4),
-            LocalDeveloper = r.GetBoolean(5),
+            GrantedBy = r.IsDBNull(at + 4) ? null : r.GetActor(at + 4),
+            LocalDeveloper = r.GetBoolean(at + 5),
             Limits = new GrantLimits
             {
-                Site = r.GetText(6),
-                Subtree = r.GetUuid(7),
-                Types = r.IsDBNull(8) ? null : r.GetTexts(8),
-                Locales = r.IsDBNull(9) ? null : r.GetTexts(9),
-                OwnOnly = r.GetBoolean(10),
+                Site = r.GetText(at + 6),
+                Subtree = r.GetUuid(at + 7),
+                Types = r.IsDBNull(at + 8) ? null : r.GetTexts(at + 8),
+                Locales = r.IsDBNull(at + 9) ? null : r.GetTexts(at + 9),
+                OwnOnly = r.GetBoolean(at + 10),
             }.Normalized(),
         };
 

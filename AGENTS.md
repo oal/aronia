@@ -190,6 +190,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
   `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
+- An operation runs with the token, user and grants as they are once the request's body is here ([09](docs/spec/09-security.md#identity)): the executor
+  asks `TokenAuthenticator.CurrentAsync` itself, so what runs operations needn't. A surface that waits after signing its caller in (for a body, for a person)
+  and then does something else asks `OperationExecutor.CurrentAsync`, or signs them in again. What narrows an actor (`Actor.ConfinedTo`, say) is kept by it: a new
+  such property that depends on the grants is read again there. `HeldRequestTests` hold every surface.
+  An operation that changes what a user may do (sets their grants, disables or deletes them) implements `IChangesAccess` on its input, and the executor takes that user's
+  access lock exclusively with the actor's own, in id order: never lock it in a handler. Code outside the executor takes it before any other lock, as `UserAccounts`
+  does ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md), step 1).
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
   `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. The checks sit at

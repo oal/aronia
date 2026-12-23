@@ -918,10 +918,16 @@ public sealed partial class RemoteMcpTests
         {
             Assert.Equal(400, (await browser.PasswordSignInAsync("ola@example.com", "wrong password " + i, Ct)).Status);
         }
-        // Locked: even the right password is refused, until the lockout ends.
+        // Locked: even the right password is refused, until the lockout ends, as a wrong one or an unknown address is.
         var locked = await browser.PasswordSignInAsync("ola@example.com", "correct horse battery staple", Ct);
         Assert.Equal(400, locked.Status);
-        Assert.Contains("locked", browser.Html, StringComparison.Ordinal);
+        static string Said(string html) => Regex.Replace(html, "value=\"[^\"]*\"", "");
+        var refusal = Said(browser.Html!);
+        Assert.Contains("stops working for a while", refusal, StringComparison.Ordinal);
+        Assert.Equal(400, (await browser.PasswordSignInAsync("ola@example.com", "a wrong password", Ct)).Status);
+        Assert.Equal(refusal, Said(browser.Html!));
+        Assert.Equal(400, (await browser.PasswordSignInAsync("nobody@example.com", "a wrong password", Ct)).Status);
+        Assert.Equal(refusal.Replace("ola@example.com", "", StringComparison.Ordinal), Said(browser.Html!).Replace("nobody@example.com", "", StringComparison.Ordinal));
         host.Clock.Advance(TimeSpan.FromMinutes(16));
         (url, _, _) = AuthorizeUrl(setup);
         await browser.FollowAsync(url, cancellationToken: Ct);

@@ -96,8 +96,15 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
                 default:
                     // libvips picks the saver by extension.
                     var temp = outputPath + Extension(mediaType);
-                    upright.WriteToFile(temp, new VOption { { "keep", Keep } });
-                    File.Move(temp, outputPath, overwrite: true);
+                    try
+                    {
+                        upright.WriteToFile(temp, new VOption { { "keep", Keep } });
+                        File.Move(temp, outputPath, overwrite: true);
+                    }
+                    finally
+                    {
+                        File.Delete(temp);
+                    }
                     break;
             }
         }

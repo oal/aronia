@@ -72,6 +72,8 @@ internal sealed class AssistantEndpoints : IAroniaEndpoints
         var assistant = services.GetRequiredService<AssistantState>();
         var person = await PersonAsync(context, assistant, session: true).ConfigureAwait(false);
         var body = await AuthoringEndpoints.ReadBodyAsync(context, new AuthoringEndpoints.BodyLimit(assistant.Options.MaxRequestBytes, "Aronia:Assistant:MaxRequestBytes")).ConfigureAwait(false);
+        // The body can take its time: the turn is the person's as they may act now that it is here.
+        person = await PersonAsync(context, assistant, session: true).ConfigureAwait(false);
         var request = TurnRequest.Parse(body, assistant.Options);
         var turn = services.GetRequiredService<AssistantTurn>();
         var actor = turn.ActorFor(person);

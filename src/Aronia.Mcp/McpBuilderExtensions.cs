@@ -236,6 +236,7 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         const string scheme = "Bearer ";
         var header = context.Request.Headers.Authorization.ToString();
         var token = header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
+        var authenticator = context.RequestServices.GetRequiredService<TokenAuthenticator>();
         Actor actor;
         try
         {
@@ -249,7 +250,17 @@ internal sealed class McpEndpoints : IAroniaEndpoints
                 await ChallengeAsync(context, "invalid_token", "The token isn't one this server issued.").ConfigureAwait(false);
                 return;
             }
-            actor = await context.RequestServices.GetRequiredService<TokenAuthenticator>().AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false);
+            actor = await authenticator.AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false);
+            if (HttpMethods.IsPost(context.Request.Method))
+            {
+                // The whole message first (the SDK holds it in memory too, within the server's request limit), then the token
+                // again: a message acts with what its token gives once it has arrived. Free while the first answer is kept.
+                var body = new MemoryStream();
+                await context.Request.Body.CopyToAsync(body, context.RequestAborted).ConfigureAwait(false);
+                body.Position = 0;
+                context.Request.Body = body;
+                actor = await authenticator.AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false);
+            }
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated)
         {

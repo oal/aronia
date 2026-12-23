@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Mcp;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Users;
@@ -141,6 +142,240 @@ public sealed partial class RemoteMcpTests
         var (status, text) = await PostJsonAsync(http, new Uri(host.Address!, "/auth/passkeys/options"), new JsonObject { ["flow"] = flow, ["csrf"] = csrf }.ToJsonString());
         Assert.True(status == HttpStatusCode.BadRequest, text);
         Assert.Equal(passkeys, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+    }
+
+    [Fact]
+    public async Task A_recovery_link_stops_working_once_its_person_has_signed_in_as_usual()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using var laptop = new SignInBrowser();
+        await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        var recovery = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        var accounts = host.Services.GetRequiredService<UserAccounts>();
+        var (flow, binding) = await accounts.BeginFlowAsync(recovery.Query["?token=".Length..], Ct);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await PasskeySignInAsync(setup, laptop);
+
+        using var late = new SignInBrowser();
+        var refused = await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(recovery, cancellationToken: Ct));
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("You have signed in since", refused.Body, StringComparison.Ordinal);
+        // Nor does the page opened before go on.
+        Assert.Equal("signedIn", (await Assert.ThrowsAsync<UserAccountException>(() => accounts.CompleteFlowAsync(flow.Row.Id, binding, new NewCredential(null, "hash"), false, Ct))).Reason);
+
+        // One asked for afterwards works.
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        using var phone = new SignInBrowser();
+        await phone.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
+        Assert.Equal(2, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+    }
+
+    [Theory]
+    [InlineData("handed")]
+    [InlineData("emailed")]
+    [InlineData("queued")]
+    public async Task An_administrators_recovery_link_works_until_it_is_used(string how)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using var laptop = new SignInBrowser();
+        await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        Uri? link = null;
+        if (how == "handed")
+        {
+            link = new Uri((string)(await host.Authoring.PostConfirmed("users/ola@example.com/recover", new JsonObject { ["delivery"] = "link" })).Expect(HttpStatusCode.OK).Json["link"]!);
+        }
+        else
+        {
+            (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK);
+            if (how == "emailed")
+            {
+                await host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>().RunPendingAsync(Ct);
+                link = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+            }
+        }
+
+        // Someone signs in as usual meanwhile: with what the link is there to replace, perhaps.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await PasskeySignInAsync(setup, laptop);
+        if (how == "queued")
+        {
+            await host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>().RunPendingAsync(Ct);
+            link = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        }
+        // Or asks for a link of their own, which anyone can, and uses it.
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        using var tablet = new SignInBrowser();
+        await tablet.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        var asked = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        Assert.NotEqual(link, asked);
+
+        using var phone = new SignInBrowser();
+        await phone.RegisterPasskeyAsync(link!, cancellationToken: Ct);
+        Assert.Equal(1, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+        await Assert.ThrowsAsync<SignInBrowserException>(() => PasskeySignInAsync(setup, laptop));
+
+        // Used, it ends the rest, and itself.
+        foreach (var ended in new[] { link!, asked })
+        {
+            using var late = new SignInBrowser();
+            Assert.Equal(400, (await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(ended, cancellationToken: Ct))).Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("roles", true)]
+    [InlineData("disabled", true)]
+    [InlineData("invited", true)]
+    [InlineData("provider", true)]
+    [InlineData("recovered", true)]
+    [InlineData("a provider's sign-in with the same roles", false)]
+    [InlineData("a recovery beside the rest", false)]
+    public async Task What_changes_a_persons_access_waits_for_what_they_are_writing(string what, bool excludes)
+    {
+        const string Ola = "ola@example.com";
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var accounts = host.Services.GetRequiredService<UserAccounts>();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var signIn = new ExternalSignIn("test", "https://id.example.com", "ola", Ola, true, "Ola") { Roles = ["editor"] };
+        Func<Task> change;
+        if (what.Contains("provider", StringComparison.Ordinal))
+        {
+            await accounts.ExternalSignInAsync(signIn, Ct);
+            change = () => accounts.ExternalSignInAsync(what == "provider" ? signIn with { Roles = ["viewer"] } : signIn, Ct);
+        }
+        else
+        {
+            await InviteAsync(setup, Ola, "Ola", "editor");
+            if (what != "invited")
+            {
+                var (joining, joins) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, Ola), "invitation").Query["?token=".Length..], Ct);
+                await accounts.CompleteFlowAsync(joining.Row.Id, joins, new NewCredential(null, "hash"), false, Ct);
+            }
+            if (what.Contains("recover", StringComparison.Ordinal))
+            {
+                await RequestRecoveryAsync(setup, Ola);
+                var (flow, binding) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, Ola), "recovery").Query["?token=".Length..], Ct);
+                change = () => accounts.CompleteFlowAsync(flow.Row.Id, binding, new NewCredential(null, "another"), what == "recovered", Ct);
+            }
+            else
+            {
+                change = async () => (what switch
+                {
+                    "roles" => await host.Authoring.PutJson($"users/{Ola}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") }),
+                    "disabled" => await host.Authoring.PostJson($"users/{Ola}/disable"),
+                    _ => await host.Authoring.PostJson("users", new JsonObject { ["email"] = Ola, ["roles"] = new JsonArray("viewer") }),
+                }).Expect(what == "invited" ? HttpStatusCode.Created : HttpStatusCode.OK);
+            }
+        }
+
+        // What a write of theirs does first (OperationExecutor): it says it goes by their access, and reads it.
+        await using var writing = await storage.BeginAsync(Ct);
+        await writing.Identity.LockUserAccessAsync(Ola, exclusive: false, Ct);
+        await writing.Identity.GetGrantsAsync(Ola, Ct);
+        Task changing;
+        using (ExecutionContext.SuppressFlow())
+        {
+            changing = Task.Run(change, Ct);
+        }
+        if (Aronia.TestStorage.SqliteTestStorage.Selected)
+        {
+            // Nobody waits for a reader there: the write finds out when it comes to write, and starts over.
+            await changing.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            var failure = await Record.ExceptionAsync(async () => await writing.Identity.HitThrottleAsync("test", host.Clock.GetUtcNow(), TimeSpan.FromHours(1), Ct));
+            Assert.Equal(excludes, failure is not null && storage.IsTransient(failure));
+            return;
+        }
+        if (excludes)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => changing.WaitAsync(TimeSpan.FromMilliseconds(500), Ct));
+            await writing.CommitAsync(Ct);
+        }
+        await changing.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    }
+
+    /// <summary>Hashes nothing, and holds what it is asked to check until the test lets it go.</summary>
+    private sealed class HeldHashing : IPasswordHashing
+    {
+        public Func<string, Task> Checking { get; set; } = _ => Task.CompletedTask;
+
+        public string Hash(string userId, string password) => "hash of " + password;
+
+        public PasswordCheck Verify(string userId, string hash, string password)
+        {
+            Checking(password).Wait(TimeSpan.FromSeconds(20));
+            return hash == "hash of " + password ? PasswordCheck.Success : PasswordCheck.Failed;
+        }
+    }
+
+    [Fact]
+    public async Task Password_attempts_at_one_address_are_hashed_at_once_and_counted_one_by_one()
+    {
+        var hashing = new HeldHashing();
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Identity:Passwords"] = "true" }, configure: cms =>
+        {
+            cms.AddMcp();
+            cms.Services.AddSingleton<IPasswordHashing>(hashing);
+        });
+        var accounts = setup.Host.Services.GetRequiredService<UserAccounts>();
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        var (joining, joins) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation").Query["?token=".Length..], Ct);
+        await accounts.CompleteFlowAsync(joining.Row.Id, joins, new NewCredential(null, hashing.Hash("", "the right one")), false, Ct);
+
+        Task<string> TryAsync(string password) => Task.Run(async () =>
+        {
+            try
+            {
+                await accounts.PasswordSignInAsync("ola@example.com", password, null, Ct);
+                return "ok";
+            }
+            catch (UserAccountException refused)
+            {
+                return refused.Reason;
+            }
+        }, Ct);
+
+        // The right one is still being hashed while as many wrong ones as lock the account are, all at once, and counted.
+        var (all, release) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var inside = 0;
+        hashing.Checking = password =>
+        {
+            if (Interlocked.Increment(ref inside) == accounts.Options.LockoutAttempts + 1)
+            {
+                all.TrySetResult();
+            }
+            return password == "the right one" ? release.Task : all.Task;
+        };
+        var right = TryAsync("the right one");
+        var wrong = Enumerable.Range(0, accounts.Options.LockoutAttempts).Select(i => TryAsync($"wrong {i}")).ToList();
+        await all.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.All(await Task.WhenAll(wrong), answer => Assert.Equal("badPassword", answer));
+        release.SetResult();
+        Assert.Equal("badPassword", await right);
+
+        setup.Host.Clock.Advance(accounts.Options.LockoutDuration + TimeSpan.FromSeconds(1));
+        Assert.Equal("ok", await TryAsync("the right one"));
+    }
+
+    [Fact]
+    public async Task A_provider_that_answers_with_an_error_puts_none_of_its_words_on_the_page()
+    {
+        await using var setup = await StartAsync();
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("nb");
+        using var response = await http.GetAsync(new Uri(setup.Host.Address!, "/oauth/callback?error=access_denied&error_description=Call+this+number&state=x"), Ct);
+        var page = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Innloggingen hos identitetsleverandøren ble ikke fullført.", WebUtility.HtmlDecode(page), StringComparison.Ordinal);
+        Assert.DoesNotContain("Call this number", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("access_denied", page, StringComparison.Ordinal);
     }
 
     [Fact]
