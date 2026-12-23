@@ -89,6 +89,43 @@ public sealed class RichTextValidatorTests
     }
 
     [Fact]
+    public void Marks_from_the_preview_are_dropped_from_attributes_as_from_text()
+    {
+        var mark = Stega.Encode("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:en:title");
+        JsonObject Link(JsonObject attrs) => new()
+        {
+            ["type"] = "text", ["text"] = "x" + mark, ["marks"] = new JsonArray(new JsonObject { ["type"] = "link", ["attrs"] = attrs }),
+        };
+        var doc = new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "heading", ["attrs"] = new JsonObject { ["level"] = 2, ["id"] = "intro" + mark } },
+                new JsonObject { ["type"] = "codeBlock", ["attrs"] = new JsonObject { ["language"] = "cs" + mark } },
+                new JsonObject
+                {
+                    ["type"] = "paragraph",
+                    ["content"] = new JsonArray(
+                        Link(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" + mark, ["title"] = "Title" + mark }),
+                        Link(new JsonObject { ["kind"] = "external", ["href"] = "/a", ["title"] = mark }),
+                        Link(new JsonObject
+                        {
+                            ["kind"] = "internal", ["ref"] = "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", ["anchor"] = "top" + mark, ["query"] = mark + "?a=b", ["title"] = "Guide" + mark,
+                        })),
+                }),
+        };
+        Assert.Equal("""
+            [{"type":"heading","attrs":{"level":2,"id":"intro"}},{"type":"codeBlock","attrs":{"language":"cs"}},{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"kind":"external","href":"https://example.com/","title":"Title"}}]},{"type":"text","text":"x","marks":[{"type":"link","attrs":{"kind":"external","href":"/a"}}]},{"type":"text","text":"x","marks":[{"type":"link","attrs":{"kind":"internal","ref":{"id":"0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"},"anchor":"top","query":"a=b","title":"Guide"}}]}]}]
+            """, RichTextValidator.Validate("body", doc)["content"]!.ToJsonString());
+        // An address of nothing but a mark is no address.
+        Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(Link(new JsonObject { ["kind"] = "external", ["href"] = mark })) }),
+        }));
+    }
+
+    [Fact]
     public void A_refused_link_attribute_names_what_is_allowed()
     {
         var doc = JsonNode.Parse("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }, "target": "_blank" } } ] } ] } ] }""")!;

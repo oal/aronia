@@ -520,17 +520,21 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         }
     }
 
-    public async ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, long size, CancellationToken ct) =>
         await ListAsync($"""
-            UPDATE webhook_deliveries SET state = 'sending', attempts = attempts + 1, lease_until = $2
-            WHERE id IN (
+            WITH due AS (
                 SELECT d.id FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
                 WHERE ((d.state = 'pending' AND d.next_attempt_at <= $1) OR (d.state = 'sending' AND d.lease_until < $1)) AND w.enabled
                 ORDER BY d.next_attempt_at, d.id
                 LIMIT $3
-                FOR UPDATE OF d SKIP LOCKED)
+                FOR UPDATE OF d SKIP LOCKED),
+            sized AS (
+                SELECT id, octet_length(payload::text) AS size, sum(octet_length(payload::text)) OVER (ORDER BY next_attempt_at, id) AS total
+                FROM webhook_deliveries WHERE id IN (SELECT id FROM due))
+            UPDATE webhook_deliveries SET state = 'sending', attempts = attempts + 1, lease_until = $2
+            WHERE id IN (SELECT id FROM sized WHERE total <= $4 OR total = size)
             RETURNING {DeliveryColumns}
-            """, MapDelivery, ct, Sql.Time(now), Sql.Time(leaseUntil), Sql.Int(limit)).ConfigureAwait(false);
+            """, MapDelivery, ct, Sql.Time(now), Sql.Time(leaseUntil), Sql.Int(limit), Sql.Long(size)).ConfigureAwait(false);
 
     public async ValueTask<bool> CompleteDeliveryAsync(Guid id, int attempts, string state, int? status, string? response, string? error, DateTimeOffset nextAttemptAt,
         DateTimeOffset? deliveredAt, CancellationToken ct) =>

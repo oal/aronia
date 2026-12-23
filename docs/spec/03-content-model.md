@@ -107,7 +107,7 @@ level and under `sys`, beside `fields`, never inside it, so they can't collide w
 | `revision` | Authoring reads only: the part's draft revision, sent back as `baseRevision` |
 | `status` | `published`, `changed` (published, with a shared draft or changeset drafts) or `unpublished` |
 | `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part. `publishedAt` is when the part last published and `firstPublishedAt` when it first did, both the moment of that publish unless the entry came with an [original publish time](#original-publish-time) |
-| `title` | The display title: the text of the field marked `[Title]`. A type without one (typically a component type used as a shared component) is named by its first text field with a value that isn't blank, among the text fields that aren't retired and that every reader gets (no `[Visibility]`, no `[RequiresPermission]`), in the type's order; null when none has one (the admin then shows the entry as untitled). An asset type's other text fields never name it (it goes by its file's name, below). Migration 0009 named the documents stored before this rule by the applied model. The generator suggests a `[Title]` for such a type (`ARN0037`, [04](04-schema.md)). The admin follows the same rule while a person types (tests/fixtures/titles holds both to it). A computed title isn't supported: the admin names entries from their fields as they are typed, which a `[Computed]` value can't follow. *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
+| `title` | The display title: the text of the field marked `[Title]`. A type without one (typically a component type used as a shared component) is named by its first text field with a value that isn't blank, among the text fields that aren't retired and that every reader gets (no `[Visibility]`, no `[RequiresPermission]`), in the type's order; null when none has one (the admin then shows the entry as untitled). An asset type's other text fields never name it (it goes by its file's name, below). The generator suggests a `[Title]` for such a type (`ARN0037`, [04](04-schema.md)). The admin follows the same rule while a person types (tests/fixtures/titles holds both to it). A computed title isn't supported: the admin names entries from their fields as they are typed, which a `[Computed]` value can't follow. *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
 | `parent`, `folder`, `path` | Placement |
 | `visibility` | *As built (M20-A):* who may read the entry on the Query API (`["public"]`, `["signedIn"]` or group names), drafted and published like placement, and `effectiveVisibility`, its effective visibility down the tree as requirements that must all hold ([09](09-security.md#visibility-m20)) |
 | `url`, `alternates` | Canonical URL and other locales' URLs (pages only) |
@@ -174,7 +174,9 @@ Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md
     lists the variants the entry has. A write routes each field to the part that holds it, so one patch can change
     both parts.
   - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
-    locale with `from`). The locale must be one of the entry's site locales.
+    locale with `from`). The locale must be one of the entry's site locales. Copying sets the fields: a field the actor
+    doesn't have the permission to set, and one nobody can (computed, retired), isn't copied, at any depth, and stays as a
+    new variant has it. A `fieldNotCopied` warning names each field that lost a value for want of a permission.
   - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
     parts) and field revisions compare across parts. A changeset's view has its own: its draft's, or the published view's
     for a part it doesn't draft ([06](06-api.md#concurrency-and-idempotency)).
@@ -313,10 +315,10 @@ another publish rebasing its drafts (a field the publish set to the draft's valu
 rewriting them; nobody becomes an author by it. Direct writes to the shared state publishing applies for an entry in
 an approved changeset (its lifecycle, published base versions, own or effective visibility, placement/drafted place, or
 a parent's route and visibility) drop the approval the same way, including descendants reached by a cascade. A
-checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
+checkpoint (`drafts.checkpoint`) writes no content, meets no edit lease and drops nothing. An approval counts
 for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
 approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
-`changesets.approve`, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
+what approving it asks for every entry in it, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
 approval, and neither does an approval given with a token revoked since (revoking a session-bound token voids the
 approvals given with it, on purpose: the credential may have been stolen; signing out only expires it and voids nothing; see [09](09-security.md#approvals)). The review view counts approvals the same way (an approval is current only while a publish would count it), and shows `in_review` for an `approved` changeset none of whose approvals counts any more. Unscheduling returns a changeset to `approved` when an approval of its content still counts, else to `open`.
 **Authors** are everyone who wrote to the changeset (its drafts or structural changes), recorded once per actor in
@@ -550,6 +552,8 @@ comes due.
   (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
   confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
   `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
+  Its title and description are held to the same (`changesets.update`): they say what was scheduled, published or
+  abandoned.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
@@ -698,6 +702,13 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   pattern, so it has no URL and `resolve` never returns it. Content that pages reference and that should have its own
   URL, or be a reference target of its own (an author, a product, a downloadable report), belongs in an entry or page
   type, referenced with `Ref<T>`.
+- **Shared components in shared components.** A standalone component can hold others, where its fields allow them. Reads
+  expand them five levels deep, and at most 1,000 (or 4 000 000 characters of them) in one entry ([06](06-api.md#paging-selection-filtering)). In published content
+  **a shared component can't hold itself**, directly or through others, in any locale: publishing refuses it
+  (`validation`/`fieldInvalid`, naming the field that leads back to it). It is checked against the whole future
+  published state, so two changesets that are each fine alone can't make a circle together, scheduled ones included. A
+  draft may hold one until it is published. Content published before this rule is still served, to the same depth, and is
+  refused when one of its components is published again with the circle in it.
 - **A components list holds components only.** To place an entry in one (an article among a page's sections), give
   the list a component that references it, such as a teaser with a `Ref<Article>` and the fields that frame it
   (a heading, a layout); the reference index sees it like any other reference.
@@ -755,11 +766,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
   ([09](09-security.md#visibility-m20)). It is checked both ways: publishing the referrer, and narrowing a target that
   live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
-  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
+  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)). A step that makes
+  a reference required (or a retired field holding one writable again) lists the published entries whose reference
+  publishing would then refuse, judging the visibilities as the plan leaves them.
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
   a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
-  lists the published entries whose target isn't live, [04](04-schema.md#schema-migrations); the
+  lists the published entries whose required reference publishing would then refuse: its target isn't live, or has fewer readers
+  than the entry that holds it, [04](04-schema.md#schema-migrations); the
   index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L

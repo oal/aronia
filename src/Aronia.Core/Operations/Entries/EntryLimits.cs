@@ -109,14 +109,16 @@ internal static class EntryLimits
             return;
         }
         var places = new List<EntryPlace>();
+        var reads = new ChainReads(ctx);
+        await PrefetchAsync(ctx, outcomes, reads, ct).ConfigureAwait(false);
         foreach (var outcome in outcomes)
         {
-            var after = await PlaceAsync(ctx, outcome.After, [null], ct).ConfigureAwait(false);
+            var after = await PlaceAsync(ctx, outcome.After, [null], ct, reads).ConfigureAwait(false);
             if (outcome.Before.CurrentParent != outcome.After.CurrentParent || outcome.Plan.Move is not null)
             {
                 after = after with
                 {
-                    Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct).ConfigureAwait(false) : [],
+                    Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct, reads: reads).ConfigureAwait(false) : [],
                 };
             }
             places.Add(after);
@@ -137,7 +139,7 @@ internal static class EntryLimits
             return;
         }
         var chain = new List<Guid> { entry };
-        if ((type.Route?.IsTree == true ? parent : await AnchorAsync(ctx, type, site, values, layer, ct).ConfigureAwait(false)) is { } up)
+        if ((type.Route?.IsTree == true ? parent : await AnchorAsync(ctx, type, site, values, layer, new ChainReads(ctx), ct).ConfigureAwait(false)) is { } up)
         {
             chain.AddRange(await ChainAsync(ctx, up, layer, ct).ConfigureAwait(false));
         }
@@ -196,15 +198,64 @@ internal static class EntryLimits
 
     private static bool Deletes(EntryOutcome outcome) => outcome.Plan.Lifecycle == "deleted";
 
-    /// <summary>The places a publish is judged at: every entry where it leaves it, a moved page where it was, and the entries it deletes.</summary>
-    public static async ValueTask<PublishPlaces> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <summary>Whether a publish changes nothing its actor is asked about: an entry with nothing to publish, or whose routes alone are computed again.</summary>
+    private static bool Unasked(EntryPlan plan) =>
+        plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null);
+
+    /// <summary>
+    /// Reads the chains <see cref="PublishPlacesAsync"/> and <see cref="RequireWideningAsync"/> follow for all of these entries at once. One it doesn't foresee is
+    /// still read when it is followed.
+    /// </summary>
+    public static async ValueTask PrefetchAsync(OperationContext ctx, IEnumerable<EntryOutcome> outcomes, ChainReads reads, CancellationToken ct)
     {
+        var starts = new List<(Guid, Guid?)>();
+        foreach (var outcome in outcomes.Where(o => !Unasked(o.Plan)))
+        {
+            var (before, after) = (outcome.Before, outcome.After);
+            if (await UpAsync(ctx, after, reads, ct).ConfigureAwait(false) is { } up)
+            {
+                starts.Add((up, after.Layer));
+            }
+            if (PublishedAnchor(ctx, before) is { } from)
+            {
+                starts.Add((from, null));
+            }
+            if (outcome.Plan.Move is not null || before.CurrentParent != after.CurrentParent)
+            {
+                starts.Add((before.Entry.Id, null));
+            }
+        }
+        await reads.PrefetchAsync(starts, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The entry a page's route reference names as it is published (an article's category); null when it has none, or was never published.</summary>
+    private static Guid? PublishedAnchor(OperationContext ctx, LoadedEntry before)
+    {
+        if (before.Type.Route?.Reference is not { } reference || before.Invariant.Part.FirstPublishedAt is null)
+        {
+            return null;
+        }
+        var siteLocale = before.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null;
+        return RefId(Publishing.PublishedValues(before, siteLocale ?? Storage.PartRow.Invariant)[reference.Field!]);
+    }
+
+    /// <summary>
+    /// The places a publish is judged at: every entry where it leaves it, a moved page where it was, and the entries it deletes. The chains are read for all
+    /// of them at once, unless <paramref name="reads"/> has them already.
+    /// </summary>
+    public static async ValueTask<PublishPlaces> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct, ChainReads? reads = null)
+    {
+        if (reads is null)
+        {
+            reads = new ChainReads(ctx);
+            await PrefetchAsync(ctx, outcomes, reads, ct).ConfigureAwait(false);
+        }
         var places = new List<EntryPlace>();
         var deleted = new List<EntryPlace>();
         foreach (var outcome in outcomes)
         {
             var plan = outcome.Plan;
-            if (plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null))
+            if (Unasked(plan))
             {
                 continue;
             }
@@ -214,28 +265,23 @@ internal static class EntryLimits
                 locales.Add(null);
             }
             locales = [.. locales.Distinct()];
-            var after = await PlaceAsync(ctx, outcome.After, locales, ct).ConfigureAwait(false);
-            if (outcome.Before.Type.Route?.Reference is { } reference && outcome.Before.Invariant.Part.FirstPublishedAt is not null)
+            var after = await PlaceAsync(ctx, outcome.After, locales, ct, reads).ConfigureAwait(false);
+            if (PublishedAnchor(ctx, outcome.Before) is { } from && from != await UpAsync(ctx, outcome.After, reads, ct).ConfigureAwait(false))
             {
                 // A publish that changes the reference a route hangs from (an article's category) moves the entry: judged
                 // where it is published too (M21-B's verification; a move is checked at both ends).
-                var siteLocale = outcome.Before.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null;
-                var was = RefId(Publishing.PublishedValues(outcome.Before, siteLocale ?? Storage.PartRow.Invariant)[reference.Field!]);
-                if (was is { } from && from != await UpAsync(ctx, outcome.After, ct).ConfigureAwait(false))
-                {
-                    var before = outcome.Before;
-                    places.Add(new EntryPlace(before.Entry.Id, before.Entry.SiteId, before.Type.Key, locales, before.Entry.CreatedBy.Id,
-                        [before.Entry.Id, .. await ChainAsync(ctx, from, null, ct).ConfigureAwait(false)]));
-                }
+                var before = outcome.Before;
+                places.Add(new EntryPlace(before.Entry.Id, before.Entry.SiteId, before.Type.Key, locales, before.Entry.CreatedBy.Id,
+                    [before.Entry.Id, .. await ChainAsync(ctx, from, null, ct, reads: reads).ConfigureAwait(false)]));
             }
             if (outcome.Before.CurrentParent != outcome.After.CurrentParent || plan.Move is not null)
             {
                 // A move is judged where the page was, and under its new parent (that parent's chain: the root of a
                 // granted subtree doesn't take its grant along).
-                places.Add(await OriginAsync(ctx, outcome.Before, locales, ct).ConfigureAwait(false));
+                places.Add(await OriginAsync(ctx, outcome.Before, locales, reads, ct).ConfigureAwait(false));
                 after = after with
                 {
-                    Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct).ConfigureAwait(false) : [],
+                    Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct, reads: reads).ConfigureAwait(false) : [],
                 };
             }
             places.Add(after);
@@ -252,28 +298,14 @@ internal static class EntryLimits
     /// (the loader puts the move in its placement), so the origin is the page as the shared draft has it (its published
     /// placement, else its drafted place), as a publish leaves it until then (M21-B's review).
     /// </summary>
-    private static async ValueTask<EntryPlace> OriginAsync(OperationContext ctx, LoadedEntry before, IReadOnlyList<string?> locales, CancellationToken ct)
+    private static async ValueTask<EntryPlace> OriginAsync(OperationContext ctx, LoadedEntry before, IReadOnlyList<string?> locales, ChainReads reads, CancellationToken ct)
     {
-        if (!before.Moved || before.Layer is null)
-        {
-            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
-        }
-        if (before.Entry.CreatedIn is not null)
-        {
-            // Created in this changeset: it has no place outside it, so where the changeset puts it is all there is.
-            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
-        }
-        LoadedEntry shared;
-        try
-        {
-            shared = await EntryLoader.LoadAsync(ctx, new EntryRef(before.Entry.Id), lockEntry: false, ct, includeDeleted: true, layer: null).ConfigureAwait(false);
-        }
-        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
-        {
-            // An entry of a site the actor doesn't read: its site alone refuses it, wherever it is.
-            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
-        }
-        return await PlaceAsync(ctx, shared, locales, ct).ConfigureAwait(false);
+        // One created in this changeset has no place outside it, so where the changeset puts it is all there is. One of a site the
+        // actor doesn't read isn't found: its site alone refuses it, wherever it is.
+        var origin = before.Moved && before.Layer is not null && before.Entry.CreatedIn is null
+            ? await reads.FindAsync(before.Entry.Id, null, ct).ConfigureAwait(false) ?? before
+            : before;
+        return await PlaceAsync(ctx, origin, locales, ct, reads).ConfigureAwait(false);
     }
 
     /// <summary>The content permissions <see cref="RightsAsync"/> reports.</summary>
@@ -296,9 +328,10 @@ internal static class EntryLimits
             return null;
         }
         var chain = new List<Guid> { loaded.Entry.Id };
-        if (await UpAsync(ctx, loaded, ct).ConfigureAwait(false) is { } up)
+        var reads = new ChainReads(ctx);
+        if (await UpAsync(ctx, loaded, reads, ct).ConfigureAwait(false) is { } up)
         {
-            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, chains).ConfigureAwait(false));
+            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, chains, reads).ConfigureAwait(false));
         }
         var invariant = new EntryPlace(loaded.Entry.Id, loaded.Entry.SiteId, loaded.Type.Key, [null], loaded.Entry.CreatedBy.Id, chain);
         var variant = locale is not null && loaded.Type.HasVariants ? invariant with { Locales = [locale] } : invariant;
@@ -317,12 +350,13 @@ internal static class EntryLimits
     }
 
     /// <summary>Where an entry is, as the layer it was loaded in has it, for the locales an operation touches.</summary>
-    public static async ValueTask<EntryPlace> PlaceAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string?> locales, CancellationToken ct)
+    public static async ValueTask<EntryPlace> PlaceAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string?> locales, CancellationToken ct, ChainReads? reads = null)
     {
+        reads ??= new ChainReads(ctx);
         var chain = new List<Guid> { loaded.Entry.Id };
-        if (await UpAsync(ctx, loaded, ct).ConfigureAwait(false) is { } up)
+        if (await UpAsync(ctx, loaded, reads, ct).ConfigureAwait(false) is { } up)
         {
-            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct).ConfigureAwait(false));
+            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, reads: reads).ConfigureAwait(false));
         }
         return new EntryPlace(loaded.Entry.Id, loaded.Entry.SiteId, loaded.Type.Key, locales, loaded.Entry.CreatedBy.Id, chain);
     }
@@ -338,6 +372,7 @@ internal static class EntryLimits
         var loaded = new Dictionary<Guid, LoadedEntry?>();
         var ups = new Dictionary<Guid, Guid?>();
         var mounts = new Dictionary<(string Site, string Type), Guid?>();
+        var reads = new ChainReads(ctx);
         var next = entries.ToHashSet();
         for (var depth = 0; next.Count > 0 && depth < MaxDepth; depth++)
         {
@@ -365,11 +400,11 @@ internal static class EntryLimits
             {
                 if (entry.Type.Route is { Mount: { } mount, IsTree: false } && entry.Entry.SiteId is { } site && !mounts.ContainsKey((site, entry.Type.Key)))
                 {
-                    mounts[(site, entry.Type.Key)] = await AnchorAsync(ctx, entry.Type, site, [], null, ct).ConfigureAwait(false);
+                    mounts[(site, entry.Type.Key)] = await AnchorAsync(ctx, entry.Type, site, [], null, reads, ct).ConfigureAwait(false);
                 }
                 var up = entry.Type.Route is { Mount: not null, IsTree: false }
                     ? entry.Entry.SiteId is { } at ? mounts[(at, entry.Type.Key)] : null
-                    : await UpAsync(ctx, entry, ct).ConfigureAwait(false);
+                    : await UpAsync(ctx, entry, reads, ct).ConfigureAwait(false);
                 ups[entry.Entry.Id] = up;
                 if (entry.Type.Route?.IsTree == true && entry.Placement is { } placement)
                 {
@@ -411,8 +446,9 @@ internal static class EntryLimits
     /// referenced entry. An entry that can't be read in the layer ends the chain.
     /// </summary>
     public static async ValueTask<IReadOnlyList<Guid>> ChainAsync(OperationContext ctx, Guid start, Guid? layer, CancellationToken ct,
-        Dictionary<Guid, IReadOnlyList<Guid>>? known = null)
+        Dictionary<Guid, IReadOnlyList<Guid>>? known = null, ChainReads? reads = null)
     {
+        reads ??= new ChainReads(ctx);
         if (known is not null && known.TryGetValue(start, out var cached))
         {
             return cached;
@@ -428,16 +464,11 @@ internal static class EntryLimits
                 break;
             }
             chain.Add(id);
-            LoadedEntry loaded;
-            try
-            {
-                loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: layer).ConfigureAwait(false);
-            }
-            catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Unavailable)
+            if (await reads.FindAsync(id, layer, ct).ConfigureAwait(false) is not { } loaded)
             {
                 break;
             }
-            next = await UpAsync(ctx, loaded, ct).ConfigureAwait(false);
+            next = await UpAsync(ctx, loaded, reads, ct).ConfigureAwait(false);
         }
         if (known is not null)
         {
@@ -451,7 +482,7 @@ internal static class EntryLimits
     }
 
     /// <summary>What an entry's route hangs under in its layer (null for a root page, or an entry without an anchored route).</summary>
-    private static async ValueTask<Guid?> UpAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct)
+    public static async ValueTask<Guid?> UpAsync(OperationContext ctx, LoadedEntry loaded, ChainReads reads, CancellationToken ct)
     {
         if (loaded.Type.Route is not { } route)
         {
@@ -462,30 +493,20 @@ internal static class EntryLimits
             return loaded.CurrentParent;
         }
         var locale = loaded.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null;
-        return await AnchorAsync(ctx, loaded.Type, loaded.Entry.SiteId, loaded.CurrentFields(locale), loaded.Layer, ct).ConfigureAwait(false);
+        return await AnchorAsync(ctx, loaded.Type, loaded.Entry.SiteId, loaded.CurrentFields(locale), loaded.Layer, reads, ct).ConfigureAwait(false);
     }
 
     /// <summary>The entry an anchored route hangs under: a mount's page (its site settings' field, in the layer), or the entry its route reference names.</summary>
-    private static async ValueTask<Guid?> AnchorAsync(OperationContext ctx, ContentTypeSchema type, string? site, JsonObject values, Guid? layer, CancellationToken ct)
+    private static async ValueTask<Guid?> AnchorAsync(OperationContext ctx, ContentTypeSchema type, string? site, JsonObject values, Guid? layer, ChainReads reads, CancellationToken ct)
     {
         if (type.Route?.Reference is { } reference)
         {
             return RefId(values[reference.Field!]);
         }
-        if (type.Route?.Mount is not { } mount || site is null ||
-            await ctx.Content.FindSingletonAsync(mount.SettingsType!, site, "", ct).ConfigureAwait(false) is not { } settings)
-        {
-            return null;
-        }
-        try
-        {
-            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(settings), lockEntry: false, ct, layer: layer).ConfigureAwait(false);
-            return RefId(loaded.CurrentFields(ctx.Schema.FindSite(site)?.DefaultLocale)[mount.Field!]);
-        }
-        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
-        {
-            return null;
-        }
+        return type.Route?.Mount is { } mount && site is not null &&
+            await reads.FindSettingsAsync(mount.SettingsType!, site, layer, ct).ConfigureAwait(false) is { } settings
+            ? RefId(settings.CurrentFields(ctx.Schema.FindSite(site)?.DefaultLocale)[mount.Field!])
+            : null;
     }
 
     private static Guid? RefId(JsonNode? value) =>

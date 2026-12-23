@@ -20,10 +20,11 @@ internal static class ChangesetPublishing
     /// <summary>
     /// The plan of every entry a changeset changes, in entry id order (the order entries are locked in). With
     /// <paramref name="over"/>, entries are read as that future state has them published, and each draft gets the
-    /// conflict markers publishing that state would give it.
+    /// conflict markers publishing that state would give it. With <paramref name="read"/>, the entries are loaded from
+    /// what was read already.
     /// </summary>
     public static async ValueTask<List<EntryPlan>> LoadPlansAsync(OperationContext ctx, ChangesetRow changeset, FutureState? over, bool lockEntries, CancellationToken ct,
-        IReadOnlyList<Guid>? entries = null)
+        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null)
     {
         // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
         var ids = entries ?? (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
@@ -32,9 +33,9 @@ internal static class ChangesetPublishing
             await ctx.Content.LockEntriesAsync(ids, ct).ConfigureAwait(false);
         }
         // Every entry in a fixed number of statements, as loading each would read it (deleted ones included).
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = read ?? await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
-        var byEntry = inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
+        var byEntry = ids.Where(inputs.ContainsKey).SelectMany(id => inputs[id].Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
         {
@@ -232,7 +233,7 @@ internal static class ChangesetPublishing
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-        return Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
+        var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
             plan
                 ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
                 : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
@@ -246,6 +247,8 @@ internal static class ChangesetPublishing
                 ["changeset"] = new JsonObject { ["id"] = changeset.Id.ToString(), ["title"] = changeset.Title, ["kind"] = changeset.Kind, ["owner"] = OwnerJson(changeset.Owner), ["publishAt"] = changeset.PublishAt?.ToString("O", CultureInfo.InvariantCulture) },
                 ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason },
             });
+        // It repeats the problem, so who may read it is the problem's too.
+        return problem.EntrySite is { } site ? Routing.InSite(site, refusal) : refusal;
     }
 
     /// <summary>

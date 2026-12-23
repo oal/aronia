@@ -2,7 +2,7 @@ namespace Aronia.Sqlite;
 
 /// <summary>
 /// A stored document's <c>head</c>: the document with its fields cut to an asset's <c>blob</c> and <c>alt</c> (null where it has
-/// none), which is what a reference's stub shows. The stored tables generate it (migration 0008); titles, URLs, dates and parents
+/// none), which is what a reference's stub shows. The stored tables generate it; titles, URLs, dates and parents
 /// are read from it, as reading them from <c>doc</c> parses the whole document each time.
 /// </summary>
 internal static class DocumentHead

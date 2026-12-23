@@ -12,6 +12,7 @@ import { describeProblem } from "../../api.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, Notice, RelativeTime, TextAreaField, type Tone } from "../../components/ui.js";
 import { useDocumentTitle, useI18n, type I18n } from "../../i18n/i18n.js";
+import { RUN_INTENT_KEY } from "../../model/intents.js";
 import { actorName } from "../../model/review.js";
 import { stepUpWithResume } from "../ChangesetReview.js";
 import { JsonText, NoTabAccess } from "./System.js";
@@ -51,7 +52,6 @@ interface RunIntent {
   at: number;
 }
 
-const INTENT_KEY = "aronia:job-intent";
 const INTENT_LIFETIME_MS = 15 * 60_000;
 
 function newNonce(): string {
@@ -63,7 +63,7 @@ function newNonce(): string {
 export function saveRunIntent(job: string, input: string, now: number = Date.now()): RunIntent {
   const intent: RunIntent = { job, input, nonce: newNonce(), at: now };
   try {
-    sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
+    sessionStorage.setItem(RUN_INTENT_KEY, JSON.stringify(intent));
   } catch {
     // Without storage the person runs it again by hand after stepping up.
   }
@@ -74,8 +74,8 @@ export function saveRunIntent(job: string, input: string, now: number = Date.now
 export function takeRunIntent(nonce: string, now: number = Date.now()): RunIntent | null {
   let stored: unknown = null;
   try {
-    const text = sessionStorage.getItem(INTENT_KEY);
-    sessionStorage.removeItem(INTENT_KEY);
+    const text = sessionStorage.getItem(RUN_INTENT_KEY);
+    sessionStorage.removeItem(RUN_INTENT_KEY);
     stored = text ? JSON.parse(text) : null;
   } catch {
     return null;

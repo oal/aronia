@@ -96,7 +96,7 @@ internal static class PlanExport
             {
                 // The file goes beside the plan (when the asset is published, so the Query API serves it).
                 var name = (string?)blob["name"] ?? "file";
-                var file = $"files/{sha[..8]}-{name}";
+                var file = $"files/{sha[..8]}-{LocalName(name)}";
                 if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct).ConfigureAwait(false))
                 {
                     create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
@@ -227,6 +227,10 @@ internal static class PlanExport
 
     /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, the reference nodes in their values, and the schema.</summary>
     internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+
+    /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
+    internal static string LocalName(string name) =>
+        string.Concat(name.Select(c => c is '/' or '\\' or ':' || char.IsControl(c) ? '-' : c)) is { Length: > 0 } safe ? safe : "file";
 
     /// <summary>
     /// Saves a published asset's file from the Query API (no token needed); false when it isn't served. A file that stops coming

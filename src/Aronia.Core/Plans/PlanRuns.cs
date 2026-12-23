@@ -146,7 +146,7 @@ internal static class PlanRuns
     }
 
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
-        new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run), Migration = migration };
+        new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run.Actor, run), Migration = migration };
 
     /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each

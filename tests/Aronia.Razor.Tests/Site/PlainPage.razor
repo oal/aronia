@@ -5,3 +5,50 @@
 {
     <form method="post" action="/contact"><AntiforgeryToken /></form>
 }
+@if (_found is { } found)
+{
+    <p>@found results</p>
+}
+@if (_read is { } read)
+{
+    <p id="read">@read</p>
+}
+
+@code {
+    private int? _found;
+    private string? _read;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Entry.Heading == "Search")
+        {
+            _found = (await Site.Search<Story>("jam").ToPageAsync()).Items.Count;
+        }
+        if (Request.HttpContext.Request.Query["read"] is { Count: > 0 } reads)
+        {
+            var ids = reads.OfType<string>().Select(Guid.Parse).ToList();
+            var failed = Request.HttpContext.Request.Headers["X-Fail-Read"].FirstOrDefault();
+            CancellationToken TokenFor(Guid id) => failed is not null && (failed == "all" || failed == id.ToString()) ? new CancellationToken(canceled: true) : default;
+            try
+            {
+                if (ids.Count == 1)
+                {
+                    _read = (await Site.EntryAsync<Person>(ids[0], cancellationToken: TokenFor(ids[0])))?.Entry.Name ?? "none";
+                }
+                else
+                {
+                    var entries = await Task.WhenAll(ids.Select(id => Site.EntryAsync<Person>(id, cancellationToken: TokenFor(id))));
+                    _read = string.Join(", ", entries.Select(e => e?.Entry.Name ?? "none"));
+                }
+            }
+            catch (Aronia.Problems.ProblemException)
+            {
+                _read = "restricted";
+            }
+            catch (Exception)
+            {
+                _read = "unavailable";
+            }
+        }
+    }
+}

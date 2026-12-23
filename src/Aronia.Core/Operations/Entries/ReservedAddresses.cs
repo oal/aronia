@@ -110,10 +110,10 @@ public static class ReservedAddresses
         {
             extensions["sharedHostName"] = name;
         }
-        return Fail.Validation(ValidationReason.AddressReserved, "The address is reserved",
+        return Routing.InSite(route.SiteId, Fail.Validation(ValidationReason.AddressReserved, "The address is reserved",
             $"{cause ?? $"'{entry}' would be at"} '{route.Path}' in '{route.SiteId}' ({route.Locale}), {why}.",
             frontEnd ? "Choose another address." : "Choose another address, or give the CMS a host name of its own (Aronia:Admin:Origin and Aronia:Identity:Issuer).",
             [new ProblemError(pointer, "addressReserved", $"'{route.Path}' is reserved") { Entry = entry, Locale = pointer == "/fields/slug" ? route.Locale : null }],
-            extensions: extensions);
+            extensions: extensions));
     }
 }

@@ -69,6 +69,15 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         {
             throw Fail.NotFound(NotFoundReason.Component, $"The entry has no component with the key '{op.Key}'.", "Read the entry and use a key it returns.");
         }
+        if (component["ref"] is JsonValue left && Guid.TryParse(left.ToString(), out var stored) && ctx.Schema.FindType((string?)component["type"] ?? "") is { } type)
+        {
+            // Left as stored: the entry has more shared components, or more in them, than a read expands. This one is read by itself.
+            var load = EntryLoader.StubLoader(ctx, loaded.Entry.SiteId, locale ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId));
+            var entry = (await load([stored], [stored], ct).ConfigureAwait(false)).GetValueOrDefault(stored);
+            component.Remove("ref");
+            component["sys"] = new JsonObject { ["ref"] = stored.ToString() };
+            component["fields"] = entry?.Fields is { } published ? type.Upgrade(published) : null;
+        }
         if (component["sys"]?["ref"] is not JsonValue reference || !Guid.TryParse(reference.ToString(), out var shared))
         {
             throw Fail.Usage(UsageReason.NotSupported, $"The component '{op.Key}' is embedded already.", "Use components.extract to share it instead.");

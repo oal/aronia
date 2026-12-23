@@ -20,7 +20,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
 
     public static long Version(SqliteDb db) => db.Number("PRAGMA user_version");
 
-    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded (<see cref="NewerDatabase"/>), before anything in it is changed.</summary>
+    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded or is from before the baseline (<see cref="NewerDatabase"/>), before anything in it is changed.</summary>
     public void Check(SqliteDb db)
     {
         if (!IsEmpty(db) && db.Number("PRAGMA application_id") != ApplicationId)
@@ -31,6 +31,10 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         {
             var copy = _copies.Before(version, Latest) is { } before ? $"the copy from before the upgrade ('{before.Path}') or a backup" : "a backup from before the upgrade";
             newer.Check(path, [Number(version)], Number(Latest), copy);
+        }
+        if (Version(db) is > 0 and var old && old < migrations[0].Version)
+        {
+            throw NewerDatabase.TooOld(path, Number(old), Number(migrations[0].Version));
         }
     }
 

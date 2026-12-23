@@ -269,7 +269,7 @@ internal static partial class EntryLoader
         if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
             || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false)))
             // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
-            || !ctx.Actor.ReadsSite(entry.SiteId))
+            || !(ctx.ReadsEverySite || ctx.Actor.ReadsSite(entry.SiteId)))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
         }
@@ -497,7 +497,7 @@ internal static partial class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = json.Length };
             }
             else
             {
@@ -638,20 +638,22 @@ internal static partial class EntryLoader
     internal static HashSet<string> SummaryKeys(ContentSchema schema) =>
         [.. from type in schema.Types
             from field in type.Fields
+            let mounts = schema.Types.Any(t => t.Route?.Mount is { } mount && mount.SettingsType == type.Key && mount.Field == field.Key)
             where type.TitleFields.Contains(field.Key) // Title
                 || field.Kind == FieldKind.Blob // an asset's file, whose name its title may be
                 || field.Key == type.Route?.Reference?.Field // the anchor a content hash and grant limits go by
+                || mounts // the page a mount hangs under, which grant limits go by too
             from key in field.VersionKeys
             select key];
 
     /// <summary>
     /// An entry's title as a layer has it, in the locale it is summarised in, or null when it isn't the actor's to read there: it was
-    /// created in another changeset, or a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21).
+    /// created in another changeset, a grant's site limit leaves its site out (docs/spec/09-security.md#grant-limits-m21), or the actor reads no content.
     /// </summary>
     public static string? TitleIn(OperationContext ctx, EntryInputs input, Guid? layer)
     {
         var entry = input.Entry;
-        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
+        if (ctx.Schema.FindType(entry.Type) is not { } type || (entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId) || !ctx.Actor.ReadsContent)
         {
             return null;
         }

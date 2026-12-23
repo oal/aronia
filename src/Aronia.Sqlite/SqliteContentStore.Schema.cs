@@ -41,7 +41,12 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM entries e CROSS JOIN drafts d ON d.entry_id = e.id WHERE e.type = $1 AND d.data -> $2 IS NOT NULL)
             """, r => r.GetBoolean(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false))[0];
 
-    public ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct) =>
+    public ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct, Guid? entry = null) =>
+        entry is { } id ? ExistsAsync(
+            """
+            EXISTS (SELECT 1 FROM versions WHERE entry_id = $1 AND stored_path_exists(data, $2))
+                OR EXISTS (SELECT 1 FROM drafts WHERE entry_id = $1 AND stored_path_exists(data, $2))
+            """, ct, Sql.Uuid(id), Sql.Text(jsonPath)) :
         ExistsAsync(
             """
             EXISTS (SELECT 1 FROM entries e CROSS JOIN versions v ON v.entry_id = e.id WHERE e.type = $1 AND stored_path_exists(v.data, $2))
@@ -197,6 +202,25 @@ internal sealed partial class SqliteContentStore
             "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
             r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
+    /// <summary>
+    /// The stored type, own visibility and placement parent of these entries and every placed ancestor, one lookup per row,
+    /// carrying the type and visibility along so no table is scanned for the rows of the chain.
+    /// </summary>
+    internal const string VisibilitySourcesSql =
+        """
+        WITH RECURSIVE chain (id, type, visibility, parent_id) AS (
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.id IN (SELECT value FROM json_each($1))
+            UNION
+            SELECT e.id, e.type, e.visibility, p.parent_id FROM chain c JOIN entries e ON e.id = c.parent_id LEFT JOIN placements p ON p.entry_id = e.id
+        )
+        SELECT id, type, visibility, parent_id FROM chain
+        """;
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync(
+            VisibilitySourcesSql,
+            r => (r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetUuid(3)), ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {
         // Read by type at commit, when the entries have the new one.
@@ -218,16 +242,17 @@ internal sealed partial class SqliteContentStore
         }
     }
 
-    public async ValueTask PruneFieldAsync(string type, string key, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> PruneFieldAsync(string type, string key, CancellationToken ct)
     {
         TouchFindKeyTreeTypes([type]);
-        await WriteAsync(
+        var pruned = await ListAsync(
             """
             UPDATE drafts SET data = json_remove(data, $3), changed_fields = (SELECT json_group_array(f.value ORDER BY f.key) FROM json_each(changed_fields) f WHERE f.value <> $2),
                    bases = json_remove(bases, $3), field_revisions = json_remove(field_revisions, $3)
             WHERE entry_id IN (SELECT id FROM entries WHERE type = $1) AND (data -> $2 IS NOT NULL OR $2 IN (SELECT value FROM json_each(changed_fields)))
+            RETURNING entry_id
             """,
-            ct, Sql.Text(type), Sql.Text(key), Sql.Text($"$.\"{key}\"")).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Text(key), Sql.Text($"$.\"{key}\"")).ConfigureAwait(false);
         // Not LIKE, which ignores case here.
         await WriteAsync(
             """
@@ -235,9 +260,10 @@ internal sealed partial class SqliteContentStore
             AND (field_path = $2 OR substr(field_path, 1, length($2) + 1) IN ($2 || '.', $2 || '['))
             """,
             ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+        return pruned;
     }
 
-    public async ValueTask PruneTypeAsync(string type, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> PruneTypeAsync(string type, CancellationToken ct)
     {
         TouchFindKeyTreeTypes([type]);
         foreach (var sql in (string[])
@@ -245,10 +271,10 @@ internal sealed partial class SqliteContentStore
             "DELETE FROM published_documents WHERE type = $1",
             "DELETE FROM draft_documents WHERE type = $1",
             "DELETE FROM draft_routes WHERE entry_id IN (SELECT id FROM entries WHERE type = $1)",
-            "DELETE FROM drafts WHERE entry_id IN (SELECT id FROM entries WHERE type = $1)",
         ])
         {
             await WriteAsync(sql, ct, Sql.Text(type)).ConfigureAwait(false);
         }
+        return await ListAsync("DELETE FROM drafts WHERE entry_id IN (SELECT id FROM entries WHERE type = $1) RETURNING entry_id", r => r.GetGuid(0), ct, Sql.Text(type)).ConfigureAwait(false);
     }
 }

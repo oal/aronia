@@ -339,7 +339,7 @@ internal sealed class AroniaStartupService(AroniaInitializer initializer) : IHos
 
 /// <summary>
 /// Looks for another applied content model, on every host whatever its roles (<see cref="Aronia.Hosting.SchemaFollower"/>): another
-/// host may apply one while this one runs. It is a site-only host's one loop, which also waits for the database with it. It only
+/// host may apply one while this one runs. A site-only host waits for its database with it; its only other loop is the Razor page cache's, which only reads too. It only
 /// reads. A database only this process opens has no other host to follow.
 /// </summary>
 internal sealed partial class SchemaFollowService(

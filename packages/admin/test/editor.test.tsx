@@ -244,7 +244,7 @@ describe("the entry editor's form", () => {
     const fake = host({ read: () => entryBody(startFields(), 3, { rights: { variant: [], invariant: [] } }) });
     const heading = await open(fake);
     await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
-    expect((await screen.findByTestId("editor-outside-limits")).textContent).toContain("Outside the part you may change");
+    expect((await screen.findByTestId("editor-outside-limits")).textContent).toContain("Outside your editing scope");
     expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("readOnly", true);
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(false);
     expect(await axeViolations()).toEqual([]);

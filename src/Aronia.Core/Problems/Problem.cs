@@ -33,6 +33,12 @@ public sealed record Problem
     /// <summary>The entry type its fields are of, where one entry's fields are the problem: what finds the field's rules. Not on the wire.</summary>
     internal string? EntryType { get; init; }
 
+    /// <summary>
+    /// The site of the entry the problem is about, where publishing names one: an actor who doesn't read the site gets the problem
+    /// without what it says of the entry (<c>EntryLoader.Withhold</c>). Null for an entry of no site. Not on the wire.
+    /// </summary>
+    internal string? EntrySite { get; init; }
+
     /// <summary>The HTTP status: the code's (<see cref="ProblemCodeExtensions.HttpStatus"/>) unless a surface sets a more
     /// specific one (405 for a <c>usage</c> problem about the method).</summary>
     [JsonIgnore]
@@ -147,6 +153,12 @@ public sealed class ProblemException(Problem problem) : Exception(problem.Detail
     /// names it): what lets environment sync set one bad entry aside and publish the rest. Not on the wire.
     /// </summary>
     public Guid? Entry { get; init; }
+
+    /// <summary>
+    /// What the operation decided by changed while it ran, so it is rolled back and runs again from the start, as after a
+    /// deadlock; this is the answer only when that keeps happening. Not on the wire.
+    /// </summary>
+    internal bool RunAgain { get; init; }
 
     /// <summary>
     /// Planning an entry's routes raised it (<c>Routing.PlanAsync</c>): a path that is taken or reserved, or a value a URL

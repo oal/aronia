@@ -221,7 +221,7 @@ describe("the media library", () => {
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     await openLibrary(h);
     expect(url(finds(h)[0]!).searchParams.get("changeset")).toBe(CS);
-    expect(screen.getByText(/as the changeset you work in has them/)).toBeTruthy();
+    expect(screen.getByText(/Assets in the active changeset/)).toBeTruthy();
   });
 
   it("speaks Norwegian", async () => {
@@ -300,11 +300,11 @@ describe("uploads", () => {
     fireEvent.click(within(list).getByRole("button", { name: "Cancel uploading one.jpg" }));
     const stateOf = (name: string) => within(list).getAllByTestId("upload-item").find((i) => i.textContent?.includes(name))!.dataset["state"];
     expect(stateOf("one.jpg")).toBe("cancelled");
-    expect(screen.getByTestId("upload-announcer").textContent).toBe("1 upload cancelled.");
+    expect(screen.getByTestId("upload-announcer").textContent).toBe("1 upload canceled.");
     fireEvent.click(within(list).getByTestId("upload-cancel-all"));
     expect(names.map(stateOf)).toEqual(["cancelled", "cancelled", "cancelled", "cancelled"]);
     expect(within(list).queryByTestId("upload-cancel-all")).toBeNull();
-    expect(within(list).getAllByText("Cancelled")).toHaveLength(4);
+    expect(within(list).getAllByText("Canceled")).toHaveLength(4);
     expect(await axeViolations()).toEqual([]);
     // The host answers the uploads it had (the fake doesn't stop on an abort): still no asset, and the fourth never went.
     await act(async () => release());
@@ -417,8 +417,8 @@ describe("an asset's form", () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
     const marker = await screen.findByRole("slider", { name: "Focal point" });
-    expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the centre");
-    expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the centre.");
+    expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the center");
+    expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center.");
     expect(screen.getByTestId("blob-facts").textContent).toBe("image/jpeg · 1,600 × 1,067 · 240 KB");
     // The file field is labelled File, never by its key.
     expect(screen.getAllByText("File", { exact: true }).length).toBeGreaterThan(0);
@@ -440,7 +440,7 @@ describe("an asset's form", () => {
     fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "Home" });
     await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 50% from the left, 50% from the top."));
     fireEvent.click(screen.getByRole("button", { name: "Clear the focal point" }));
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the centre."));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center."));
     expect(await axeViolations()).toEqual([]);
   });
 

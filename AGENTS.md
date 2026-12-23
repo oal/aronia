@@ -190,7 +190,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the shared choke points (`EntryWrites.SaveDraftAsync`, creates, `entries.move`, `Publisher`, `ChangesetPublishing`,
   approvals, recorded deletes and restores, discards, forks, removing and abandoning); a new way to write, move, publish
   or decide on entries goes through one of them or calls `EntryLimits` itself, and does nothing for actors without a
-  limited grant (`EntryLimits.Unlimited`). A limited grant never gives a platform permission (`Permissions.Platform`).
+  limited grant (`EntryLimits.Unlimited`). A check over many entries reads their chains together (`ChainReads.PrefetchAsync`), never one by one. A limited grant never gives a platform permission (`Permissions.Platform`).
   The checks: `GrantLimitTests`, the matrix's limited actors, and the property suite's own-entries writer
   (`NoteModel.Foreign`) and subtree mover (`LimitedMove`). M21-B: the admin reads what the core says the actor may change per
   entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
@@ -269,6 +269,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- The link rule exists twice, on purpose: `Markdown.IsSafeHref` (core) and `isSafeHref` in `@aronia-cms/richtext`. A change to one is a
+  change to both and to `tests/fixtures/links/cases.json`, which both suites run (`LinkFixtureTests`, `richtext.test.ts`).
 - The entry editor (`packages/admin/src/editor`, M12-A): every field editor is registered in `builtins.ts` (`{ kind,
   format?, component, labelling }`), and the form looks each field up there; add an editor there, never a branch on a
   kind in `Form.tsx`. Editors hold no content rules: they send values as patches through the editor session (`set`,
@@ -312,7 +314,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `Assert.SkipWhen(SqliteTestStorage.Selected, "why, and where its counterpart is")`. If its rule holds on SQLite too, write the counterpart in `Aronia.Sqlite.Tests`.
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
-  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: Postgres' 0021), after which older versions refuse to start on the database
+  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: a setting of a Postgres function, say), numbered on from the baselines (Postgres' 0021, SQLite's 0009), after which older versions refuse to start on the database
     (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
     is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved, and when many pages of one parent are published; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
@@ -339,6 +341,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   older manifest (`SchemaPlanTests.PretendAppliedAsync`), with content stored the old way, then apply. Destructive
   steps need `allowDestructive` (and a confirm token from the dry run). Schema actions reshape storage under the
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
+  What a step finds stored is asked once the plan's entries are locked (`SchemaApplication.LockAsync`): draft writes don't take the publish lock (`SchemaConcurrentDraftTests`).
+  Entries made after that aren't in the plan's judgement: a step that removes stored values asks what it removed them from and throws `JudgeAgain`, which rolls back and
+  runs the operation again (`ProblemException.RunAgain`). A new step that drops something does the same, but only for what the analysis would then find
+  (`SchemaAnalysis.HoldsRemovedAsync`), never for a step that only reshapes: a host that goes on making entries would use up the four attempts.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
@@ -748,10 +754,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **Before every release, measure it on benchy** (`scripts/perf/release.sh <version>`; the `benchy` skill, `.claude/skills/benchy/SKILL.md`, says how and what
   counts as worse): `perf.sh` on a small old machine kept for that, compared with the release before. Commit `docs/perf/releases`; `nuget.yml` publishes no
   version without it, and tags the commit `v<version>` afterwards. `--try <commit>` measures a branch the same way.
-- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
-  with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
-  compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last
-  release's commit too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `v0.1.0-preview.19`, the last
+  release before the migrations were squashed into the baselines, so no earlier commit works as a starting point; before a
+  release, run it from the last release's tag too) into a git worktree under `artifacts/upgrade/`, fills a database with the old
   host and CLI (the seed, then content `upgrade.mjs` makes itself, since the seed's keys change between versions:
   `ownContent`; shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
@@ -834,6 +839,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with a site of their own (`Site/`); a project in this repository with Razor templates sets `AroniaRazorProject=true`, which
   references the package and its analyzer (`src/Aronia.Razor.Analyzers`, `ARN0034` and `ARN0035`, packed into `Aronia.Razor`; its
   tests are `SiteAnalyzerTests` in the generator tests).
+- The Razor page cache ([07](docs/spec/07-frontend.md#the-page-cache), [design](docs/plans/razor-page-cache.md); `PageCache`, `PageCacheFollower`; off unless
+  `Aronia:PageCache:Megabytes` is set): it keeps what `Cache-Control` lets any shared cache keep and has no rule about content. What a page reads must be in
+  `SiteReader.CacheTags`, and what a write changes in its event's tags, or a kept page goes stale. A page takes its ticket (`Begin`) before its first read. The follower
+  only reads (`IEventLog.ReadTagsAsync`, both providers), so it is a site-only host's second loop. `PageCacheTests` call `FollowAsync` after a publish.
 - `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
   model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
   `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in
@@ -852,7 +861,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`SitePages.ComponentAsync`) asks `On` itself. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
 - A site-only host (`Aronia:Roles=site`) writes nothing: `SchemaFollower` replaces migration and schema plans, and
-  `SchemaFollowService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
+  `SchemaFollowService` is its only loop, beside the page cache's follower where that is on (it only reads). A new background loop must not run there, and a startup task that readers need overrides
   `RunSiteOnlyAsync` without writing. Its database user may have `SELECT` alone: a read path that records something skips that there
   (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
   CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with
@@ -978,7 +987,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Approvals (M8-B2): the gate is `ChangesetReviews.EnsureApprovedAsync`, called from `ChangesetPublishing.PublishAsync`
   (every changeset publish: the operation, scheduled publishes, plans) and the schedule handler; direct publishes go
   through `ChangesetReviews.EnsureDirectAllowed` in `Publisher.RunAsync` (and restore). Don't add a publish path that
-  skips them. A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
+  skips them. Whether the approvals given are enough is `ApprovalCoverage`'s to say, wherever it is asked (the gate, what a view shows, unschedule). A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
   `AgentChangesetAsync`, add/remove entry) before its entry locks: it records the author and, for an approved
   changeset, takes its lock exclusively so `ChangesetReviews.FlushWritesAsync` (run by the executor after the handler)
   can drop the approval. Review steps are ordered by `changeset_reviews.seq` (times can be equal under a fake clock).

@@ -460,17 +460,21 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         ORDER BY d.next_attempt_at, d.id
         """;
 
-    public async ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, long size, CancellationToken ct)
     {
         if ((await ListAsync(Due + " LIMIT 1", r => r.GetGuid(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count == 0)
         {
             return [];
         }
         return await WriteListAsync($"""
+            WITH due AS ({Due} LIMIT $3),
+            sized AS (
+                SELECT id, octet_length(payload) AS size, sum(octet_length(payload)) OVER (ORDER BY next_attempt_at, id) AS total
+                FROM webhook_deliveries WHERE id IN (SELECT id FROM due))
             UPDATE webhook_deliveries SET state = 'sending', attempts = attempts + 1, lease_until = $2
-            WHERE id IN ({Due} LIMIT $3)
+            WHERE id IN (SELECT id FROM sized WHERE total <= $4 OR total = size)
             RETURNING {DeliveryColumns}
-            """, MapDelivery, ct, Sql.Time(now), Sql.Time(leaseUntil), Sql.Int(limit)).ConfigureAwait(false);
+            """, MapDelivery, ct, Sql.Time(now), Sql.Time(leaseUntil), Sql.Int(limit), Sql.Long(size)).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> CompleteDeliveryAsync(Guid id, int attempts, string state, int? status, string? response, string? error, DateTimeOffset nextAttemptAt,

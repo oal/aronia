@@ -130,6 +130,10 @@ Aronia enforces every rule in the domain core.
 
 - **On a terminal:** tables and readable summaries, with a production banner.
 - **When piped:** one line of compact JSON. `--json`, `--jsonl` and `--text` force a format.
+- **Text never acts on the terminal:** content, the host's messages and names from `aronia.json` are written with control characters
+  (all but tabs and line breaks) and characters that change the text's direction spelled out, as `\u001b`. JSON has the control
+  characters escaped already, and keeps the direction characters as they are, so nothing is lost there. The output of the processes `aronia dev` starts is passed on as they write it.
+- **Plain HTTP:** a command that talks to an `http` URL that isn't on loopback says in `meta.warnings` that the token can be read on the way.
 
 ```json
 {"ok":true,"data":{…},"meta":{"environment":{"name":"local","kind":"development"},"actor":"kari (cli)","version":"1.4.0","next":null,"warnings":[],"changeset":"0195…"}}
@@ -460,7 +464,7 @@ publish: true
   collection left open on its line (an unclosed `{` says a plan written as JSON goes in a `.json` file), a second
   document and nesting deeper than 128 levels are refused with the line named.
   `{ "$markdown": "@texts/hello.md" }` is read from the file, relative to the plan's folder: the CLI refuses an absolute
-  path, a drive, a `..` segment and a symbolic link that resolves outside the folder, and the domain core refuses the
+  path, a drive, a `..` segment and a symbolic link that leads outside the folder, through however many links, and the domain core refuses the
   same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
@@ -1096,7 +1100,8 @@ the operation requires one.
 the core's do. One without writes something of the module's own, and makes no changeset; it runs like any other tool.
 Neither can write content elsewhere: the actor of every tool, one marked as a read too, is confined to the conversation's changeset
 (`Actor.ConfinedTo`; to none before there is one), and the core refuses content written to the shared draft or another
-changeset, or published, with `outsideChangeset`, whatever the tool's handler does. Moving a shared draft into the
+changeset, or published, with `outsideChangeset`, whatever the tool's handler does. Edit leases are the same: one is taken
+or released in that changeset only. Moving a shared draft into the
 changeset is refused too, since it discards the draft there, and so is a plan large enough to apply as a background run. A
 job a module's tool queues runs later as `system:{name}` with that job's own grants, outside the confinement.
 
@@ -1126,8 +1131,7 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 - **Leftovers.** **New conversation** with an unpublished changeset that has changes asks whether to keep it or abandon
   it; a closed tab leaves it open. The Changesets list can show the assistant's changesets (a new `changesets.list`
   filter on the authors' client). *As built (M22-B):* `authorClient` (with `author`, that author's writes through the
-  client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through
-  (migration `0011`; writes recorded before have none). Only real clients are recorded (`Actor.AuthorClient`): the
+  client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through. Only real clients are recorded (`Actor.AuthorClient`): the
   assistant, OAuth clients and service clients. A personal token's name is not a client.
 
 *As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
@@ -1176,8 +1180,9 @@ of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` 
 A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
 same rule, and the rest of the reason stays.
 
-Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
-personal data. Members-only content is sent too: it is the site's
+Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs) and slugs may carry
+personal data. A search snippet (`entries.search`) is cut from the other searchable fields: an entry is still found by a
+personal field that is searchable, and the match doesn't show its text. Members-only content is sent too: it is the site's
 own material, which the person can read.
 
 ### Context from the admin

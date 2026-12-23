@@ -26,9 +26,16 @@ internal static class ChangesetViews
                 continue;
             }
             var entry = input.Entry;
+            var created = changes.Any(c => c.EntryId == id && c.Kind == ChangeKinds.Create);
+            if (!ctx.Actor.ReadsSite(entry.SiteId))
+            {
+                // Named, as in a diff: what it changes isn't shown (docs/spec/09-security.md#grant-limits-m21).
+                entries.Add(new ChangesetEntry(id, entry.Type, null, created, [], []));
+                continue;
+            }
             var title = Title(ctx, input, row);
             entries.Add(new ChangesetEntry(id, entry.Type, title,
-                changes.Any(c => c.EntryId == id && c.Kind == ChangeKinds.Create),
+                created,
                 [.. drafts.Where(d => d.EntryId == id).Select(d => new ChangesetPart(d.Locale.Length == 0 ? null : d.Locale, d.Revision, d.ChangedFields, d.Conflicts))],
                 [.. changes.Where(c => c.EntryId == id && c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
         }
@@ -36,7 +43,7 @@ internal static class ChangesetViews
         var hash = done && row.ContentHash is { } stored
             ? stored
             : await ChangesetRules.ContentHashAsync(ctx, row.Id, drafts, changes, inputs, ct).ConfigureAwait(false);
-        var review = await ChangesetReviews.ViewAsync(ctx, row.Id, hash, ct).ConfigureAwait(false);
+        var review = await ChangesetReviews.ViewAsync(ctx, row, hash, ct).ConfigureAwait(false);
         var names = await ActorNames.LoadAsync(ctx, [row.Owner.Id], ct).ConfigureAwait(false);
         var sites = await ctx.Content.GetChangesetSitesAsync([row.Id], ct).ConfigureAwait(false);
         return new ChangesetView
@@ -54,9 +61,9 @@ internal static class ChangesetViews
             CreatedAt = row.CreatedAt,
             UpdatedAt = row.UpdatedAt,
             PublishedAt = row.PublishedAt,
-            Failure = row.Failure,
+            Failure = TreeCycles.Shown(ctx.Actor, row.Failure),
             Entries = entries,
-            Conflicts = drafts.Sum(d => d.Conflicts.Count),
+            Conflicts = entries.Sum(e => e.Parts.Sum(p => p.Conflicts.Count)),
             Review = review,
         };
     }
@@ -197,6 +204,8 @@ internal sealed class UpdateChangesetHandler : IOperationHandler<UpdateChangeset
     {
         var row = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: true, ct).ConfigureAwait(false);
         ChangesetRules.CheckVersion(row, op.Version);
+        // What a changeset is called is part of what was scheduled, published or abandoned: it changes only while its content can.
+        ChangesetRules.EnsureWritable(row);
         var title = op.Title?.Trim() ?? row.Title;
         var description = op.Description ?? row.Description;
         if (title == row.Title && description == row.Description)
@@ -415,7 +424,7 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
         var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
             ? stored
             : await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var review = await ChangesetReviews.ViewAsync(ctx, changeset.Id, hash, ct).ConfigureAwait(false);
+        var review = await ChangesetReviews.ViewAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
         return new ChangesetDiff(changeset.Id, hash, entries)
         {
             Total = total,
@@ -554,7 +563,7 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
         }
         // Back to approved when an approval of its content still counts (scheduling didn't use it up), else open.
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var reopened = ChangesetReviews.Approvals(await ctx.Content.GetReviewsAsync(changeset.Id, ct).ConfigureAwait(false), hash).Valid.Count > 0
+        var reopened = await ChangesetReviews.IsApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false)
             ? ChangesetStates.Approved : ChangesetStates.Open;
         var open = ChangesetRules.Touch(ctx, changeset) with { State = reopened, PublishAt = null, ScheduledBy = null, Failure = null, Attempts = 0, RetryAt = null };
         await ctx.Content.UpdateChangesetAsync(open, ct).ConfigureAwait(false);

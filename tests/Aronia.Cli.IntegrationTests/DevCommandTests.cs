@@ -302,6 +302,12 @@ public sealed class DevCommandTests
             Assert.Equal("badConfig", problem.Reason);
             Assert.Contains("outside the project", problem.Message, StringComparison.Ordinal);
             Assert.True(File.Exists(target));
+
+            // A link through a folder that is a link itself.
+            File.Delete(Path.Combine(data, "aronia.db"));
+            Directory.CreateSymbolicLink(Path.Combine(data, "inner"), outside);
+            File.CreateSymbolicLink(Path.Combine(data, "aronia.db"), "inner/real.db");
+            Assert.Contains("outside the project", Assert.Throws<CliProblemException>(() => DevCommand.SqliteDatabasePath(context, config)).Problem.Message, StringComparison.Ordinal);
         }
         finally
         {
