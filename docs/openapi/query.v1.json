@@ -3040,6 +3040,7 @@
               "ownUser",
               "parentNotLive",
               "passkey",
+              "pathTooLong",
               "personRequired",
               "previewOutdated",
               "queryTimeout",
@@ -3080,6 +3081,7 @@
               "tooManyRuns",
               "tooManyStreams",
               "treeCycle",
+              "treeTooDeep",
               "trustedDocument",
               "turnRunning",
               "unknownField",
@@ -3895,6 +3897,18 @@
             "reason": "addressReserved",
             "description": "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).",
             "hint": "Choose another address, or give the CMS a host name of its own."
+          },
+          {
+            "code": "validation",
+            "reason": "pathTooLong",
+            "description": "The page, or one the change moves, would be at a path of more than 2048 bytes (UTF-8). A draft of such a page has no URL.",
+            "hint": "Give the page, or one above it, a shorter slug, or move it up."
+          },
+          {
+            "code": "validation",
+            "reason": "treeTooDeep",
+            "description": "The page, or one the change moves, would be more than 64 levels below its site's root page.",
+            "hint": "Move the page up."
           },
           {
             "code": "validation",

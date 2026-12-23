@@ -81,7 +81,7 @@ internal sealed partial class PostgresContentStore
         await WriteAsync("""
             TRUNCATE draft_leases, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, overlay_documents, overlay_routes, version_overlays,
                 changeset_reviews, changeset_authors, changes, published_documents, routes, placements, draft_places,
-                drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, content_migrations, idempotency_keys, consumers, handler_failures
+                drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, run_plans, content_migrations, idempotency_keys, consumers, handler_failures
             """, ct).ConfigureAwait(false);
         _findKeysTouched.Clear();
         _findKeyTitlesTouched.Clear();
@@ -1205,6 +1205,11 @@ internal sealed partial class PostgresContentStore
         await ListAsync(
             $"SELECT entry_id, path FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical'{(segments is null ? "" : " AND lower(split_part(path, '/', 1)) = ANY($2)")} ORDER BY path LIMIT 1000",
             r => (r.GetGuid(0), r.GetString(1)), ct, segments is null ? [Sql.Uuid(anchorRouteId)] : [Sql.Uuid(anchorRouteId), Sql.TextArray(segments)]).ConfigureAwait(false);
+
+    public async ValueTask<Guid?> FindLongAnchoredAsync(Guid anchorRouteId, int bytes, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical' AND octet_length(path) > $2 AND entry_id <> ALL($3) LIMIT 1",
+            r => r.GetGuid(0), ct, Sql.Uuid(anchorRouteId), Sql.Int(bytes), Sql.UuidArray(except)).ConfigureAwait(false) is [var entry] ? entry : null;
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken ct) =>
         await ListAsync(

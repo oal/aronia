@@ -358,6 +358,12 @@ public enum ValidationReason
     /// <summary>A page or manual redirect would be at an address of the CMS, which shares its host name with the site, or of the front end.</summary>
     AddressReserved,
 
+    /// <summary>A page would be at a path longer than one may be (<c>RoutePaths.MaxBytes</c>).</summary>
+    PathTooLong,
+
+    /// <summary>A page would be more levels below its site's root than one may be (<c>RoutePaths.MaxDepth</c>).</summary>
+    TreeTooDeep,
+
     /// <summary>Singletons can't be deleted.</summary>
     Singleton,
 

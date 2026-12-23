@@ -665,6 +665,9 @@ public interface IContentStore
     /// <summary>A few of the entries below an anchor row, or of those whose stored rest starts with one of the segments (in any letter case).</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string Remainder)>> FindAnchoredUnderAsync(Guid anchorRouteId, IReadOnlyCollection<string>? segments, CancellationToken cancellationToken);
 
+    /// <summary>An entry below an anchor row whose stored rest has more than <paramref name="bytes"/> bytes in UTF-8, not one of <paramref name="except"/>; null without one.</summary>
+    ValueTask<Guid?> FindLongAnchoredAsync(Guid anchorRouteId, int bytes, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
+
     /// <summary>The published pages of a site's locale whose full path has one of the first segments, in path order.</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken cancellationToken);
 

@@ -20,7 +20,7 @@ internal static class DraftProjection
     /// <summary>
     /// The path of a layer's own mount where the layer has none and the published state has one (its settings point at no
     /// page there), of the routes it derives for the pages below the published one, and of a tree page the layer drafts without
-    /// a slug, with every page below it: they have no address in the layer.
+    /// a slug, or whose path is too long (<see cref="RoutePaths.IsTooLong"/>), with every page below it: they have no address in the layer.
     /// </summary>
     internal const string NoPath = "";
 
@@ -301,7 +301,7 @@ internal static class DraftProjection
 
     /// <summary>The route of a published page below a reference prefix the layer changes.</summary>
     private static DraftRouteRow BelowReference(OperationContext ctx, Guid layerId, RouteRow route, string prefix) =>
-        new(layerId, route.SiteId, route.Locale, RouteRow.Join(prefix, RouteRow.RelativeTo(route.AnchorPath!, route.Path)), route.EntryId, RouteRow.Canonical, ctx.Now)
+        new(layerId, route.SiteId, route.Locale, Bounded(RouteRow.Join(prefix, RouteRow.RelativeTo(route.AnchorPath!, route.Path))), route.EntryId, RouteRow.Canonical, ctx.Now)
         {
             DerivedFrom = route.AnchorEntryId, AnchorKey = route.AnchorKey, AnchorEntryId = route.AnchorEntryId,
         };
@@ -481,7 +481,10 @@ internal static class DraftProjection
     }
 
     /// <summary>Where a page below one a layer moves goes with it: nowhere when that one has no address there.</summary>
-    private static string Follow(string path, string from, string to) => to == NoPath ? NoPath : FutureState.Rewrite(path, from, to);
+    private static string Follow(string path, string from, string to) => to == NoPath ? NoPath : Bounded(FutureState.Rewrite(path, from, to));
+
+    /// <summary>A path a page can be at, or none (<see cref="NoPath"/>): a draft whose path is too long is kept, and publishing refuses it (<see cref="Routing"/>).</summary>
+    private static string Bounded(string path) => RoutePaths.IsTooLong(path) ? NoPath : path;
 
     /// <summary>Whether a path is one segment below a parent's; below <see cref="NoPath"/> only that is.</summary>
     private static bool IsChildPath(string path, string parent) => parent == NoPath ? path == NoPath : path.LastIndexOf('/') is var at and >= 0 && at < path.Length - 1 && (at == 0 ? "/" : path[..at]) == parent;
@@ -603,7 +606,7 @@ internal static class DraftProjection
         var entry = loaded.Entry;
         var route = loaded.Type.Route!;
         var slug = (string?)fields["slug"] ?? "";
-        DraftRouteRow Make(string path) => new(layerId, site.Id, locale, path, entry.Id, RouteRow.Canonical, ctx.Now);
+        DraftRouteRow Make(string path) => new(layerId, site.Id, locale, Bounded(path), entry.Id, RouteRow.Canonical, ctx.Now);
         if (route.IsTree)
         {
             if (loaded.CurrentParent is not { } parentId)
@@ -827,7 +830,7 @@ internal static class DraftProjection
     }
 
     private static DraftRouteRow BelowMount(OperationContext ctx, Guid layerId, RouteRow route, string mountPath, Guid settingsId) =>
-        new(layerId, route.SiteId, route.Locale, mountPath == NoPath ? NoPath : RouteRow.Join(mountPath, RouteRow.RelativeTo(route.AnchorPath!, route.Path)), route.EntryId,
+        new(layerId, route.SiteId, route.Locale, mountPath == NoPath ? NoPath : Bounded(RouteRow.Join(mountPath, RouteRow.RelativeTo(route.AnchorPath!, route.Path))), route.EntryId,
             RouteRow.Canonical, ctx.Now)
         {
             DerivedFrom = settingsId, AnchorKey = route.AnchorKey,

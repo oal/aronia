@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:1afc8df900c461bec59a85ff082bcfb7d88f41bb243e3bab4eebd0412f85b765"
+    "x-aronia-catalog-hash": "sha256:c7adee74f004b8f2e60976458622e27e2d9b308f722aeada53a60bd090885652"
   },
   "servers": [
     {
@@ -1319,6 +1319,8 @@
           "conflict/fieldConflict",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "validation/requiredMissing",
           "validation/fieldInvalid",
           "validation/invariantNotPublished",
@@ -4838,6 +4840,8 @@
           "validation/parentNotLive",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "conflict/noRoomBetween",
           "not_found/entry",
           "conflict/changesetNotOpen",
@@ -5101,6 +5105,8 @@
           "conflict/fieldConflict",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "not_found/entry"
         ]
       }
@@ -5365,6 +5371,8 @@
           "not_found/entry",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "conflict/changesetNotOpen"
         ]
       }
@@ -48351,6 +48359,7 @@
               "ownUser",
               "parentNotLive",
               "passkey",
+              "pathTooLong",
               "personRequired",
               "previewOutdated",
               "queryTimeout",
@@ -48391,6 +48400,7 @@
               "tooManyRuns",
               "tooManyStreams",
               "treeCycle",
+              "treeTooDeep",
               "trustedDocument",
               "turnRunning",
               "unknownField",
@@ -49206,6 +49216,18 @@
             "reason": "addressReserved",
             "description": "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).",
             "hint": "Choose another address, or give the CMS a host name of its own."
+          },
+          {
+            "code": "validation",
+            "reason": "pathTooLong",
+            "description": "The page, or one the change moves, would be at a path of more than 2048 bytes (UTF-8). A draft of such a page has no URL.",
+            "hint": "Give the page, or one above it, a shorter slug, or move it up."
+          },
+          {
+            "code": "validation",
+            "reason": "treeTooDeep",
+            "description": "The page, or one the change moves, would be more than 64 levels below its site's root page.",
+            "hint": "Move the page up."
           },
           {
             "code": "validation",

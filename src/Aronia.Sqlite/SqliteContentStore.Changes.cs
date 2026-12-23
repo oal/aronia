@@ -269,6 +269,11 @@ internal sealed partial class SqliteContentStore
             """,
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Uuid(anchorRouteId), segments is null ? Sql.NullTextArray() : Sql.TextArray(segments)).ConfigureAwait(false);
 
+    public async ValueTask<Guid?> FindLongAnchoredAsync(Guid anchorRouteId, int bytes, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical' AND octet_length(path) > $2 AND entry_id NOT IN (SELECT value FROM json_each($3)) LIMIT 1",
+            r => r.GetGuid(0), ct, Sql.Uuid(anchorRouteId), Sql.Int(bytes), Sql.UuidArray(except)).ConfigureAwait(false) is [var entry] ? entry : null;
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE a.kind = 'anchor' AND a.anchor_entry_id = $1 AND r.kind = 'canonical' ORDER BY r.site_id, r.locale, r.entry_id",
             MapRoute, ct, Sql.Uuid(anchorEntryId)).ConfigureAwait(false);

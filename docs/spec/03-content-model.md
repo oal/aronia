@@ -1003,6 +1003,9 @@ their anchor ([Routes](#routes)).
   - They are stored in a routes table, unique per (site, locale, path) for canonical routes.
   - **Tree pages store full paths.** A publish recomputes the entry and its subtree. Subtree moves are rare and
     usually small.
+  - **A path has at most 2 048 bytes (UTF-8), and a page is at most 64 levels below its site's root page.** Publishing a page beyond
+    either, or a change that moves one there (a slug or a move above it, a mount, a category's slug), is `validation`/`pathTooLong` or
+    `treeTooDeep`, on every storage. A draft is kept: one whose path is too long has no URL in its layer, nor have those below it.
   - **Anchored routes are stored relative to their anchor:** the anchor plus the rest of the path (`2027/hello`).
     An anchor is a mount page, or a prefix taken from a referenced entry, stored as a non-resolving `anchor` route
     keyed by that entry (`/en/products/bikes`). Resolving a path finds the longest anchor prefix, then looks up the
