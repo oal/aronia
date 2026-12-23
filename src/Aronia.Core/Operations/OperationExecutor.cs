@@ -189,7 +189,7 @@ public sealed partial class OperationExecutor(
 
     /// <summary>
     /// Binds JSON input (from any surface) to an operation's input record: validated against the operation's input
-    /// JSON Schema, every error reported with a pointer, then deserialized.
+    /// JSON Schema, its errors reported with pointers (<see cref="InputBinding.MaxErrors"/> at most), then deserialized.
     /// </summary>
     public object BindInput(OperationDescriptor operation, JsonObject input)
     {
@@ -198,7 +198,7 @@ public sealed partial class OperationExecutor(
         if (errors.Count > 0)
         {
             var reason = errors.All(e => e.Code == "badRef") ? UsageReason.BadRef : UsageReason.BadInput;
-            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal),
+            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal) + InputBinding.More(errors.Count),
                 $"See GET /api/authoring/v1/operations/{operation.Name} for the input schema.", errors);
         }
         try
@@ -288,9 +288,9 @@ public sealed partial class OperationExecutor(
             throw new ProblemException(refusal);
         }
 
-        if (input is IValidatableOperation validatable && validatable.Validate().ToList() is { Count: > 0 } errors)
+        if (input is IValidatableOperation validatable && validatable.Validate().Take(InputBinding.MaxErrors).ToList() is { Count: > 0 } errors)
         {
-            throw Fail.Usage(UsageReason.BadInput, errors[0].Message, errors: errors);
+            throw Fail.Usage(UsageReason.BadInput, errors[0].Message + InputBinding.More(errors.Count), errors: errors);
         }
 
         var isRead = operation.Metadata.Effect == Effect.Read;

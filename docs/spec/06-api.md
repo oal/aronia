@@ -72,8 +72,8 @@ changeset's `version`), and `?dryRun=true` or `Aronia-Dry-Run: true` asks for a 
 any other value is `usage`/`badInput`, so a mistyped dry run never writes; both MCP servers treat a tool's `dryRun`,
 `full` and `diff` that aren't JSON booleans the same way). An empty body is the same as
 `{}`. A string or property name holding U+0000 anywhere in the input is `usage`/`badInput` (with its pointer) before
-anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (every error reported, each with a
-JSON Pointer; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
+anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (its errors reported together, each with a
+JSON Pointer, the first 50 of them, which the problem's `detail` then says; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
 deserializing it, for every surface. An unknown property is refused at every depth (an op of `entries.update`, a grant,
 a plan and its steps), naming it and the ones the object takes, except in the page `sync.push` receives, which a host
 of a newer version may send ([11](11-dx-testing.md#environment-sync)); field values, a job's input and a webhook's

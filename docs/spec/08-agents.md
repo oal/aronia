@@ -953,7 +953,7 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   field path and the changeset the page showed, null for the shared drafts): the host reads the field's label and value
   itself, as the person's assistant ([below](#context-from-the-admin)).
 - **What the host checks** in `messages`: its shape (alternating turns, every tool call answered, only the roles and
-  block kinds the protocol has), the body against `Aronia:Authoring:MaxRequestBytes`, and its size against
+  block kinds the protocol has), the body against `Aronia:Assistant:MaxRequestBytes`, and its size against
   `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to start a new conversation). The history comes from the browser and is not trusted beyond being the model's context: what
   the assistant may do is the actor's, never something the history says.
 - **Events:** `text` (a piece of the model's answer), `tool` (the tool, its input, then its outcome or the problem's

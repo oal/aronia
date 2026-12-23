@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Operations;
 using Aronia.Plans;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -64,7 +65,7 @@ public sealed class RehearsalFixTests
     }
 
     [Fact]
-    public async Task Authoring_API_answers_carry_the_security_headers_09_promises()
+    public async Task Both_APIs_answers_carry_the_security_headers_09_promises()
     {
         // 09's web hardening lists CSP, frame-ancestors and Referrer-Policy on the Authoring API; through the proxy its
         // answers carried none of them (nor nosniff).
@@ -75,6 +76,9 @@ public sealed class RehearsalFixTests
                      (host.Authoring, "meta", HttpStatusCode.OK),
                      (host.Authoring, "changesets", HttpStatusCode.OK),
                      (stranger, "changesets", HttpStatusCode.Unauthorized),
+                     (host.Query, "/api/query/v1/schema", HttpStatusCode.OK),
+                     (host.Query, "/api/query/v1/openapi.json", HttpStatusCode.OK),
+                     (host.Query, "/api/query/v1/nothing/here", HttpStatusCode.NotFound),
                  })
         {
             using var response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
@@ -83,5 +87,23 @@ public sealed class RehearsalFixTests
             Assert.Equal("default-src 'none'; frame-ancestors 'none'", string.Join("", response.Headers.GetValues("Content-Security-Policy")));
             Assert.Equal("no-referrer", string.Join("", response.Headers.GetValues("Referrer-Policy")));
         }
+    }
+
+    [Fact]
+    public async Task An_input_with_many_mistakes_is_refused_with_the_first_of_them()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+        var roles = new JsonArray();
+        for (var i = 0; i < 20_000; i++)
+        {
+            roles.Add((JsonNode)i);
+        }
+        var refused = (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "a@example.com", ["roles"] = roles })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal(InputBinding.MaxErrors, refused["errors"]!.AsArray().Count);
+        Assert.Equal("/roles/0", (string?)refused["errors"]![0]!["pointer"]);
+        Assert.EndsWith("Only the first 50 errors are listed.", (string?)refused["detail"], StringComparison.Ordinal);
+
+        var large = new JsonObject { ["client"] = new string('c', 70 * 1024) };
+        (await host.Authoring.PostJson("auth/local", large)).Problem(HttpStatusCode.BadRequest, "usage", "tooComplex");
     }
 }

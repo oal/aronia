@@ -1293,7 +1293,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   `Sec-Fetch-*`. As built: every Authoring API answer (problems and rate-limit refusals included) carries
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and
   `Referrer-Policy: no-referrer` (the production rehearsal found them missing; `RehearsalFixTests`), and so does every
-  answer of the remote MCP server at `/mcp` (its 401 challenges and rate-limit refusals too), and routing's 404 and 405
+  answer of the Query API (an asset's file has a policy of its own, above), of the remote MCP server at `/mcp` (its 401 challenges and rate-limit refusals too), and routing's 404 and 405
   problems under both APIs. The host sends no
   `Strict-Transport-Security`: TLS ends at the proxy in front of it, which sets HSTS for the public origin.
 - CORS:
