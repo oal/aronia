@@ -1308,7 +1308,8 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
     Partitioned; Path=/; Expires=` the token's expiry) and answers 303 to the path (`safeRedirectPath`: one leading
     `/`, no scheme, host, backslash or control character; anything else goes to `/`); an invalid token is 401 and sets
     nothing;
-  - `GET /__aronia/preview/exit?path=…` clears the cookie and redirects;
+  - `GET /__aronia/preview/exit?path=…` clears the cookie and redirects; a browser that says the request comes from another site
+    (`Sec-Fetch-Site: cross-site`) gets a 403, since only the site's own badge links there (`Aronia.Razor`'s does the same);
   - `GET /__aronia/preview/stream` proxies the host's `GET /api/query/v1/preview/stream` (server-sent events: `ready`,
     `change` with the event log position whenever shared drafts, publishing or one of the stack's changesets record an
     event, `expired`) with the cookie's token, since EventSource can't send the HttpOnly token itself;

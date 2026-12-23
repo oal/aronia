@@ -592,8 +592,8 @@ internal static class SdlWriter
             {
                 sdl.Append("  \"Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged.\"\n");
                 sdl.Append("  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection\n");
-                sdl.Append("  \"Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode).\"\n");
-                sdl.Append("  search(site: String, locale: String, q: String!, types: [EntryType!], mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection\n");
+                sdl.Append("  \"Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields).\"\n");
+                sdl.Append("  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection\n");
             }
             sdl.Append("  \"A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged.\"\n  tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection\n");
             foreach (var type in _types.Where(IsEntryType))

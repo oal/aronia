@@ -390,10 +390,10 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         var redirects = new List<string>();
         foreach (var node in document["redirect_uris"] as JsonArray ?? [])
         {
-            if (node is not JsonValue value || !value.TryGetValue<string>(out var text) || !RequestUrl.TryParse(text, out var redirect) ||
-                redirect.Fragment.Length > 0 || !(redirect.Scheme == Uri.UriSchemeHttps || (redirect.Scheme == Uri.UriSchemeHttp && IsLoopbackHost(redirect.Host)) || IsPrivateUseScheme(redirect)))
+            if (node is not JsonValue value || !value.TryGetValue<string>(out var text) || text.Any(char.IsControl) || text.Contains('#', StringComparison.Ordinal) ||
+                !RequestUrl.TryParse(text, out var redirect) || redirect.UserInfo.Length > 0 || !(redirect.Scheme == Uri.UriSchemeHttps || (redirect.Scheme == Uri.UriSchemeHttp && IsLoopbackHost(redirect.Host)) || IsPrivateUseScheme(redirect)))
             {
-                throw new OAuthClientException("invalid_client", "Every redirect URI must be https, http on a loopback address, or an app's own scheme, without a fragment.");
+                throw new OAuthClientException("invalid_client", "Every redirect URI must be https, http on a loopback address, or an app's own scheme, without a user name, a fragment or a control character.");
             }
             redirects.Add(text);
         }

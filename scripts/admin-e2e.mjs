@@ -177,13 +177,13 @@ try {
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+      page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
     ]);
     if (outcome === "step-up") {
       await page.screenshot({ path: join(shots, "step-up.png"), fullPage: true });
       await page.getByRole("button", { name: "Confirm with your passkey" }).click();
       await page.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
-      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+      await page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 });
     }
     return outcome;
   };
@@ -239,7 +239,7 @@ try {
   if (edit.status !== 200) fail(`the edit answered ${edit.status} ${JSON.stringify(edit.json)}`);
   await page.reload();
   await expectText('[data-testid="state"]', "In review");
-  await expectText(".badge-stale", "Approval dropped");
+  await expectText(".badge-stale", "Approval invalidated by newer edits");
   await expectText(".history", "Approval dropped (the content changed)");
   await expectText('[data-field="heading"] .side-after', "Welcome from Claude, edited");
   await page.screenshot({ path: join(shots, "dropped.png"), fullPage: true });

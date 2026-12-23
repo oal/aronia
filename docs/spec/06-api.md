@@ -1121,7 +1121,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | Every route with `lastModified` and `alternates`, a sitemap feed for sitemaps and static builds |
-| `GET /search?site=&locale=&q=&type=&mode=fts\|semantic\|hybrid&select=` | Search |
+| `GET /search?site=&locale=&q=&type=&where=&mode=fts\|semantic\|hybrid&select=` | Search |
 | `GET /feed?site=&since=` | The **change feed**: published upserts and removals since a cursor (`since=latest` starts at the end of the log now), for incremental static builds, external indexes and the Astro content layer |
 | `GET /assets/{id}/{filename}?w=&h=&fit=&fmt=&q=&fp=&sig=` | Assets and image transforms ([10 Platform](10-platform.md#media)) |
 | `GET /preview/stream` (preview token) | SSE: "changeset X changed entries […]", for live preview refreshes |
@@ -1291,6 +1291,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   web-search syntax (at most 256 characters, as `q`; longer is `usage`/`badInput`) on a `[Filterable]` text or slug field, in the document locale's text-search configuration
   (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
   form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
+  `search` takes the same `where`: content fields must be `[Filterable]` in the searched types (with `type`; system
+  fields alone without one), a field a reader isn't admitted to is `fieldHidden`, and a filter on a field with a
+  visibility makes the answer private as in a listing.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
   `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
   queried type; otherwise it is the system field with that name, if there is one; otherwise it is refused. So a type
@@ -1581,11 +1584,19 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
   5 s, zero turns it off; a separate connection pool from operations). A read that runs longer is
   `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
-- **Search:** `GET /search?site=&locale=&q=&type=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
+- **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
+  `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
+  applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
+  match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before the at most
+  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. When that
+  approximate HNSW scan returns fewer rows than its limit (the iterative scan can stop at `hnsw.max_scan_tuples`),
+  the exact nearest filtered chunks are ranked instead; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
+  listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
   `mode=semantic` ranks by meaning (the cosine similarity of the query's embedding to the documents' nearest chunk, at
   most 200 documents) and `mode=hybrid` fuses the full-text and the vector lists by reciprocal rank (1 / (60 + r) per
@@ -1787,7 +1798,7 @@ and M9-B's plan), and since M9-B1 served:
   fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or
   `CountedBoolean { boolean }`. A field the reader doesn't get is in the enum, and refused when it is read (`fieldHidden`), as in `where`;
   `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
-  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
+  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, where: EntryWhere, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
   `pageInfo`); a field
   per singleton type (`siteSettings(site, key?, locale)`); `__typename` is `Query`. Every root compiles to the REST
   call it mirrors with the engine's `Selection`; wherever a root may return several types (`resolve`, `entry`,
@@ -1860,6 +1871,8 @@ and M9-B's plan), and since M9-B1 served:
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
   So is what an answer expands (`Aronia:Query:MaxExpandedSize`, [Selection](#paging-selection-filtering)): the operation is refused, without `data`.
   A `match` takes at most 256 characters, as `q` does (`usage`/`badInput`).
+- **Development's extras can be turned off.** Ad-hoc documents without a token and introspection are for development only: there
+  `Aronia:GraphQL:AdHoc=false` and `Aronia:GraphQL:Introspection=false` turn them off, and elsewhere no setting turns them on.
 - **Introspection** (`__schema`, `__type`) is answered in development only, from the generated schema's syntax tree, in
   a document of its own; elsewhere `refused`/`introspectionOff`, with a hint to read the committed `aronia.graphql` or
   `GET /graphql/schema`.
