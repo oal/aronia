@@ -105,7 +105,8 @@ public static class PartedMetadata
     {
         Span<byte> type = stackalloc byte[4];
         var left = MaxBytes;
-        for (var count = 0; ImageParts.NextChunk(file, type, out var length) && !type.SequenceEqual("IEND"u8); count++)
+        // Past the picture's end too, where some readers go on.
+        for (var count = 0; ImageParts.NextChunk(file, type, out var length); count++)
         {
             if (count > ImageParts.MaxPngChunks)
             {
@@ -193,9 +194,9 @@ public static class PartedMetadata
                 output.Write(buffer, 0, n);
             }
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
-            // Damaged from here on: what came before is what a reader sees.
+            // Damaged from here on, or packed with a dictionary nobody has (an IOException): what came before is what a reader sees.
         }
         unpacked = output.ToArray();
         return true;

@@ -1,19 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { APIContext } from "astro";
-import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { createClient, createTagCache, signWebhook, type AroniaClient, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { toHtml, type RichText } from "@aronia-cms/richtext";
 import { stegaEncode } from "@aronia-cms/preview";
 import { defineTemplates, editableFor, pageHead, pageOf, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
 
-type Page = Entry<"landingPage", { heading: string }>;
+type Page = Entry<"landingPage", { heading: string }, "en" | "nb">;
 interface Schema {
   types: { landingPage: Page };
   pageTypes: "landingPage";
   sites: { main: { locales: "en" | "nb" } };
 }
 
-const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" as const };
 const token = "arp_abcdefghijklmnop";
 
 /** A CMS: resolve answers by path (and from the preview stack with the token), and the preview check knows one token. */
@@ -97,9 +97,9 @@ describe("aroniaMiddleware and resolvePage", () => {
     // Templates declared with the page's select get the entry as it returns it.
     const pageSelect = { heading: true } as const;
     const templates = defineTemplates<Schema, typeof pageSelect>()({ landingPage: { component: (props: TemplateProps<Schema, "landingPage", typeof pageSelect>) => props.entry.fields.heading } });
-    expectTypeOf<Parameters<typeof templates.landingPage.component>[0]["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+    expectTypeOf<Parameters<typeof templates.landingPage.component>[0]["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }, "en" | "nb">>();
     // A layout names the page by the same select.
-    expectTypeOf<ResolvedPage<Schema, typeof pageSelect>["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+    expectTypeOf<ResolvedPage<Schema, typeof pageSelect>["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }, "en" | "nb">>();
   });
 
   it("resolves a page through the request's client and tags the response, publicly cached", async () => {
@@ -295,7 +295,7 @@ describe("aroniaMiddleware and resolvePage", () => {
   });
 
   it("types the page from the schema's page types", () => {
-    type Other = Entry<"other", { heading: string }>;
+    type Other = Entry<"other", { heading: string }, "en" | "nb">;
     interface TwoPages {
       types: { landingPage: Page; other: Other };
       pageTypes: "landingPage" | "other";
@@ -304,7 +304,25 @@ describe("aroniaMiddleware and resolvePage", () => {
     const locals: { aronia?: AroniaLocals<TwoPages> } = {};
     expectTypeOf<AroniaLocals<TwoPages>["page"]>().toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
     expectTypeOf(pageOf(locals)).toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
+    expectTypeOf(pageOf(locals)?.entry.locale).toEqualTypeOf<"en" | "nb" | undefined>();
+    expectTypeOf(pageOf(locals)?.route.locale).toEqualTypeOf<"en" | "nb" | undefined>();
+    expectTypeOf(pageOf(locals)?.breadcrumbs[0]?.sys.locale).toEqualTypeOf<"en" | "nb" | null | undefined>();
     expectTypeOf(pageOf(locals)?.entry.type).toEqualTypeOf<"landingPage" | "other" | undefined>();
+    expectTypeOf<ResolvedPage<TwoPages>["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<ResolvedPage<TwoPages>["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+    expectTypeOf<ResolvedPage<TwoPages>["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | "nb" | null | undefined>();
+  });
+
+  it("accepts a client bound to a site whose locales differ from another site's", () => {
+    type LocalizedPage = Entry<"landingPage", { heading: string }, "en" | "nb" | "fr">;
+    interface TwoSites {
+      types: { landingPage: LocalizedPage };
+      pageTypes: "landingPage";
+      sites: { main: { locales: "en" | "nb" }; docs: { locales: "en" | "fr" } };
+    }
+    const accepts = (docs: AroniaClient<TwoSites, "en" | "fr">) =>
+      aroniaMiddleware(docs, { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "", cache: null });
+    expectTypeOf(accepts).toBeFunction();
   });
 
   it("returns a redirect's response and an empty 404, still tagging the miss", async () => {
@@ -341,6 +359,52 @@ describe("aroniaMiddleware and resolvePage", () => {
     await middleware(prerendered, async () => new Response("static"));
     expect(prerendered.locals.aronia?.client).toBe(client);
     expect(prerendered.locals.aronia?.preview).toBeNull();
+  });
+
+  it("keeps Astro's URL, no-store and answers a health check when the single site's origins can't be read", async () => {
+    const offline: typeof fetch = async () => Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, cache });
+    const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "10.0.0.3:4321" } }));
+    const response = (await middleware(context, async () => new Response("ok", { headers: { "content-type": "text/html", "Cache-Tag": "e:0195-home" } }))) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(cache.size).toBe(0);
+  });
+
+  it("answers revalidation on a probe Host before reading sites", async () => {
+    let reads = 0;
+    const offline: typeof fetch = async () => {
+      reads++;
+      return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    };
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, revalidateSecret: secret, cache: null });
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const request = new Request("http://localhost:4321/__aronia/revalidate", {
+      method: "POST", body, headers: { host: "10.0.0.3:4321", "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+    });
+    const response = (await middleware(contextFor(request), async () => new Response("app"))) as Response;
+    expect(response.status).toBe(204);
+    expect(reads).toBe(0);
+  });
+
+  it("doesn't read sites when the probe Host is Astro's URL host", async () => {
+    let reads = 0;
+    const offline: typeof fetch = async () => {
+      reads++;
+      return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    };
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, cache: null });
+    const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "localhost:4321" } }));
+    const response = (await middleware(context, async () => new Response("ok"))) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(reads).toBe(0);
   });
 
   it("serves pages from the cache until a signed revalidate webhook purges their tags", async () => {
@@ -631,13 +695,19 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { ...pageHead<Schema>(indexable, home), noIndex: true }).noIndex).toBe(true);
   });
 
-  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+  it("writes the share image on the site's origin, keeps an absolute one, leaves it out without an origin, and cleans its text", () => {
     const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
     expect(seoHead(home, { site: origin, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).image).toEqual({
       url: "https://www.example.com/share.jpg",
       alt: "A lake",
       width: 1200,
       height: 800,
+    });
+    expect(seoHead(home, { site: origin, image: { url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12", alt: "A lake" } }).image).toEqual({
+      url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12",
+      alt: "A lake",
+      width: null,
+      height: null,
     });
     expect(seoHead(home, { image: { url: "/share.jpg", alt: "A lake" } }).image).toBeUndefined();
     expect(seoHead(home, { site: { origin: null, origins: {} }, image: { url: "/share.jpg" } }).image).toBeUndefined();

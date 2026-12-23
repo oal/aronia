@@ -5,7 +5,7 @@
 
 import type { RichText } from "@aronia-cms/richtext";
 import type { JsonValue } from "./errors.js";
-import type { AssetStub, Component, Entry, EntryStub, GeoPoint, Keyed, Link, SchemaInfo, SchemaShape } from "./types.js";
+import type { AssetStub, Component, Entry, EntryStub, GeoPoint, Keyed, Link, LocaleOf, SchemaInfo, SchemaShape, WithLocale } from "./types.js";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Schema lookups (tolerant of modules generated before a member existed)
@@ -28,9 +28,6 @@ export type PresetOf<S extends SchemaShape> = S extends { presets: infer P exten
 
 /** The singleton types, each mapped to whether it is keyed (a menu takes `key`). */
 export type SingletonsOf<S extends SchemaShape> = S extends { singletons: infer T } ? T : Record<never, never>;
-
-/** The schema's locales (every site's). */
-export type LocaleOf<S extends SchemaShape> = S["sites"][keyof S["sites"]]["locales"] & string;
 
 // ---------------------------------------------------------------------------------------------------------------
 // where
@@ -88,12 +85,12 @@ export type FieldFilter<Kind, T> = Kind extends "text" | "slug"
 type InstantFilter = string | { eq?: string; ne?: string; gt?: string; gte?: string; lt?: string; lte?: string };
 
 /** The system fields every listing filters on. */
-export interface SystemWhere<S extends SchemaShape, K> {
+export interface SystemWhere<S extends SchemaShape, K, TLocale extends string = LocaleOf<S>> {
   /** The entry's own id: `{ in: ids }` reads a set of entries (at most 100). */
   id?: string | { eq?: string; ne?: string; in?: readonly string[]; nin?: readonly string[] };
   type?: K | { eq?: K; ne?: K; in?: readonly K[]; nin?: readonly K[] };
   /** The locale an entry is served in: the listing's own keeps out what its fallback chain fills in. */
-  locale?: LocaleOf<S> | { eq?: LocaleOf<S>; ne?: LocaleOf<S>; in?: readonly LocaleOf<S>[]; nin?: readonly LocaleOf<S>[] };
+  locale?: TLocale | { eq?: TLocale; ne?: TLocale; in?: readonly TLocale[]; nin?: readonly TLocale[] };
   /** The tree parent's entry id. */
   parent?: string | EqualityFilter<string>;
   /** An ancestor's entry id (anywhere above, through the tree). */
@@ -117,12 +114,12 @@ export type FiltersOfEvery<S extends SchemaShape, K> = {
 };
 
 /** `where` for a type (or several): its `[Filterable]` fields, the system fields, and `and`/`or`/`not`. */
-export type Where<S extends SchemaShape, K> = {
+export type Where<S extends SchemaShape, K, TLocale extends string = LocaleOf<S>> = {
   [F in keyof FiltersOfEvery<S, K> & keyof FieldsOf<S, K>]?: FieldFilter<FiltersOfEvery<S, K>[F], FilterValue<FiltersOfEvery<S, K>[F], FieldsOf<S, K>[F]>>;
-} & SystemWhere<S, K> & {
-    and?: readonly Where<S, K>[];
-    or?: readonly Where<S, K>[];
-    not?: Where<S, K>;
+} & SystemWhere<S, K, TLocale> & {
+    and?: readonly Where<S, K, TLocale>[];
+    or?: readonly Where<S, K, TLocale>[];
+    not?: Where<S, K, TLocale>;
   };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -228,57 +225,63 @@ type FragmentFor<X, K extends string> = `...${K}` extends keyof X ? (NonNullable
 type Empty = Record<never, never>;
 
 /** The fields a selection returns. */
-export type SelectedFields<S extends SchemaShape, F, X> = X extends { "*": true }
-  ? { [P in keyof F]: P extends keyof X ? SelectedValue<S, F[P], X[P]> : F[P] }
-  : { [P in keyof F as P extends keyof X ? (X[P] extends undefined ? never : P) : never]: SelectedValue<S, F[P], X[P & keyof X]> };
+export type SelectedFields<S extends SchemaShape, F, X, TLocale extends string = LocaleOf<S>> = X extends { "*": true }
+  ? { [P in keyof F]: P extends keyof X ? SelectedValue<S, F[P], X[P], TLocale> : F[P] }
+  : { [P in keyof F as P extends keyof X ? (X[P] extends undefined ? never : P) : never]: SelectedValue<S, F[P], X[P & keyof X], TLocale> };
 
 /** An expanded reference: the entry, its fields as selected (`null` when the reader can't see it, or it isn't live). */
-export type SelectedEntry<S extends SchemaShape, T, X> = T extends string ? Entry<T, SelectedFields<S, FieldsOf<S, T>, X>> : never;
+export type SelectedEntry<S extends SchemaShape, T, X, TLocale extends string = LocaleOf<S>> = T extends string
+  ? Entry<T, SelectedFields<S, FieldsOf<S, T>, X, TLocale>, TLocale>
+  : never;
 
 type PresetsOf<X> = X extends { preset: readonly (infer P extends string)[] } ? { presets: { [N in P]: string | null } } : unknown;
 
-type AssetSelected<S extends SchemaShape, T, V, X> = (keyof Omit<X, "preset"> extends never ? V : SelectedEntry<S, T, Omit<X, "preset">>) & PresetsOf<X>;
+type AssetSelected<S extends SchemaShape, T, V, X, TLocale extends string> =
+  (keyof Omit<X, "preset"> extends never ? V : SelectedEntry<S, T, Omit<X, "preset">, TLocale>) & PresetsOf<X>;
 
 /** A component's fields as a component selection returns them: its own selection's, whole with `"*"`, else none. */
-type SelectedComponentFields<S extends SchemaShape, T, F, X> = T extends keyof X
+type SelectedComponentFields<S extends SchemaShape, T, F, X, TLocale extends string> = T extends keyof X
   ? X[T] extends true
     ? F
-    : SelectedFields<S, F, X[T]>
+    : SelectedFields<S, F, X[T], TLocale>
   : X extends { "*": true }
     ? F
     : Empty;
 
-type SelectedComponent<S extends SchemaShape, C, X> = C extends Component<infer T, infer F> ? Component<T, SelectedComponentFields<S, T, F, X>> : never;
+type SelectedComponent<S extends SchemaShape, C, X, TLocale extends string> =
+  C extends Component<infer T, infer F, infer TComponentLocale>
+    ? Component<T, SelectedComponentFields<S, T, F, X, TLocale>, TComponentLocale>
+    : never;
 
 
 /** What a field returns for its selection. */
-export type SelectedValue<S extends SchemaShape, V, X> = X extends true
+export type SelectedValue<S extends SchemaShape, V, X, TLocale extends string = LocaleOf<S>> = X extends true
   ? V
   : null extends V
-    ? SelectedValue<S, NonNullable<V>, X> | null
+    ? SelectedValue<S, NonNullable<V>, X, TLocale> | null
     : V extends readonly (infer U)[]
-      ? SelectedValue<S, U, X>[]
-      : V extends AssetStub<infer T>
-        ? AssetSelected<S, T, V, X>
-        : V extends EntryStub<infer T>
-          ? SelectedEntry<S, T, X> | null
-          : V extends Component<string, object>
-            ? SelectedComponent<S, V, X>
+      ? SelectedValue<S, U, X, TLocale>[]
+      : V extends AssetStub<infer T, infer _TLocale>
+        ? AssetSelected<S, T, V, X, TLocale>
+        : V extends EntryStub<infer T, infer _TLocale>
+          ? SelectedEntry<S, T, X, TLocale> | null
+          : V extends Component<string, object, infer _TLocale>
+            ? SelectedComponent<S, V, X, TLocale>
             : V extends RichText<infer C, infer B>
-              ? RichText<SelectedComponent<S, C, X>, B>
+              ? RichText<SelectedComponent<S, C, X, TLocale>, B>
               : V extends Keyed<infer O>
-              ? Keyed<SelectedFields<S, O, X>>
+              ? Keyed<SelectedFields<S, O, X, TLocale>>
               : V extends object
-                ? SelectedFields<S, V, X>
+                ? SelectedFields<S, V, X, TLocale>
                 : V;
 
 /** An entry of a type key as a selection returns it (the full entry without one). */
-export type Selected<S extends SchemaShape, K, X> = [X] extends [undefined]
+export type Selected<S extends SchemaShape, K, X, TLocale extends string = LocaleOf<S>> = [X] extends [undefined]
   ? K extends keyof S["types"]
-    ? S["types"][K]
+    ? WithLocale<S["types"][K], TLocale>
     : never
   : K extends string
-    ? Entry<K, SelectedFields<S, FieldsOf<S, K>, SharedSelect<X> & FragmentFor<X, K>>>
+    ? Entry<K, SelectedFields<S, FieldsOf<S, K>, SharedSelect<X> & FragmentFor<X, K>, TLocale>, TLocale>
     : never;
 
 // ---------------------------------------------------------------------------------------------------------------

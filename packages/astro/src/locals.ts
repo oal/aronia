@@ -1,4 +1,4 @@
-import type { AnyEntry, AroniaClient, AroniaError, PageEntry, ResolvedEntry, SchemaShape, TagCollector } from "@aronia-cms/client";
+import type { AnyEntry, AroniaClient, AroniaError, LocaleOf, PageEntry, ResolvedEntry, SchemaShape, TagCollector } from "@aronia-cms/client";
 import type { PreviewSession } from "@aronia-cms/preview";
 
 /**
@@ -21,7 +21,7 @@ export interface AroniaLocals<S extends SchemaShape> {
    * from the page prop on a prerendered page. Read it with `pageOf`. In preview the entry's text carries stega marks
    * like any other: `id`, `type` and `locale` are safe to compare, but a text value needs `stegaClean`.
    */
-  page: ResolvedEntry<PageEntry<S>> | null;
+  page: ResolvedEntry<PageEntry<S>, LocaleOf<S>> | null;
   /** The request's tag collector: every read through `client` adds its cache tags. */
   tags: TagCollector & { readonly tags: readonly string[] };
   /**
@@ -61,7 +61,7 @@ export function setAronia<S extends SchemaShape>(locals: object, aronia: AroniaL
  * didn't run. In preview the entry's text carries stega marks like any other: its `id`, `type` and `locale` are safe to
  * compare, but a text value needs `stegaClean` before comparing, cutting or using it as a key.
  */
-export function pageOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<S> }): ResolvedEntry<PageEntry<S>> | null {
+export function pageOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<S> }): ResolvedEntry<PageEntry<S>, LocaleOf<S>> | null {
   return locals.aronia?.page ?? null;
 }
 

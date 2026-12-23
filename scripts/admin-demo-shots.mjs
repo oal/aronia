@@ -8,11 +8,14 @@
 //   node scripts/admin-demo-shots.mjs <playwright dir> <demo dir>
 //
 // <playwright dir> holds playwright-core and its browsers (scripts/admin-demo-shots.sh installs them); <demo dir> is the
-// demonstration build (artifacts/admin-demo). Writes <demo dir>/shots/<name>.webp and <demo dir>/shots/shots.json:
+// demonstration build (artifacts/admin-demo). Writes <demo dir>/shots/<name>.webp, the same picture at each of WIDTHS
+// as <name>-<width>w.webp, and <demo dir>/shots/shots.json:
 //   { "version": 1, "shots": { "<name>": { "src": "shots/<name>.webp", "scene", "width", "height", "alt",
+//     "sources": [{ "src": "shots/<name>-800w.webp", "width": 800 }, …, { "src": "shots/<name>.webp", "width": 2560 }],
 //     "pins": { "<pin>": { "x", "y", "width", "height" } } } } }
 // width and height are CSS pixels (the picture has twice as many); a pin is its element's box as fractions of them, so
-// the docs choose where its number goes.
+// the docs choose where its number goes. sources are the picture's files by their width in pixels, the smallest first and
+// src last, for the site's srcset. Every shot gets them: a new one needs only its entry in `shots`.
 import { createReadStream, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -23,6 +26,8 @@ const NOW = new Date("2027-03-30T08:00:00Z");
 const VIEWPORT = { width: 1280, height: 800 };
 const SCALE = 2;
 const QUALITY = 0.86;
+/** The smaller files' widths in pixels: a phone's, the front page's at one pixel per CSS pixel, and the docs column's (up to 756px) at two. */
+const WIDTHS = [800, 1280, 1600];
 
 /**
  * Each shot: the scene it opens, an alt text, the pins (name → selector), and optionally a step before it's taken
@@ -58,7 +63,7 @@ const shots = {
   changesets: {
     scene: "changesets",
     alt: "The list of changesets, filtered by whose they are, their state and their kind.",
-    pins: { newChangeset: "button:has-text('New changeset')", filters: "main >> text=All changesets", list: "main table" },
+    pins: { newChangeset: "button:has-text('New changeset')", filters: 'main >> text="All changesets"', list: "main table" },
   },
   review: {
     scene: "review",
@@ -185,8 +190,14 @@ try {
     }
 
     const png = await page.screenshot({ clip: box, animations: "disabled", caret: "hide" });
-    writeFileSync(join(out, `${name}.webp`), await webp(page, png));
-    manifest.shots[name] = { src: `shots/${name}.webp`, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, pins };
+    const src = `shots/${name}.webp`;
+    const sources = [];
+    for (const { width, full, data } of await webps(page, png)) {
+      const file = full ? `${name}.webp` : `${name}-${width}w.webp`;
+      writeFileSync(join(out, file), data);
+      sources.push({ src: `shots/${file}`, width });
+    }
+    manifest.shots[name] = { src, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, sources, pins };
     console.log(`  ${name}: ${Object.keys(pins).join(", ")}`);
     await page.close();
   }
@@ -217,20 +228,30 @@ async function boxOf(page, what, selector) {
   return (await elements.boundingBox()) ?? fail(`${what}: ${selector} has no box`);
 }
 
-/** The PNG as WebP, encoded by the browser's own canvas (no image library to install). */
-async function webp(page, png) {
-  const data = await page.evaluate(async ({ b64, quality }) => {
+/**
+ * The PNG as WebP files, encoded by the browser's own canvas (no image library to install): one for each of WIDTHS
+ * narrower than the picture (a cropped one may be small), then its own size (`full`).
+ */
+async function webps(page, png) {
+  const files = await page.evaluate(async ({ b64, quality, widths }) => {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    canvas.getContext("2d").drawImage(bitmap, 0, 0);
-    const blob = await canvas.convertToBlob({ type: "image/webp", quality });
-    if (blob.type !== "image/webp") throw new Error(`the browser encoded ${blob.type}, not WebP`);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let s = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(s);
-  }, { b64: png.toString("base64"), quality: QUALITY });
-  return Buffer.from(data, "base64");
+    const encode = async (width) => {
+      const canvas = new OffscreenCanvas(width, Math.round((bitmap.height * width) / bitmap.width));
+      const context = canvas.getContext("2d");
+      context.imageSmoothingQuality = "high";
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await canvas.convertToBlob({ type: "image/webp", quality });
+      if (blob.type !== "image/webp") throw new Error(`the browser encoded ${blob.type}, not WebP`);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let s = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { width, full: width === bitmap.width, data: btoa(s) };
+    };
+    const files = [];
+    for (const width of [...widths.filter((w) => w < bitmap.width), bitmap.width]) files.push(await encode(width));
+    return files;
+  }, { b64: png.toString("base64"), quality: QUALITY, widths: WIDTHS });
+  return files.map(({ data, ...file }) => ({ ...file, data: Buffer.from(data, "base64") }));
 }
 
 function round(n) {

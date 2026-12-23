@@ -313,6 +313,9 @@ public sealed class LocationTests : IDisposable
             "text-empty" => ("tEXt", [.. "exif:GPSLatitude\0"u8, .. "0/0,0/0,0/0"u8]),
             "text-other" => ("tEXt", [.. "exif:GPSLatitudeRef\0N"u8]),
             "exif-empty" => ("eXIf", Tiff(located: false)),
+            // Packed with a dictionary the file doesn't name: nobody can read it.
+            "ztxt-dictionary" => ("zTXt", [.. "Comment\0\0"u8, 0x78, 0xBB, 1, 2, 3, 4, 5, 6, 7, 8]),
+            "itxt-dictionary" => ("iTXt", [.. "Comment\0\u0001\0\0\0"u8, 0x78, 0xBB, 1, 2, 3, 4, 5, 6, 7, 8]),
             "ztxt-other" => ("zTXt", [.. "Raw profile type exif\0\0"u8, .. Deflated(Profile("exif", [.. "Exif\0\0"u8, .. Tiff(located: false)]))]),
             _ => throw new ArgumentOutOfRangeException(nameof(part)),
         };
@@ -333,7 +336,8 @@ public sealed class LocationTests : IDisposable
         var data = new TheoryData<string, bool>();
         foreach (var part in new[]
         {
-            "text", "text-spaces", "text-xmp", "exif", "ztxt-exif", "ztxt-app1", "hex-exif", "itxt", "ztxt-long", "text-empty", "text-other", "exif-empty", "ztxt-other",
+            "text", "text-spaces", "text-xmp", "exif", "ztxt-exif", "ztxt-app1", "hex-exif", "itxt", "ztxt-long", "text-empty", "text-other", "exif-empty", "ztxt-other", "ztxt-dictionary",
+            "itxt-dictionary",
         })
         {
             data.Add(part, true);
@@ -367,7 +371,7 @@ public sealed class LocationTests : IDisposable
         var at = behind ? plain.Length - 12 : 33;
         byte[] file = [.. plain[..at], .. chunk.ToArray(), .. plain[at..]];
         var (stripped, bytes, _) = await StageAsync(file);
-        var located = part is not ("text-empty" or "text-other" or "exif-empty" or "ztxt-other");
+        var located = part is not ("text-empty" or "text-other" or "exif-empty" or "ztxt-other" or "ztxt-dictionary" or "itxt-dictionary");
         Assert.Equal(located, stripped);
         if (!located)
         {
@@ -382,6 +386,18 @@ public sealed class LocationTests : IDisposable
         using var stored = Image.NewFromBuffer(bytes);
         Assert.Equal(part == "exif", stored.Contains("exif-ifd0-Artist"));
         Assert.DoesNotContain(stored.GetFields(), f => f.StartsWith("exif-ifd3", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_packed_text_behind_a_pngs_end_is_found()
+    {
+        using var picture = Picture();
+        var (type, data) = PngPart("ztxt-app1");
+        using var chunk = new MemoryStream();
+        HostileImageTests.Chunk(chunk, type, data);
+        var (stripped, bytes, _) = await StageAsync([.. picture.PngsaveBuffer(keep: Enums.ForeignKeep.None), .. chunk.ToArray()]);
+        Assert.True(stripped);
+        Assert.Equal("IEND", ChunksOf(bytes)[^1]);
     }
 
     [Theory]

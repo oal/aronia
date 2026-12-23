@@ -40,7 +40,7 @@ function HeaderLink({ link, path }: { link: NavLink & { href: string }; path: st
  * (`details`, opened with Enter or Space) holding its links. `alternates` are the page's own URLs in the other locales
  * (`sys.alternates`); a locale without one links to that locale's front page.
  */
-export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteChrome | null; locale: Locale; path: string; alternates: Record<string, string> }) {
+export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteChrome | null; locale: Locale; path: string; alternates: Partial<Record<Locale, string>> }) {
   const words = wordsOf(locale);
   const items = (chrome?.main ?? []).filter((item) => item.href !== null || linked(item.children).length > 0);
   return (
@@ -85,7 +85,7 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
         )}
         <nav className="language" aria-label={words.language}>
           <ul>
-            {(schema.sites[chrome?.site ?? "main"].locales as readonly Locale[]).map((other) => {
+            {schema.sites[chrome?.site ?? "main"].locales.map((other) => {
               const name = wordsOf(other).languageName;
               return (
                 <li key={other}>

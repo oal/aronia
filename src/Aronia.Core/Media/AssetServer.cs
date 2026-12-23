@@ -617,7 +617,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         {
             temp = path = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
             await using var source = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
-                ?? throw Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
+                ?? throw Missing();
             await using var file = PrivateFiles.Create(temp);
             await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
         }
@@ -632,6 +632,10 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                 return images.Render(path, render);
             }, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw Missing();
+        }
         catch (InvalidImageException ex)
         {
             throw Fail.Usage(UsageReason.BadTransform, $"The image can't be rendered: {ex.Message}", "Upload the image again.");
@@ -643,6 +647,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                 File.Delete(temp);
             }
         }
+
+        static ProblemException Missing() => Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
     }
 }
 

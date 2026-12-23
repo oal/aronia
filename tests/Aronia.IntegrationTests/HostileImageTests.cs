@@ -180,7 +180,7 @@ public sealed class HostileImageTests : IDisposable
     }
 
     [Fact]
-    public async Task A_stored_image_of_very_many_parts_is_not_rendered()
+    public async Task A_stored_image_of_very_many_parts_or_without_its_file_is_not_rendered()
     {
         await using var host = await StartAsync();
         var upload = (await MediaTests.UploadAsync(host, Jpeg(640, 480), "photo.jpg", "image/jpeg")).Expect(HttpStatusCode.Created);
@@ -197,6 +197,9 @@ public sealed class HostileImageTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("badTransform", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["reason"]);
         Assert.True(watch.Elapsed < RequestBudget, $"{watch.Elapsed}");
+        // And one whose file is gone is missing, as it is in every store.
+        File.Delete(Assert.Single(Directory.GetFiles(_blobs, "*", SearchOption.AllDirectories)));
+        (await host.Query.GetJson($"/api/query/v1/assets/{asset}/photo.jpg?w=64&fmt=webp")).Problem(HttpStatusCode.NotFound, "not_found", "asset");
     }
 
     // -----------------------------------------------------------------------------------------------------------------
