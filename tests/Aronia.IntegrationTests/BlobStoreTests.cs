@@ -244,6 +244,21 @@ public sealed class FileSystemBlobStoreTests : BlobStoreContract, IDisposable
 
     protected override Task<IBlobStore> CreateAsync() => Task.FromResult<IBlobStore>(new FileSystemBlobStore(_root));
 
+    /// <summary>What copies a file brings a buffer, so the store's stream keeps none (80 KB for each image served, it was).</summary>
+    [Fact]
+    public async Task A_stored_file_is_read_without_a_buffer_of_the_streams_own()
+    {
+        var store = await CreateAsync();
+        await store.PutAsync("blobs/file", new MemoryStream(new byte[100_000]), Ct);
+        var buffer = new byte[1000];
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        await using var read = await store.OpenReadAsync("blobs/file", Ct);
+#pragma warning disable CA1849 // On this thread, whose allocations are counted.
+        read!.ReadExactly(buffer);
+#pragma warning restore CA1849
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 40_000);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))
