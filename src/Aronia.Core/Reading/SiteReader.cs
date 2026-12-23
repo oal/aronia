@@ -113,6 +113,12 @@ public sealed class SiteReader
     }
 
     /// <summary>
+    /// Whether anything was searched for. The search index follows a publish a moment after its cache tags are purged, so a cache that keeps
+    /// what is read just then would keep the old results.
+    /// </summary>
+    public bool Searched { get; private set; }
+
+    /// <summary>
     /// Whether a response made from the reads is for this visitor only, never for shared caches: a preview, a visitor with
     /// groups, a private site, or content that isn't public.
     /// </summary>
@@ -338,6 +344,7 @@ public sealed class SiteReader
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
+        Searched = true;
         var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true)));
@@ -348,6 +355,7 @@ public sealed class SiteReader
         IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
+        Searched = true;
         var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
         return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"]);
     }
