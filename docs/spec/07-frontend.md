@@ -902,7 +902,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
   locale isn't another's alternate either. If a `HiddenFromSearch` callback catches a read that failed, the sitemap is sent
-  `no-store`. It holds 50 000 URLs, the format's limit, and logs a
+  `no-store`; so is it from a host that a newer model has left behind. It holds 50 000 URLs, the format's limit, and logs a
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
   preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
