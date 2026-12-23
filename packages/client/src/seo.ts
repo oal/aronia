@@ -55,7 +55,7 @@ export interface AlternateLink {
  */
 interface PageLike {
   locale: string;
-  sys: { url: string | null; alternates?: Record<string, string>; locale?: string | null };
+  sys: { url: string | null; alternates?: Partial<Record<string, string>>; locale?: string | null };
 }
 
 /** The locale an entry's `sys.url` is in: `sys.locale` where the host says (a host per locale), else the entry's. */
@@ -77,7 +77,7 @@ export function alternateLinks(entry: PageLike, options: BaseOptions & { xDefaul
   if (entry.sys.url === null) return [];
   // A page served at another locale's URL from its fallback's content (a host per locale) is left out of hreflang: its
   // own URL is among its alternates.
-  const paths: Record<string, string> =
+  const paths: Partial<Record<string, string>> =
     urlLocaleOf(entry) === entry.locale ? { ...(entry.sys.alternates ?? {}), [entry.locale]: entry.sys.url } : { ...(entry.sys.alternates ?? {}) };
   const links = Object.keys(paths)
     .sort()

@@ -5,10 +5,19 @@ import {
   createTagCollector,
   isAroniaError,
   AroniaError,
+  type AroniaClient,
   type Entry,
+  type EntryList,
+  type EntryStub,
   type IsoDate,
+  type LocaleOf,
+  type PublishedSys,
   type RefStub,
   type ResolveResult,
+  type ResolveResultOf,
+  type ResolvedEntry,
+  type ResolvedRoute,
+  type SchemaShape,
   type SearchSnippet,
   snippetParts,
   toBatchEntry,
@@ -17,10 +26,11 @@ import {
 // A schema in the shape aronia codegen writes.
 type Article = Entry<
   "article",
-  { slug: string; heading: string; summary: string | null; publishedOn: IsoDate; author: RefStub<"author"> | null; tags: RefStub<"tag">[] }
+  { slug: string; heading: string; summary: string | null; publishedOn: IsoDate; author: RefStub<"author"> | null; tags: RefStub<"tag">[] },
+  "en"
 >;
-type Author = Entry<"author", { name: string }>;
-type Tag = Entry<"tag", { label: string }>;
+type Author = Entry<"author", { name: string }, "en">;
+type Tag = Entry<"tag", { label: string }, "en">;
 interface Schema {
   types: { article: Article; author: Author; tag: Tag };
   pageTypes: "article";
@@ -393,5 +403,153 @@ describe("resolve", () => {
     const tags = createTagCollector();
     await cms.withTags(tags).resolve("/hello");
     expect(tags.tags).toEqual(["e:0195", "e:0194"]);
+  });
+});
+
+describe("typed locales", () => {
+  type Locale = "en" | "nb" | "fr";
+  type Page = Entry<"landingPage", { heading: string }, Locale>;
+  interface Sites {
+    types: { landingPage: Page };
+    pageTypes: "landingPage";
+    sites: { main: { locales: "en" | "nb" }; docs: { locales: "en" | "fr" } };
+  }
+  const sitesSchema = {
+    hash: "sha256:abc",
+    sites: { main: { locales: ["en", "nb"], defaultLocale: "en" }, docs: { locales: ["en", "fr"], defaultLocale: "en" } },
+  } as const;
+  const page = (locale: string, path = "/") => ({
+    kind: "entry",
+    entry: {
+      id: "1",
+      type: "landingPage",
+      locale,
+      sys: { site: "main", version: "1", status: "published", title: "Home", url: path, alternates: {}, requestedLocale: locale },
+      fields: { heading: "Home" },
+    },
+    route: { site: "main", locale, path },
+    breadcrumbs: [{ id: "0", type: "landingPage", sys: { title: "Root", url: "/", locale } }],
+    meta: { cacheTags: [] },
+  });
+
+  it("takes a client's locales from its schema, and narrows one bound to a single site", async () => {
+    const { impl } = fakeFetch([
+      () => json(page("en")),
+      () => json(page("fr")),
+      () => json({ kind: "redirect", location: "/", status: 301, locale: "fr", meta: { cacheTags: [] } }),
+      () => json(page("fr")),
+      () => json(page("fr")),
+      () => json(page("nb")),
+      () => json({ items: [page("fr").entry], next: null, meta: { cacheTags: [] } }),
+    ]);
+    const cms = createClient<Sites>({ baseUrl: "http://cms.example.com", schema: sitesSchema, fetch: impl });
+
+    const all = await cms.resolve("/", { site: "main" });
+    expectTypeOf(all).toEqualTypeOf<ResolveResultOf<Sites, undefined, "en" | "nb">>();
+    if (all.kind === "entry") {
+      expectTypeOf(all.entry.locale).toEqualTypeOf<"en" | "nb">();
+      expectTypeOf(all.route.locale).toEqualTypeOf<"en" | "nb">();
+      expectTypeOf(all.entry.sys.alternates).toEqualTypeOf<{ en?: string; nb?: string }>();
+      expectTypeOf(all.breadcrumbs[0]!.sys.locale).toEqualTypeOf<"en" | "nb" | null | undefined>();
+    }
+
+    const docs = cms.forSite("docs");
+    const bound = await docs.resolve("/");
+    expectTypeOf(bound).toEqualTypeOf<ResolveResultOf<Sites, undefined, "en" | "fr">>();
+    if (bound.kind === "entry") {
+      expectTypeOf(bound.entry.locale).toEqualTypeOf<"en" | "fr">();
+      expectTypeOf(bound.route.locale).toEqualTypeOf<"en" | "fr">();
+      expectTypeOf(bound.entry.sys.alternates).toEqualTypeOf<{ en?: string; fr?: string }>();
+      expectTypeOf(bound.breadcrumbs[0]!.sys.locale).toEqualTypeOf<"en" | "fr" | null | undefined>();
+      const resolved: ResolvedEntry<Page> = bound;
+      expectTypeOf(resolved).toEqualTypeOf<ResolvedEntry<Page>>();
+      const manual: Entry<"landingPage", { heading: string }> = bound.entry;
+      expectTypeOf(manual).toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+      const accept = (p: ResolvedEntry<Page>) => p;
+      expect(accept(bound)).toBe(bound);
+    }
+    const redirect = await docs.resolve("/old");
+    expectTypeOf(redirect).toEqualTypeOf<ResolveResultOf<Sites, undefined, "en" | "fr">>();
+    if (redirect.kind === "redirect") expectTypeOf(redirect.locale).toEqualTypeOf<"en" | "fr" | undefined>();
+
+    // A bound client's result is assignable to a generated page type and to a helper's broad client.
+    const boundEntry = await docs.entry("1", { type: "landingPage" });
+    expectTypeOf(boundEntry.locale).toEqualTypeOf<"en" | "fr">();
+    const p: Page = boundEntry;
+    expectTypeOf(p.locale).toEqualTypeOf<Locale>();
+    const boundClient: AroniaClient<Sites> = docs;
+    const helper = <S extends SchemaShape>(c: AroniaClient<S>) => c;
+    expect(helper(boundClient)).toBe(boundClient);
+    expectTypeOf<AroniaClient<Sites, "en" | "fr">>().toMatchTypeOf<AroniaClient<Sites>>();
+
+    // A full URL's site comes from the URL: every locale of the schema can come back.
+    const viaUrl = await docs.resolveUrl("https://www.example.com/");
+    expectTypeOf(viaUrl).toEqualTypeOf<ResolveResultOf<Sites, undefined, Locale>>();
+    if (viaUrl.kind === "entry") expectTypeOf(viaUrl.route.locale).toEqualTypeOf<Locale>();
+
+    // A call that names another site accepts and returns that site's locales.
+    const cross = await docs.resolve("/", { site: "main", locale: "nb" });
+    expectTypeOf(cross).toEqualTypeOf<ResolveResultOf<Sites, undefined, "en" | "nb">>();
+    if (cross.kind === "entry") expectTypeOf(cross.route.locale).toEqualTypeOf<"en" | "nb">();
+
+    const crossEntries = (d: AroniaClient<Sites, "en" | "fr">) => d.entries("landingPage", { site: "main", locale: "nb" });
+    expectTypeOf(crossEntries).returns.toMatchTypeOf<Promise<EntryList<Entry<"landingPage", { heading: string }, "en" | "nb">>>>();
+
+    // Naming the site as a type argument binds the client to it too.
+    const onlyDocs = createClient<Sites, "docs">({ baseUrl: "http://cms.example.com", schema: sitesSchema, site: "docs", fetch: impl });
+    expectTypeOf(onlyDocs).toEqualTypeOf<AroniaClient<Sites, "en" | "fr">>();
+    const listed = await onlyDocs.entries("landingPage");
+    expectTypeOf(listed.items[0]!.locale).toEqualTypeOf<"en" | "fr">();
+  });
+
+  it("types entries from a schema whose entry types have no locale argument", async () => {
+    type PlainPage = Entry<"p", { heading: string }>;
+    interface PlainSchema {
+      types: { p: PlainPage };
+      pageTypes: "p";
+      sites: { main: { locales: "en" | "nb" } };
+    }
+    const { impl } = fakeFetch([() => json({ items: [page("en").entry], next: null, meta: { cacheTags: [] } })]);
+    const cms = createClient<PlainSchema>({ baseUrl: "http://cms.example.com", schema: sitesSchema, site: "main", fetch: impl });
+    const listed = await cms.entries("p");
+    expectTypeOf(listed.items[0]!.locale).toEqualTypeOf<"en" | "nb">();
+    const plain: PlainPage = listed.items[0]!;
+    expectTypeOf(plain.locale).toEqualTypeOf<string>();
+  });
+
+  it("types entries, routes and breadcrumbs as strings without a schema", async () => {
+    const { impl } = fakeFetch([() => json(page("en")), () => json(page("en", "/"))]);
+    const plain = createClient({ baseUrl: "http://cms.example.com", fetch: impl });
+    const result = await plain.resolve("/", { site: "main" });
+    if (result.kind === "entry") {
+      expectTypeOf(result.entry.locale).toEqualTypeOf<string>();
+      expectTypeOf(result.route.locale).toEqualTypeOf<string>();
+      expectTypeOf(result.breadcrumbs[0]!.sys.locale).toEqualTypeOf<string | null | undefined>();
+    }
+    const docs = await plain.forSite("docs").resolve("/");
+    if (docs.kind === "entry") expectTypeOf(docs.route.locale).toEqualTypeOf<string>();
+  });
+
+  it("defaults Entry, ResolvedEntry and ResolvedRoute to string when written by hand", () => {
+    type Manual = Entry<"article", { heading: string }>;
+    expectTypeOf<Manual["locale"]>().toEqualTypeOf<string>();
+    expectTypeOf<Manual["sys"]["alternates"]>().toEqualTypeOf<Record<string, string>>();
+    expectTypeOf<Manual["sys"]["requestedLocale"]>().toEqualTypeOf<string>();
+    expectTypeOf<ResolvedEntry<Manual>["route"]["locale"]>().toEqualTypeOf<string>();
+    expectTypeOf<ResolvedRoute["locale"]>().toEqualTypeOf<string>();
+    expectTypeOf<EntryStub["sys"]["locale"]>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<ResolvedEntry<Manual, "en">["route"]["locale"]>().toEqualTypeOf<"en">();
+    expectTypeOf<ResolvedEntry<Manual, "en">["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | null | undefined>();
+  });
+
+  it("types requestedLocale as string for a schema with no sites", () => {
+    interface EmptySchema {
+      types: { p: Entry<"p", { heading: string }> };
+      pageTypes: "p";
+      sites: {};
+    }
+    expectTypeOf<LocaleOf<EmptySchema>>().toEqualTypeOf<string>();
+    expectTypeOf<Entry<"p", { heading: string }, LocaleOf<EmptySchema>>["sys"]["requestedLocale"]>().toEqualTypeOf<string>();
+    expectTypeOf<PublishedSys<LocaleOf<EmptySchema>>["requestedLocale"]>().toEqualTypeOf<string>();
   });
 });

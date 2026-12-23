@@ -243,7 +243,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version. The site's
   docs open it at one part of the admin with `?scene=<name>` (`demo/scenes.ts`; the library scenes run on the stories'
   fixtures) and show screenshots of those scenes: `scripts/admin-demo-shots.mjs` captures them, with named pins found by
-  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). A pin's
+  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). Every shot is
+  also saved at the script's `WIDTHS` and listed under `sources` in `shots.json`, the site's `srcset`. A pin's
   selector must find exactly one visible element, or that pack (and CI, which captures them too) fails: move the pin (and
   tell the site if it is renamed). The scenes' own actions work on content kept in memory (`test/demo-scenes.test.ts`).
   The app never imports `demo/`;

@@ -9,7 +9,7 @@ import type * as AroniaRichText from "@aronia-cms/richtext";
 export const manifestHash = "sha256:0281d9de27bb251dff6f455d4b32d298410a8aaa25916d5009acc92a0fc0b324";
 
 /** The page type `article` (C# `Article`). */
-export type Article = Aronia.Entry<"article", ArticleFields>;
+export type Article = Aronia.Entry<"article", ArticleFields, Locale>;
 
 /** The fields of {@link Article}. */
 export interface ArticleFields {
@@ -51,7 +51,7 @@ export interface ArticleFields {
 }
 
 /** The entry type `author` (C# `Author`). */
-export type Author = Aronia.Entry<"author", AuthorFields>;
+export type Author = Aronia.Entry<"author", AuthorFields, Locale>;
 
 /** The fields of {@link Author}. */
 export interface AuthorFields {
@@ -82,7 +82,7 @@ export interface BigPromoFields {
 }
 
 /** The entry type `category` (C# `Category`). */
-export type Category = Aronia.Entry<"category", CategoryFields>;
+export type Category = Aronia.Entry<"category", CategoryFields, Locale>;
 
 /** The fields of {@link Category}. */
 export interface CategoryFields {
@@ -117,7 +117,7 @@ export interface FaqItemFields {
 }
 
 /** The file asset type `file` (C# `File`). */
-export type File = Aronia.Entry<"file", FileFields>;
+export type File = Aronia.Entry<"file", FileFields, Locale>;
 
 /** The fields of {@link File}. */
 export interface FileFields {
@@ -129,7 +129,7 @@ export interface FileFields {
 }
 
 /** The page type `folderPage` (C# `FolderPage`). */
-export type FolderPage = Aronia.Entry<"folderPage", FolderPageFields>;
+export type FolderPage = Aronia.Entry<"folderPage", FolderPageFields, Locale>;
 
 /** The fields of {@link FolderPage}. */
 export interface FolderPageFields {
@@ -143,7 +143,7 @@ export interface FolderPageFields {
 export type Hero = Aronia.Component<"hero", HeroFields>;
 
 /** A shared `hero`: the standalone component as an entry of its own. */
-export type HeroEntry = Aronia.Entry<"hero", HeroFields>;
+export type HeroEntry = Aronia.Entry<"hero", HeroFields, Locale>;
 
 /** The fields of {@link Hero}. */
 export interface HeroFields {
@@ -156,7 +156,7 @@ export interface HeroFields {
 }
 
 /** The image asset type `image` (C# `Image`). */
-export type Image = Aronia.Entry<"image", ImageFields>;
+export type Image = Aronia.Entry<"image", ImageFields, Locale>;
 
 /** The fields of {@link Image}. */
 export interface ImageFields {
@@ -168,7 +168,7 @@ export interface ImageFields {
 }
 
 /** The page type `landingPage` (C# `LandingPage`). */
-export type LandingPage = Aronia.Entry<"landingPage", LandingPageFields>;
+export type LandingPage = Aronia.Entry<"landingPage", LandingPageFields, Locale>;
 
 /** The fields of {@link LandingPage}. */
 export interface LandingPageFields {
@@ -219,7 +219,7 @@ export interface LandingPageFields {
 }
 
 /** The page type `legalPage` (C# `LegalPage`). */
-export type LegalPage = Aronia.Entry<"legalPage", LegalPageFields>;
+export type LegalPage = Aronia.Entry<"legalPage", LegalPageFields, Locale>;
 
 /** The fields of {@link LegalPage}. */
 export interface LegalPageFields {
@@ -230,7 +230,7 @@ export interface LegalPageFields {
 }
 
 /** The entry type `menu` (C# `Menu`). */
-export type Menu = Aronia.Entry<"menu", MenuFields>;
+export type Menu = Aronia.Entry<"menu", MenuFields, Locale>;
 
 /** The fields of {@link Menu}. */
 export interface MenuFields {
@@ -252,7 +252,7 @@ export interface MenuItemFields {
 }
 
 /** The entry type `note` (C# `Note`). */
-export type Note = Aronia.Entry<"note", NoteFields>;
+export type Note = Aronia.Entry<"note", NoteFields, Locale>;
 
 /** The fields of {@link Note}. */
 export interface NoteFields {
@@ -268,7 +268,7 @@ export interface NoteFields {
 }
 
 /** The entry type `panel` (C# `Panel`). */
-export type Panel = Aronia.Entry<"panel", PanelFields>;
+export type Panel = Aronia.Entry<"panel", PanelFields, Locale>;
 
 /** The fields of {@link Panel}. */
 export interface PanelFields {
@@ -279,7 +279,7 @@ export interface PanelFields {
 }
 
 /** The page type `product` (C# `Product`). */
-export type Product = Aronia.Entry<"product", ProductFields>;
+export type Product = Aronia.Entry<"product", ProductFields, Locale>;
 
 /** The fields of {@link Product}. */
 export interface ProductFields {
@@ -300,7 +300,7 @@ export interface PromoFields {
 }
 
 /** The entry type `redirect` (C# `Redirect`). */
-export type Redirect = Aronia.Entry<"redirect", RedirectFields>;
+export type Redirect = Aronia.Entry<"redirect", RedirectFields, Locale>;
 
 /** The fields of {@link Redirect}. */
 export interface RedirectFields {
@@ -315,7 +315,7 @@ export interface RedirectFields {
 }
 
 /** The entry type `settings` (C# `Settings`). */
-export type Settings = Aronia.Entry<"settings", SettingsFields>;
+export type Settings = Aronia.Entry<"settings", SettingsFields, Locale>;
 
 /** The fields of {@link Settings}. */
 export interface SettingsFields {
@@ -323,7 +323,7 @@ export interface SettingsFields {
 }
 
 /** The page type `story` (C# `Story`). */
-export type Story = Aronia.Entry<"story", StoryFields>;
+export type Story = Aronia.Entry<"story", StoryFields, Locale>;
 
 /** The fields of {@link Story}. */
 export interface StoryFields {
@@ -336,7 +336,7 @@ export interface StoryFields {
 }
 
 /** The entry type `tag` (C# `Tag`). */
-export type Tag = Aronia.Entry<"tag", TagFields>;
+export type Tag = Aronia.Entry<"tag", TagFields, Locale>;
 
 /** The fields of {@link Tag}. */
 export interface TagFields {
@@ -390,6 +390,7 @@ export type AnyEmbeddedComponent = BigPromo | Faq | FaqItem | MenuItem | Promo;
 
 export type SiteId = "canonical" | "docs" | "hosts" | "main" | "redirecting";
 
+/** The model's locales. A locale the host serves but the generated types don't know yet still arrives at run time. */
 export type Locale = "en" | "nb";
 
 /** Types `createClient<Schema>()` from `@aronia-cms/client`. */

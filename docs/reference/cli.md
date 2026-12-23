@@ -317,7 +317,7 @@ Throw away an entry's draft in the current write target (drafts.discard): it is 
 
 ## `aronia doctor`
 
-Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs. Each finding has a severity and a fix.
+Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects. Each finding has a severity and a fix.
 
 ## `aronia duplicate <ref>`
 

@@ -934,19 +934,9 @@ internal static class Routing
         {
             throw Invalid("/fields/from", $"'from' is '{from}'; it must be a path such as '/old-page' (or '/old-blog/*' for everything under a prefix).");
         }
-        if (publishing)
+        if (publishing && RedirectFromQueryOrFragment(from) is { } queryOrFragment)
         {
-            var cut = from.IndexOf('?');
-            if (cut < 0)
-            {
-                cut = from.IndexOf('#');
-            }
-            if (cut >= 0)
-            {
-                var kind = from[cut] == '?' ? "query" : "fragment";
-                throw Invalid("/fields/from",
-                    $"'from' is '{from}'; a redirect is from a path, and the {kind} isn't looked at. Leave out '{from[cut..]}' to redirect every request for '{from[..cut]}'.");
-            }
+            throw Invalid("/fields/from", queryOrFragment);
         }
         var status = values["status"] is JsonValue s ? (int)FieldValues.AsDouble(s) : 301;
         if (status is not (301 or 302 or 307 or 308))
@@ -1107,6 +1097,21 @@ internal static class Routing
         }
         var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
         return ReadRedirectSource(site, values).Locale;
+    }
+
+    /// <summary>
+    /// Why a manual redirect's <c>from</c> isn't a path only: its query or fragment isn't looked at, or null when it is a path
+    /// (docs/spec/03-content-model.md#routes). Publishing refuses it and a draft write warns of it with the same words.
+    /// </summary>
+    internal static string? RedirectFromQueryOrFragment(string from)
+    {
+        var cut = from.IndexOfAny(['?', '#']);
+        if (cut < 0)
+        {
+            return null;
+        }
+        var kind = from[cut] == '?' ? "query" : "fragment";
+        return $"'from' is '{from}'; a redirect is from a path, and the {kind} isn't looked at. Leave out '{from[cut..]}' to redirect every request for '{from[..cut]}'.";
     }
 
     /// <summary>A manual redirect's from-path, whether it is a prefix, and the locale whose URLs it is among.</summary>

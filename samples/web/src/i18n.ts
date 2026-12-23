@@ -17,7 +17,7 @@ export function isLocale(value: string | null | undefined): value is Locale {
  */
 export function localeOfPath(path: string): Locale {
   const first = path.split("/")[1] ?? "";
-  return isLocale(first) ? first : (site.defaultLocale as Locale);
+  return isLocale(first) ? first : site.defaultLocale;
 }
 
 /** The front page's path in a locale. */
