@@ -133,6 +133,7 @@ public sealed class PlanCommandTests
         var warning = Assert.Single(json.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "notDryRun")!;
         Assert.Equal(5, (int?)warning["count"]);
         Assert.Contains("changesets.validate", (string?)warning["message"], StringComparison.Ordinal);
+        Assert.Contains("--check", (string?)warning["message"], StringComparison.Ordinal);
         Assert.NotNull((string?)json.Envelope["meta"]!["confirmToken"]);
 
         var text = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();

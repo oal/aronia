@@ -645,9 +645,9 @@ internal static class PlanExecutor
             hint, extensions: extensions);
     }
 
-    private static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
+    internal static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
 
-    private static string Mode(PlanStep step)
+    internal static string Mode(PlanStep step)
     {
         var mode = step.Mode ?? "upsert";
         return mode is "upsert" or "create" or "update" ? mode : throw Fail.Usage(UsageReason.BadInput, $"'mode' is '{mode}'; use upsert, create or update.");
@@ -986,14 +986,20 @@ internal static class PlanExecutor
     }
 
     /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
-    private sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
+    internal sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
+
+    /// <summary>The asset type a <c>$asset</c> names, checked to be an asset type of the model.</summary>
+    internal static ContentTypeSchema CheckAssetType(ContentSchema schema, string type) =>
+        schema.FindType(type) is { Manifest.AssetKind: not null } found
+            ? found
+            : throw Fail.Usage(UsageReason.UnknownType, $"'$asset' needs an asset type; '{type}' isn't one in this model.", "Name it with \"type\": \"image\" (an [Asset] type key).");
 
     /// <summary>
     /// <c>{ "$asset": { "sha256": "…", "name": "hero.jpg" }, "alt": "…", "type"?: "image" }</c> (or <c>"$asset": "&lt;sha256&gt;"</c>)
     /// anywhere in field values (08 plans): the CLI uploads the file a plan names (<c>"$asset": "@files/hero.jpg"</c>)
     /// and sends its SHA-256 instead.
     /// </summary>
-    private static IEnumerable<AssetValue> AssetValues(JsonNode? node)
+    internal static IEnumerable<AssetValue> AssetValues(JsonNode? node)
     {
         switch (node)
         {
@@ -1041,7 +1047,7 @@ internal static class PlanExecutor
         }
     }
 
-    private static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
+    internal static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
 
     /// <summary>
     /// Upserts the asset entry of each <c>$asset</c> value (one per blob, with a deterministic id, so applying the plan
@@ -1062,10 +1068,7 @@ internal static class PlanExecutor
             var blob = await ctx.Platform.GetBlobAsync(asset.Sha256, ct).ConfigureAwait(false)
                 ?? throw Fail.NotFound(NotFoundReason.Blob, $"'$asset' names the blob {asset.Sha256[..12]}…, which isn't uploaded.", "Upload the file first (aronia apply uploads the files a plan names).");
             var type = asset.Type ?? Media.MediaTypes.Category(blob.MediaType);
-            if (ctx.Schema.FindType(type) is not { Manifest.AssetKind: not null })
-            {
-                throw Fail.Usage(UsageReason.UnknownType, $"'$asset' needs an asset type; '{type}' isn't one in this model.", "Name it with \"type\": \"image\" (an [Asset] type key).");
-            }
+            _ = CheckAssetType(ctx.Schema, type);
             var id = AssetId(asset.Sha256, idOf);
             var assetFields = (JsonObject)asset.Fields.DeepClone();
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
@@ -1153,7 +1156,7 @@ internal static class PlanExecutor
     }
 
     /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
-    private static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
+    internal static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
     {
         JsonObject o when (string?)o["$key"] is { } key => idOf(key),
         JsonObject o when Guid.TryParse((string?)o["id"], out var id) => id,
@@ -1222,7 +1225,7 @@ internal static class PlanExecutor
     /// (inline Markdown) on to the rich-text field; files (<c>@path</c>, <c>$asset</c>) are the CLI's to read, and a file
     /// reference that leaves the plan's folder is refused.
     /// </summary>
-    private static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf, PlanNames names, string? field)
+    internal static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf, PlanNames names, string? field)
     {
         switch (node)
         {
@@ -1269,21 +1272,38 @@ internal sealed class PlanNames
     /// <summary>Keys whose create step names its entry's id too (an entry made elsewhere, kept under a key: 08).</summary>
     private readonly Dictionary<string, Guid> _explicit = new(StringComparer.Ordinal);
 
-    public PlanNames(PlanDocument plan)
+    public PlanNames(PlanDocument plan, bool throwOnDuplicate = true)
     {
         _plan = plan;
-        foreach (var step in plan.Steps)
+        for (var index = 0; index < plan.Steps.Count; index++)
         {
+            var step = plan.Steps[index];
             if (step.Action == "create" && step is { Key: { } key, Id: { } id })
             {
                 if (_explicit.TryGetValue(key, out var other) && other != id)
                 {
-                    throw Fail.Usage(UsageReason.BadInput, $"The plan gives the key '{key}' two ids ({other} and {id}).", "Give each key one id, or none.");
+                    var ex = Fail.Usage(UsageReason.BadInput, $"The plan gives the key '{key}' two ids ({other} and {id}).", "Give each key one id, or none.");
+                    if (throwOnDuplicate)
+                    {
+                        throw ex;
+                    }
+                    Problem ??= ex;
+                    DuplicateStep ??= index;
+                    continue;
                 }
-                _explicit[key] = id;
+                _explicit.TryAdd(key, id);
             }
         }
     }
+
+    /// <summary>The duplicate-key refusal (<c>null</c> unless made with <c>throwOnDuplicate: false</c>).</summary>
+    public ProblemException? Problem { get; private set; }
+
+    /// <summary>The step of the duplicate key that was refused.</summary>
+    public int? DuplicateStep { get; private set; }
+
+    /// <summary>Keys named by key links in <c>$markdown</c> values, for a plan check to see which no create step defines.</summary>
+    internal HashSet<string> LinkKeys { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The entries each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
     private readonly Dictionary<string, Guid[]> _keyLinks = new(StringComparer.Ordinal);
@@ -1309,7 +1329,11 @@ internal sealed class PlanNames
         MarkdownResult parsed;
         try
         {
-            parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
+            parsed = Markdown.ToRichText(text, int.MaxValue, key =>
+            {
+                LinkKeys.Add(key);
+                return IdOf(key);
+            });
         }
         catch (MarkdownTooLargeException)
         {
@@ -1332,6 +1356,16 @@ internal sealed class PlanNames
             : throw Fail.Usage(UsageReason.BadInput, $"The plan refers to '{key}' by key but has no namespace.", "Give the plan a namespace (a UUID); ids are derived from it.");
         _keys[id] = key;
         return id;
+    }
+
+    /// <summary>Replaces each id of the plan's keys in a message with <c>key (id)</c>, without the step's own prefix.</summary>
+    public string DescribeIds(string text)
+    {
+        foreach (var (id, key) in _keys)
+        {
+            text = text.Replace(id.ToString(), $"{key} ({id})", StringComparison.OrdinalIgnoreCase);
+        }
+        return text;
     }
 
     /// <summary>How a problem names the step: its action and its key or target (<c>set 'home'</c>).</summary>

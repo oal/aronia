@@ -58,6 +58,29 @@ internal static class PlanAssets
         }
     }
 
+    /// <summary>
+    /// Fills each local file's SHA-256 into the plan without uploading anything: <c>apply --check</c> sends these to
+    /// <c>plans.check</c>, which checks the plan's shape without the blob being uploaded.
+    /// </summary>
+    public static async Task FillHashesAsync(JsonNode? node, CancellationToken cancellationToken)
+    {
+        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var local in Find(node))
+        {
+            if (!LocalFiles.TryGetValue(local, out var file))
+            {
+                continue;
+            }
+            if (!hashes.TryGetValue(file.Path, out var sha))
+            {
+                await using var stream = File.OpenRead(file.Path);
+                sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
+                hashes[file.Path] = sha;
+            }
+            local["sha256"] = sha;
+        }
+    }
+
     /// <summary>Uploads every local file the plan names, collecting the ones the host refuses as uploads instead of stopping at the first.</summary>
     public static async Task<IReadOnlyList<RefusedFile>> TryUploadAsync(Connection connection, JsonNode? node, CancellationToken cancellationToken)
     {

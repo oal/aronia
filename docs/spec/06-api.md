@@ -156,6 +156,7 @@ The catalog today:
 | `schema.approve` | Write | `POST /schema/plan/approve` (`planHash`; a person, as for changesets, M8-B2) |
 | `schema.apply` | Write (destructive capable) | `POST /schema/apply` (`plan`: the approved plan's hash, for destructive steps outside development) |
 | `plans.apply` | Write (long-running) | `POST /plans/apply` (202 with a run over the dry-run step limit) |
+| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or a step limit |
 | `migrations.run` | Write (long-running) | `POST /migrations/{migration}/run` |
 | `sync.changes` | Read | `GET /sync/changes` (`since`, `limit`, `scrub`, `entries`; M10-B: the change feed in sync's form, what a sync source answers, [11](11-dx-testing.md#environment-sync); M10-B2: scrubbed whatever is asked where `Aronia:Sync:RequireScrub` is on or the reader lacks `sync.readPersonalData`, and `scrubbed` says so; a `since` read before a reset (`content.reset`) is `usage`/`badCursor`, which a pulling target reports as `conflict`/`syncSourceChanged`) |
 | `sync.pull` | Write | `POST /sync/pull` (`source`, `theirs`, `scrub`, `reset`; content:publish; one step a call: a page into the sync changeset, or its publish or review request) |
@@ -580,8 +581,8 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
   agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
-  (the step `count`, and how to check it instead: apply or run it with `publish: false` and validate its changeset); the
-  real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
+  (the step `count`, and how to check it instead: run `plans.check` (`aronia apply --check`), or apply or run it with
+  `publish: false` and validate its changeset); the real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
   name, not its id).
 
 ### Concurrency and idempotency
@@ -786,7 +787,10 @@ authenticated, for MCP too):
 
 ## Authoring API
 
-The resources and operations below are an outline; the catalog is the authority.
+The resources and operations below are an outline; the catalog is the authority. `plans.check` is a read operation
+(scope `content:read`, the `authoring` rate limit): it checks a plan from the plan, the model and a bulk read of the
+entries it names, writes nothing, takes no locks and emits no events, and returns every problem at once with its step
+and field path, capped at 100 with the total, plus what it did not check ([08](08-agents.md#plans)).
 
 | Area | Endpoints (outline) | Operations |
 |---|---|---|
@@ -802,7 +806,7 @@ The resources and operations below are an outline; the catalog is the authority.
 | Preview | `POST /preview-tokens` (a stack of changesets, optionally the shared drafts, a site, an expiry) | `preview.createToken` |
 | Uploads | `POST /uploads` (streaming multipart; resumable [tus](https://tus.io/) uploads come after v1), `POST /uploads/from-url` (SSRF-guarded) | Returns a blob, which an asset entry references. As built (M6-A): `uploads.create` (multipart/form-data, one part named `file`; `201` with `{ blob: { sha256, size, mediaType, width, height, duration, name, createdAt }, created }`) and `uploads.get` (`GET /uploads/{sha256}`); from-url is not built in v0. *v2 (M11)*: `uploads.file` (`GET /uploads/{sha256}/file`, a blob's file or a transform within the unsigned policy, with `content.read`, for the admin's thumbnails of unpublished assets). *As built (M11-C)*: `uploads.file`, sandboxed ([the catalog](#the-operation-catalog)); `@aronia-cms/client/authoring` returns it as a `Blob` |
 | Sites | `GET /sites`, `GET /sites/{id}/tree`, `GET /sites/{id}/routes`, `GET /sites/{id}/resolve?path=` (including drafts) | *v2 (M11)*: `sites.list`, and `sites.tree` in a layer (the shared drafts or a changeset), paged as the Query API's tree, with each page's status, locales and leases. *As built (M11-A)*: `sites.list`. *As built (M11-C)*: `sites.tree`; with leases since M11-D |
-| Plans | `POST /plans/apply` (multipart: plan + files), `POST /exports` → run | `plans.apply`, `exports.create` |
+| Plans | `POST /plans/apply` (multipart: plan + files), `POST /plans/check`, `POST /exports` → run | `plans.apply`, `plans.check`, `exports.create` |
 | Search | `GET /search` (drafts included, permission-filtered) | *v2 (M11)*: `entries.search`, in a layer. *As built (M11-C)*: [below](#searching-entries-and-the-authoring-tree) |
 | Events | `GET /events?since=&entry=&changeset=&actor=&type=` | Audit and history. *v2 (M11)*: `entries.events` for one entry. *As built (M11-C)*: `entries.events` |
 | Access (own) | `GET /access`, `PUT /users/me/preferences` | *v2 (M11)*: `access.mine` (the actor's effective permissions per site and type, and whether it may publish directly) and `users.setPreferences` (the person's language) ([13](13-admin.md#permissions-in-the-admin)). *As built (M11-A)*: both, and `users.invite`'s `language` |

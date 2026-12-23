@@ -450,7 +450,7 @@ below). The principles below hold in both.
 
 | Permission | Allows |
 |---|---|
-| `content.read` | Reading drafts, versions and history through the Authoring API |
+| `content.read` | Reading drafts, versions and history through the Authoring API, and checking plans (`plans.check`) |
 | `content.write` | Creating entries and writing drafts (field-level `[RequiresPermission]` narrows it) |
 | `content.visibility` | *As built (M20-A):* changing an entry's visibility ([below](#visibility-m20)); `editor` and `admin` have it, covered by the `content:write` scope |
 | `content.backdate` | *As built (issue 72):* creating an entry with an [original publish time](03-content-model.md#original-publish-time) (`publishedAt` on `entries.create` and a plan's `create` step), which its first publish records instead of its own moment; covered by the `content:write` scope. An explicit permission, like `sync.readPersonalData`: `*` doesn't stand for it and no built-in role has it (name it in a role for an import); the local developer holds it |

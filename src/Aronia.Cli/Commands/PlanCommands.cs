@@ -26,15 +26,31 @@ internal static class PlanCommands
         var skipRefused = SkipRefusedFiles();
         var noWait = Common.NoWait();
         var noPublish = NoPublish();
+        var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published, and there is no step limit. Exits 5 when it finds problems." };
         var command = new Command("apply",
-            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end.")
+            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction, no step limit, no uploads).")
         {
-            plan, files, skipRefused, noWait, noPublish,
+            plan, files, skipRefused, noWait, noPublish, check,
         };
         var write = Common.WriteOptions.Add(command);
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(check) && result.GetValue(write.DryRun))
+            {
+                result.AddError("--check can't be combined with --dry-run: --check checks the plan without applying it, and needs no dry run.");
+            }
+            if (result.GetValue(check) && result.GetValue(write.Confirm) is not null)
+            {
+                result.AddError("--check can't be combined with --confirm: --check changes nothing, so it needs no confirmation.");
+            }
+        });
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!, parse.GetValue(files)), parse.GetValue(noPublish));
+            if (parse.GetValue(check))
+            {
+                return await CheckAsync(connection, document, ct).ConfigureAwait(false);
+            }
             return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
@@ -89,6 +105,76 @@ internal static class PlanCommands
         var publishes = (bool?)document["publish"] == true;
         var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes, ChangesNothing = ChangesNothing }, ct).ConfigureAwait(false);
         return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
+    }
+
+    /// <summary><c>aronia apply --check</c>: checks the plan (plans.check) and exits 5 when it has problems.</summary>
+    private static async Task<int> CheckAsync(Connection connection, JsonObject document, CancellationToken ct)
+    {
+        // Files are not uploaded: their SHA-256 goes into the plan so plans.check can check everything else.
+        await PlanAssets.FillHashesAsync(document, ct).ConfigureAwait(false);
+        var result = await Exec.RunAsync(connection, "plans.check", new JsonObject { ["plan"] = document }, new ExecOptions(), ct).ConfigureAwait(false);
+        var text = PlanCheckText(result.Data);
+        Exec.Print(connection.Output, result.Data, text: text);
+        return (bool?)result.Data?["valid"] == true ? ExitCodes.Ok : ExitCodes.Conflict;
+    }
+
+    private static string PlanCheckText(JsonNode? data)
+    {
+        var text = new StringBuilder();
+        var valid = (bool?)data?["valid"] == true;
+        var count = (int?)data?["problemCount"] ?? 0;
+        var problems = data?["problems"]?.AsArray() ?? [];
+        if (valid)
+        {
+            text.Append("valid");
+        }
+        else
+        {
+            text.Append($"{count} {(count == 1 ? "problem" : "problems")}");
+            foreach (var problem in problems)
+            {
+                if (problem is not JsonObject p)
+                {
+                    continue;
+                }
+                var step = (int?)p["step"];
+                var path = (string?)p["path"] ?? "";
+                var message = (string?)p["message"] ?? "";
+                var stage = (bool?)p["publishOnly"] == true ? " (refused when publishing)" : "";
+                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}{stage}");
+            }
+            if (count > problems.Count)
+            {
+                text.Append($"\n  ({count} in all; showing the first {problems.Count})");
+            }
+        }
+        var keys = data?["unresolvedKeys"]?.AsArray() ?? [];
+        if (keys.Count > 0)
+        {
+            text.Append("\nkeys no step defines (applying looks them up in stored entries; not checked):");
+            foreach (var key in keys)
+            {
+                if (key is JsonObject k)
+                {
+                    text.Append($"\n  step {k["step"]} {k["path"]}: {k["key"]}");
+                }
+            }
+            var keyCount = (int?)data?["unresolvedKeyCount"] ?? keys.Count;
+            if (keyCount > keys.Count)
+            {
+                text.Append($"\n  ({keyCount} in all; showing the first {keys.Count})");
+            }
+        }
+        var notChecked = data?["notChecked"]?.AsArray() ?? [];
+        if (notChecked.Count > 0)
+        {
+            text.Append("\nnot checked:");
+            foreach (var item in notChecked)
+            {
+                text.Append($"\n  - {item}");
+            }
+        }
+        return text.ToString();
     }
 
     /// <summary>A plan's dry run that leaves nothing behind: no changeset, nothing published, every step unchanged, nothing it couldn't dry-run.</summary>
