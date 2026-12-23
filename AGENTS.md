@@ -445,6 +445,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for a list of
   entries' draft routes in a layer, site or locale goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
   often just written them all, so the statistics are from before (`StaleStatisticsTests`).
+- A path and a page's depth have limits (`RoutePaths.MaxBytes`, `MaxDepth`), since both are indexed: publishing refuses beyond them (`Routing`), a draft route is written
+  as none (`DraftProjection.Bounded`). What stores a path in a new way goes through one of the two (`PathLimitTests`).
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
