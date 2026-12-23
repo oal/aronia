@@ -22,6 +22,9 @@ export const nb: Catalog = {
   "notFound.title": "Fant ikke siden",
   "notFound.text": "Det finnes ingenting på denne adressen. Kanskje den er flyttet, eller lenken er ufullstendig.",
   "notFound.home": "Gå til Hjem",
+  "pageError.title": "Siden kunne ikke lastes",
+  "pageError.text": "CMS-et kan ha blitt oppgradert siden du åpnet denne fanen, eller så er det ikke tilgjengelig akkurat nå. Last inn på nytt for å prøve igjen.",
+  "pageError.reload": "Last inn på nytt",
 
   "common.loading": "Laster …",
   "common.cancel": "Avbryt",

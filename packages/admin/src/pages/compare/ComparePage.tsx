@@ -94,6 +94,24 @@ function takesDown(entry: { changes: readonly { kind: string }[] }): boolean {
   return entry.changes.some((c) => c.kind === "delete" || c.kind === "unpublish");
 }
 
+/** A page as the frames show it: its address on each side (null where it doesn't exist), and its site and locale where known. */
+interface ComparedPage extends RailPage {
+  before: string | null;
+  after: string | null;
+  site: string | null;
+  locale: string | null;
+}
+
+/** Whether a page is at an address, on either side. */
+function isAt(page: ComparedPage, path: string): boolean {
+  return (page.after !== null && samePath(page.after, path)) || (page.before !== null && samePath(page.before, path));
+}
+
+/** A page the person went to inside a frame: shown on both sides. */
+function pageAt(path: string, site: string | null, locale: string | null): ComparedPage {
+  return { key: `path:${path}`, label: path, via: null, before: path, after: path, site, locale };
+}
+
 /** What a published changeset did to an entry (changesets.compare's kind), in words. */
 const KIND_LABELS: { readonly [kind: string]: PlainKey } = {
   changed: "compare.kind.changed",
@@ -278,7 +296,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     queryFn: () => api.call("entries.whereUsed", published ? { entry: selectedId!, published: true, limit: USES_LIMIT } : { entry: selectedId!, changeset: id, limit: USES_LIMIT }),
   });
   const { railPages, withoutPage, own } = useMemo(() => {
-    const out: (RailPage & { before: string | null; after: string | null; site: string | null; locale: string | null })[] = [];
+    const out: ComparedPage[] = [];
     if (ownPlace && (ownPlace.before !== null || ownPlace.after !== null)) {
       out.push({ key: "own", label: ownPlace.after ?? ownPlace.before ?? "/", via: null, before: ownPlace.before, after: ownPlace.after, site: ownPlace.site, locale: ownPlace.locale });
     }
@@ -294,19 +312,23 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     return { railPages: placesPending || uses.isPending ? null : out, withoutPage: [...all.keys()].filter((key) => !withPage.has(key) && key !== selectedId).length, own: ownPlace };
   }, [ownPlace, placesPending, uses.data, uses.isPending, placeLocale, selectedId, t]);
 
-  // The page both frames show: the address's, else the selected entry's first.
+  // The selected entry's page: the address's, else its first; null while its pages are read, and when it has none.
   const chosen = useMemo(() => {
     if (railPages === null) return null;
-    if (search.path !== undefined) {
-      const found = railPages.find((p) => (p.after !== null && samePath(p.after, search.path!)) || (p.before !== null && samePath(p.before, search.path!)));
-      if (found) return found;
-      // A page the person went to inside a frame: shown on both sides.
-      return { key: `path:${search.path}`, label: search.path, via: null, before: search.path, after: search.path, site: search.site ?? own?.site ?? null, locale: search.locale ?? null };
-    }
+    if (search.path !== undefined) return railPages.find((p) => isAt(p, search.path!)) ?? pageAt(search.path, search.site ?? own?.site ?? null, search.locale ?? null);
     return railPages[0] ?? null;
   }, [railPages, search.path, search.site, search.locale, own]);
-  const site = chosen?.site ?? search.site ?? own?.site ?? sites[0]?.id ?? null;
-  const locale = chosen?.locale ?? search.locale ?? placeLocale;
+  // The page both frames show, and the entry it was chosen for. While a newly picked entry's pages are read, the frames keep
+  // the page they show (only the rail says it is loading), or go where the person goes inside one of them meanwhile.
+  const kept = useRef<(ComparedPage & { entry: string | null }) | null>(null);
+  if (railPages !== null) {
+    kept.current = chosen && { ...chosen, entry: selectedId, site: chosen.site ?? search.site ?? own?.site ?? sites[0]?.id ?? null, locale: chosen.locale ?? search.locale ?? placeLocale };
+  } else if (kept.current !== null && search.path !== undefined && !isAt(kept.current, search.path)) {
+    kept.current = { ...kept.current, ...pageAt(search.path, search.site ?? kept.current.site, kept.current.locale) };
+  }
+  const shown = kept.current;
+  const site = shown ? shown.site : (search.site ?? own?.site ?? sites[0]?.id ?? null);
+  const locale = shown ? shown.locale : (search.locale ?? placeLocale);
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
   // The page's site's preview address (a host per locale: the locale's), or null when that site has none here.
   const template = site === null ? null : templateOf(site, linkLocale);
@@ -330,7 +352,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const older = support === "older";
   const flip = narrow || flipChosen || older;
   const [side, setSide] = useState<CompareSide>("after");
-  const first: CompareSide = chosen !== null && chosen.before === null ? "after" : "before";
+  const first: CompareSide = shown !== null && shown.before === null ? "after" : "before";
   const live = (at: CompareSide) => support === "compares" || (support === undefined ? at === first : at === side);
   const device: CompareDevice = search.device ?? (phone ? "phone" : "desktop");
   const [outlined, setOutlined] = useState(true);
@@ -373,19 +395,19 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const onShowing = useCallback(
     (from: CompareSide, path: string, own: boolean) => {
       // A page the person went to inside a frame: both frames show it.
-      const now = from === "before" ? chosen?.before : chosen?.after;
+      const now = from === "before" ? shown?.before : shown?.after;
       if (own || (now !== null && now !== undefined && samePath(now, path))) return;
       replace({ ...searchRef.current, path, ...(site ? { site } : {}) });
     },
-    [chosen, replace, site],
+    [shown, replace, site],
   );
   const onFocus = useCallback(
     (focus: FocusRequest) => {
       // A region of another of the changeset's entries clicked in a frame selects it, on the same page.
       if (focus.entry === selectedId || !rows.some((e) => e.id === focus.entry)) return;
-      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? chosen?.after ?? chosen?.before ?? undefined });
+      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? shown?.after ?? shown?.before ?? undefined, ...(site ? { site } : {}) });
     },
-    [selectedId, rows, replace, chosen],
+    [selectedId, rows, replace, shown, site],
   );
 
   // Each side labels an entry with its own title: After with the changeset's, Before with the one it has outside the
@@ -447,13 +469,14 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   const busy = decision.approve.isPending || decision.reject.isPending || diffPages.isFetching || complete === undefined;
   const title = changesetTitle(changeset, i18n);
   const none = { title: t("compare.placeholder.none"), text: t("compare.placeholder.noneText") };
-  const ownShown = chosen?.key === "own";
+  // Why a side has no page is said of the entry the page shown is of, which a new pick isn't yet.
+  const ownShown = shown?.key === "own" ? (rows.find((e) => e.id === shown.entry) ?? null) : null;
   const placeholderBefore =
-    selected?.created && ownShown ? (published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") }) : none;
+    ownShown?.created ? (published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") }) : none;
   const placeholderAfter =
-    down && ownShown
+    ownShown?.down
       ? published
-        ? { title: t("compare.placeholder.tookDownTitle"), text: t("compare.placeholder.tookDownText", { path: chosen?.before ?? chosen?.label ?? "/" }) }
+        ? { title: t("compare.placeholder.tookDownTitle"), text: t("compare.placeholder.tookDownText", { path: shown?.before ?? shown?.label ?? "/" }) }
         : { title: t("compare.placeholder.downTitle"), text: t("compare.placeholder.downText") }
       : none;
   const labels = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
@@ -473,7 +496,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
         </EmptyState>
       </div>
     );
-  } else if (chosen === null) {
+  } else if (shown === null) {
     frames = <Loading label={t("compare.pages.loading")} />;
   } else if (template === null || origin === null) {
     const label = siteLabelOf(sites, site, i18n.lang);
@@ -485,11 +508,13 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
       </div>
     );
   } else {
-    const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
+    // A pick is brought into view once it is the entry selected and its page is known, never on the page kept meanwhile.
+    // Another site's preview (or another locale's host) is a frame of its own, or it would open at the path the last one showed.
+    const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal: chosen !== null && reveal?.entry === selectedId ? reveal : null, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
     frames = (
-      <div className="compare-frames" data-flip={flip ? "true" : undefined} data-device={device}>
-        <CompareFrame {...common} side="before" label={labels.before} channel={before} path={chosen.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} live={live("before")} outline={outlines?.before ?? null} />
-        <CompareFrame {...common} side="after" label={labels.after} channel={after} path={chosen.after} placeholder={placeholderAfter} hidden={flip && side !== "after"} live={live("after")} outline={outlines?.after ?? null} />
+      <div key={`${site} ${linkLocale ?? ""}`} className="compare-frames" data-flip={flip ? "true" : undefined} data-device={device}>
+        <CompareFrame {...common} side="before" label={labels.before} channel={before} path={shown.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} live={live("before")} outline={outlines?.before ?? null} />
+        <CompareFrame {...common} side="after" label={labels.after} channel={after} path={shown.after} placeholder={placeholderAfter} hidden={flip && side !== "after"} live={live("after")} outline={outlines?.after ?? null} />
       </div>
     );
   }

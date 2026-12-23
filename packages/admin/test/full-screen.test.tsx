@@ -678,6 +678,26 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     expect(screen.queryByTestId("waiting-edit")).toBeNull();
   });
 
+  it("asks before the form opens when its script is gone since an upgrade: only this page holds the typed text", async () => {
+    const cms = new Cms();
+    cms.onWrite = tooLong;
+    const { router, iframe } = await start(cms);
+    vi.doMock("../src/editor/EntryEditor.js", () => {
+      throw new TypeError("Failed to fetch dynamically imported module");
+    });
+    try {
+      type(iframe, "Hello", "Hello, far too long");
+      fireEvent.click(await screen.findByRole("button", { name: "Resolve Heading in the editor" }));
+      const asked = await dialog();
+      expect(asked.textContent).toContain("At most 20 characters.");
+      fireEvent.click(within(asked).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => expect(screen.queryByTestId("leave-dialog")).toBeNull());
+      expect(location(router).pathname).toBe("/preview");
+    } finally {
+      vi.doUnmock("../src/editor/EntryEditor.js");
+    }
+  });
+
   it("asks on Exit to the entry's shared form while the tab works in a changeset: that form opens there instead", async () => {
     const cms = new Cms();
     cms.onWrite = tooLong;
