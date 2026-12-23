@@ -7,7 +7,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { RichText, type RichTextMarks } from "@aronia-cms/react";
 import { isSafeHref, type BlockNode, type ComponentLike, type ComponentNode, type Mark, type RichText as RichTextValue, type TableCellNode, type TableHeaderNode, type TableNode, type TableRowNode } from "@aronia-cms/richtext";
-import { createContext, createElement, Fragment, useContext } from "react";
+import { createContext, createElement, Fragment, useContext, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
 import { AssetThumb } from "./assets.js";
@@ -520,7 +520,16 @@ function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
     for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
   }
   const rendered = spans.map((span, i) => {
-    if (span.hardBreak) return span.op === "del" ? null : <br key={i} />;
+    if (span.hardBreak) {
+      if (span.op === "same") return <br key={i} />;
+      const Tag = span.op === "ins" ? "ins" : "del";
+      return (
+        <Tag key={i} data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
+          <span aria-hidden="true">↵</span>
+          <span className="visually-hidden">{t("diff.lineBreak")}</span>
+        </Tag>
+      );
+    }
     const text = marked(span.text, span.marks);
     const changed =
       span.changes !== undefined && span.changes.length > 0 ? (
@@ -752,7 +761,7 @@ function SameBlocks({ blocks, model, titles }: { blocks: RichBlock[]; model: For
 export function RichTextDiff({ before, after, titles, model, changePath }: { before: JsonValue; after: JsonValue; titles: Titles; model: FormModel; changePath?: string | undefined }) {
   const { t } = useI18n();
   const ctx = useContext(DiffChanges);
-  const rows = diffRichText(before, after);
+  const rows = useMemo(() => diffRichText(before, after), [before, after]);
   const keyOf = (i: number, tableRow?: number) => (ctx === null ? undefined : richTextChangeKey(ctx.part, changePath ?? "", i, tableRow));
   const attrs = (i: number, tableRow?: number) => changeAttrs(keyOf(i, tableRow), ctx?.current);
   if (rows.length === 0) return <p className="muted">{t("diff.empty")}</p>;

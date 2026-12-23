@@ -497,9 +497,19 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     if (container === null || key === null) return;
     const el = changeNode(container, key);
     if (el === null) return;
+    // A field's first change keeps the field's label in sight; later changes of it may scroll the block to the top.
+    let target = el;
+    const field = el.closest<HTMLElement>(".field-diff");
+    if (field !== null && field !== el && field.querySelector<HTMLElement>("[data-change-key]") === el) {
+      target = field.querySelector<HTMLElement>(".field-name") ?? el;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const inView = (rect: DOMRect) => rect.height > 0 && rect.top >= containerRect.top - 1 && rect.bottom <= containerRect.bottom + 1;
+    // Opening a change already in view leaves the view where it is (so its field label isn't scrolled past).
+    if (inView(el.getBoundingClientRect()) && (target === el || inView(target.getBoundingClientRect()))) return;
     const topOffset = view === "pages" ? 60 : 12;
     const max = Math.max(0, container.scrollHeight - container.clientHeight);
-    const next = Math.max(0, Math.min(Math.round(container.scrollTop + el.getBoundingClientRect().top - container.getBoundingClientRect().top - topOffset), max));
+    const next = Math.max(0, Math.min(Math.round(container.scrollTop + target.getBoundingClientRect().top - containerRect.top - topOffset), max));
     if (Math.abs(container.scrollTop - next) < 1) return;
     // Ignore the scroll events this move causes (and no more): a change near the bottom clamps at the end, where the
     // element we scrolled to cannot reach the reading line, so reading the scroll event as the person's would loop.

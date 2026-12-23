@@ -5865,11 +5865,38 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     if (info.contentWidth > info.rowWidth + 1) fail(`the compare toolbar overflows at ${width} px (${words}): ${info.contentWidth} > ${info.rowWidth} px`);
     ok(`the compare toolbar is one row at ${width} px in ${words} (${Math.round(info.height)} px high, ${info.kids.length} controls)`);
   };
+  /** At 320 px none of the compare route's chrome or its next button may scroll sideways, in either language or state. */
+  const checkNarrowCompare = async (page, label) => {
+    const info = await page.evaluate(() => {
+      const boxes = [".compare", ".compare-bar", ".compare-toolbar", ".compare-toolbar-row", ".compare-toolbar-end"]
+        .map((selector) => {
+          const el = document.querySelector(selector);
+          return el ? { selector, scroll: el.scrollWidth, client: el.clientWidth } : null;
+        })
+        .filter(Boolean);
+      const next = document.querySelector('[data-testid="compare-next-reviewed"]');
+      if (next) boxes.push({ selector: ".compare-next-reviewed", scroll: next.scrollWidth, client: next.clientWidth });
+      return {
+        boxes,
+        documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    const wide = info.boxes.filter((box) => box.scroll > box.client + 1);
+    if (wide.length > 0 || info.documentOverflow > 1)
+      fail(`${label} scrolls sideways at 320 px: ${wide.map((box) => `${box.selector} ${box.scroll}>${box.client}`).join(", ") || `document ${info.documentOverflow}px`}`);
+    ok(`${label} fits at 320 px without sideways scrolling (${info.boxes.length} boxes)`);
+  };
 
   // 1. From the changeset's page: Compare on pages opens the route with both frames.
   const a = await open({ passkeys, storageState });
   const refreshesA = serverCalls(a.page);
   await a.page.goto(`${host}/admin/changesets/${cs}`);
+  // The changeset page itself, at 320 px in English: its header, cards, inline table diff and pictures stay in the viewport.
+  await a.page.setViewportSize({ width: 320, height: 844 });
+  await a.page.waitForTimeout(300);
+  await noSidewaysScroll(a.page, "the changeset page at 320 px (English)");
+  await a.page.setViewportSize({ width: 1440, height: 900 });
+  await a.page.waitForTimeout(200);
   await a.page.getByTestId("changeset-compare").click();
   await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
   // The article changed a component (its fact box) as well as text, so it opens on Pages; pick it explicitly (the first
@@ -6120,8 +6147,9 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       const scroller = document.querySelector(".diff-table-scroll");
       return document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 && scroller !== null && scroller.scrollWidth > scroller.clientWidth;
     }));
+  await checkNarrowCompare(a.page, "the English compare route with a table diff");
   await shoot(a.page, "compare-table-320-en-light-phone");
-  ok("the table change is diffed by row (current row outlined, colours kept) and scrolls inside its own box at 320 px without widening the page");
+  ok("the table change is diffed by row (current row outlined, colours kept) and scrolls inside its own box at 320 px without widening the page or the compare route");
   await a.page.setViewportSize({ width: 1440, height: 900 });
   await a.page.waitForTimeout(250);
 
@@ -6382,8 +6410,15 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   ok("a published changeset's page shows static pictures and no Validation");
   await c.context.close();
 
-  // In Norwegian and dark: the sides' own names, axe and CSP clean.
+  // In Norwegian and dark: the sides' own names, axe and CSP clean; its changeset page and compare route at 320 px.
   const d = await open({ lang: "nb", theme: "dark", storageState });
+  await d.page.goto(`${host}/admin/changesets/${pub}`);
+  await d.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("the published changeset page didn't load in Norwegian"));
+  await d.page.setViewportSize({ width: 320, height: 844 });
+  await d.page.waitForTimeout(300);
+  await noSidewaysScroll(d.page, "the published changeset's page at 320 px (Norwegian)");
+  await d.page.setViewportSize({ width: 1440, height: 900 });
+  await d.page.waitForTimeout(200);
   await d.page.goto(`${host}/admin/changesets/${pub}/compare?entry=${article}`);
   await frameOf(d.page, "after").and(d.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the published compare didn't load in Norwegian"));
   if (!((await d.page.getByTestId("compare-frame-before").textContent()) ?? "").includes("Før endringssettet")) fail("Before isn't named for a published changeset in Norwegian");
@@ -6393,7 +6428,11 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await d.page.waitForTimeout(200);
   await shoot(d.page, "compare-published-nb-dark-desktop");
   await check(d.page, d.errors, "the published compare (nb, dark)");
-  ok("the published compare in Norwegian and dark: its sides named, axe and CSP clean");
+  await d.page.setViewportSize({ width: 320, height: 844 });
+  await d.page.waitForTimeout(300);
+  await checkNarrowCompare(d.page, "the Norwegian published compare");
+  await shoot(d.page, "compare-published-nb-dark-320-phone");
+  ok("the published compare in Norwegian and dark: its sides named, its page and compare route fit at 320 px, axe and CSP clean");
   await d.context.close();
   return written;
 }

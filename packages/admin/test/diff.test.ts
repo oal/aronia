@@ -287,6 +287,43 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(tableRow?.rows.map((r) => r.kind)).toEqual(["same", "removed", "added"]);
   });
 
+  it("prepares rows and items once per gap and stays bounded on many similar rows and 100 lists of 20 items", () => {
+    const cellRow = (r: number, c: number, w: number, salt: string) =>
+      Array.from({ length: w }, (_, i) => (i === 0 ? `${salt}${r}-${c}` : `w${i}`)).join(" ");
+    const manyRows = (salt: string) => doc({
+      type: "table",
+      content: Array.from({ length: 490 }, (_, r) => ({
+        type: "tableRow",
+        content: Array.from({ length: 4 }, (_, c) => ({ type: "tableCell", content: [p(cellRow(r, c, 30, salt))] })),
+      })),
+    });
+    const list = (salt: string, n: number, w: number): JsonValue => ({
+      type: "bulletList",
+      content: Array.from({ length: n }, (_, r) => ({
+        type: "listItem",
+        content: [p(Array.from({ length: w }, (_, i) => (i === 0 ? `${salt}${r}` : `w${i}`)).join(" "))],
+      })),
+    });
+    const manyLists = (salt: string) => doc(...Array.from({ length: 100 }, (_, i) => list(`${salt}${i}-`, 20, 100)));
+    const started = performance.now();
+    const rows = diffRichText(manyRows("a"), manyRows("b"));
+    expect(rows.map((r) => r.kind)).toEqual(["table"]);
+    const table = rows[0]!.kind === "table" ? rows[0]! : null;
+    expect(table?.rows.every((r) => r.kind === "edited")).toBe(true);
+    const lists = diffRichText(manyLists("a"), manyLists("b"));
+    expect(lists.every((r) => r.kind === "list")).toBe(true);
+    expect(performance.now() - started).toBeLessThan(6_000);
+  });
+
+  it("keeps the default rows by value identity for the change list and renderer, not for custom limits", () => {
+    const a = doc(p("one two"));
+    const b = doc(p("one three"));
+    const first = diffRichText(a, b);
+    expect(diffRichText(a, b)).toBe(first);
+    expect(diffRichText(structuredClone(a), structuredClone(b))).not.toBe(first);
+    expect(diffRichText(a, b, { cells: 250_000, budget: 2_000_000 })).not.toBe(first);
+  });
+
   it("stays bounded and fast on adversarial tables, falling back to whole tables", () => {
     const n = 4_000;
     const big = (side: string) => doc(table(Array.from({ length: n }, (_, i) => [`cell ${i} ${"word ".repeat(20)}${side}`, "same"]), false));

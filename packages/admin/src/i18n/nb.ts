@@ -261,6 +261,7 @@ export const nb: Catalog = {
   "diff.deleted": "slettet:",
   "diff.table": "Tabellendringer",
   "diff.formattingChanged": "Formateringen er endret",
+  "diff.lineBreak": "linjeskift",
   "diff.linkChanged": "Lenken er endret",
   "diff.unchangedParagraphs": { one: "… {count} avsnitt uendret", other: "… {count} avsnitt uendret" },
   "diff.unchangedBlocks": { one: "… {count} blokk uendret", other: "… {count} blokker uendret" },

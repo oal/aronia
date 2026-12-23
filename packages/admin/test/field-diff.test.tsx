@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // The diff names what changed by the model's labels, in the UI language: components by their type and summary, plain
 // objects as labelled fields, places inside a value by their fields' labels. Item keys appear only in tooltips.
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -308,5 +310,55 @@ describe("rich-text tables in a diff", () => {
     expect(scroller.tabIndex).toBe(0);
     expect(scroller.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
     expect(within(scroller).getByText("Link changed")).toBeTruthy();
+  });
+
+  it("shows inserted and deleted line breaks as a visible arrow with words for screen readers", () => {
+    const paragraph = (content: JsonValue[]): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content }] });
+    const withBreak = paragraph([{ type: "text", text: "Line one " }, { type: "hardBreak" }, { type: "text", text: "line two" }]);
+    const withoutBreak = paragraph([{ type: "text", text: "Line one line two" }]);
+    const { container } = show("en", [{ path: "body", before: withBreak, after: withoutBreak }]);
+    const removed = container.querySelector(".rich-diff del.diff-break") as HTMLElement;
+    expect(removed).not.toBeNull();
+    expect(removed.textContent).toContain("↵");
+    expect(removed.querySelector(".visually-hidden")?.textContent).toBe("line break");
+    expect(removed.getAttribute("data-mark")).toBe("deleted:");
+    expect(container.querySelector("ins.diff-break")).toBeNull();
+    cleanup();
+    const added = show("en", [{ path: "body", before: withoutBreak, after: withBreak }]).container;
+    const inserted = added.querySelector(".rich-diff ins.diff-break") as HTMLElement;
+    expect(inserted).not.toBeNull();
+    expect(inserted.textContent).toContain("↵");
+    expect(inserted.querySelector(".visually-hidden")?.textContent).toBe("line break");
+    expect(inserted.getAttribute("data-mark")).toBe("inserted:");
+    cleanup();
+    const nb = show("nb", [{ path: "body", before: withoutBreak, after: withBreak }]).container;
+    expect(nb.querySelector(".rich-diff ins.diff-break .visually-hidden")?.textContent).toBe("linjeskift");
+  });
+
+  it("does not pair table cells whose block type changed as an invisible word edit", () => {
+    const cellBlock = (type: "paragraph" | "heading") => ({ type, ...(type === "heading" ? { attrs: { level: 2 } } : {}), content: [{ type: "text", text: "Same words" }] });
+    const table = (type: "paragraph" | "heading"): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [cellBlock(type)] }] }] }],
+    });
+    const { container } = show("en", [{ path: "body", before: table("paragraph"), after: table("heading") }]);
+    expect(container.querySelector("tr.diff-table-removed")).not.toBeNull();
+    expect(container.querySelector("tr.diff-table-added")).not.toBeNull();
+    expect(container.querySelector("tr.diff-table-edited")).toBeNull();
+  });
+
+  it("renders a multi-line code block as one block, without inline-code borders per line", () => {
+    const code = (text: string): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "codeBlock", attrs: { language: "sh" }, content: [{ type: "text", text }] }] });
+    const { container } = show("en", [{ path: "body", before: code("one\ntwo"), after: code("one\nTWO") }]);
+    const pre = container.querySelector(".rich-diff pre.block-edited") as HTMLElement;
+    expect(pre).not.toBeNull();
+    expect(pre.querySelectorAll("code")).toHaveLength(1);
+    expect(pre.textContent).toContain("one");
+    expect(pre.textContent).toContain("TWO");
+    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    const reset = /\.field-diff pre code,[^}]*\}/.exec(css)?.[0] ?? "";
+    expect(reset).toContain("display: block");
+    expect(reset).toContain("border: 0");
   });
 });

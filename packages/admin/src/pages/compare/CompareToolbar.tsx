@@ -3,6 +3,7 @@
 // and Reviewed, next entry, plus a line on what the frames don't show (or that the site's preview package is older, so
 // the sides show one at a time). Key hints live in tooltips and aria-keyshortcuts on the buttons, never as text in the
 // bar, and are left out on touch. Holds no rule.
+import { useId } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator, ToggleButton, ToggleButtonGroup, type Key, type Selection } from "react-aria-components";
 import { Button } from "../../components/ui.js";
 import { Icon } from "../../components/icons.js";
@@ -116,6 +117,8 @@ export function CompareToolbar({
   };
   const hint = (shortcut: string, title: string) => ({ ref: attrsRef(touch ? {} : { title, "aria-keyshortcuts": shortcut }) });
   const selectedOptions = [...(outline ? ["outline"] : []), ...(together && !unsynced ? ["together"] : [])];
+  const allReasonId = useId();
+  const allReason = allReviewed ? t(reviewedWording === "looked" ? "compare.allChecked" : "compare.allReviewed") : null;
   return (
     <div className="compare-toolbar" role="group" aria-label={t("compare.controls")} data-testid="compare-toolbar">
       <div className="compare-toolbar-row">
@@ -240,13 +243,20 @@ export function CompareToolbar({
           </MenuTrigger>
           <Button
             className="compare-next-reviewed"
-            onPress={onReviewedNext}
-            isDisabled={!canReviewedNext}
-            ref={attrsRef(allReviewed ? { title: t(reviewedWording === "looked" ? "compare.allChecked" : "compare.allReviewed") } : {})}
+            onPress={() => {
+              if (!allReviewed) onReviewedNext();
+            }}
+            isDisabled={!canReviewedNext && !allReviewed}
+            {...(allReviewed ? { "aria-disabled": true as const, "aria-describedby": allReasonId } : {})}
             data-testid="compare-next-reviewed"
           >
             {t(reviewedWording === "looked" ? "compare.next.looked" : "compare.next")}
           </Button>
+          {allReason !== null ? (
+            <span id={allReasonId} className="visually-hidden" data-testid="compare-all-reviewed">
+              {allReason}
+            </span>
+          ) : null}
         </div>
       </div>
       {older ? (

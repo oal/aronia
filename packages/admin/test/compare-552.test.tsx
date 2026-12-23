@@ -394,6 +394,46 @@ describe("change by change", () => {
     await waitFor(() => expect(checks(after, "aronia:scrollTo").at(-1)).toMatchObject({ entry: ids.gardenTalk, block: { text: expect.stringMatching(/^The courtyard/) } }));
   });
 
+  it("keeps a field's label in view for its first change and leaves a change already in view where it is", async () => {
+    open(at(), { textOnly: true });
+    await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
+    const pane = screen.getByTestId("compare-diff");
+    const items = [...pane.querySelectorAll<HTMLElement>("[data-change-key]")];
+    const bodyField = pane.querySelector<HTMLElement>('.field-diff[data-field="body"]')!;
+    const bodyItems = items.filter((el) => el.closest('.field-diff[data-field="body"]') !== null);
+    expect(bodyItems.length).toBeGreaterThan(0);
+    const label = bodyField.querySelector<HTMLElement>(".field-name")!;
+    let scroll = 0;
+    Object.defineProperty(pane, "scrollTop", { configurable: true, get: () => scroll, set: (value: number) => (scroll = value) });
+    Object.defineProperty(pane, "scrollHeight", { configurable: true, get: () => 3_000 });
+    Object.defineProperty(pane, "clientHeight", { configurable: true, get: () => 600 });
+    const base = new Map<HTMLElement, number>(items.map((el, i) => [el, 100 + i * 1000]));
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(() => rect(0, 600));
+    for (const el of items) vi.spyOn(el, "getBoundingClientRect").mockImplementation(() => rect(base.get(el)! - scroll, 50));
+    vi.spyOn(label, "getBoundingClientRect").mockImplementation(() => rect(base.get(bodyItems[0]!)! - 40 - scroll, 20));
+    // Step to the body's first block: it is below the view, its field label 40 px above it; the label is brought into sight.
+    fireEvent.click(screen.getByTestId("compare-next-change"));
+    await waitFor(() => expect(pane.querySelector("[data-change-current]")).toBe(bodyItems[0]));
+    const b0 = base.get(bodyItems[0]!)!;
+    await waitFor(() => expect(scroll).toBe(b0 - 40 - 12));
+    // Back on that first change with label and block already in the view: nothing scrolls.
+    fireEvent.click(screen.getByTestId("compare-previous-change"));
+    await waitFor(() => expect(pane.querySelector("[data-change-current]")).not.toBe(bodyItems[0]));
+    scroll = b0 - 140;
+    fireEvent.click(screen.getByTestId("compare-next-change"));
+    await waitFor(() => expect(pane.querySelector("[data-change-current]")).toBe(bodyItems[0]));
+    expect(scroll).toBe(b0 - 140);
+    // A later change of the same field scrolls to the block itself, not back to the field label.
+    if (bodyItems[1]) {
+      const b1 = base.get(bodyItems[1])!;
+      scroll = b0 - 140;
+      fireEvent.click(screen.getByTestId("compare-next-change"));
+      await waitFor(() => expect(pane.querySelector("[data-change-current]")).toBe(bodyItems[1]));
+      await waitFor(() => expect(scroll).toBe(b1 - 12));
+    }
+  });
+
   it("has one Reviewed, next entry action that ticks and goes on, with Approve still the distinct decision", async () => {
     const { router } = open(at());
     await waitFor(() => expect(workspace().dataset["view"]).toBe("pages"));
@@ -510,8 +550,14 @@ describe("the toolbar, keys and display menu", () => {
       await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe(`Reviewed ${i + 1} of 3`));
     }
     const next = screen.getByTestId("compare-next-reviewed");
-    expect(next.hasAttribute("disabled")).toBe(true);
-    expect(next.getAttribute("title")).toBe("Every entry is reviewed");
+    // Still focusable and inert, with the explanation read to screen readers rather than a native disabled title.
+    expect(next.hasAttribute("disabled")).toBe(false);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    const reason = next.getAttribute("aria-describedby");
+    expect(reason).toBeTruthy();
+    expect(document.getElementById(reason!)?.textContent).toBe("Every entry is reviewed");
+    fireEvent.click(next);
+    await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 3 of 3"));
   });
 });
 

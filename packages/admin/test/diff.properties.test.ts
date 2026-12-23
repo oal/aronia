@@ -212,3 +212,157 @@ describe("rich-text diff reconstruction (property)", () => {
     );
   });
 });
+// ---- "Hides nothing": whenever either side of a block differs, the rows show a mark or note.
+
+type HideMark = "plain" | "bold" | "italic" | "linkA" | "linkB";
+
+const hideInlineArb = fc
+  .array(fc.tuple(fc.constantFrom(...WORDS), fc.constantFrom<HideMark>("plain", "bold", "italic", "linkA", "linkB"), fc.boolean()), { minLength: 1, maxLength: 5 })
+  .map((parts): JsonValue[] =>
+    parts.flatMap(([word, mark, lineBreak], i) => {
+      const marks =
+        mark === "plain"
+          ? undefined
+          : mark === "bold"
+            ? ([{ type: "bold" }] as JsonValue[])
+            : mark === "italic"
+              ? ([{ type: "italic" }] as JsonValue[])
+              : ([{ type: "link", attrs: { kind: "external", href: mark === "linkA" ? "/a" : "/b" } }] as JsonValue[]);
+      return [...(lineBreak && i > 0 ? [{ type: "hardBreak" } as JsonValue] : []), { type: "text", text: `${word} `, ...(marks ? { marks } : {}) } as JsonValue];
+    }),
+  );
+
+const hideParagraphArb: fc.Arbitrary<JsonValue> = hideInlineArb.map((content) => ({ type: "paragraph", content }));
+const hideHeadingArb: fc.Arbitrary<JsonValue> = hideInlineArb.map((content) => ({ type: "heading", attrs: { level: 2 }, content }));
+const hideListArb: fc.Arbitrary<JsonValue> = fc
+  .tuple(fc.constantFrom("bulletList", "orderedList"), fc.array(hideParagraphArb, { minLength: 1, maxLength: 3 }))
+  .map(([type, items]) => ({ type, content: items.map((block) => ({ type: "listItem", content: [block] })) }));
+const hideTableArb: fc.Arbitrary<JsonValue> = fc
+  .tuple(fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 3 }), fc.constantFrom("paragraph", "heading"))
+  .chain(([columns, rows, kind]) =>
+    fc.array(fc.oneof(hideParagraphArb, hideHeadingArb), { minLength: rows * columns, maxLength: rows * columns }).map((cells): JsonValue => ({
+      type: "table",
+      content: Array.from({ length: rows }, (_, r) => ({
+        type: "tableRow",
+        content: Array.from({ length: columns }, (_, c) => {
+          const content = ((cells[r * columns + c] as { content?: JsonValue[] }).content ?? []) as JsonValue[];
+          const block: JsonValue = kind === "heading" ? { type: "heading", attrs: { level: 3 }, content } : { type: "paragraph", content };
+          return { type: r === 0 ? "tableHeader" : "tableCell", content: [block] };
+        }),
+      })),
+    })),
+  );
+const hideBlockArb = fc.oneof(hideParagraphArb, hideHeadingArb, hideListArb, hideTableArb);
+
+function inlineContainers(value: unknown, into: JsonValue[][] = []): JsonValue[][] {
+  if (Array.isArray(value)) {
+    if (value.every((n) => typeof n === "object" && n !== null && ((n as { type?: unknown }).type === "text" || (n as { type?: unknown }).type === "hardBreak"))) into.push(value as JsonValue[]);
+    for (const item of value) inlineContainers(item, into);
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, child] of Object.entries(value)) if (key !== "attrs") inlineContainers(child, into);
+  }
+  return into;
+}
+
+function textBlockNodes(value: unknown, into: { type: string; attrs?: JsonValue; content: JsonValue[] }[] = []): { type: string; attrs?: JsonValue; content: JsonValue[] }[] {
+  if (Array.isArray(value)) {
+    for (const item of value) textBlockNodes(item, into);
+  } else if (typeof value === "object" && value !== null) {
+    const obj = value as { type?: unknown; attrs?: unknown; content?: unknown };
+    if ((obj.type === "paragraph" || obj.type === "heading") && Array.isArray(obj.content)) {
+      const attrs = obj.type === "heading" ? ((obj.attrs as JsonValue | undefined) ?? { level: 2 }) : (obj.attrs as JsonValue | undefined);
+      into.push({ type: obj.type, ...(attrs !== undefined ? { attrs } : {}), content: obj.content as JsonValue[] });
+    } else for (const [key, child] of Object.entries(value)) if (key !== "attrs") textBlockNodes(child, into);
+  }
+  return into;
+}
+
+const visibleSpans = (spans: readonly InlineSpan[]): boolean => spans.some((span) => (span.changes?.length ?? 0) > 0 || span.op !== "same");
+
+
+describe("rich-text diff visibility (property)", () => {
+  it("hides nothing: when a block, cell, item or row differs, the rendered rows carry a visible mark or note", () => {
+    fc.assert(
+      fc.property(
+        fc.array(hideBlockArb, { minLength: 1, maxLength: 3 }),
+        editsArb,
+        fc.integer({ min: 0, max: 5 }),
+        fc.integer({ min: 0, max: 5 }),
+        fc.integer({ min: 0, max: 8 }),
+        (base, edits, breakPick, blockPick, markPick) => {
+          const a = { type: "doc", attrs: { schemaVersion: 1 }, content: base } as JsonValue;
+          const after = structuredClone(a);
+          applyEdits(after, edits);
+          // Toggle a line break in a paragraph or heading (including list items and table cells).
+          const containers = inlineContainers(after);
+          const container = containers[breakPick % containers.length];
+          if (container) {
+            const at = container.findIndex((n) => (n as { type?: unknown }).type === "hardBreak");
+            if (at >= 0) container.splice(at, 1);
+            else container.splice(Math.min(1, container.length), 0, { type: "hardBreak" } as JsonValue);
+          }
+          // Change one text block's type (paragraph ↔ heading) without changing its words.
+          const blocks = textBlockNodes(after);
+          const block = blocks[blockPick % blocks.length];
+          if (block) {
+            if (block.type === "paragraph") {
+              block.type = "heading";
+              block.attrs = { level: 2 };
+            } else {
+              block.type = "paragraph";
+              delete (block as { attrs?: JsonValue }).attrs;
+            }
+          }
+          // Flip formatting or a link target on one kept text node.
+          const nodes = textNodes(after, []);
+          const node = nodes[markPick % nodes.length];
+          if (node) {
+            const variant = markPick % 4;
+            const withMarks = node as TextNode & { marks?: JsonValue[] };
+            if (variant === 0) withMarks.marks = [{ type: "bold" }];
+            else if (variant === 1) withMarks.marks = [{ type: "italic" }];
+            else if (variant === 2) withMarks.marks = [{ type: "link", attrs: { kind: "external", href: "/a" } }];
+            else withMarks.marks = [{ type: "link", attrs: { kind: "external", href: "/b" } }];
+          }
+          const canon = (value: unknown) => canonical(value as JsonValue);
+          const rows = diffRichText(a, after);
+          for (const row of rows) {
+            if (row.kind === "same") {
+              // Same rows are matched by canonical JSON on both sides.
+            } else if (row.kind === "edited") {
+              if (canon(row.before) !== canon(row.after)) expect(visibleSpans(row.spans), JSON.stringify([row.before, row.after, row.spans])).toBe(true);
+            } else if (row.kind === "table") {
+              for (const r of row.rows) {
+                if (r.kind === "same") {
+                  expect(canon(r.before)).toBe(canon(r.after));
+                } else if (r.kind === "edited") {
+                  let visible = false;
+                  for (const cell of r.cells) {
+                    if (cell.kind === "same") expect(canon(cell.before)).toBe(canon(cell.after));
+                    else if (cell.kind === "edited") {
+                      if (visibleSpans(cell.spans)) visible = true;
+                      if (canon(cell.before) !== canon(cell.after)) expect(visibleSpans(cell.spans), JSON.stringify(cell)).toBe(true);
+                    } else visible = true;
+                  }
+                  if (canon(r.before) !== canon(r.after)) expect(visible, JSON.stringify(r)).toBe(true);
+                }
+              }
+            } else if (row.kind === "list") {
+              let visible = false;
+              for (const item of row.items) {
+                if (item.kind === "same") expect(canon(item.before)).toBe(canon(item.after));
+                else if (item.kind === "edited") {
+                  if (visibleSpans(item.spans)) visible = true;
+                  if (canon(item.before) !== canon(item.after)) expect(visibleSpans(item.spans), JSON.stringify(item)).toBe(true);
+                } else visible = true;
+              }
+              if (canon(row.before) !== canon(row.after)) expect(visible, JSON.stringify(row)).toBe(true);
+            }
+          }
+          if (canon(a) !== canon(after)) expect(rows.some((r) => r.kind !== "same"), JSON.stringify([a, after])).toBe(true);
+        },
+      ),
+      { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+    );
+  });
+});

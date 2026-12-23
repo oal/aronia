@@ -1181,7 +1181,8 @@ blockquote {
 .button[data-pressed] {
   background: var(--surface-3);
 }
-.button[data-disabled] {
+.button[data-disabled],
+.button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -2162,6 +2163,19 @@ table.list tbody tr:hover td {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A code block's lines stay one block: the inline-code chip border must not wrap each line. */
+.field-diff pre code,
+.rich-diff pre code,
+.rich-text pre code {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: inherit;
+  white-space: inherit;
+}
 .rich-diff ins {
   background: var(--added);
   text-decoration: underline;
@@ -2173,6 +2187,10 @@ table.list tbody tr:hover td {
   color: var(--text-2);
   text-decoration: line-through;
   text-decoration-color: var(--removed-line);
+}
+.rich-diff :is(ins, del).diff-break {
+  padding: 0 2px;
+  text-decoration: none;
 }
 /* Kept words whose formatting or link target changed: marked in shape (a dotted underline and box) and named in words. */
 .diff-mark-change {
@@ -2213,6 +2231,10 @@ table.list tbody tr:hover td {
   margin: 2px 0;
   padding-left: 1.4em;
 }
+.block-list li.list-item-removed,
+.block-list li.list-item-added {
+  padding-inline: var(--space-2);
+}
 .block-list li.list-item-removed {
   background: var(--removed);
   border-left: 3px solid var(--removed-line);
@@ -2237,7 +2259,7 @@ table.list tbody tr:hover td {
 .diff-table :where(th, td) {
   min-width: 9rem;
   max-width: 26rem;
-  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
@@ -2256,6 +2278,7 @@ table.list tbody tr:hover td {
   margin: var(--space-2) 0;
 }
 .diff-table-scroll {
+  position: relative;
   max-width: 100%;
   overflow-x: auto;
 }
@@ -6388,6 +6411,11 @@ a.button:hover {
 .button.compare-next-reviewed[data-pressed] {
   background: var(--hover);
 }
+.button.compare-next-reviewed[aria-disabled="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text-3);
+}
 /* The change being reviewed in the diff (the text column or the drawer), marked and scrolled to. A table row keeps its
    red/green cells: the current row is outlined rather than filled. */
 .compare [data-change-key] {
@@ -6702,8 +6730,8 @@ a.published-entry-title:hover {
   /* A phone's header is kept compact: the back link is its arrow (its name stays for assistive tech), the title one
      line, the decision buttons smaller, and the picker's labels visually hidden. */
   .compare-bar {
-    flex-wrap: nowrap;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
     padding: var(--space-2) var(--space-3);
   }
   .compare-back {
@@ -6719,7 +6747,7 @@ a.published-entry-title:hover {
     white-space: nowrap;
   }
   .compare-heading {
-    flex: 1 1 auto;
+    flex: 1 1 6rem;
     gap: 0;
   }
   .compare-title {
@@ -6732,9 +6760,18 @@ a.published-entry-title:hover {
     display: none;
   }
   .compare-decide {
-    flex: none;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     gap: var(--space-1);
-    margin-left: 0;
+    min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+  }
+  .compare-meta {
+    flex-basis: 100%;
+    max-width: 100%;
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
   }
   .compare-decide .button {
     min-height: 32px;
@@ -6766,7 +6803,18 @@ a.published-entry-title:hover {
     font-size: var(--text-xs);
   }
   .compare-toolbar-end {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .compare-toolbar-end .button {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .button.compare-next-reviewed {
+    white-space: normal;
   }
   .compare-body {
     grid-template-columns: minmax(0, 1fr);

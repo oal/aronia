@@ -56,7 +56,7 @@ export const Flipped: Story = { globals: { viewport: { value: "tablet", isRotate
 export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };
 
 /**
- * A published changeset (M24-B2): Before this changeset and As it published it, when and by whom in the bar, Checked ticks,
+ * A published changeset (M24-B2): Before this changeset and Published version, when and by whom in the bar, Checked ticks,
  * at an entry published again since (the note says After still shows this changeset's version).
  */
 export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost() } };
@@ -64,7 +64,7 @@ export const Published: Story = { args: { id: changesets.published }, parameters
 /** A page a published changeset created: Before this changeset has a placeholder. */
 export const PublishedCreated: Story = { args: { id: changesets.published, search: { entry: ids.springHours } }, parameters: { fakeHost: publishedCompareHost() } };
 
-/** A page a published changeset unpublished: As it published it has a placeholder naming its last address. */
+/** A page a published changeset unpublished: Published version has a placeholder naming its last address. */
 export const PublishedUnpublished: Story = { args: { id: changesets.published, search: { entry: ids.readingRoom } }, parameters: { fakeHost: publishedCompareHost() } };
 
 /** A page a published changeset moved: both sides at today's address, the note naming the old one. */

@@ -269,6 +269,7 @@ export const en = {
   "diff.deleted": "deleted:",
   "diff.table": "Table changes",
   "diff.formattingChanged": "Formatting changed",
+  "diff.lineBreak": "line break",
   "diff.linkChanged": "Link changed",
   "diff.unchangedParagraphs": { one: "… {count} paragraph unchanged", other: "… {count} paragraphs unchanged" },
   "diff.unchangedBlocks": { one: "… {count} block unchanged", other: "… {count} blocks unchanged" },

@@ -521,8 +521,8 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   Norwegian): previous / *Change n of m* / next; the view segment (`.compare-views`, hidden for an entry without a page);
   Side by side / Flip or the Before/After toggle (`.preview-devices`); then, pushed right in `.compare-toolbar-end`, a
   **Display** button opening a `.menu-popover` with Desktop/Phone (a single-choice section) and Outline changes / Scroll
-  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (disabled
-  with a tooltip when every entry is ticked). Key hints are not text in the bar: they are the buttons' native `title`
+  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (marked
+  `aria-disabled`, still focusable and inert, and explaining through `aria-describedby` when every entry is ticked). Key hints are not text in the bar: they are the buttons' native `title`
   tooltips and `aria-keyshortcuts` (`K`, `J`, `F`), set on the elements through a ref because React Aria filters them, and
   left out on touch. The unsynced note in `--attn` takes a line of its own. A skip to the drawer (`.compare-skip`,
   `--accent-solid`) shows only while focused, before the frames.
@@ -569,10 +569,12 @@ close button. It never leaves by itself and there is one at a time; use it only 
   `--added-line`; deleted words `<del>` on `--removed` in `--text-2`, struck through in `--removed-line`; each announces
   "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
   (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
-  blocks fold into a quiet `<details>` (`.block-same`). Laid-out tables and lists pair changed cells/items: tables use auto
-  layout with a 9 rem minimum column width inside a keyboard-reachable `.diff-table-scroll` region (a 2 px `--focus` ring on
-  focus), so words aren't broken and the box scrolls instead of the page at 320 px; paired lists are `.block-list` with
-  removed/added item rows in `--removed`/`--added`. Kept words whose formatting or link target changed get
+  blocks fold into a quiet `<details>` (`.block-same`). An inserted or deleted hard break shows `↵` in its inset box and
+  names "line break" for assistive technology; an edited code block is one `<pre><code>` without inline-code chips on its
+  lines. Laid-out tables and lists pair changed cells/items: tables use auto layout with a 9 rem minimum column width
+  inside a keyboard-reachable `.diff-table-scroll` region (a 2 px `--focus` ring on focus), so words aren't broken and the
+  box scrolls instead of the page at 320 px; cells have symmetric inline padding aligned with the header, and paired lists
+  are `.block-list` with removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting or link target changed get
   `.diff-mark-change` (dotted underline and 1 px amber box, in shape as well as colour) and a `.diff-change-note` label in
   `--text-2` ("Formatting changed" / "Link changed").
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
