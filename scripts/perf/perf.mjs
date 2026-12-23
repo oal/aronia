@@ -226,8 +226,17 @@ function aronia(dir, ...args) {
 const idOf = e => e.id ?? e.entry?.id ?? e.sys?.id;
 const changesetOf = r => r.id ?? r.changeset.id;
 
-async function roundOf(m, into, memory, index) {
-  const time = (name, n, one, more) => measure(m, into, name, n, one, more);
+async function roundOf(m, into, memory, index, skipped) {
+  // An earlier release (scripts/perf/release.sh) is measured in what it has. For the code being worked on, a missing feature is a failure.
+  const time = async (name, n, one, more) => {
+    if (env.PERF_HEADLESS && name.startsWith('site:')) return;
+    try { await measure(m, into, name, n, one, more); } catch (e) {
+      if (!env.PERF_EARLIER || !/isn't a parameter|nothing found for/.test(e.message)) throw e;
+      delete into[name];
+      skipped.add(name);
+      console.log(`  not in this release: "${name}"`);
+    }
+  };
   const dir = join(m.data, 'project');
   let site = null;
   if (project) { cpSync(join(project, 'aronia.json'), join(dir, 'aronia.json')); cpSync(join(project, 'seed'), join(dir, 'seed'), { recursive: true }); } else site = writeProject(dir, base);
@@ -327,13 +336,13 @@ async function roundOf(m, into, memory, index) {
 // --- run -----------------------------------------------------------------------------------------------------------
 const git = (...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8' }).stdout.trim();
 const dirty = git('status', '--porcelain', '--untracked-files=no', '--', 'src', 'samples', 'Directory.Packages.props') !== '';
-const about = { commit: git('rev-parse', '--short=8', 'HEAD') + (dirty ? '+' : ''), time: new Date().toISOString().slice(0, 16) + 'Z', label: options.save ?? null,
+const about = { ...(env.PERF_RELEASE ? { release: env.PERF_RELEASE } : {}), commit: env.PERF_COMMIT ?? git('rev-parse', '--short=8', 'HEAD') + (dirty ? '+' : ''), time: new Date().toISOString().slice(0, 16) + 'Z', label: options.save ?? null,
   machine: `${cpus()[0].model.trim()}, ${cpus().length} threads, ${Math.round(totalmem() / 2 ** 30)} GB`, size: project ? `project ${basename(project)}` : options.size, ...(more ? { pages: more } : {}), rounds: +options.rounds, dotnet: env.PERF_DOTNET || null, postgres: env.PERF_POSTGRES || null };
 let failed = false, broken = false;
 const written = [];
 for (const name of names) {
   const into = {}, memory = {}, p = profiles[name.replace(/-slow$/, '')];
-  const failures = [];
+  const failures = [], skipped = new Set();
   console.log(`\n== ${name}: ${p.storage}, ${p.cores ? `${p.cores} core(s)${name.endsWith('-slow') ? ' at 40 %' : ''}, ${p.host} MB${p.postgres ? ` and ${p.postgres} MB for Postgres` : ''}` : 'no limits'}`);
   // One more round for the allocations where .NET's own count needs one (machine() says why).
   const counts = p.cores === 1 ? 0 : 1, counted = {};
@@ -342,7 +351,7 @@ for (const name of names) {
     let m = null;
     try {
       m = await machine(name, i, counting);
-      await roundOf(m, counting ? counted : into, counting ? {} : memory, i);
+      await roundOf(m, counting ? counted : into, counting ? {} : memory, i, skipped);
       if (m.outOfMemory) throw new Error('out of memory');
       console.log(`  ${counting ? 'the round for allocations' : `round ${i + 1 - counts} of ${options.rounds}`} done`);
     } catch (e) {
@@ -364,7 +373,7 @@ for (const name of names) {
   const actions = Object.fromEntries(Object.entries(into).filter(([, r]) => r.ms.length).map(([what, r]) => [what, { n: r.ms.length, p50: round(quantile(r.ms, 0.5), 2), p95: r.ms.length >= 20 ? round(quantile(r.ms, 0.95), 2) : null,
     cpuMs: round(median(r.cpuMs), 2), allocatedMB: round(median(r.allocatedMB), 3), statements: round(median(r.statements)), dbMs: round(median(r.dbMs), 2), peakMB: round(median(r.peakMB), 0), postgresPeakMB: round(median(r.postgresPeakMB), 0) }]));
   const settled = Object.fromEntries(Object.entries(memory).map(([what, rounds]) => [what, Object.fromEntries(Object.keys(rounds[0]).map(k => [k, round(median(rounds.map(r => r[k])))]))]));
-  const result = { ...about, profile: name, limits: { ...p, mayFail: undefined }, failures, actions, memory: settled };
+  const result = { ...about, profile: name, limits: { ...p, mayFail: undefined }, failures, ...(skipped.size ? { skipped: [...skipped] } : {}), actions, memory: settled };
   const file = join(work, `${name}.json`);
   writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
   written.push(result);

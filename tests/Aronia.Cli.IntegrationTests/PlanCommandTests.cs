@@ -1165,7 +1165,7 @@ public sealed class PlanCommandTests
         // A user of staging (the local developer's tokens sign in only in development).
         var access = staging.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
         other.Variables["ARONIA_TOKEN"] = (await staging.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "Staging admin" },
-            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret;
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret!;
         var refused = await other.RunAsync("op", "system.reset", "--dry-run");
         Assert.Equal(3, refused.Exit);
         Assert.Equal("environmentPolicy", (string?)refused.Problem["reason"]);
@@ -1181,7 +1181,7 @@ public sealed class PlanCommandTests
         using var cli = new CliSession(host, Repo.PathOf("samples"));
         var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
         cli.Variables["ARONIA_TOKEN"] = (await host.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "Test admin" },
-            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret;
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret!;
         (await cli.RunAsync("seed")).Ok();
         var extra = (string)(await cli.RunAsync("create", "author", "name=Temporary")).Ok().Data!["entry"]!["id"]!;
 

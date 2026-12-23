@@ -1717,7 +1717,7 @@ export interface ClientsCreateResult {
     secretRotatedAt: string | null;
     expiresAt: string | null;
   };
-  secret: string;
+  secret: string | null;
 }
 
 export interface ClientsDeleteInput {
@@ -1779,7 +1779,7 @@ export interface ClientsRotateSecretResult {
     secretRotatedAt: string | null;
     expiresAt: string | null;
   };
-  secret: string;
+  secret: string | null;
 }
 
 export interface ComponentsExtractInput {
@@ -5233,7 +5233,7 @@ export interface PreviewCreateTokenResult {
     lastUsedAt: string | null;
     revokedAt: string | null;
   };
-  secret: string;
+  secret: string | null;
   url?: string | null;
 }
 
@@ -6189,7 +6189,7 @@ export interface TokensCreateResult {
     lastUsedAt: string | null;
     revokedAt: string | null;
   };
-  secret: string;
+  secret: string | null;
   url?: string | null;
 }
 
@@ -6695,7 +6695,7 @@ export interface WebhooksCreateResult {
     documentWarningAt?: string | null;
     failingSince?: string | null;
   };
-  secret: string;
+  secret: string | null;
 }
 
 export interface WebhooksDeleteInput {

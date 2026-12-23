@@ -279,7 +279,7 @@ public sealed class M10DFixTests
             var link = new Uri(Regex.Match(mail.Text, @"https?://\S+/auth/invitation\?token=\S+").Value);
             // ... and makes a service token, which makes a read token: a chain of its credentials.
             var service = await host.ExecuteAsync(new CreateToken { Name = "Deploy", Kind = "service", Scopes = ["content:read", "admin"], Roles = ["admin"] });
-            var chained = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Made by Deploy", ["kind"] = "read", ["site"] = "main" }, Bearer(service.Secret)))
+            var chained = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Made by Deploy", ["kind"] = "read", ["site"] = "main" }, Bearer(service.Secret!)))
                 .Expect(HttpStatusCode.Created).Json["secret"]!;
             // The chain, the grant and the invitation link carry the local developer's stamp.
             Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.api_tokens WHERE (details ->> 'localDeveloper')::boolean"));

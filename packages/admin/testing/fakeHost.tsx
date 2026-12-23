@@ -34,9 +34,10 @@ export type TurnStep = { event: string; data: Json } | { wait: Promise<unknown> 
 
 /**
  * A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`); or an assistant turn's
- * event stream (`events`), sent as server-sent events step by step. A stream stops when the request is aborted.
+ * event stream (`events`), sent as server-sent events step by step. A stream stops when the request is aborted. Or a
+ * file served beside the page (`file`, its address): its bytes are fetched when asked for.
  */
-export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | undefined;
+export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | { status: 200; file: string; body?: never } | undefined;
 
 /** Answers a call, now or later (a promise lets a test hold a response back). */
 export type Handler = (call: Call) => Answer | Promise<Answer>;
@@ -109,6 +110,7 @@ export function fakeHost(handle: Handler) {
     if (url.pathname === "/auth/signout") return new Response(null, { status: 204 });
     const answer = (await handle(call)) ?? defaults(call);
     if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
+    if (answer && "file" in answer) return fetch(answer.file, { signal: init?.signal ?? null });
     return answer ? json(answer.status, answer.body, answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {
@@ -150,16 +152,9 @@ function stream(steps: readonly TurnStep[], signal: AbortSignal | null): Respons
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-/** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. A data URL for an
- * image goes as its decoded bytes, so the demo can show a real photo through uploads.file. */
+/** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. */
 function json(status: number, body: Json, headers: { [name: string]: string } = {}): Response {
   const type = headers["content-type"];
-  if (typeof body === "string" && type !== undefined && type.startsWith("image/") && body.startsWith("data:")) {
-    const comma = body.indexOf(",");
-    const binary = atob(body.slice(comma + 1));
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    return new Response(bytes, { status, headers });
-  }
   if (typeof body === "string" && type !== undefined) return new Response(body, { status, headers });
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }

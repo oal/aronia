@@ -159,7 +159,7 @@ public sealed class GraphQLEndpointTests
         // Made by a user of this environment (nothing the local developer made works outside development).
         var access = host.Services.GetRequiredService<Operations.Access.AccessOptions>();
         var read = (await host.Executor.ExecuteAsync(new Operations.Tokens.CreateToken { Kind = "read", Name = "Server", Site = "main" },
-            new Operations.ExecutionOptions(Operations.Actor.ForUser("ops@example.com", access, ["admin"])), TestContext.Current.CancellationToken)).Secret;
+            new Operations.ExecutionOptions(Operations.Actor.ForUser("ops@example.com", access, ["admin"])), TestContext.Current.CancellationToken)).Secret!;
         var (allowed, allowedBody) = await GetAsync(host, Listing, Bearer(read));
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Empty(allowedBody["data"]!["articles"]!["nodes"]!.AsArray());

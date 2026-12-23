@@ -51,10 +51,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         var token = new Operations.Tokens.CreateToken { Name = client, Scopes = scopes, Client = client, Agent = agent };
         if (!limitedWriter)
         {
-            return (await host.ExecuteAsync(token)).Secret;
+            return (await host.ExecuteAsync(token)).Secret!;
         }
         var actor = Operations.Actor.ForUser(OwnEntriesWriter, host.Services.GetRequiredService<Operations.Access.AccessOptions>(), scopes);
-        return (await host.Executor.ExecuteAsync(token, new Operations.ExecutionOptions(actor))).Secret;
+        return (await host.Executor.ExecuteAsync(token, new Operations.ExecutionOptions(actor))).Secret!;
     }
 
     /// <summary>The editor who holds leases beside the writer (granted the editor role by <see cref="StartHostAsync"/>).</summary>

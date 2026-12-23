@@ -301,7 +301,7 @@ internal static partial class EntryLoader
 
         bool PersonalTitle(JsonObject page) => page["title"] is not null && Text(page["type"]) is { } key && schema.FindType(key) is { } titled && titled.TitleFields.Any(titled.IsPersonal);
 
-        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsPersonalField(schema, type, TopOf(key));
+        bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsPersonalField(schema, type, EntryWrites.ChangedField(key));
 
         string Replace(string text) => replaced.Aggregate(text, (t, r) => t.Replace(r.From, r.To, StringComparison.Ordinal));
     }
@@ -316,7 +316,7 @@ internal static partial class EntryLoader
         || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(ContentTypeSchema type, IReadOnlyList<FieldChange> changes) =>
-        [.. changes.Select(c => type.IsPersonal(TopOf(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
+        [.. changes.Select(c => type.IsPersonal(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
     private static IReadOnlyList<WriteWarning> WithholdWarnings(ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
         [.. warnings.Select(w => w.Path is { } path && PersonalKey(schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(key) } : w)];
@@ -340,7 +340,7 @@ internal static partial class EntryLoader
     private static JsonArray WithholdMarkers(ContentTypeSchema type, JsonArray markers)
     {
         var shown = (JsonArray)markers.DeepClone();
-        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && type.IsPersonal(TopOf(field))))
+        foreach (var marker in shown.OfType<JsonObject>().Where(m => Text(m["field"]) is { } field && type.IsPersonal(EntryWrites.ChangedField(field))))
         {
             marker["theirs"] = null;
             marker["mine"] = null;
@@ -359,9 +359,6 @@ internal static partial class EntryLoader
 
     /// <summary>Whether a key is a personal-data field's: of the type when it is known, else of any type.</summary>
     private static bool IsPersonalField(ContentSchema schema, ContentTypeSchema? type, string key) => type?.IsPersonal(key) ?? schema.Types.Any(t => t.IsPersonal(key));
-
-    /// <summary>A path's own field (a list's <c>#order</c> left out).</summary>
-    private static string TopOf(string path) => EntryWrites.TopField(path.Split('#')[0]);
 
     /// <summary>Whether a message about a field may name its value: every one that isn't only about what is accepted.</summary>
     private static bool NamesValue(string message) => !AcceptedOnly().IsMatch(message);

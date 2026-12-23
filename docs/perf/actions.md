@@ -71,6 +71,21 @@ An action with a step before each call (`publish 50 pages`, `editor: publish`, `
 background before it measures. The baseline below came before that, and counted some of the step's work in those three: compare them with
 runs from after it only roughly.
 
+## Releases
+
+Every release is measured on the same small machine, a VM with 2 cores of an Intel i5-6500T (2015) and 2 GB of memory, in the profiles `small` and
+`vps`, before it is published: [releases.md](releases.md). `scripts/perf/release.sh` does it, with today's harness whatever the release's age.
+What a release didn't have is left out: SQLite came in preview.9 and the Razor front end in preview.4 (before it the host is the CMS alone, so
+it has no pages of a site to measure, and its memory is of less work).
+
+Each release runs its own sample site, so a change to the sample moves the numbers as well. Search in the admin went from 17 to 57 ms in preview.11 because
+the sample's articles became searchable by their text there; preview.11 without that change takes 18 ms. Look at `git diff <old> <new> -- samples` before
+calling a step in the table a slowdown.
+
+preview.16 was measured three times, hours apart. In `vps` no action's time or CPU was more than 6 % off, and memory not more than 8 %; in `small` the same held for
+most, but a list in the admin took 31 ms once and 50 ms once, with the same allocations. What the script calls worse than the release before is
+set by that (`worse` in `report.mjs`), and how to read it is in [the skill](../../.claude/skills/benchy/SKILL.md).
+
 ## The baseline
 
 2026-12-17, commit `0363b709`, on a Ryzen 9 9950X: a processor far faster than a small server's, so the times are a floor. p50 of three rounds.
@@ -309,3 +324,8 @@ leave nothing behind to reset ([02](../spec/02-architecture.md#connections-witho
 
 It saves no round trips, and allocations are the same. Times fell too (a page's p50 from 7.4 to 4.2 ms), but the machine was busy and actions that
 don't use these connections fell as much, so these runs don't show how much faster a page got.
+
+**Find keys without JIT (#452).** What a transaction's entries are found and sorted by (`refresh_entry_find_keys`, at commit) was estimated at a cost
+of 112 000 for 50 pages, so Postgres compiled the statement, 437 functions, before running it: about 60 ms, for 3 to 4 ms of work. The function now runs without JIT. The estimate is just over
+`jit_above_cost` there and follows the tables' statistics, so not every run before compiled it. It was the only statement of a publish
+over that cost, with 50 pages and with 500.

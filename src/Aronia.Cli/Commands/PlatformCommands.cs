@@ -364,7 +364,7 @@ internal static class PlatformCommands
                 var data = (await Exec.RunAsync(connection, creating ? "webhooks.create" : "webhooks.update", input, write.From(parse), ct).ConfigureAwait(false)).Data;
                 var hook = creating ? data?["webhook"] : data;
                 var text = $"{hook?["id"]} {hook?["name"]} ({hook?["kind"]}) {hook?["url"]}" + (hook?["include"] is not null ? $", with documents read as {hook?["reader"]?["name"] ?? hook?["reader"]?["id"]}" : "")
-                    + (creating ? $"\nSecret (shown once): {data?["secret"]}" : "");
+                    + (!creating ? "" : Exec.Secret(data) is { } secret ? $"\nSecret (shown once): {secret}" : "\n" + Exec.SecretShown);
                 return Exec.Print(output(), data, text: text);
             });
             return command;

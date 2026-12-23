@@ -45,9 +45,9 @@ public static class OAuthClients
         actor is { Kind: ActorKind.Service } && actor.Id.StartsWith("service:" + ServicePrefix, StringComparison.Ordinal);
 
     /// <summary>
-    /// A service client mints no credentials (docs/spec/09-security.md#identity): a token or a client it made would outlive
-    /// its secret's rotation and its deletion, which revoke only its own access tokens. Refused for <c>tokens.create</c>
-    /// and <c>clients.*</c> writes, whatever its roles; a person (or a service token) does those.
+    /// A service client mints no lasting credentials (docs/spec/09-security.md#identity): refused for <c>tokens.create</c>
+    /// and <c>clients.*</c> writes, whatever its roles; a person (or a service token) does those. A preview token it may
+    /// make: that one never outlives the hour-long access token that made it, and is revoked with it.
     /// </summary>
     public static void RefuseClientActor(Actor actor, string what)
     {
@@ -190,8 +190,11 @@ public sealed record ClientView(
 
 public sealed record ClientList(IReadOnlyList<ClientView> Items, string? Next);
 
-/// <summary>A service client and its secret, shown this once.</summary>
-public sealed record CreatedClient(ClientView Client, string Secret);
+/// <summary>A service client and its secret, shown this once (a retry with the same idempotency key answers without it).</summary>
+public sealed record CreatedClient(ClientView Client, string? Secret) : IShownOnceResult
+{
+    public object WithoutSecret() => this with { Secret = null };
+}
 
 [Operation("clients.list", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Access.Permissions.TokensManage],
     Summary = "List the registered OAuth clients: MCP hosts that registered themselves (dynamic) and service clients for CI and services (with their roles and scopes). Secrets are never returned.")]

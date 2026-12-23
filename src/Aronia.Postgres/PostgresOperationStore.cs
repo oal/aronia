@@ -38,6 +38,37 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     public ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
+    private readonly HashSet<Guid> _reliesOn = [];
+
+    public async ValueTask<TokenRow?> RelyOnTokenAsync(Guid id, CancellationToken ct)
+    {
+        var token = await GetTokenAsync(id, ct).ConfigureAwait(false);
+        if (token is { RevokedAt: null })
+        {
+            _reliesOn.Add(id);
+        }
+        return token;
+    }
+
+    /// <summary>
+    /// At commit: fails as a serialization failure when a token the transaction relied on was revoked or is gone, and keeps
+    /// the others as they are until it has committed. It waits for nobody (<c>NOWAIT</c>), so it closes no cycle with a
+    /// revoke, which locks changesets after its tokens: whoever has the row now is most likely revoking it.
+    /// </summary>
+    internal async ValueTask EnsureTokensStandAsync(CancellationToken ct)
+    {
+        if (_reliesOn.Count == 0)
+        {
+            return;
+        }
+        var standing = await ListAsync("SELECT revoked_at IS NULL FROM api_tokens WHERE id = ANY($1) ORDER BY id FOR SHARE NOWAIT", r => r.GetBoolean(0), ct,
+            Sql.UuidArray(_reliesOn)).ConfigureAwait(false);
+        if (standing.Count(s => s) != _reliesOn.Count)
+        {
+            throw new PostgresException("A token this transaction relied on was revoked before it committed.", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure);
+        }
+    }
+
     public ValueTask<TokenRow?> LockTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1 FOR SHARE", MapToken, ct, Sql.Uuid(id));
 

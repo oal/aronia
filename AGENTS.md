@@ -312,7 +312,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `Assert.SkipWhen(SqliteTestStorage.Selected, "why, and where its counterpart is")`. If its rule holds on SQLite too, write the counterpart in `Aronia.Sqlite.Tests`.
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
-  - A change to the system schema is a new file in both `Migrations` folders, after which older versions refuse to start on the database
+  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: Postgres' 0021), after which older versions refuse to start on the database
     (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
     is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved, and when many pages of one parent are published; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
@@ -746,6 +746,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   one quiet machine. `--save "label"` writes `docs/perf/history/` and `trend.md`; commit them with the change. `--project <folder>` measures a real site,
   whose results are never saved in the repository. The numbers inside .NET come from a startup hook (`scripts/perf/probe`). Ports 5217 to 5219
   (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
+- **Before every release, measure it on benchy** (`scripts/perf/release.sh <version>`; the `benchy` skill, `.claude/skills/benchy/SKILL.md`, says how and what
+  counts as worse): `perf.sh` on a small old machine kept for that, compared with the release before. Commit `docs/perf/releases`; `nuget.yml` publishes no
+  version without it, and tags the commit `v<version>` afterwards. `--try <commit>` measures a branch the same way.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
   compatibility before that, so no earlier commit works as a starting point; before a release, run it from the last

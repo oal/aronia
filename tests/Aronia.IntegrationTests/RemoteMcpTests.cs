@@ -385,7 +385,7 @@ public sealed partial class RemoteMcpTests
         }
         var pat = await setup.Host.Executor.ExecuteAsync(new CreateToken { Name = "script" },
             new ExecutionOptions(Actor.ForUser("kari@example.com", setup.Host.Services.GetRequiredService<AccessOptions>(), [Scopes.ContentRead])), Ct);
-        Assert.Equal(HttpStatusCode.Unauthorized, await McpStatusAsync(setup, pat.Secret));
+        Assert.Equal(HttpStatusCode.Unauthorized, await McpStatusAsync(setup, pat.Secret!));
 
         // A refresh rotates: the new pair works, and the old refresh token presented later revokes the whole connection.
         var (status, refreshed) = await TokenAsync(setup, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = (string)tokens["refresh_token"]!, ["client_id"] = setup.ClientId });

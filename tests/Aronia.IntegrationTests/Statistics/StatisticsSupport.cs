@@ -44,7 +44,7 @@ internal static class Stats
     }
 
     public static async Task<string> TokenAsync(AroniaTestHost host, params string[] scopes) =>
-        (await host.ExecuteAsync(new CreateToken { Name = "Website statistics", Kind = TokenKinds.Service, Scopes = scopes.Length == 0 ? [Scopes.StatisticsCollect] : scopes, Roles = ["viewer"] })).Secret;
+        (await host.ExecuteAsync(new CreateToken { Name = "Website statistics", Kind = TokenKinds.Service, Scopes = scopes.Length == 0 ? [Scopes.StatisticsCollect] : scopes, Roles = ["viewer"] })).Secret!;
 
     public static JsonObject Event(string type, params (string Name, JsonNode? Value)[] fields)
     {
