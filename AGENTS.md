@@ -280,8 +280,20 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
-  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
-  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
+  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
+  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+- **The local gate is `scripts/gate.sh`** (a thin wrapper over `scripts/gate.mjs`): it selects the steps for the files
+  changed against the merge base with `origin/main`, queues single steps across all worktrees of this repository
+  (`ARONIA_GATE_SLOTS`, default 3, with a 16 GB memory threshold), keeps passes per content tree and step definition
+  in the git common dir, retries at most three failed example tests as flaky (reported, not hidden), gives each E2E
+  run free ports and serializes the template's fixed container names. Use `--plan` to see the selection and kept
+  passes, `--only <steps>` for targeted runs, `--fresh` to ignore kept passes, `--all` for everything and `--nightly`
+  for everything plus the longer property runs and `scripts/stress/{stress.sh load,upgrade.sh,crash.sh}`.
+  Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers
+  read that result (`scripts/gate.sh --plan` shows it for the same commit) and run only their own probing tests, not
+  the gate again. Before merging, several approved branches may be merged locally and gated once. The nightly run on
+  `main` is `scripts/gate.sh --nightly`; a release still needs a full `--all` pass and benchy. No agent makes its own
+  gate script or lock. A flaky test gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK

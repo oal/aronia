@@ -337,6 +337,28 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 
 ## Testing
 
+Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
+and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
+as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
+on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference checks, Storybook, the admin demo's
+screenshots, codegen, and every `scripts/e2e-*.sh`. Paths changed against the merge base with `origin/main` select the
+steps (an unknown path selects everything; `--base` overrides the base); `--all`, `--only <step,…>`, `--plan`,
+`--fresh` and `--nightly` adjust it. `--nightly` adds `ARONIA_PROPERTY_ITERATIONS=300` on both storages and the
+unattended `scripts/stress/stress.sh load`, `scripts/stress/upgrade.sh` and `scripts/stress/crash.sh`. A gate refuses
+a dirty worktree, rechecks that HEAD and the tree did not change before recording results, and keys kept passes (never
+failures) by the tree, the step's exact command and environment, and the dotnet and node versions under the git
+common dir, so all worktrees share them. Steps take one of a machine-wide queue of `ARONIA_GATE_SLOTS` (default 3)
+kernel locks (`flock`), only while actually running, and wait while under about 16 GB of memory is available; run time
+and queue time are reported separately. E2E runs get free ports chosen below 32768 through their own `ARONIA_E2E_*` variables, reserved through locks; the
+template, with fixed container names, takes its own machine-wide lock. A failing example-based .NET suite with at
+most three failed tests re-runs just those tests three times: if all pass it is reported as
+`flaky` (named in the summary too, never reused, exit 0 unless another step failed); property suites, E2E scripts,
+`pnpm test` and builds are never retried. Implementers use targeted tests while working and then `scripts/gate.sh`
+once on the committed branch; reviewers read that result (`scripts/gate.sh --plan` shows it for the same commit) and
+run only probing tests; approved branches may be gated together before merge; nightly on `main` is
+`scripts/gate.sh --nightly`, while a release needs `--all` and benchy. A flaky test gets an issue; no agent makes its
+own gate script or lock.
+
 ### .NET: `Aronia.Testing`
 
 - **Real Postgres by default.** Testcontainers starts one Postgres per test run. A template database is migrated
