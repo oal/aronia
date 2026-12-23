@@ -321,6 +321,13 @@ public interface IContentStore
     /// <summary>The stored effective visibility of each entry that exists (<see cref="EntryRow.EffectiveVisibility"/>).</summary>
     ValueTask<IReadOnlyDictionary<Guid, string>> GetEffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// These entries and their placed ancestors, with each one's stored type, own visibility (<see cref="EntryRow.Visibility"/>)
+    /// and placement parent: what its effective visibility is computed from when a schema plan is judged as it will leave
+    /// them (a plan may change a type's minimum or rename a visibility group).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Type, string Visibility, Guid? ParentId)>> GetVisibilitySourcesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Sets (or clears, for a deleted keyed singleton) the key a singleton holds within its site.</summary>
     ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken cancellationToken);
 

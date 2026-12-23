@@ -160,6 +160,25 @@ public sealed class RequiredReferencePlanTests(ITestOutputHelper output)
     private static async Task<JsonArray> AppliedStepsAsync(AroniaTestHost host) =>
         JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT plan::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!)!["steps"]!.AsArray();
 
+    /// <summary>What publishing the entries, with none of their references changed, refuses: each one's reason and the pointers of its errors.</summary>
+    private static async Task<Dictionary<string, (string Reason, string[] Pointers)>> RefusalsAsync(AroniaTestHost host, IReadOnlyCollection<string> entries)
+    {
+        var refused = new Dictionary<string, (string Reason, string[] Pointers)>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            (await Cs.PatchAsync(host, entry, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK);
+            var answer = await host.Authoring.PostJson($"entries/{entry}/publish?dryRun=true");
+            if (answer.Status == HttpStatusCode.OK)
+            {
+                continue;
+            }
+            var problem = answer.Expect(HttpStatusCode.UnprocessableEntity).Json;
+            Assert.Equal("validation", (string?)problem["code"]);
+            refused[entry] = ((string)problem["reason"]!, [.. problem["errors"]!.AsArray().Select(e => (string)e!["pointer"]!)]);
+        }
+        return refused;
+    }
+
     /// <summary>The pointers publishing the entry, with none of its references changed, refuses with <c>requiredRefNotLive</c>.</summary>
     private static async Task<string[]> RefusedAsync(AroniaTestHost host, string entry, JsonObject? edit = null)
     {
@@ -301,23 +320,337 @@ public sealed class RequiredReferencePlanTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>What fewer readers may read is live: publishing refuses it as something else (<c>referenceRestricted</c>), which the step doesn't list.</summary>
+    /// <summary>A reference to a live entry with fewer readers (<c>referenceRestricted</c>) is listed as one whose target isn't live is.</summary>
     [Fact]
-    public async Task A_live_target_with_fewer_readers_is_not_listed()
+    public async Task A_live_target_with_fewer_readers_is_listed()
     {
         EditedModel.Use(m => By(m, required: false));
         await using var older = await EditedModel.StartAsync();
         var author = await CreateAsync(older, "author", null, new JsonObject { ["name"] = "Author" });
         (await older.Authoring.PostJson($"entries/{author}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
         (await older.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        var open = await CreateAsync(older, "author", null, new JsonObject { ["name"] = "Open" });
+        (await older.Authoring.PostJson($"entries/{open}/publish")).Expect(HttpStatusCode.OK);
+        var restricted = await CreateAsync(older, "note", null, new JsonObject { ["heading"] = "Note", ["by"] = author });
+        await PublishAsync(older, restricted, "en");
+        var fine = await CreateAsync(older, "note", null, new JsonObject { ["heading"] = "Fine", ["by"] = open });
+        await PublishAsync(older, fine, "en");
+
+        EditedModel.Use(m => By(m, required: true));
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "by");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Assert.Equal([restricted], affected.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>A note field that references authors, added to the type.</summary>
+    private static void NoteRef(JsonObject m, string key, bool required, params string[] targets) =>
+        SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(RefField(key, required, targets));
+
+    private static JsonObject RefField(string key, bool required, params string[] targets)
+    {
+        var field = new JsonObject
+        {
+            ["key"] = key, ["kind"] = "ref", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+            ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray([.. targets.Select(t => (JsonNode)t)]),
+        };
+        if (required)
+        {
+            Require(field);
+        }
+        return field;
+    }
+
+    private static JsonObject RefsField(string key, bool required, params string[] targets)
+    {
+        var field = new JsonObject
+        {
+            ["key"] = key, ["kind"] = "refs", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+            ["default"] = new JsonArray(), ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray([.. targets.Select(t => (JsonNode)t)]),
+        };
+        if (required)
+        {
+            Require(field);
+        }
+        return field;
+    }
+
+    private static async Task<string> CreateNoteAsync(AroniaTestHost host, JsonObject fields, string? site = null)
+    {
+        var note = await CreateAsync(host, "note", site, fields);
+        await PublishAsync(host, note, "en");
+        return note;
+    }
+
+    /// <summary>A published author with the given own visibility.</summary>
+    private static async Task<string> AuthorAsync(AroniaTestHost host, string? visibility = null)
+    {
+        var author = await CreateAsync(host, "author", null, new JsonObject { ["name"] = $"Author {Guid.NewGuid():N}" });
+        if (visibility is not null)
+        {
+            (await host.Authoring.PostJson($"entries/{author}/visibility", new JsonObject { ["visibility"] = new JsonArray(visibility) })).Expect(HttpStatusCode.OK);
+        }
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        return author;
+    }
+
+    private static void Same(string[] expected, string[] actual) =>
+        Assert.Equal([.. expected.Order(StringComparer.Ordinal)], [.. actual.Order(StringComparer.Ordinal)]);
+
+    [Fact]
+    public async Task A_referrer_as_narrow_as_its_target_is_not_listed()
+    {
+        EditedModel.Use(m => By(m, required: false));
+        await using var older = await EditedModel.StartAsync();
+        var author = await AuthorAsync(older, "members");
         var note = await CreateAsync(older, "note", null, new JsonObject { ["heading"] = "Note", ["by"] = author });
+        (await older.Authoring.PostJson($"entries/{note}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
         await PublishAsync(older, note, "en");
 
         EditedModel.Use(m => By(m, required: true));
         await using var host = await older.RestartAsync();
-        Assert.Empty(Affected(await AppliedStepsAsync(host), "require", "type", "note", "by"));
-        (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Again" })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"entries/{note}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenceRestricted");
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "by");
+        var refused = await RefusalsAsync(host, [note]);
+        Assert.Empty(refused);
+        Assert.Empty(affected);
+    }
+
+    [Theory]
+    [InlineData("target")]
+    [InlineData("referrer")]
+    public async Task A_type_minimum_in_the_same_plan_is_judged(string which)
+    {
+        EditedModel.Use(m => By(m, required: false));
+        await using var older = await EditedModel.StartAsync();
+        var author = await AuthorAsync(older, which == "referrer" ? "members" : null);
+        var note = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Note", ["by"] = author });
+
+        EditedModel.Use(m =>
+        {
+            By(m, required: true);
+            SchemaPlanTests.Type(m, which == "target" ? "author" : "note")["visibility"] = new JsonArray("members");
+        });
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "by");
+        var refused = await RefusalsAsync(host, [note]);
+        if (which == "target")
+        {
+            Assert.Equal([note], refused.Keys);
+            Assert.Equal("referenceRestricted", refused[note].Reason);
+        }
+        else
+        {
+            Assert.Empty(refused);
+        }
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_renamed_group_and_a_type_minimum_in_the_same_plan_are_judged_as_applied()
+    {
+        EditedModel.Use(m =>
+        {
+            foreach (var group in m["visibilityGroups"]!.AsArray())
+            {
+                if ((string?)group!["key"] == "members")
+                {
+                    group!["key"] = "subscribers";
+                    group.AsObject().Remove("renamedFrom");
+                }
+            }
+            By(m, required: false);
+        });
+        await using var older = await EditedModel.StartAsync();
+        var subscriber = await AuthorAsync(older, "subscribers");
+        var staff = await AuthorAsync(older, "staff");
+        var fine = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Fine", ["by"] = subscriber });
+        var restricted = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Restricted", ["by"] = staff });
+
+        EditedModel.Use(m =>
+        {
+            By(m, required: true);
+            SchemaPlanTests.Type(m, "note")["visibility"] = new JsonArray("members");
+        });
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "by");
+        var refused = await RefusalsAsync(host, [fine, restricted]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_target_page_narrowed_by_a_page_above_it_is_judged_as_applied()
+    {
+        EditedModel.Use(m => NoteRef(m, "page", required: false, "landingPage"));
+        await using var older = await EditedModel.StartAsync();
+        var home = await Entries.CreateAsync(older, Entries.LandingPage("home", "Home", site: "main"));
+        (await older.Authoring.PostJson($"entries/{home}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        (await older.Authoring.PostJson($"entries/{home}/publish")).Expect(HttpStatusCode.OK);
+        var folder = await Entries.CreateAndPublishAsync(older, new JsonObject
+        {
+            ["type"] = "folderPage", ["site"] = "main", ["parent"] = home,
+            ["fields"] = new JsonObject { ["slug"] = "folder", ["heading"] = "Folder" },
+        });
+        var target = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("target", "Target", site: "main", parent: folder));
+        var openHome = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("open", "Open", site: "docs"));
+        var openTarget = await Entries.CreateAndPublishAsync(older, Entries.LandingPage("open-target", "Open target", site: "docs", parent: openHome));
+        var restricted = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Restricted", ["page"] = target }, site: "main");
+        var fine = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Fine", ["page"] = openTarget }, site: "docs");
+
+        EditedModel.Use(m => NoteRef(m, "page", required: true, "landingPage"));
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "page");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_reference_inside_a_component_is_judged_as_applied()
+    {
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(RefField("byHero", required: false, "author")));
+        await using var older = await EditedModel.StartAsync();
+        var member = await AuthorAsync(older, "members");
+        var open = await AuthorAsync(older);
+        JsonObject Hero(string key, string author) => new()
+        {
+            ["type"] = "hero", ["key"] = key,
+            ["fields"] = new JsonObject { ["headline"] = "Hero", ["byHero"] = author },
+        };
+        var restricted = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Restricted", ["sections"] = new JsonArray(Hero("a", member)) });
+        var fine = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Fine", ["sections"] = new JsonArray(Hero("a", open)) });
+
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(RefField("byHero", required: true, "author")));
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "hero", "byHero");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_reference_inside_a_plain_object_is_judged_as_applied()
+    {
+        static void Model(JsonObject m, bool required)
+        {
+            var seo = EditedModel.Field(m, "article", "seo").DeepClone().AsObject();
+            seo.Remove("requiresPermission");
+            seo["localized"] = false;
+            SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(seo);
+            m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray().Add(RefField("byObject", required, "author"));
+        }
+        EditedModel.Use(m => Model(m, required: false));
+        await using var older = await EditedModel.StartAsync();
+        var member = await AuthorAsync(older, "members");
+        var open = await AuthorAsync(older);
+        var restricted = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Restricted", ["seo"] = new JsonObject { ["byObject"] = member } });
+        var fine = await CreateNoteAsync(older, new JsonObject { ["heading"] = "Fine", ["seo"] = new JsonObject { ["byObject"] = open } });
+
+        EditedModel.Use(m => Model(m, required: true));
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "object", "SeoMeta", "byObject");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_shared_component_to_an_entry_with_fewer_readers_is_judged_as_applied()
+    {
+        static void Model(JsonObject m, bool required)
+        {
+            SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "feature", ["kind"] = "component", ["format"] = null, ["required"] = required, ["nullable"] = !required, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["components"] = new JsonArray("hero"),
+            });
+        }
+        EditedModel.Use(m => Model(m, required: false));
+        await using var older = await EditedModel.StartAsync();
+        var hero = await CreateAsync(older, "hero", null, new JsonObject { ["headline"] = "Shared" });
+        await PublishAsync(older, hero, "en");
+        var note = await CreateNoteAsync(older, new JsonObject
+        {
+            ["heading"] = "Note", ["feature"] = new JsonObject { ["type"] = "hero", ["key"] = "a", ["ref"] = hero },
+        });
+
+        EditedModel.Use(m =>
+        {
+            Model(m, required: true);
+            SchemaPlanTests.Type(m, "hero")["visibility"] = new JsonArray("members");
+        });
+        await using var host = await older.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "require", "type", "note", "feature");
+        var refused = await RefusalsAsync(host, [note]);
+        Assert.Equal([note], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[note].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task A_reference_in_a_retired_field_made_writable_again_is_judged_as_applied()
+    {
+        static void Model(JsonObject m, bool required, bool? retired)
+        {
+            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(RefField("byHero", required, "author"));
+            var sections = EditedModel.Field(m, "note", "sections");
+            if (retired == true)
+            {
+                sections["retired"] = true;
+            }
+            else if (retired == false)
+            {
+                sections.Remove("retired");
+            }
+        }
+        EditedModel.Use(m => Model(m, required: false, retired: null));
+        await using var first = await EditedModel.StartAsync();
+        var member = await AuthorAsync(first, "members");
+        var open = await AuthorAsync(first);
+        JsonObject Hero(string key, string author) => new()
+        {
+            ["type"] = "hero", ["key"] = key,
+            ["fields"] = new JsonObject { ["headline"] = "Hero", ["byHero"] = author },
+        };
+        var restricted = await CreateNoteAsync(first, new JsonObject { ["heading"] = "Restricted", ["sections"] = new JsonArray(Hero("a", member)) });
+        var fine = await CreateNoteAsync(first, new JsonObject { ["heading"] = "Fine", ["sections"] = new JsonArray(Hero("a", open)) });
+
+        EditedModel.Use(m => Model(m, required: true, retired: true));
+        var second = await first.RestartAsync();
+        await using var _ = second;
+        EditedModel.Use(m => Model(m, required: true, retired: false));
+        await using var host = await second.RestartAsync();
+        var affected = Affected(await AppliedStepsAsync(host), "alterField", "type", "note", "sections");
+        var refused = await RefusalsAsync(host, [restricted, fine]);
+        Assert.Equal([restricted], refused.Keys);
+        Assert.Equal("referenceRestricted", refused[restricted].Reason);
+        Same([.. refused.Keys], affected);
+    }
+
+    [Fact]
+    public async Task An_entry_refused_for_both_reasons_is_counted_once()
+    {
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(RefsField("byMany", required: false, "author")));
+        await using var first = await EditedModel.StartAsync();
+        var author = await AuthorAsync(first, "members");
+        var note = await CreateNoteAsync(first, new JsonObject { ["heading"] = "Note", ["byMany"] = new JsonArray(author) });
+        (await first.Authoring.PostConfirmed($"entries/{author}/unpublish")).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(RefsField("byMany", required: true, "author")));
+        await using var host = await first.RestartAsync();
+        var steps = await AppliedStepsAsync(host);
+        var affected = Affected(steps, "require", "type", "note", "byMany");
+        Assert.Equal([note], affected);
+        var refused = await RefusalsAsync(host, [note]);
+        Assert.Equal("requiredRefNotLive", refused[note].Reason);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish?dryRun=true")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenceRestricted");
     }
 
     [Fact]

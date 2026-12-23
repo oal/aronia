@@ -951,7 +951,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   visibility).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
-  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan
+  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A schema plan's step that makes a
+  reference required lists the published entries whose reference publishing would then refuse, judged with the visibilities
+  the plan leaves (its group renames and type minimums, and for a target page the pages above it), as it lists those whose
+  target won't be live ([04](04-schema.md#schema-migrations)). A type's new minimum in a schema plan
   narrows its entries at once and leaves published referrers as they are until they are published again: the reference is
   left out for readers who can't see its target. Optional references stay `null` for
   readers who can't see the target.
@@ -1031,7 +1034,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   purges the site (`s:{site}` and `x:{site}`, where `s:` is the revalidation contract's tag for the whole site, and since
   the M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
-  `recomputeVisibility`, `destructive` when it widens.
+  `recomputeVisibility`, `destructive` when it widens. A `require` step or a retired field made writable again lists the
+  published entries whose required reference would then be refused, by the rule above, as publishing would refuse it.
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
   rename left vector search chunks under the old name until they were indexed again; the EF Core bridge's
   `Published<T>` matched single-name visibilities only.
