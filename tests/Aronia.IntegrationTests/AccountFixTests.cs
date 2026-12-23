@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Mcp;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Users;
@@ -171,6 +172,69 @@ public sealed partial class RemoteMcpTests
         using var phone = new SignInBrowser();
         await phone.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
         Assert.Equal(2, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+    }
+
+    /// <summary>Hashes nothing, and holds what it is asked to check until the test lets it go.</summary>
+    private sealed class HeldHashing : IPasswordHashing
+    {
+        public Func<string, Task> Checking { get; set; } = _ => Task.CompletedTask;
+
+        public string Hash(string userId, string password) => "hash of " + password;
+
+        public PasswordCheck Verify(string userId, string hash, string password)
+        {
+            Checking(password).Wait(TimeSpan.FromSeconds(20));
+            return hash == "hash of " + password ? PasswordCheck.Success : PasswordCheck.Failed;
+        }
+    }
+
+    [Fact]
+    public async Task Password_attempts_at_one_address_are_hashed_at_once_and_counted_one_by_one()
+    {
+        var hashing = new HeldHashing();
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Identity:Passwords"] = "true" }, configure: cms =>
+        {
+            cms.AddMcp();
+            cms.Services.AddSingleton<IPasswordHashing>(hashing);
+        });
+        var accounts = setup.Host.Services.GetRequiredService<UserAccounts>();
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        var (joining, joins) = await accounts.BeginFlowAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation").Query["?token=".Length..], Ct);
+        await accounts.CompleteFlowAsync(joining.Row.Id, joins, new NewCredential(null, hashing.Hash("", "the right one")), false, Ct);
+
+        Task<string> TryAsync(string password) => Task.Run(async () =>
+        {
+            try
+            {
+                await accounts.PasswordSignInAsync("ola@example.com", password, null, Ct);
+                return "ok";
+            }
+            catch (UserAccountException refused)
+            {
+                return refused.Reason;
+            }
+        }, Ct);
+
+        // The right one is still being hashed while as many wrong ones as lock the account are, all at once, and counted.
+        var (all, release) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var inside = 0;
+        hashing.Checking = password =>
+        {
+            if (Interlocked.Increment(ref inside) == accounts.Options.LockoutAttempts + 1)
+            {
+                all.TrySetResult();
+            }
+            return password == "the right one" ? release.Task : all.Task;
+        };
+        var right = TryAsync("the right one");
+        var wrong = Enumerable.Range(0, accounts.Options.LockoutAttempts).Select(i => TryAsync($"wrong {i}")).ToList();
+        await all.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.All(await Task.WhenAll(wrong), answer => Assert.Equal("badPassword", answer));
+        release.SetResult();
+        Assert.Equal("badPassword", await right);
+
+        setup.Host.Clock.Advance(accounts.Options.LockoutDuration + TimeSpan.FromSeconds(1));
+        Assert.Equal("ok", await TryAsync("the right one"));
     }
 
     [Fact]

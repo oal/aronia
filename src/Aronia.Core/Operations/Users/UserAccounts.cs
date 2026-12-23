@@ -894,18 +894,30 @@ public sealed partial class UserAccounts(
                 throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
             }
         }
+        // Hashed before the user is locked, so attempts at one address don't wait for each other's hashing; what the password
+        // is worth is decided under the lock below, by the attempts counted until then. An address without a password costs the
+        // same work, so the answer's timing doesn't tell whether it is a user.
+        string? hash = null;
+        if (address is not null)
+        {
+            await using var reading = await storage.BeginReadAsync(ct).ConfigureAwait(false);
+            hash = (await reading.Identity.GetSecretAsync(address, ct).ConfigureAwait(false))?.PasswordHash;
+        }
+        var check = passwords!.Verify(hash is null ? "nobody" : address!, hash ?? DummyHash.Value, password);
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var user = address is null ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
         var secret = user is null ? null : await store.GetSecretAsync(user.Id, ct).ConfigureAwait(false);
         if (user is null || secret?.PasswordHash is null)
         {
-            // The same work as a real check, so the answer's timing doesn't tell whether the address is a user.
-            passwords!.Verify("nobody", DummyHash.Value, password);
             await session.CommitAsync(ct).ConfigureAwait(false);
             throw new UserAccountException("badPassword", new HostMessage("Account.BadPassword"));
         }
-        var check = passwords!.Verify(user.Id, secret.PasswordHash, password);
+        if (secret.PasswordHash != hash)
+        {
+            // Changed meanwhile: only the one that counts now is checked.
+            check = passwords.Verify(user.Id, secret.PasswordHash, password);
+        }
         if (secret.LockedUntil is { } locked && locked > now)
         {
             // Checked all the same and answered as a wrong one, right or not: the answer, which mentions the lockout to

@@ -102,7 +102,7 @@ below). The principles below hold in both.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes.
     An unknown address, an address without a password, a wrong password and a locked account (with the right password too)
-    get the same answer for the same hashing work, so the page doesn't say which addresses are users. That answer tells everyone
+    get the same answer for the same hashing work, which is done before the user is locked (attempts made at once don't wait for each other's), so the page doesn't say which addresses are users. That answer tells everyone
     that a password stops working for a while after several failed attempts, and names the recovery link. TOTP stays after v1.
   - **A provider sign-in that fails** shows a message of the host's own, in the person's language. What the provider said goes to the host's log only.
   - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery

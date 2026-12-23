@@ -140,8 +140,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    (`aronia:{schema}:throttle:{key}`), and a client's registration takes one per schema (`aronia:{schema}:registrations`) before
    it counts the unused ones; both in a statement of their own, so the count after it sees what the holder before stored
    (SQLite's single writer is the same lock). They come after the user's row where a user operation
-   takes both (`users.invite`, `users.recover`) and first everywhere else, and a password attempt's is committed before the user's
-   row is locked and the hashing starts.
+   takes both (`users.invite`, `users.recover`) and first everywhere else, and a password attempt's is committed before the hashing
+   starts, which holds nothing: the user's row is locked after it, and what the password is worth is decided there.
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
    publish, a rebase, a schema action or a shared-state write) and a revoke that leaves an approved changeset without an
    approval (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
