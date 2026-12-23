@@ -372,7 +372,7 @@
     <value>Confirm it's you</value>
   </data>
   <data name="StepUp.Lede" xml:space="preserve">
-    <value>You are signed in as {0}. Approving changes needs you to confirm it's you again.</value>
+    <value>You are signed in as {0}. To go on, confirm it's you again.</value>
   </data>
   <data name="StepUp.Local" xml:space="preserve">
     <value>Confirm as the local developer</value>

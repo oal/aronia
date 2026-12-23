@@ -371,7 +371,7 @@
     <value>Bekreft at det er deg</value>
   </data>
   <data name="StepUp.Lede" xml:space="preserve">
-    <value>Du er logget inn som {0}. For å godkjenne endringer må du bekrefte at det er deg, én gang til.</value>
+    <value>Du er logget inn som {0}. For å gå videre må du bekrefte at det er deg, én gang til.</value>
   </data>
   <data name="StepUp.Local" xml:space="preserve">
     <value>Bekreft som den lokale utvikleren</value>
