@@ -570,7 +570,7 @@ describe("Undo changes beside another writer (M23)", () => {
 });
 
 describe("something typed that isn't finished (M23)", () => {
-  const asks = () => screen.getByRole("group", { name: "What you typed isn't finished, so it isn't saved." });
+  const asks = () => screen.getByRole("group", { name: "Your input is incomplete and hasn't been saved yet." });
   const notAsked = () => expect(screen.queryByTestId("field-surface-question")).toBeNull();
 
   it("is asked about by Escape, Done and a click elsewhere, and kept by going on", async () => {
@@ -617,7 +617,7 @@ describe("something typed that isn't finished (M23)", () => {
     fireEvent.change(input(), { target: { value } });
     fireEvent.click(screen.getByTestId("field-surface-done"));
     expect(asks()).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close without it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard and close" }));
     none();
     await act(() => new Promise((r) => setTimeout(r, 30)));
     expect(site.fields()[path]).toEqual(start()[path]);
@@ -630,7 +630,7 @@ describe("something typed that isn't finished (M23)", () => {
     fireEvent.change(minutes(), { target: { value: "15" } });
     fireEvent.change(minutes(), { target: { value: "15x" } });
     fireEvent.keyDown(minutes(), { key: "Escape" });
-    fireEvent.click(within(asks()).getByRole("button", { name: "Close without it" }));
+    fireEvent.click(within(asks()).getByRole("button", { name: "Discard and close" }));
     none();
     await waitFor(() => expect(site.fields()["minutes"]).toBe(15));
     ask("minutes");
@@ -685,7 +685,7 @@ describe("what an editor shows after Undo changes (M23)", () => {
     fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "https://example.com/a" } });
     fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "" } });
     done();
-    expect(screen.getByRole("group", { name: "What you typed isn't finished, so it isn't saved." })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Your input is incomplete and hasn't been saved yet." })).toBeTruthy();
     fireEvent.click(screen.getByTestId("field-surface-go-on"));
     fireEvent.click(screen.getByRole("radio", { name: "Nothing" }));
     done();

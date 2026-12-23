@@ -248,7 +248,7 @@ describe("the page tree", () => {
     expect(within(home).getByText("Section")).toBeTruthy();
     expect(within(home).getByText("English: Published")).toBeTruthy();
     expect(within(home).getByText("Norwegian Bokmål: Changed")).toBeTruthy();
-    expect(within(home).getByText("Open in a form by Kari Nordmann")).toBeTruthy();
+    expect(within(home).getByText("Currently being edited by Kari Nordmann")).toBeTruthy();
     expect(home.getAttribute("aria-expanded")).toBe("false");
     // The top level is a walk of depth 0 in the shared drafts, titles in the site's default locale.
     const first = url(treeCalls(h)[0]!).searchParams;
@@ -579,7 +579,7 @@ describe("the page tree", () => {
     fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByTestId("entry-action-dialog");
     expect(within(dialog).getByText("Delete this page?")).toBeTruthy();
-    await within(dialog).findByText("It changes 1 other thing as well.");
+    await within(dialog).findByText("This also affects 1 other item.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("entry-action-confirm"));
     await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`)).toHaveLength(2));
@@ -655,7 +655,7 @@ describe("the page tree", () => {
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     await openTree(h);
     expect(url(treeCalls(h)[0]!).searchParams.get("changeset")).toBe(CS);
-    expect(screen.getByText(/as the changeset you work in has them/)).toBeTruthy();
+    expect(screen.getByText(/Pages in the active changeset/)).toBeTruthy();
     const news = row("News");
     act(() => news.focus());
     fireEvent.keyDown(news, { key: "ArrowUp", altKey: true });
@@ -704,7 +704,7 @@ describe("a type's list", () => {
     expect(lastFind().get("sort")).toBe("-updatedAt");
     // Not a site's type: no site.
     expect(lastFind().has("site")).toBe(false);
-    expect(within(table).getByText("Open in a form by Kari Nordmann")).toBeTruthy();
+    expect(within(table).getByText("Currently being edited by Kari Nordmann")).toBeTruthy();
     expect(within(table).getAllByText("Kari Nordmann").length).toBeGreaterThan(0);
     expect(screen.getByRole("columnheader", { name: /Last edited/ }).getAttribute("aria-sort")).toBe("descending");
     expect(await axeViolations()).toEqual([]);
