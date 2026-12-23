@@ -11,8 +11,9 @@ import { useBreadcrumbs } from "../../components/frame.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, Notice, RelativeTime, TextAreaField, type Tone } from "../../components/ui.js";
 import { useDocumentTitle, useI18n, type I18n } from "../../i18n/i18n.js";
+import { keepIntent, takeKept } from "../../model/intents.js";
 import { actorName } from "../../model/review.js";
-import { keepIntent, stepUpLink, stepUpWithResume, takeKept, useResume } from "../../stepUp.js";
+import { stepUpLink, stepUpWithResume, useResume } from "../../stepUp.js";
 import { JsonText, NoTabAccess } from "./System.js";
 import { SystemDialog } from "./Webhooks.js";
 
@@ -50,15 +51,13 @@ interface RunIntent {
   at: number;
 }
 
-const INTENT_KEY = "aronia:job-intent";
-
-export function saveRunIntent(job: string, input: string, now?: number): RunIntent {
-  return keepIntent(INTENT_KEY, { job, input }, now);
+export function saveRunIntent(owner: string | null, job: string, input: string, now?: number): RunIntent {
+  return keepIntent("run", owner, { job, input }, now);
 }
 
-/** The stored intent the nonce names, still recent; cleared either way, so a nonce runs a job at most once. */
-export function takeRunIntent(nonce: string, now?: number): RunIntent | null {
-  const kept = takeKept(INTENT_KEY, nonce, now);
+/** The stored intent the nonce names, `user`'s own and still recent; cleared either way, so a nonce runs a job at most once. */
+export function takeRunIntent(user: string | null, nonce: string, now?: number): RunIntent | null {
+  const kept = takeKept("run", user, nonce, now);
   if (kept === null || typeof kept["job"] !== "string") return null;
   return { job: kept["job"], input: typeof kept["input"] === "string" ? kept["input"] : "", nonce, at: kept.at };
 }
@@ -91,9 +90,9 @@ export function JobsPage({ resume }: { resume: string | null }) {
   const client = useQueryClient();
   // Back from the step-up page: run once what this tab asked to run.
   const [resumed, setResumed] = useState<RunIntent | null>(null);
-  useResume(resume, true, (nonce) => {
+  useResume(resume, true, (nonce, user) => {
     void navigate({ to: "/system/jobs", search: {}, replace: true });
-    const intent = takeRunIntent(nonce);
+    const intent = takeRunIntent(user, nonce);
     if (intent === null) return;
     setResumed(intent);
     const parsed = parseInput(intent.input);
@@ -240,7 +239,7 @@ function QueuedNotice({ run, resumed }: { run: JobRun; resumed: boolean }) {
 export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose: () => void; onQueued: (run: JobRun) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, navigate: go } = useApp();
+  const { api, session, navigate: go } = useApp();
   const client = useQueryClient();
   const [input, setInput] = useState("");
   const [checked, setChecked] = useState<unknown>(null);
@@ -283,7 +282,7 @@ export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose
       .catch((err: unknown) => {
         const stepUp = stepUpLink(err);
         if (stepUp !== null) {
-          const intent = saveRunIntent(job.name, input);
+          const intent = saveRunIntent(session.info?.user.id ?? null, job.name, input);
           go(stepUpWithResume(stepUp, intent.nonce, window.location.origin));
           return;
         }

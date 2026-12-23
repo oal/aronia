@@ -1278,7 +1278,7 @@ lists files finds it: make the asset restricted too).
   they reviewed it as it is now) and Reject (with a comment). Refused for want of a step-up, the page keeps what the
   person asked to approve (the changeset, the hash, the comment and a random nonce) in the tab's `sessionStorage` and
   follows the problem's `stepUp` link, returning with only `?resume=<nonce>`; it approves then only when the nonce is
-  that tab's, for that changeset, under 15 minutes old and used once, and the content hash is still the one stored
+  that tab's and the same person's, for that changeset, under 15 minutes old and used once (signing out forgets it), and the content hash is still the one stored
   (M9-A: a link carrying an approval this browser never started approves nothing). Other refusals (four-eyes, the
   policy, a stale hash) show the problem's reason and hint. The page reads the changeset again after every action and when it
   comes back into view, never trusting an `approved` it saw. `/admin/schema/plans/{hash}` shows a schema plan's steps

@@ -81,11 +81,11 @@ export type Delivery = "email" | "link";
 
 /** Sends the person to the step-up page when that is what a refusal asks for, keeping what they were doing; says whether it did. */
 function useConfirmFirst(): (error: unknown, intent: PeopleIntent) => boolean {
-  const { navigate: go } = useApp();
+  const { session, navigate: go } = useApp();
   return (error, intent) => {
     const stepUp = stepUpLink(error);
     if (stepUp === null) return false;
-    go(stepUpWithResume(stepUp, keepPeopleIntent(intent), window.location.origin));
+    go(stepUpWithResume(stepUp, keepPeopleIntent(session.info?.user.id ?? null, intent), window.location.origin));
     return true;
   };
 }
@@ -120,9 +120,9 @@ export function PeoplePage({ resume = null }: { resume?: string | null }) {
   const [resumed, setResumed] = useState<PeopleIntent | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const navigate = useNavigate();
-  useResume(resume, true, (nonce) => {
+  useResume(resume, true, (nonce, me) => {
     void navigate({ to: "/people", search: {}, replace: true });
-    const intent = takePeopleIntent(nonce);
+    const intent = takePeopleIntent(me, nonce);
     if (intent === null) return;
     if (intent.kind === "invite") {
       setResumed(intent);

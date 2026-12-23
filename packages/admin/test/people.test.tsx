@@ -7,6 +7,7 @@ import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type J
 afterEach(cleanup);
 
 const BASE = "/api/authoring/v1";
+const OLA = "ola@example.com";
 const PEOPLE_OPS = ["users.list", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
 
 function user(id: string, over: { [key: string]: Json } = {}): Json {
@@ -481,7 +482,7 @@ describe("confirming it's you", () => {
     fireEvent.click(within(dialog).getByTestId("invite-confirm"));
     const back = await sentToStepUp(plain);
     // What is kept is the form alone: no confirm token, no key, no link.
-    expect(Object.keys(JSON.parse(sessionStorage.getItem("aronia:people-intent")!) as object).sort()).toEqual(["at", "delivery", "email", "grants", "kind", "language", "name", "nonce", "roles"]);
+    expect(Object.keys(JSON.parse(sessionStorage.getItem("aronia:people-intent")!) as object).sort()).toEqual(["at", "delivery", "email", "grants", "kind", "language", "name", "nonce", "owner", "roles"]);
 
     const stepped = fakeHost(libraryPeople());
     const { router } = renderAt(back, stepped);
@@ -561,15 +562,46 @@ describe("confirming it's you", () => {
     }
   });
 
+  it("fills in nothing for somebody else who signed in on the tab, and keeps it for nobody", async () => {
+    const forms = [
+      { kind: "invite", email: "anne@example.com", name: "Anne Larsen", roles: ["editor"], grants: [], language: "nb", delivery: "link" },
+      { kind: "delete", user: "nora@example.com" },
+    ] as const;
+    for (const form of forms) {
+      const nonce = keepPeopleIntent(OLA, form.kind === "invite" ? { ...form, roles: [...form.roles], grants: [] } : form);
+      const host = fakeHost(libraryPeople(), { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } });
+      const { router } = renderAt(`/admin/people?resume=${nonce}`, host);
+      await screen.findByTestId("people-list");
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
+      expect(sessionStorage.getItem("aronia:people-intent")).toBeNull();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(writes(host)).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("waits for a session that loads late, then fills the form in for its own person", async () => {
+    const nonce = keepPeopleIntent(OLA, { kind: "invite", email: "anne@example.com", name: "", roles: [], grants: [], language: "nb", delivery: "email" });
+    let signIn = () => {};
+    renderAt(`/admin/people?resume=${nonce}`, fakeHost(libraryPeople(), { signedIn: new Promise<void>((resolve) => (signIn = resolve)) }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sessionStorage.getItem("aronia:people-intent")).not.toBeNull();
+    signIn();
+    const dialog = await screen.findByTestId("invite-dialog");
+    expect((within(dialog).getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe("anne@example.com");
+  });
+
   it("opens nothing for a nonce this tab never made, a used one or an old one", async () => {
     const intent = { kind: "delete", user: "nora@example.com" } as const;
     renderAt("/admin/people?resume=0123456789abcdef0123456789abcdef", fakeHost(libraryPeople()));
     await screen.findByTestId("people-list");
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    const nonce = keepPeopleIntent(intent, 1_000);
-    expect(takePeopleIntent(nonce, 1_000 + 16 * 60_000)).toBeNull();
-    const fresh = keepPeopleIntent(intent, 1_000);
-    expect(takePeopleIntent(fresh, 2_000)).toEqual(intent);
-    expect(takePeopleIntent(fresh, 2_000)).toBeNull();
+    const nonce = keepPeopleIntent(OLA, intent, 1_000);
+    expect(takePeopleIntent(OLA, nonce, 1_000 + 16 * 60_000)).toBeNull();
+    const fresh = keepPeopleIntent(OLA, intent, 1_000);
+    expect(takePeopleIntent(OLA, fresh, 2_000)).toEqual(intent);
+    expect(takePeopleIntent(OLA, fresh, 2_000)).toBeNull();
   });
 });

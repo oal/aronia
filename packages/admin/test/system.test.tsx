@@ -15,6 +15,7 @@ afterEach(() => {
 });
 
 const BASE = "/api/authoring/v1";
+const OLA = "ola@example.com";
 
 describe("the System section", () => {
   it("shows a tab for each permission held, and the sidebar entry only with one", async () => {
@@ -146,14 +147,38 @@ describe("jobs", () => {
     expect(stepped.calls.filter((c) => c.path === `${BASE}/jobs/versions.prune/run`).map((c) => c.body)).toEqual([{ allowDestructive: true }]);
   });
 
+  it("runs nothing for somebody else who signed in on the tab, and keeps it for nobody", async () => {
+    const intent = saveRunIntent(OLA, "versions.prune", "");
+    const host = fakeHost(systemHost(), { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } });
+    const { router } = renderAt(`/system/jobs?resume=${intent.nonce}`, host);
+    await screen.findByTestId("job-list");
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(sessionStorage.getItem("aronia:job-intent")).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(host.calls.filter((c) => c.path.endsWith("/run"))).toEqual([]);
+    expect(screen.queryByTestId("job-queued")).toBeNull();
+  });
+
+  it("waits for a session that loads late, then runs it for its own person", async () => {
+    const intent = saveRunIntent(OLA, "versions.prune", "");
+    let signIn = () => {};
+    const host = fakeHost(systemHost(), { signedIn: new Promise<void>((resolve) => (signIn = resolve)) });
+    renderAt(`/system/jobs?resume=${intent.nonce}`, host);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sessionStorage.getItem("aronia:job-intent")).not.toBeNull();
+    signIn();
+    expect(await screen.findByText(/You confirmed it's you: versions.prune is queued/)).toBeTruthy();
+    expect(host.calls.filter((c) => c.path.endsWith("/run"))).toHaveLength(1);
+  });
+
   it("keeps an intent for one use, for its own nonce, while recent", () => {
-    const intent = saveRunIntent("versions.prune", "", 1_000);
-    expect(takeRunIntent("other", 1_000)).toBeNull();
-    const again = saveRunIntent("versions.prune", "", 1_000);
-    expect(takeRunIntent(again.nonce, 1_000 + 16 * 60_000)).toBeNull();
-    const fresh = saveRunIntent("versions.prune", '{"a":1}', 1_000);
-    expect(takeRunIntent(fresh.nonce, 2_000)).toMatchObject({ job: "versions.prune", input: '{"a":1}' });
-    expect(takeRunIntent(fresh.nonce, 2_000)).toBeNull();
+    const intent = saveRunIntent(OLA, "versions.prune", "", 1_000);
+    expect(takeRunIntent(OLA, "other", 1_000)).toBeNull();
+    const again = saveRunIntent(OLA, "versions.prune", "", 1_000);
+    expect(takeRunIntent(OLA, again.nonce, 1_000 + 16 * 60_000)).toBeNull();
+    const fresh = saveRunIntent(OLA, "versions.prune", '{"a":1}', 1_000);
+    expect(takeRunIntent(OLA, fresh.nonce, 2_000)).toMatchObject({ job: "versions.prune", input: '{"a":1}' });
+    expect(takeRunIntent(OLA, fresh.nonce, 2_000)).toBeNull();
     expect(intent.nonce).not.toBe(fresh.nonce);
   });
 

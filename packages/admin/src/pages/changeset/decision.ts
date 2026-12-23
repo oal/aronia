@@ -8,9 +8,10 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { describeProblem, type ProblemView } from "../../api.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { keepIntent, takeKept } from "../../model/intents.js";
 import { reviewActions } from "../../model/review.js";
 import { refreshAfterChange } from "../../components/refresh.js";
-import { keepIntent, stepUpLink, stepUpWithResume, takeKept, useResume } from "../../stepUp.js";
+import { stepUpLink, stepUpWithResume, useResume } from "../../stepUp.js";
 
 export type Diff = AuthoringResult<"changesets.diff">;
 export type EntryDiff = Diff["entries"][number];
@@ -72,7 +73,7 @@ export function useChangesetDiff(id: string) {
 /**
  * What a person asked to approve before the host sent them to step up: kept in this tab's sessionStorage (never in the
  * URL), with a random nonce that is the only thing the return URL carries. Coming back, the page approves only when
- * the URL's nonce is this tab's, for this changeset, recent, and the content is still the hash the person reviewed; a
+ * the URL's nonce is this tab's, the same person's, for this changeset, recent, and the content is still the hash the person reviewed; a
  * link with a nonce this browser never made does nothing.
  */
 export interface ApproveIntent {
@@ -83,19 +84,17 @@ export interface ApproveIntent {
   at: number;
 }
 
-const INTENT_KEY = "aronia:approve-intent";
-
-/** Stores the intent (replacing any earlier one) and returns it. */
-export function saveIntent(changeset: string, contentHash: string, comment: string, now?: number): ApproveIntent {
-  return keepIntent(INTENT_KEY, { changeset, contentHash, comment }, now);
+/** Stores the intent as `owner`'s (replacing any earlier one) and returns it. */
+export function saveIntent(owner: string | null, changeset: string, contentHash: string, comment: string, now?: number): ApproveIntent {
+  return keepIntent("approve", owner, { changeset, contentHash, comment }, now);
 }
 
 /**
- * The stored intent the return URL's nonce names, for this changeset and still recent; it is cleared either way, so a
+ * The stored intent the return URL's nonce names, `user`'s own, for this changeset and still recent; it is cleared either way, so a
  * nonce acts at most once.
  */
-export function takeIntent(changeset: string, nonce: string, now?: number): ApproveIntent | null {
-  const kept = takeKept(INTENT_KEY, nonce, now);
+export function takeIntent(user: string | null, changeset: string, nonce: string, now?: number): ApproveIntent | null {
+  const kept = takeKept("approve", user, nonce, now);
   if (kept === null || kept["changeset"] !== changeset || typeof kept["contentHash"] !== "string") return null;
   return { changeset, nonce, contentHash: kept["contentHash"], comment: typeof kept["comment"] === "string" ? kept["comment"] : "", at: kept.at };
 }
@@ -122,7 +121,7 @@ export interface DecisionOptions {
 export function useChangesetDecision({ id, view, fetching, resume, onResumed, back = null }: DecisionOptions) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, navigate: go } = useApp();
+  const { api, session, navigate: go } = useApp();
   const client = useQueryClient();
   const [comment, setComment] = useState("");
   const [rejectComment, setRejectComment] = useState("");
@@ -150,7 +149,7 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
       const stepUp = stepUpLink(error);
       if (stepUp !== null) {
         // Confirm it's you, then come back here: this tab remembers what to approve; the URL carries only a nonce.
-        const intent = saveIntent(id, contentHash, note);
+        const intent = saveIntent(session.info?.user.id ?? null, id, contentHash, note);
         go(stepUpWithResume(stepUp, intent.nonce, window.location.origin, back));
         return;
       }
@@ -176,12 +175,12 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   });
 
   // Back from the step-up page: approve once, only what this tab asked to approve, if the content is still that.
-  useResume(resume, view !== undefined && !fetching, (nonce) => {
+  useResume(resume, view !== undefined && !fetching, (nonce, user) => {
     if (!view) return;
     onResumed();
-    const intent = takeIntent(id, nonce);
+    const intent = takeIntent(user, id, nonce);
     if (intent === null) {
-      // A link this tab never made (or an old one): nothing is approved; the page is an ordinary review.
+      // A link this tab never made, an old one or somebody else's: nothing is approved; the page is an ordinary review.
       setReviewedHash(view.contentHash);
       return;
     }

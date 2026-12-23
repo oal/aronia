@@ -1,7 +1,7 @@
 // What a person was doing in People when the core asked them to confirm it's them: kept in the tab while they are on the
 // step-up page (../stepUp.ts), so the form is as they left it when they come back. Only what they typed or chose: no link,
 // no confirm token.
-import { keepIntent, takeKept } from "../stepUp.js";
+import { keepIntent, takeKept } from "../model/intents.js";
 import type { Grant } from "./Grants.js";
 
 /** The invitation form as filled in. */
@@ -24,10 +24,9 @@ const USER_KINDS = ["resend", "recover", "enable", "delete"] as const;
 
 export type PeopleIntent = ({ kind: "invite" } & InviteForm) | ({ kind: "roles"; user: string } & RolesForm) | { kind: (typeof USER_KINDS)[number]; user: string };
 
-const KEY = "aronia:people-intent";
-
-export function keepPeopleIntent(intent: PeopleIntent, now?: number): string {
-  return keepIntent(KEY, intent, now).nonce;
+/** Keeps it as `owner`'s and returns its nonce. */
+export function keepPeopleIntent(owner: string | null, intent: PeopleIntent, now?: number): string {
+  return keepIntent("people", owner, intent, now).nonce;
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
@@ -51,9 +50,9 @@ function grantsOf(value: unknown): Grant[] {
   });
 }
 
-/** What the nonce names, if it is this tab's and recent (at most once); else null. */
-export function takePeopleIntent(nonce: string, now?: number): PeopleIntent | null {
-  const kept = takeKept(KEY, nonce, now);
+/** What the nonce names, if it is this tab's, `me`'s own and recent (at most once); else null. */
+export function takePeopleIntent(me: string | null, nonce: string, now?: number): PeopleIntent | null {
+  const kept = takeKept("people", me, nonce, now);
   if (kept === null) return null;
   const text = (name: string) => (typeof kept[name] === "string" ? kept[name] : "");
   const forms = { roles: strings(kept["roles"]), grants: grantsOf(kept["grants"]) };

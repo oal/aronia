@@ -1899,7 +1899,9 @@ typed and chosen; never a link or a confirm token) in the tab's `sessionStorage`
 `stepUp` link, returning to `/admin/people?resume=<nonce>`. There it opens the same dialog, filled in, with a notice that nothing
 has been done yet: the person finishes it. A deletion's dry run can already be refused so; the dialog then still says what
 goes, and Delete leads to the step-up page. The nonce works once, in this tab, for 15 minutes, and leaves the address at once.
-The round trip is shared with approving and destructive jobs (`src/stepUp.ts`), which act on the way back; People doesn't.
+The round trip is shared with approving and destructive jobs (`src/stepUp.ts`), which act on the way back; People doesn't. For
+all three, what is kept is the person's own (`src/model/intents.ts`): it names their user, so somebody else who signs in on the tab
+gets nothing (no form filled in, nothing approved or run) and it is dropped, and signing out forgets it.
 
 The core added for it:
 - `users.list`'s `q` and `state`, and each invited user's `invitationExpiresAt`;
@@ -2011,7 +2013,7 @@ the dry run answers.
   `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
   the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
-  it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
+  it once, if the nonce is this tab's, the same person's and under 15 minutes old (the approval page's pattern); the address loses the
   nonce at once.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event, no longer declared), events, kinds, lag and oldest pending event, what it does on

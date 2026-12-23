@@ -3,6 +3,7 @@
 // out through POST /auth/signout with the session's CSRF value. Without a session it goes to /auth/signin?return=.
 import { forgetReviewed } from "./pages/compare/reviewed.js";
 import { forgetConversations } from "./assistant/conversation.js";
+import { forgetIntents } from "./model/intents.js";
 import { forgetRecent } from "./model/recent.js";
 import { forgetWorkingIn } from "./model/workingIn.js";
 
@@ -149,12 +150,13 @@ export class Session {
 
   /**
    * Signs out: what this browser remembers for the person goes first (the palette's recent entries, the compare route's Reviewed ticks, the changeset the
-   * tab works in, the assistant's conversations), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
+   * tab works in, what it kept over a step-up, the assistant's conversations), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
    */
   async signOut(): Promise<void> {
     forgetRecent();
     forgetReviewed();
     forgetWorkingIn();
+    forgetIntents();
     forgetConversations();
     const csrf = this.current?.csrf ?? (await this.refresh()).csrf;
     const response = await this.env.fetch("/auth/signout", {
