@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:dc1f67f2816766176efa0634dc25c519a006bd6e03ff028726c0c5029b129e0c"
+    "x-aronia-catalog-hash": "sha256:170a50604c6916ec1fa9f67c8f2496182df3af3e21f851cfc324152d1c09efbd"
   },
   "servers": [
     {
@@ -9704,7 +9704,7 @@
     "/status": {
       "get": {
         "operationId": "system.status",
-        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects whose from has a query or fragment.",
+        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50).",
         "tags": [
           "system"
         ],
@@ -44204,6 +44204,12 @@
                 "from"
               ]
             }
+          },
+          "redirectsTruncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [

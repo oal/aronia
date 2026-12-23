@@ -635,7 +635,8 @@ As built (M21-A):
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
-  reads: another is `not_found`. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
+  sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
   id and type).

@@ -69,7 +69,7 @@ public static class ReservedAddresses
     {
         var shared = new List<SharedSite>();
         var pages = new List<ReservedPage>();
-        foreach (var site in ctx.Registry.ServedSites)
+        foreach (var site in ctx.Registry.ServedSites.Where(s => ctx.Actor.ReadsSite(s.Id)))
         {
             shared.AddRange(site.Locales.Select(l => (Locale: l, Shared: ctx.SharedAddresses?.Of(site.Id, l))).Where(l => l.Shared is not null)
                 .GroupBy(l => l.Shared!.HostName, l => l.Locale).Select(g => new SharedSite(site.Id, g.Key, [.. g])));

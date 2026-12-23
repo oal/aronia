@@ -335,8 +335,9 @@ upgraded ([02](02-architecture.md#rolling-back-aronia)).
 As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host
 name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). From `system.status`'s `redirects`: `redirectFrom`, a `warning` for each
-published [manual redirect](03-content-model.md#routes) whose `from` has a query or fragment, naming its entry, site and `from`:
-its route still works, and editing it to leave those characters out and publishing it succeeds.
+published [manual redirect](03-content-model.md#routes) whose `from` has a query or fragment, naming its entry, site and `from`;
+its route still works, and editing it to leave those characters out and publishing it succeeds. When there are more than 50, another
+`redirectFrom` warning says only the first 50 are shown.
 
 ## Testing
 
