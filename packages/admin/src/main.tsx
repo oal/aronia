@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from "./api.js";
 import { AppProvider, AppRoot, type AppServices } from "./app.js";
 import { assistantClientFor } from "./assistant/wire.js";
@@ -11,8 +11,16 @@ import { createAdminRouter } from "./router.js";
 import { browserEnvironment, Session, SignInRequired } from "./session.js";
 import "./styles.css";
 
-const env = browserEnvironment();
+let root: Root | null = null;
+const env = {
+  ...browserEnvironment(),
+  drop: () => {
+    root?.unmount();
+    queries.clear();
+  },
+};
 const session = new Session(env);
+session.followSignOut();
 const services: AppServices = {
   session,
   api: authoringFor(session),
@@ -37,7 +45,8 @@ const router = createAdminRouter();
 session
   .refresh()
   .then(() => {
-    createRoot(document.getElementById("root")!).render(
+    root = createRoot(document.getElementById("root")!);
+    root.render(
       <StrictMode>
         <AppProvider services={services}>
           <QueryClientProvider client={queries}>
@@ -51,6 +60,5 @@ session
   })
   .catch((error: unknown) => {
     if (error instanceof SignInRequired) return;
-    const root = document.getElementById("root")!;
-    root.textContent = `Can't start: ${error instanceof Error ? error.message : String(error)}`;
+    document.getElementById("root")!.textContent = `Can't start: ${error instanceof Error ? error.message : String(error)}`;
   });
