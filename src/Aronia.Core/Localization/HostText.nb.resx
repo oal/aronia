@@ -448,6 +448,9 @@
   <data name="Account.LinkUsedOrExpired" xml:space="preserve">
     <value>Denne lenken er allerede brukt eller har utløpt.</value>
   </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>Du har logget inn etter at denne invitasjonen ble sendt, så den virker ikke lenger. Logg inn slik du pleier.</value>
+  </data>
   <data name="Account.Disabled" xml:space="preserve">
     <value>Denne brukeren kan ikke logge inn her. Spør en administrator.</value>
   </data>
@@ -498,6 +501,9 @@
   </data>
   <data name="Account.NoUsableKey" xml:space="preserve">
     <value>Identitetsleverandøren oppga ingen bekreftet e-postadresse, og identifikatoren ser ut som en e-postadresse, så den kan ikke brukes som nøkkel for en bruker her. Spør en administrator.</value>
+  </data>
+  <data name="Account.ReservedKey" xml:space="preserve">
+    <value>Identitetsleverandøren oppga ingen bekreftet e-postadresse, og identifikatoren er et navn Aronia bruker selv, så den kan ikke brukes som nøkkel for en bruker her. Spør en administrator.</value>
   </data>
   <data name="Account.Indistinct" xml:space="preserve">
     <value>Denne innloggingen kan ikke skilles fra brukeren {0}, som logger inn på en annen måte. Spør en administrator.</value>

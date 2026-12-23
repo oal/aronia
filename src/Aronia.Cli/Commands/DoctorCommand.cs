@@ -433,6 +433,13 @@ internal static class DoctorCommand
                 add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
                     state == "current" ? null : Invocation.Command($"skill install{(user ? " --user" : "")}{(state == "edited" ? " --force" : "")}"), name);
             }
+            if (SkillCommands.GitRootSkillFolder(connection.Config) is { } rootFolder && File.Exists(Path.Combine(rootFolder, "SKILL.md")))
+            {
+                var skill = await SkillCommands.GenerateAsync(connection, root(), ct).ConfigureAwait(false);
+                var state = SkillCommands.State(rootFolder, skill);
+                add("skillRoot", state == "current" ? "ok" : "warning", $"The skill at the repository root ({context.Display(rootFolder)}) is {state}.",
+                    state == "current" ? null : Invocation.Command($"skill install --out {SkillCommands.QuoteArgument(context.Display(rootFolder))}{(state == "edited" ? " --force" : "")}"), name);
+            }
         }
     }
 

@@ -94,6 +94,29 @@ public sealed partial record Plain : IPage<Plain>, IPlain
     public required string Heading { get; init; }
 }
 
+[Page("article"), Localized]
+public sealed partial record Article : IPage<Article>
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public Components<ISection> Sections { get; init; } = [];
+}
+
+[Component("hero")]
+public sealed partial record Hero : ISection
+{
+    [Title]
+    public required string Headline { get; init; }
+}
+
+[Entry("siteSettings"), Singleton]
+public sealed partial record SiteSettings : IEntry
+{
+    [Title]
+    public required string Title { get; init; }
+}
+
 /// <summary>An interface with a template, for the types that have none of their own.</summary>
 public interface IPlain : IPage
 {

@@ -127,7 +127,7 @@ internal sealed partial class IdentityEndpoints
         }
         var csrf = context.Request.HasFormContentType
             ? (await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false))["csrf"].ToString()
-            : (string?)(await ReadJsonAsync(context).ConfigureAwait(false))?["csrf"];
+            : (await ReadTextsAsync(context).ConfigureAwait(false))?["csrf"];
         if (await IdentitySessions.GetAsync(context).ConfigureAwait(false) is { } session)
         {
             if (!CsrfMatches(csrf, SessionCsrf(session)))
@@ -210,8 +210,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task StepUpPasskeyOptionsAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await StepUpSessionAsync(context, (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } session)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await StepUpSessionAsync(context, body?["csrf"], json: true).ConfigureAwait(false) is not { } session)
         {
             return;
         }
@@ -222,8 +222,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task StepUpPasskeyAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await StepUpSessionAsync(context, (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } session)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await StepUpSessionAsync(context, body?["csrf"], json: true).ConfigureAwait(false) is not { } session)
         {
             return;
         }
@@ -232,14 +232,14 @@ internal sealed partial class IdentityEndpoints
         var ceremony = await accounts.TakeSessionCeremonyAsync(session.Session.Id, context.RequestAborted).ConfigureAwait(false);
         try
         {
-            var assertion = await Passkeys.AssertAsync(context, (string?)body!["credential"] ?? "", ceremony).ConfigureAwait(false);
+            var assertion = await Passkeys.AssertAsync(context, body!["credential"] ?? "", ceremony).ConfigureAwait(false);
             if (!await accounts.PasskeySteppedUpAsync(session.Session.Id, assertion.UserId, assertion.CredentialId, assertion.SignCount, assertion.BackedUp, context.RequestAborted)
                 .ConfigureAwait(false))
             {
                 await JsonErrorAsync(context, 401, PageText.Of(context, session.User)["StepUp.SessionEnded"]).ConfigureAwait(false);
                 return;
             }
-            await WriteJsonAsync(context, new JsonObject { ["redirect"] = SafeReturn(context, (string?)body["return"]) }, "no-store").ConfigureAwait(false);
+            await WriteJsonAsync(context, new JsonObject { ["redirect"] = SafeReturn(context, body["return"]) }, "no-store").ConfigureAwait(false);
         }
         catch (UserAccountException ex)
         {
