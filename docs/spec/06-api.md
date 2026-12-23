@@ -413,6 +413,8 @@ Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, use
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
 operation's input schema with the id of the page published there, before the input is validated:
 
+- An actor who may not run the operation is refused before anything is looked up, and paths are looked up only in the
+  sites the actor reads: a path or URL in another site answers as one in a site that doesn't exist.
 - A bare path is looked up in every served site and must match in exactly one; a path that matches in several is
   `usage`/`badRef` and asks for the site.
 - `site:/path` is looked up in that site.

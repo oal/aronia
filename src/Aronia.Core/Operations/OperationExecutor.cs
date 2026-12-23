@@ -177,12 +177,18 @@ public sealed partial class OperationExecutor(
 
     /// <summary>
     /// Binds JSON input as <see cref="BindInput"/> does, after replacing the paths and URLs it names entries by with their
-    /// ids (<see cref="Content.EntryAliases"/>): what the HTTP and MCP surfaces call.
+    /// ids (<see cref="Content.EntryAliases"/>): what the HTTP and MCP surfaces call. An actor who may not run the operation at
+    /// all is refused (and audited) before anything is looked up, and paths are looked up in the sites the actor reads.
     /// </summary>
-    public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, CancellationToken cancellationToken)
+    public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, Actor actor, CancellationToken cancellationToken)
     {
+        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            await RecordRefusalAsync(operation, actor, refusal, cancellationToken).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
         RefuseNul(operation, input); // before the aliases, which look paths up
-        await Content.EntryAliases.ResolveAsync(storage, registry, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
+        await Content.EntryAliases.ResolveAsync(storage, registry, actor, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
             catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
         return BindInput(operation, input);
     }

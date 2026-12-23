@@ -77,4 +77,28 @@ public sealed class ReadRightsTests
         Assert.DoesNotContain("docs,", Text(refused), StringComparison.Ordinal);
         (await limited.PostJson("tokens", new JsonObject { ["name"] = "Main", ["kind"] = "read", ["site"] = "main" })).Expect(HttpStatusCode.Created);
     }
+
+    [Fact]
+    public async Task A_path_names_a_page_only_in_a_site_the_actor_reads_and_only_for_an_operation_it_may_run()
+    {
+        await using var host = await StartAsync();
+        await Entries.DocsRootAsync(host);
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        using var limited = await ClientAsync(host, MainOnly);
+        using var writer = await ClientAsync(host, Editor, "content:write");
+
+        (await host.Authoring.GetJson("entries/docs:%2Fen")).Expect(HttpStatusCode.OK);
+        (await limited.GetJson("entries/main:%2F")).Expect(HttpStatusCode.OK);
+        // The same whether a page is there, none is, or there is no such site.
+        async Task<string> SaidAsync(string path) => (string)(await limited.GetJson($"entries/{path.Replace("/", "%2F", StringComparison.Ordinal)}"))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badRef")["detail"]!;
+        Assert.Equal((await SaidAsync("docs:/en")).Replace("docs:/en", "", StringComparison.Ordinal), (await SaidAsync("docs:/nowhere")).Replace("docs:/nowhere", "", StringComparison.Ordinal));
+        Assert.Equal((await SaidAsync("docs:/en")).Replace("docs", "", StringComparison.Ordinal), (await SaidAsync("none:/en")).Replace("none", "", StringComparison.Ordinal));
+        // A bare path in the other site alone is nowhere.
+        (await limited.GetJson("entries/%2Fen")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+
+        // Refused for want of the scope, whatever the path names.
+        (await writer.GetJson("entries/docs:%2Fen")).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        (await writer.GetJson("entries/docs:%2Fnowhere")).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+    }
 }
