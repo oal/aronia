@@ -46,6 +46,12 @@ public static class PrivateHosts
     }
 }
 
+/// <summary>The receivers of webhooks from configuration, which may be on http where private targets are allowed.</summary>
+internal sealed class WebhookConnections(Webhooks.WebhookOptions options) : IUnencryptedConnections
+{
+    public IEnumerable<UnencryptedConnection> Find() => options.Endpoints.SelectMany(e => UnencryptedConnection.OfUrl($"Aronia:Webhooks:Endpoints:{e.Key}:Url", e.Value.Url));
+}
+
 /// <summary>The sources environment sync reads, with a token each.</summary>
 internal sealed class SyncConnections(Sync.SyncOptions options) : IUnencryptedConnections
 {

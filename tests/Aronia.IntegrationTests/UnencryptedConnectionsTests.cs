@@ -43,6 +43,9 @@ public sealed class UnencryptedConnectionsTests
             ["Aronia:Sync:Sources:prod:Token"] = "ars_hunter2",
             ["Aronia:Sync:Sources:nearby:Url"] = "http://staging:8080",
             ["Aronia:Sync:Sources:safe:Url"] = "https://safe.example.org",
+            ["Aronia:Webhooks:Endpoints:site:Url"] = "http://hooks.example.net/revalidate",
+            ["Aronia:Webhooks:Endpoints:site:Secret"] = "whsec_" + Convert.ToBase64String(new byte[32]),
+            ["Aronia:Webhooks:Endpoints:site:AllowPrivateTargets"] = "true",
             ["Aronia:Email:From"] = "cms@example.com",
             ["Aronia:Email:Smtp:Host"] = "mail.example.com",
             ["Aronia:Email:Smtp:Security"] = "none",
@@ -54,6 +57,7 @@ public sealed class UnencryptedConnectionsTests
             ["Aronia:Assistant:Models:main:Model"] = "test",
         }));
         Assert.Contains("Aronia:Sync:Sources:prod:Url (cms.example.org)", warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Webhooks:Endpoints:site:Url (hooks.example.net)", warning, StringComparison.Ordinal);
         Assert.Contains("Aronia:Email:Smtp:Security (mail.example.com)", warning, StringComparison.Ordinal);
         Assert.Contains("Aronia:Identity:Oidc:Authority (login.example.com)", warning, StringComparison.Ordinal);
         Assert.Contains("Aronia:Assistant:Models:main:Endpoint (models.example.com)", warning, StringComparison.Ordinal);

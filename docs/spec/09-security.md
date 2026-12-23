@@ -1276,7 +1276,7 @@ lists files finds it: make the asset restricted too).
 
 - <a id="unencrypted-connections"></a>**Unencrypted connections.** Outside development a host logs one warning at startup that names the
   settings whose connections may go unencrypted to somewhere that isn't clearly a private network (`UnencryptedConnectionsWarning`): a sync
-  source, an assistant model, the embedding provider, an S3 or Azure store, an identity provider or a statistics `Forward:Url` on `http:`,
+  source, a webhook from configuration, an assistant model, the embedding provider, an S3 or Azure store, an identity provider or a statistics `Forward:Url` on `http:`,
   `Aronia:Email:Smtp:Security=none`, and a Postgres connection string whose `SSL Mode` is `Disable`, `Allow` or `Prefer` (Npgsql's default, which
   goes on without TLS when the server offers none). It gives the setting and the host name, never a URL or a connection string. Private and loopback addresses,
   Unix sockets, names without a dot (a container's or a service's) and names under `.localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.svc` and the like are

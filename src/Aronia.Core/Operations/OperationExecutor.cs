@@ -151,7 +151,7 @@ public sealed partial class OperationExecutor(
             }
             catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Refused)
             {
-                await RecordRefusalAsync(operation, actor, ex.Problem, ex.Entry, () => InputJson(operation, input), cancellationToken).ConfigureAwait(false);
+                await RecordRefusalAsync(operation, actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
                 throw;
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
@@ -188,7 +188,7 @@ public sealed partial class OperationExecutor(
     {
         if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
-            await RecordRefusalAsync(operation, actor, refusal, null, () => input, cancellationToken).ConfigureAwait(false);
+            await RecordRefusalAsync(operation, actor, refusal, null, () => input).ConfigureAwait(false);
             throw new ProblemException(refusal);
         }
         RefuseNul(operation, input); // before the aliases, which look paths up
@@ -257,7 +257,7 @@ public sealed partial class OperationExecutor(
             if (ex.Problem.Code == ProblemCode.Refused)
             {
                 // The policy's and a rule's in a handler alike, once the operation's transaction has ended.
-                await RecordRefusalAsync(operation, options.Actor, ex.Problem, ex.Entry, () => InputJson(operation, input), cancellationToken).ConfigureAwait(false);
+                await RecordRefusalAsync(operation, options.Actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
             }
             if (Entries.EntryLoader.Withholds(options.Actor))
             {
@@ -288,7 +288,7 @@ public sealed partial class OperationExecutor(
         var refusal = await policy.AuthorizeAsync(actor, operation, input, cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
-            await RecordRefusalAsync(operation, actor, refusal, null, () => InputJson(operation, input), cancellationToken).ConfigureAwait(false);
+            await RecordRefusalAsync(operation, actor, refusal, null, () => InputJson(operation, input)).ConfigureAwait(false);
             throw new ProblemException(refusal);
         }
         EnsureSchema(operation, registry.View);
@@ -646,8 +646,9 @@ public sealed partial class OperationExecutor(
     /// <summary>
     /// Records a refusal in the event log, about the entry and changeset it or the input names, as often as <see cref="RefusalLimit"/> takes it.
     /// Called when no session is open: it takes one of its own, and what was refused rolled back.
+    /// A caller who goes away before the answer is recorded all the same: the limit has counted it.
     /// </summary>
-    private async Task RecordRefusalAsync(OperationDescriptor operation, Actor actor, Problem refusal, Guid? entry, Func<JsonObject?> input, CancellationToken cancellationToken)
+    private async Task RecordRefusalAsync(OperationDescriptor operation, Actor actor, Problem refusal, Guid? entry, Func<JsonObject?> input)
     {
         try
         {
@@ -658,20 +659,20 @@ public sealed partial class OperationExecutor(
             {
                 return;
             }
-            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            await using var session = await storage.BeginAsync(CancellationToken.None).ConfigureAwait(false);
             var now = clock.GetUtcNow();
             await session.Events.AppendAsync(
                 [new EventRecord(Guid.CreateVersion7(now), EventTypes.OperationRefused.Name, EventTypes.OperationRefused.Retention, entry, changeset, actor.ToRef(),
                     JsonSerializer.SerializeToNode(new OperationRefusedPayload(operation.Name, refusal.Reason), Json.AroniaJson.Context.OperationRefusedPayload)!.AsObject(),
                     [], now)],
-                cancellationToken).ConfigureAwait(false);
-            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                CancellationToken.None).ConfigureAwait(false);
+            await session.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 
             // An entry by id, or with a version or locale (id@version, id:locale); a path is left out.
             Guid? Named(string property) => named?[property] is JsonValue value && value.TryGetValue<string>(out var text) && Content.EntryRef.TryParse(text, out var reference) &&
                 reference.Id != Guid.Empty ? reference.Id : null;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             LogRefusalNotRecorded(logger, ex, operation.Name);
         }
