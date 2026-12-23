@@ -60,6 +60,7 @@ public static class AroniaHostingExtensions
         ForwardedHeadersSetup.Add(services, builder.Configuration);
         services.TryAddSingleton<UnappliedForwardingHeaders>();
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnappliedForwardingHeadersStartupFilter>();
+        services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnreadableHostNames>();
         // A path the APIs don't have, or a method a path doesn't take, answers as a problem rather than an empty body.
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, ApiFallbackProblems>();
 

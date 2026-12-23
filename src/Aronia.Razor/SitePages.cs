@@ -384,6 +384,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         response.Body = page;
         var endpoint = context.GetEndpoint();
         context.SetEndpoint(assets.With(endpoint));
+        if (!context.Request.Host.HasValue)
+        {
+            // HTTP/1.0 may name no host, and Blazor needs an absolute base address.
+            context.Request.Host = new HostString(Nowhere.Host);
+        }
         var (culture, uiCulture) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
         if (request.Culture is { } pages)
         {

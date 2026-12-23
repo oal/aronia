@@ -183,6 +183,13 @@ public sealed partial class RemoteMcpTests
             var header = challenge.Headers.WwwAuthenticate.ToString();
             Assert.Contains($"resource_metadata=\"{baseUrl.ToString().TrimEnd('/')}/.well-known/oauth-protected-resource/mcp\"", header, StringComparison.Ordinal);
         }
+        // An internationalized host name is in the header as it was sent, since a header is ASCII.
+        using (var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent("{}", Encoding.UTF8, "application/json"), Headers = { Host = "xn--bcher-kva.example" } })
+        using (var challenge = await anonymous.SendAsync(request, Ct))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, challenge.StatusCode);
+            Assert.Contains("resource_metadata=\"http://xn--bcher-kva.example/", challenge.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
+        }
         using (var stream = await anonymous.GetAsync("/mcp", Ct))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, stream.StatusCode);

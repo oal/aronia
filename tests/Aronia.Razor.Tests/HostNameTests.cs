@@ -1,7 +1,11 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -385,6 +389,59 @@ public sealed class HostNameTests
         var fields = (await site.GetAsync($"/__aronia/api/query/v1/entries/{Id("nora")}?site=main&locale=en")).Json["fields"]!.AsObject();
         Assert.Equal("photo", (string?)fields["cover"]);
         Assert.Null(fields["image"]);
+    }
+
+    [Fact]
+    public async Task A_host_name_that_cant_be_read_is_a_bad_request_everywhere_and_every_other_is_answered()
+    {
+        string[] unreadable = ["xn--a", "xn--a.example:8080", "!c!c-", ":_", "a=b", "a..b", "a:b"];
+        string?[] readable = ["www.example.com", "WWW.example.com:443", "nobody.example.org", "xn--bcher-kva.example:8080", "XN--BCHER-KVA.example", "a_b:80", "a.example.", "127.0.0.1:80", "[::1]:80", "", null];
+        // A page, one of the app's own, a missing one, files the site makes, the site's own addresses, the app's endpoints and the CMS's.
+        string[] paths = ["/en/jam", "/en/search?q=a", "/en/nothing", "/sitemap.xml", "/robots.txt", "/__aronia/preview", "/own/x", "/api/none", .. CmsPaths];
+        foreach (var configuration in new[] { new(), Public, Apart })
+        {
+            await using var host = await SiteHost.StartAsync(configuration: configuration, listen: true).SeededAsync();
+            foreach (var path in paths)
+            {
+                foreach (var name in unreadable)
+                {
+                    Assert.Equal((name, path, 400), (name, path, await StatusAsync(host, name, path)));
+                }
+                foreach (var name in readable)
+                {
+                    Assert.True(await StatusAsync(host, name, path) is 200 or 401 or 404, $"{name} {path}");
+                }
+            }
+            Assert.Equal(200, await StatusAsync(host, "www.example.com", "/en/jam"));
+            Assert.Equal(200, await StatusAsync(host, null, "/en/jam"));
+        }
+    }
+
+    [Fact]
+    public async Task The_host_name_a_trusted_proxy_forwards_is_the_one_that_must_be_readable()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: new(Public) { ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1" }, listen: true,
+            more: cms => cms.Services.PostConfigure<ForwardedHeadersOptions>(o => o.ForwardedHeaders |= ForwardedHeaders.XForwardedHost)).SeededAsync();
+        const string from = "X-Forwarded-For: 198.51.100.9\r\nX-Forwarded-Proto: https\r\nX-Forwarded-Host: ";
+
+        Assert.Equal(200, await StatusAsync(host, "upstream:8080", "/en/jam", from + "xn--bcher-kva.example\r\n"));
+        Assert.Equal(400, await StatusAsync(host, "upstream:8080", "/en/jam", from + "a..b\r\n"));
+        // From anyone else the header isn't read.
+        host.RemoteAddress = IPAddress.Parse("203.0.113.7");
+        Assert.Equal(200, await StatusAsync(host, "www.example.com", "/en/jam", from + "a..b\r\n"));
+    }
+
+    /// <summary>The status of a request as it is on the wire; without a host name it is HTTP/1.0.</summary>
+    private static async Task<int> StatusAsync(AroniaTestHost host, string? name, string path, string headers = "")
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = new TcpClient();
+        await client.ConnectAsync(host.Address!.Host, host.Address.Port, ct);
+        await using var stream = client.GetStream();
+        var version = name is null ? "1.0" : $"1.1\r\nHost: {name}";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"GET {path} HTTP/{version}\r\n{headers}Connection: close\r\n\r\n"), ct);
+        using var reader = new StreamReader(stream, Encoding.Latin1);
+        return int.Parse((await reader.ReadToEndAsync(ct)).Split(' ')[1], CultureInfo.InvariantCulture);
     }
 
     [Theory]
