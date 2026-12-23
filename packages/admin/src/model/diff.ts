@@ -219,26 +219,46 @@ function blocksOf(value: JsonValue): RichBlock[] {
   return isRichText(value) ? (value as unknown as RichText<ComponentLike>).content : [];
 }
 
+export type LinkMark = Extract<Mark, { type: "link" }>;
+
+/** The link a text carries, or null. */
+export function linkOf(marks: readonly Mark[]): LinkMark | null {
+  return marks.find((m): m is LinkMark => m.type === "link") ?? null;
+}
+
+/** A link's identity: where it goes and its title. Two texts are in one link, or a link unchanged, when it is the same (`""`: no link). */
+export function linkKey(mark: LinkMark | null): string {
+  if (mark === null) return "";
+  const { attrs } = mark;
+  return JSON.stringify([attrs.kind, ...(attrs.kind === "external" ? [attrs.href] : [attrs.ref.id, attrs.query ?? "", attrs.anchor ?? ""]), attrs.title ?? ""]);
+}
+
 const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
 
 interface Token {
   text: string;
   marks: readonly Mark[];
+  /** What it is matched by: its text and the link it is in, so a word whose link changed isn't the same word. */
+  key: string;
   hardBreak?: true;
 }
 
-/** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). */
-function tokensOf(block: RichBlock): Token[] {
+/** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). `links`: a number for each link met, so keys stay short however long the addresses. */
+function tokensOf(block: RichBlock, links: Map<string, number>): Token[] {
   const tokens: Token[] = [];
   const content = (block as { content?: JsonValue[] }).content ?? [];
   for (const node of content as unknown as ({ type: "text"; text: string; marks?: Mark[] } | { type: "hardBreak" })[]) {
-    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], hardBreak: true });
-    else if (node.type === "text") for (const piece of node.text.split(/(\s+)/)) if (piece.length > 0) tokens.push({ text: piece, marks: node.marks ?? [] });
+    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], key: "\u0000br", hardBreak: true });
+    else if (node.type === "text") {
+      const marks = node.marks ?? [];
+      const link = linkKey(linkOf(marks));
+      if (link && !links.has(link)) links.set(link, links.size);
+      for (const piece of node.text.split(/(\s+)/)) if (piece.length > 0) tokens.push({ text: piece, marks, key: link ? `${piece}\u0000${links.get(link)}` : piece });
+    }
   }
   return tokens;
 }
 
-const tokenKey = (t: Token) => (t.hardBreak ? "\u0000br" : t.text);
 const isWord = (t: Token) => !t.hardBreak && !/^\s+$/.test(t.text);
 
 function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token) {
@@ -256,10 +276,11 @@ function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token) {
  * or comparing them would cost more than `cells` (the cost is taken from `budget`).
  */
 function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }): InlineSpan[] | null {
-  const a = tokensOf(before);
-  const b = tokensOf(after);
+  const links = new Map<string, number>();
+  const a = tokensOf(before, links);
+  const b = tokensOf(after, links);
   const cost = { cells: 0 };
-  const pairs = lcsWithin(a.map(tokenKey), b.map(tokenKey), Math.min(limits.cells, budget.left), cost);
+  const pairs = lcsWithin(a.map((t) => t.key), b.map((t) => t.key), Math.min(limits.cells, budget.left), cost);
   if (pairs === null) return null;
   budget.left -= cost.cells;
   const kept = pairs.filter(([i]) => isWord(a[i]!)).length;

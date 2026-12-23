@@ -2207,6 +2207,14 @@ table.list tbody tr:hover td {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
 }
+/* Where a link goes, after its text. */
+.link-note {
+  font-size: var(--text-sm);
+  font-style: normal;
+  font-weight: normal;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
 .reference .muted {
   font-size: var(--text-sm);
 }
