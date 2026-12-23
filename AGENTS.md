@@ -269,6 +269,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- The link rule exists twice, on purpose: `Markdown.IsSafeHref` (core) and `isSafeHref` in `@aronia-cms/richtext`. A change to one is a
+  change to both and to `tests/fixtures/links/cases.json`, which both suites run (`LinkFixtureTests`, `richtext.test.ts`).
 - The entry editor (`packages/admin/src/editor`, M12-A): every field editor is registered in `builtins.ts` (`{ kind,
   format?, component, labelling }`), and the form looks each field up there; add an editor there, never a branch on a
   kind in `Form.tsx`. Editors hold no content rules: they send values as patches through the editor session (`set`,

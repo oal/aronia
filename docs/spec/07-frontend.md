@@ -398,7 +398,10 @@ size and `twitter:card`).
   and the handler's `site` option names it for pages that don't use `withRequest`, so an over-budget page whose tags
   are only `e:` tags still collapses to its site's `s:` and `x:` tags. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
-  another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
+  another site can't put a browser into a preview of its choosing (its page can't add `X-Forwarded-Host` to a form post, and a client
+  that can isn't a browser to protect); a body that isn't a form or JSON is a 400, and one over 16 KiB a 413.
+  Leaving (`…/exit`) and the stream (`…/stream`) answer GET only. The token check, and the stream's start, wait at most ten seconds for the CMS
+  (`timeoutMs` in `PreviewOptions`).
 
 `defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
 has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, noIndex?, canonical?, image? }`, where
@@ -878,7 +881,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
   locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
-  warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
+  warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
+  preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
   in the page's text and the attributes the overlay reads (`alt`, `title`, `aria-label`): they are taken out of the head,
@@ -1651,8 +1655,9 @@ frame without a confirmed admin origin never carry it.
 - **Marks never reach stored content.** A drag out of the frame (`dragstart`) carries the selection cleaned as text and
   HTML, as a copy does, and both drop the tail of a mark a selection starts inside (its digits up to the closing
   `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
-  every well-formed mark (one that decodes to an address) from text and rich-text text nodes on every write
-  (`Stega.Unmark` in `FieldValues` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  every well-formed mark (one that decodes to an address) from text, link fields, rich-text text nodes and rich text's
+  attributes (a link's `title`, `href`, `anchor` and `query`, a heading's `id`, a code block's `language`) on every write
+  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
   someone may have meant.
 - **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
   fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
@@ -2073,14 +2078,17 @@ against it. TipTap's own export format is not the contract.
     rows) or copying (a long link target over thousands of text nodes) can't blow up. Whitespace is one explicit class in both
     implementations (`isMarkdownSpace`: tab to carriage return, space, U+0085, the Unicode space separators, U+2028 and
     U+2029; not U+FEFF), and `isSafeHref` is the validator's rule (an empty destination isn't a link; a
-    protocol-relative one needs a host). `fromMarkdown` also returns `issues`: each unsupported construct with its
+    protocol-relative one needs a host; one that browsers read as something else than it looks like, another host's
+    written with `\` for a `/`, or a control character before it, isn't a link; `tests/fixtures/links/cases.json`, run by both). `fromMarkdown` also returns `issues`: each unsupported construct with its
     line, column (a tab counts as four) and top-level block. `markdown/adversarial/cases.json` builds inputs up to the
     server's 200 000-character limit from repeated parts (nested markers, unclosed brackets and destinations, delimiter
     runs, long whitespace, nested images and links, table padding), and both parsers must agree on each and parse it
     in time linear in its size. Rich text nests at most 20 levels and holds at most 50 000 nodes by default (the server's validator refuses deeper or larger documents).
     `RichText<C>` takes the union of component types a field allows, and has no `component` nodes when it allows
-    none. `toHtml` also renders a link with an unsafe scheme as plain text, a second line of defence behind the
-    validator.
+    none. `toHtml` also renders a link with an unsafe scheme as plain text, leaves out a span or list start that isn't a
+    whole number, and renders no heading of a level other than 1 to 6, a second line of defence behind the
+    validator (React's and Razor's `RichText` do the same). That goes for a link stored before the rule refused its address too: its text stays, and the
+    entry's other fields can still be edited.
 
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows

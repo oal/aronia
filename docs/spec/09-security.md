@@ -1347,7 +1347,10 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup,
   per site, when a site's preview origin is the admin's (`AdminPreviewOriginCheck`, comparing every site's and locale's
   preview address, those derived from an origin included, with `Aronia:Admin:Origin`, else the issuer; a site the host
-  renders itself may share the admin's address on purpose, and isn't checked).
+  renders itself may share the admin's address on purpose, which the host warns about outside development: every script on
+  its pages then runs where the admin does, in the frame or not, so give each a host name,
+  [02](02-architecture.md#one-process-two-host-names-m19)). The sandbox can't leave `allow-same-origin` out instead: a frame
+  without an origin has no storage or cookies, posts with `Origin: null`, and can't load module scripts or call its own site.
 - Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)). As built (M10-A): per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against

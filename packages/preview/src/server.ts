@@ -108,7 +108,14 @@ export interface PreviewOptions {
   secureCookie?: boolean;
   /** A fetch implementation. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
+  /** How long the CMS may take to answer the token check, or to start the stream, in milliseconds. Default 10 000, as the client's. */
+  timeoutMs?: number;
 }
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+/** The most bytes an entering POST may hold: a token, an origin and a path (`Aronia.Razor` has the same limit). */
+const MAX_ENTRY_BYTES = 16 * 1024;
 
 const NO_STORE = "private, no-store";
 
@@ -174,13 +181,35 @@ export function safeRedirectPath(value: unknown): string {
 }
 
 /** Asks the CMS what a preview token shows. Throws `AroniaError` (`unauthenticated`) for an unknown, expired or revoked token. */
-export async function checkPreviewToken(token: string, options: Pick<PreviewOptions, "baseUrl" | "fetch">): Promise<PreviewSession> {
+export async function checkPreviewToken(token: string, options: Pick<PreviewOptions, "baseUrl" | "fetch" | "timeoutMs">): Promise<PreviewSession> {
   const fetcher = options.fetch ?? fetch;
-  const response = await fetcher(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    cache: "no-store",
-  });
-  const text = await response.text();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetcher(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      cache: "no-store",
+      signal: timeout,
+    });
+    text = await response.text();
+  } catch (error) {
+    if (!timeout.aborted) throw error;
+    throw new AroniaError(
+      {
+        title: "The Aronia host didn't answer in time",
+        status: 0,
+        code: "unavailable",
+        reason: "timeout",
+        detail: `The preview check got no answer within ${timeoutMs} ms.`,
+        hint: "Check that the host is running and that ARONIA_URL points at it.",
+        fix: null,
+        errors: [],
+      },
+      { cause: error },
+    );
+  }
   let body: unknown = null;
   try {
     body = text.length > 0 ? JSON.parse(text) : null;
@@ -300,25 +329,48 @@ interface Entry {
   locale: unknown;
 }
 
-async function readEntry(request: Request): Promise<Entry> {
+/** A request's body as text, or null when it is longer than an entering POST may be: it is read no further then. */
+async function readBody(request: Request): Promise<string | null> {
+  if (Number(request.headers.get("content-length") ?? "0") > MAX_ENTRY_BYTES) return null;
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    length += value.byteLength;
+    if (length > MAX_ENTRY_BYTES) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+async function readEntry(request: Request): Promise<Entry | null> {
+  const text = await readBody(request);
+  if (text === null) return null;
   const type = request.headers.get("content-type") ?? "";
   if (type.includes("application/json")) {
     let body: Partial<Entry> | null = null;
     try {
-      body = (await request.json()) as Partial<Entry> | null;
+      body = JSON.parse(text) as Partial<Entry> | null;
     } catch {
       body = null;
     }
     return { token: body?.token, path: body?.path, admin: body?.admin, slot: body?.slot, locale: body?.locale };
   }
-  const form = new URLSearchParams(await request.text());
+  const form = new URLSearchParams(text);
   return { token: form.get("token"), path: form.get("path"), admin: form.get("admin"), slot: form.get("slot"), locale: form.get("locale") };
 }
 
 /**
  * Whether a POST comes from this site (a login-CSRF guard: another site must not be able to put a browser into a
  * preview of its choosing). `Sec-Fetch-Site` must be `same-origin` when the browser sends it; otherwise a sent `Origin`
- * must name this host (the request's, or `X-Forwarded-Host` behind a proxy). Requests with neither (no browser) pass.
+ * must name this host (the request's, or `X-Forwarded-Host` behind a proxy: another site's page can't add that header to a
+ * form post, and a client that can isn't a browser to protect). Requests with neither (no browser) pass.
  */
 export function isSameOriginPost(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
@@ -344,7 +396,9 @@ export function isSameOriginPost(request: Request): boolean {
  */
 export async function enterPreview(request: Request, options: PreviewOptions): Promise<Response> {
   if (!isSameOriginPost(request)) return problemResponse(403, "Preview is entered from this site's own preview link only.");
-  const { token, path, admin, slot, locale } = await readEntry(request);
+  const entry = await readEntry(request);
+  if (entry === null) return problemResponse(413, "The posted form is too large.");
+  const { token, path, admin, slot, locale } = entry;
   if (!isPreviewToken(token)) return problemResponse(400, "Post a preview token (arp_…) as 'token'.");
   try {
     const session = await checkPreviewToken(token, options);
@@ -366,6 +420,7 @@ export async function enterPreview(request: Request, options: PreviewOptions): P
     if (error instanceof AroniaError && error.code === "unauthenticated") {
       return problemResponse(401, `The preview link isn't valid: ${error.detail ?? error.message}`);
     }
+    if (error instanceof AroniaError && error.reason === "timeout") return problemResponse(503, "The CMS didn't answer. Open the preview link again.");
     throw error;
   }
 }
@@ -427,20 +482,29 @@ export async function previewStream(request: Request, options: PreviewOptions): 
   const since = params.get("since");
   const left = request.headers.get("last-event-id");
   let upstream: Response | null;
+  // The limit is for the answer to start: the stream itself stays open.
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
     upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream${since ? `?since=${encodeURIComponent(since)}` : ""}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream", ...(left ? { "Last-Event-ID": left } : {}) },
-      signal: request.signal,
+      signal: AbortSignal.any([request.signal, late.signal]),
     });
   } catch {
     // The CMS is away: the bridge asks again later, so this isn't an error of the site's to log each time.
     upstream = null;
+  } finally {
+    clearTimeout(timer);
   }
   // A 401 is final for the bridge, and a 400 is about its cursor, which it then leaves out; anything else it takes as passing.
   if (!upstream?.ok || !upstream.body) return problemResponse(upstream?.status === 401 || upstream?.status === 400 ? upstream.status : 502, "The preview stream isn't available.");
   return new Response(upstream.body, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": NO_STORE, "X-Accel-Buffering": "no" },
   });
+}
+
+function methodNotAllowed(allow: string): Response {
+  return new Response(null, { status: 405, headers: { Allow: allow, "Cache-Control": NO_STORE } });
 }
 
 /**
@@ -453,10 +517,10 @@ export async function handlePreviewRequest(request: Request, options: PreviewOpt
   if (pathname === base) {
     if (request.method === "POST") return enterPreview(request, options);
     if (request.method === "GET") return bootstrapPage(base, options.secureCookie ?? true);
-    return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
+    return methodNotAllowed("GET, POST");
   }
-  if (pathname === `${base}/exit`) return exitPreview(request, options);
-  if (pathname === `${base}/stream`) return previewStream(request, options);
+  if (pathname === `${base}/exit`) return request.method === "GET" ? exitPreview(request, options) : methodNotAllowed("GET");
+  if (pathname === `${base}/stream`) return request.method === "GET" ? previewStream(request, options) : methodNotAllowed("GET");
   return null;
 }
 
@@ -468,7 +532,7 @@ export async function handlePreviewRequest(request: Request, options: PreviewOpt
  */
 export async function previewSessionOf(
   cookieHeader: string | null | undefined,
-  options: Pick<PreviewOptions, "baseUrl" | "fetch"> & { slot?: string | null; selector?: boolean },
+  options: Pick<PreviewOptions, "baseUrl" | "fetch" | "timeoutMs"> & { slot?: string | null; selector?: boolean },
 ): Promise<{ token: string; session: PreviewSession } | null> {
   const named = isPreviewSlot(options.slot) ? options.slot : null;
   const selector = options.selector ?? true;

@@ -130,6 +130,10 @@ Aronia enforces every rule in the domain core.
 
 - **On a terminal:** tables and readable summaries, with a production banner.
 - **When piped:** one line of compact JSON. `--json`, `--jsonl` and `--text` force a format.
+- **Text never acts on the terminal:** content, the host's messages and names from `aronia.json` are written with control characters
+  (all but tabs and line breaks) and characters that change the text's direction spelled out, as `\u001b`. JSON has the control
+  characters escaped already, and keeps the direction characters as they are, so nothing is lost there. The output of the processes `aronia dev` starts is passed on as they write it.
+- **Plain HTTP:** a command that talks to an `http` URL that isn't on loopback says in `meta.warnings` that the token can be read on the way.
 
 ```json
 {"ok":true,"data":{…},"meta":{"environment":{"name":"local","kind":"development"},"actor":"kari (cli)","version":"1.4.0","next":null,"warnings":[],"changeset":"0195…"}}
@@ -460,7 +464,7 @@ publish: true
   collection left open on its line (an unclosed `{` says a plan written as JSON goes in a `.json` file), a second
   document and nesting deeper than 128 levels are refused with the line named.
   `{ "$markdown": "@texts/hello.md" }` is read from the file, relative to the plan's folder: the CLI refuses an absolute
-  path, a drive, a `..` segment and a symbolic link that resolves outside the folder, and the domain core refuses the
+  path, a drive, a `..` segment and a symbolic link that leads outside the folder, through however many links, and the domain core refuses the
   same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference

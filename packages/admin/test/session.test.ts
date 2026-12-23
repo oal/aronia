@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSessionToken, Session, SignInRequired, signInUrl, type SessionEnvironment } from "../src/session.js";
+import { saveIntent, takeIntent } from "../src/pages/changeset/decision.js";
+import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
 
 function env(answers: Response[], now: { t: number }) {
   const posted: { url: string; body: string | null }[] = [];
@@ -61,6 +63,17 @@ describe("Session", () => {
     expect(posted[1]).toEqual({ url: "/auth/signout", body: JSON.stringify({ csrf: "c" }) });
     expect(navigated).toEqual(["/auth/signin?return=%2Fadmin%2F"]);
     expect(session.info).toBeNull();
+  });
+
+  it("forgets what the tab was to do after stepping up when the person signs out", async () => {
+    const session = new Session(env([token(1), new Response(null, { status: 204 })], { t: 0 }).environment);
+    await session.token();
+    const approval = saveIntent("c1", "hash", "Looks good");
+    const run = saveRunIntent("demo.report", "{}");
+    await session.signOut();
+    expect(Object.keys(sessionStorage).filter((k) => k.endsWith("-intent"))).toEqual([]);
+    expect(takeIntent("c1", approval.nonce)).toBeNull();
+    expect(takeRunIntent(run.nonce)).toBeNull();
   });
 
   it("refuses a malformed token answer", () => {

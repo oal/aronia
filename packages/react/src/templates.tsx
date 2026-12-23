@@ -43,7 +43,7 @@ export function defineTemplates<S extends SchemaShape>() {
 // through the union, hence this one cast.
 function templateFor<S extends SchemaShape>(templates: Templates<S>, type: string): Template<S, S["pageTypes"]> {
   const registry = templates as Record<string, Template<S, S["pageTypes"]> | undefined>;
-  const template = registry[type] ?? registry["fallback"];
+  const template = (Object.hasOwn(registry, type) ? registry[type] : undefined) ?? registry["fallback"];
   if (!template) throw new Error(`There is no template for the page type '${type}'.`);
   return template;
 }

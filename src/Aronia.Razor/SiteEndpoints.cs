@@ -30,7 +30,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         site.RequireRateLimit(RateLimitPolicies.Query);
         site.ExcludeFromDescription();
         site.Map(PreviewRules.Path, Guarded(PreviewRoutes.RouteAsync));
-        site.Map(PreviewRules.Path + "/exit", (HttpContext context) =>
+        site.MapMethods(PreviewRules.Path + "/exit", [HttpMethods.Get], (HttpContext context) =>
         {
             PreviewRoutes.Exit(context);
             return Task.CompletedTask;
@@ -117,7 +117,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         }
         var budget = query.Budget(tags, scope.Site.Id);
         context.Response.Headers[query.TagHeader] = string.Join(',', budget);
-        if (!request.Address.Indexable)
+        if (!request.Address.Indexable || request.Preview is not null)
         {
             context.Response.Headers["X-Robots-Tag"] = "noindex";
         }
@@ -137,8 +137,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         {
             return;
         }
-        var indexable = request.Address.Indexable && !target.OffOrigin;
-        await WriteAsync(context, request, "text/plain; charset=utf-8", SeoRules.Robots(indexable, OriginOf(context, request, request.Locale) + "/sitemap.xml"),
+        await WriteAsync(context, request, "text/plain; charset=utf-8", SeoRules.Robots(request.Indexable, OriginOf(context, request, request.Locale) + "/sitemap.xml"),
             "public, max-age=0, s-maxage=3600").ConfigureAwait(false);
     }
 
@@ -166,8 +165,9 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
     {
         var response = context.Response;
         var bytes = Encoding.UTF8.GetBytes(text);
-        // Without a configured origin the URLs in it are the request's host's, which a cache mustn't give another.
-        response.Headers.CacheControl = request.OffOrigin || request.Address.OriginOf(request.Locale) is null ? "no-store" : cacheControl;
+        // Without a configured origin the URLs in it are the request's host's, which a cache mustn't give another; in a preview
+        // it is for the site and the locale the preview names.
+        response.Headers.CacheControl = request.Preview is not null ? "private, no-store" : request.OffOrigin || request.Address.OriginOf(request.Locale) is null ? "no-store" : cacheControl;
         if (request.VariesByHost)
         {
             response.Headers.Vary = "Host";

@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Aronia.Cli.Host;
 using Aronia.Cli.Mcp;
 using Aronia.Cli.Output;
+using Aronia.Cli.Plans;
 
 namespace Aronia.Cli.Tests;
 
@@ -122,6 +123,104 @@ public sealed class HardeningTests : IDisposable
         using var error = new StringWriter();
         var exit = await AroniaCli.RunAsync(args, Context(output, error), TestContext.Current.CancellationToken);
         return (exit, (JsonObject)JsonNode.Parse(output.ToString())!);
+    }
+
+    [Theory]
+    [InlineData("a\u001b]52;c;eA==\u0007b", @"a\u001b]52;c;eA==\u0007b")]
+    [InlineData("a\u009b2Jb\u0008", @"a\u009b2Jb\u0008")]
+    [InlineData("first\rsecond", @"first\u000dsecond")]
+    [InlineData("a\u202eb\u2066c", @"a\u202eb\u2066c")]
+    [InlineData("tab\there\r\nand a line\n", "tab\there\r\nand a line\n")]
+    [InlineData("blåbær 👩\u200d🚀 \u200fשלום", "blåbær 👩\u200d🚀 \u200fשלום")]
+    public void Text_for_a_terminal_writes_out_what_a_terminal_would_act_on(string text, string shown) =>
+        Assert.Equal(shown, TerminalText.Safe(text));
+
+    [Fact]
+    public void Results_warnings_problems_and_notes_are_written_safely_as_text_and_whole_as_json()
+    {
+        const string title = "\u001b[2JTitle";
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var context = Context(output, error);
+        var text = new CliOutput(context, OutputFormat.Text) { Environment = new EnvironmentInfo(title, "production") };
+        text.Warnings.Add(title);
+        text.Warnings.Add(new JsonObject { ["message"] = title });
+        text.Result(new JsonObject { ["title"] = title }, title);
+        text.Problem(new CliProblem("usage", "badInput", title, Hint: title, Fix: CliProblem.Command(title)));
+        text.Note(title);
+        CliOutput.Log(context).Result(null, title);
+        Assert.DoesNotContain('\u001b', output.ToString() + error);
+        Assert.Contains(@"\u001b[2JTitle", output.ToString(), StringComparison.Ordinal);
+
+        using var piped = new StringWriter();
+        new CliOutput(Context(piped, error), OutputFormat.Json).Result(new JsonObject { ["title"] = title }, title);
+        Assert.DoesNotContain('\u001b', piped.ToString());
+        Assert.Equal(title, (string?)JsonNode.Parse(piped.ToString())!["data"]!["title"]);
+    }
+
+    [Theory]
+    [InlineData("http://cms.example.com", true)]
+    [InlineData("https://cms.example.com", false)]
+    [InlineData("http://localhost:5180", false)]
+    [InlineData("http://127.0.0.1:5180", false)]
+    [InlineData("http://docs.localhost:5180", false)]
+    public void Plain_http_to_another_machine_is_warned_about_once(string url, bool warned)
+    {
+        var context = Context(TextWriter.Null, TextWriter.Null);
+        var output = new CliOutput(context, OutputFormat.Json);
+        using var first = Connection.Open(context, output, url);
+        using var second = Connection.Open(context, output, url);
+        Assert.Equal(warned ? 1 : 0, output.Warnings.Count(w => ((string?)w)!.Contains("plain HTTP", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("hero.jpg", "hero.jpg")]
+    [InlineData("../../hero.jpg", "..-..-hero.jpg")]
+    [InlineData(@"a\b:c.jpg", "a-b-c.jpg")]
+    [InlineData("", "file")]
+    public void An_exported_files_name_is_one_part_of_a_path(string name, string local) =>
+        Assert.Equal(local, Aronia.Cli.Plans.PlanExport.LocalName(name));
+
+    [Fact]
+    public void A_plans_files_stay_inside_their_folder_through_any_number_of_links()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Making symbolic links needs a privilege on Windows.");
+        var outside = Directory.CreateDirectory(Path.Combine(_dir, "outside")).FullName;
+        var plan = Directory.CreateDirectory(Path.Combine(_dir, "plan")).FullName;
+        var texts = Directory.CreateDirectory(Path.Combine(plan, "texts")).FullName;
+        File.WriteAllText(Path.Combine(outside, "a.md"), "outside");
+        File.WriteAllText(Path.Combine(texts, "b.md"), "inside");
+        Directory.CreateSymbolicLink(Path.Combine(plan, "inner"), outside);
+        Directory.CreateSymbolicLink(Path.Combine(plan, "near"), "texts");
+        // Through a link to a folder outside: a file, a relative target, a chain, and "..", which counts from where the link leads.
+        File.CreateSymbolicLink(Path.Combine(plan, "one.md"), "inner/a.md");
+        File.CreateSymbolicLink(Path.Combine(plan, "two.md"), "one.md");
+        File.CreateSymbolicLink(Path.Combine(plan, "up.md"), "inner/../outside/a.md");
+        File.CreateSymbolicLink(Path.Combine(plan, "kept.md"), "near/../near/b.md");
+        File.CreateSymbolicLink(Path.Combine(plan, "loop.md"), "loop.md");
+        foreach (var name in new[] { "inner/a.md", "one.md", "two.md", "up.md" })
+        {
+            Assert.Equal("badInput", Assert.Throws<CliProblemException>(() => PlanFile.ReadReference("@" + name, plan, "plan.yaml")).Problem.Reason);
+            foreach (var key in new[] { "$asset", "$blob" })
+            {
+                File.WriteAllText(Path.Combine(_dir, "elsewhere.json"), new JsonObject { ["steps"] = new JsonObject { [key] = "@" + name } }.ToJsonString());
+                File.Copy(Path.Combine(_dir, "elsewhere.json"), Path.Combine(plan, "plan.json"), overwrite: true);
+                var context = Context(TextWriter.Null, TextWriter.Null);
+                Assert.Equal("badInput", Assert.Throws<CliProblemException>(() => PlanFile.Read(context, Path.Combine(plan, "plan.json"))).Problem.Reason);
+                Assert.Equal("badInput", Assert.Throws<CliProblemException>(() => PlanFile.Read(context, Path.Combine(_dir, "elsewhere.json"), plan)).Problem.Reason);
+            }
+        }
+        Assert.Equal("inside", PlanFile.ReadReference("@kept.md", plan, "plan.yaml"));
+        Assert.Equal("inside", PlanFile.ReadReference("@near/b.md", plan, "plan.yaml"));
+        File.CreateSymbolicLink(Path.Combine(plan, "gone.md"), "texts/gone.md");
+        foreach (var nowhere in new[] { "@loop.md", "@gone.md" })
+        {
+            Assert.Equal("fileNotFound", Assert.Throws<CliProblemException>(() => PlanFile.ReadReference(nowhere, plan, "plan.yaml")).Problem.Reason);
+        }
+        Assert.Throws<IOException>(() => RealPath.Of(Path.Combine(plan, "loop.md")));
+        // The folder itself may be reached through a link.
+        Directory.CreateSymbolicLink(Path.Combine(_dir, "linked-plan"), plan);
+        Assert.Equal("inside", PlanFile.ReadReference("@kept.md", Path.Combine(_dir, "linked-plan"), "plan.yaml"));
     }
 
     [Fact]

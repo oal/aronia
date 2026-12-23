@@ -104,6 +104,9 @@ public sealed class ValueTests
 
         var external = Normalize("cta", """{ "kind": "external", "href": "https://example.com", "url": "https://example.com" }""").Value!;
         Assert.Equal("""{"kind":"external","href":"https://example.com"}""", external.ToJsonString());
+        var mark = Stega.Encode("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:en:title");
+        Assert.Equal("""{"kind":"external","href":"https://example.com"}""",
+            Normalize("cta", new System.Text.Json.Nodes.JsonObject { ["kind"] = "external", ["href"] = "https://example.com" + mark }.ToJsonString()).Value!.ToJsonString());
         var unsafeLink = Assert.Throws<ProblemException>(() => Normalize("cta", """{ "kind": "external", "href": "javascript:alert(1)" }"""));
         Assert.Equal("/fields/cta/href", unsafeLink.Problem.Errors[0].Pointer);
     }

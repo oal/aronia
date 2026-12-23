@@ -1,6 +1,8 @@
 import { createElement, Fragment, type ComponentType, type ReactNode } from "react";
 import {
+  headingLevel,
   linkHref,
+  wholeNumber,
   type BlockNode,
   type LinkOrigins,
   type ComponentLike,
@@ -91,18 +93,21 @@ function component(node: ComponentNode<ComponentLike>, context: Context, key: nu
 
 function block(node: BlockNode, context: Context, key: number): ReactNode {
   const children = blockChildren(node, context);
-  const Override = context.nodes[node.type] as ComponentType<{ node: BlockNode; children: ReactNode }> | undefined;
+  const Override = (Object.hasOwn(context.nodes, node.type) ? context.nodes[node.type] : undefined) as ComponentType<{ node: BlockNode; children: ReactNode }> | undefined;
   if (Override) return createElement(Override, { key, node, children });
   switch (node.type) {
     case "paragraph":
       return createElement("p", { key }, children);
-    case "heading":
-      return createElement(`h${node.attrs.level}`, { key, ...(node.attrs.id ? { id: node.attrs.id } : {}) }, children);
+    case "heading": {
+      const level = headingLevel(node);
+      if (level === null) return null;
+      return createElement(`h${level}`, { key, ...(node.attrs.id ? { id: node.attrs.id } : {}) }, children);
+    }
     case "bulletList":
       return createElement("ul", { key }, children);
     case "orderedList": {
-      const start = node.attrs?.start;
-      return createElement("ol", { key, ...(start != null && start !== 1 ? { start } : {}) }, children);
+      const start = wholeNumber(node.attrs?.start);
+      return createElement("ol", { key, ...(start !== null && start !== 1 ? { start } : {}) }, children);
     }
     case "blockquote":
       return createElement("blockquote", { key }, children);
@@ -138,8 +143,10 @@ function blockChildren(node: BlockNode, context: Context): ReactNode[] {
 
 function cell(node: TableHeaderNode | TableCellNode, context: Context, key: number): ReactNode {
   const attrs: Record<string, number | string> = { key };
-  if (node.attrs?.colspan != null && node.attrs.colspan !== 1) attrs["colSpan"] = node.attrs.colspan;
-  if (node.attrs?.rowspan != null && node.attrs.rowspan !== 1) attrs["rowSpan"] = node.attrs.rowspan;
+  const colSpan = wholeNumber(node.attrs?.colspan);
+  const rowSpan = wholeNumber(node.attrs?.rowspan);
+  if (colSpan !== null && colSpan !== 1) attrs["colSpan"] = colSpan;
+  if (rowSpan !== null && rowSpan !== 1) attrs["rowSpan"] = rowSpan;
   return createElement(node.type === "tableHeader" ? "th" : "td", attrs, ...node.content.map((child, i) => block(child, context, i)));
 }
 
@@ -159,7 +166,7 @@ function inline(node: InlineNode, context: Context, key: number): ReactNode {
 }
 
 function wrap(mark: Mark, inner: ReactNode, context: Context): ReactNode {
-  const Override = context.marks[mark.type] as ComponentType<{ mark: Mark; children: ReactNode }> | undefined;
+  const Override = (Object.hasOwn(context.marks, mark.type) ? context.marks[mark.type] : undefined) as ComponentType<{ mark: Mark; children: ReactNode }> | undefined;
   if (Override) return createElement(Override, { mark, children: inner });
   switch (mark.type) {
     case "bold":
