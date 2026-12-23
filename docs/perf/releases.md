@@ -24,6 +24,8 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.14](releases/0.1.0-preview.14) `064947b4` | 7.7 s | 909 ms | 188 MB | 78.6 | 50.5 ms | 86.4 ms | 1 374 ms | 43.1 ms | 2 384 ms | 2.54 MB | 25.2 s | 71.7 MB | 212 MB | 188 MB |
 | [0.1.0-preview.15](releases/0.1.0-preview.15) `1144467a` | 7.9 s | 896 ms | 187 MB | 78.6 | 51.9 ms | 83.0 ms | 1 378 ms | 42.9 ms | 2 366 ms | 2.58 MB | 25.2 s | 74.4 MB | 212 MB | 186 MB |
 | [0.1.0-preview.16](releases/0.1.0-preview.16) `1ca7400f` | 7.9 s | 886 ms | 188 MB | 78.6 | 50.2 ms | 84.7 ms | 1 367 ms | 43.7 ms | 2 414 ms | 2.59 MB | 25.6 s | 72.9 MB | 209 MB | 193 MB |
+| [0.1.0-preview.17](releases/0.1.0-preview.17) `5cc3daef` | 8.4 s | 898 ms | 187 MB | 77.8 | 52.8 ms | 83.2 ms | 1 179 ms | 30.0 ms | 2 068 ms | 2.60 MB | 18.5 s | 66.2 MB | 220 MB | 197 MB |
+| [0.1.0-preview.18](releases/0.1.0-preview.18) `c43fdeef` | 8.5 s | 912 ms | 187 MB | 77.8 | 52.0 ms | 84.8 ms | 1 195 ms | 30.4 ms | 2 066 ms | 2.60 MB | 18.6 s | 66.6 MB | 221 MB | 198 MB |
 
 ## small, Intel(R) Core(TM) i5-6500T CPU @ 2.50GHz, 2 threads, 2 GB
 
@@ -37,3 +39,5 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.14](releases/0.1.0-preview.14) `064947b4` | 6.6 s | 1 196 ms | 188 MB | – | 27.1 ms | 29.6 ms | 905 ms | 15.1 ms | 1 965 ms | 2.78 MB | 18.7 s | 62.3 MB | 219 MB | 189 MB |
 | [0.1.0-preview.15](releases/0.1.0-preview.15) `1144467a` | 6.6 s | 1 190 ms | 188 MB | – | 24.5 ms | 30.2 ms | 929 ms | 14.6 ms | 1 999 ms | 2.79 MB | 18.0 s | 62.4 MB | 195 MB | 193 MB |
 | [0.1.0-preview.16](releases/0.1.0-preview.16) `1ca7400f` | 6.7 s | 1 178 ms | 189 MB | – | 24.9 ms | 31.6 ms | 944 ms | 14.6 ms | 2 053 ms | 2.80 MB | 17.7 s | 62.6 MB | 212 MB | 191 MB |
+| [0.1.0-preview.17](releases/0.1.0-preview.17) `5cc3daef` | 8.3 s | 1 151 ms | 188 MB | – | 26.2 ms | 29.6 ms | 1 073 ms | 8.90 ms | 1 650 ms | 2.80 MB | 12.1 s | 60.6 MB | 223 MB | 197 MB |
+| [0.1.0-preview.18](releases/0.1.0-preview.18) `c43fdeef` | 7.4 s | 1 209 ms | 189 MB | – | 31.0 ms | 33.7 ms | 983 ms | 9.25 ms | 1 641 ms | 2.81 MB | 12.3 s | 60.1 MB | 229 MB | 200 MB |
