@@ -1,9 +1,9 @@
 // The entry picker (docs/spec/13-admin.md#field-editors): a dialog that searches entries of the field's allowed types in
 // the form's layer (entries.search with a query, else the latest edited through entries.find) and shows each one's
-// title, type, status and locales. Create new (CreateEntry.tsx) makes an entry of an allowed type where the form's edits go,
-// fills it in with the editor's form, and picks it when that form is done. Over asset types (M14-B) the results are a
-// grid of thumbnails, and Upload makes an asset of each file chosen where the form's edits go (the first one made is
-// picked; refusals show per file).
+// title, type, status and locales. Create new makes an entry of an allowed type where the form's edits go
+// (CreateEntry.tsx), fills it in with the editor's form (CreatedForm.tsx), and picks it when that form is done. Over
+// asset types (M14-B) the results are a grid of thumbnails, and Upload makes an asset of each file chosen where the
+// form's edits go (the first one made is picked; refusals show per file).
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
@@ -16,7 +16,8 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { CreatedForm, CreateStep, creatableTypes } from "./CreateEntry.js";
+import { CreatedForm } from "./CreatedForm.js";
+import { CreateStep, creatableTypes } from "./CreateEntry.js";
 import type { Entry } from "./session.js";
 
 type Found = AuthoringResult<"entries.find">["items"][number];

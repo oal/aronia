@@ -428,7 +428,7 @@ package-manager manifests into a draft GitHub release ([08](08-agents.md#install
 
 As built (M8-C): `Aronia.Admin` (`AddAdmin()`, which adds identity) serves the review UI at `/admin` from embedded
 resources, not static web assets: one call works in any host (no `wwwroot`, no static-files middleware ordering, no
-Razor SDK in the package), the files ship inside the DLL, and the bundle is small (about 120 KB gzipped). The bundle is
+Razor SDK in the package), and the files ship inside the DLL (their size is in [13](13-admin.md#build-and-test)). The bundle is
 never committed: building or packing `Aronia.Admin` builds `packages/admin` with pnpm when its output is missing or older
 than its sources, and embeds `packages/admin/dist`. `Aronia.Razor` does the same with `packages/razor`, the preview pane's script
 (M19). Building Aronia from source therefore needs Node and pnpm; a project that uses the packages doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own

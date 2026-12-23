@@ -8,7 +8,6 @@ import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js
 import { useI18n } from "./i18n/i18n.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
-import { ChangesetReview } from "./pages/ChangesetReview.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { hasTree } from "./pages/content/rules.js";
@@ -39,6 +38,9 @@ const changesets = createRoute({
   },
 });
 
+/** The changeset page loads when first opened (its own chunk). */
+const ChangesetReview = lazy(() => import("./pages/ChangesetReview.js").then((m) => ({ default: m.ChangesetReview })));
+
 /** `?resume=<nonce>`: back from the step-up page, approve what this tab asked to approve (if the content is still that). */
 const changeset = createRoute({
   getParentRoute: () => root,
@@ -47,7 +49,11 @@ const changeset = createRoute({
   component: function ChangesetRoute() {
     const { id } = changeset.useParams();
     const { resume } = changeset.useSearch();
-    return <ChangesetReview id={id} resume={resume ?? null} />;
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <ChangesetReview id={id} resume={resume ?? null} />
+      </Suspense>
+    );
   },
 });
 

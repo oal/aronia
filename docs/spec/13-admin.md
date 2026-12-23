@@ -474,8 +474,7 @@ CSP). Tests: `test/richtext-editor.test.tsx` ("the / menu").
 *As built (M13-A)*: rich-text editing is TipTap 3.35.0 (`@tiptap/core`, `react`, `pm`, `extensions` and one package
 per node and mark, all MIT, pinned exactly; no Pro extensions) in `packages/admin/src/editor/richtext/`, loaded as its
 own chunk the first time a form shows a rich-text field (`lazy.tsx`; until then the field shows its text read-only).
-Sizes as built: the editor chunk 488 kB (148 kB gzipped), the entry editor 123 kB (34 kB), the shell 726 kB (219 kB),
-which M13-A grew by 5 kB. Decisions the bullets above leave open:
+Decisions the bullets above leave open:
 
 - **The schema is the format** (`schema.ts`): the extensions renamed to the format's node and mark names, with exactly
   its attributes, and built per field from its `allow`, so the toolbar, shortcuts, input rules and pasted HTML can't
@@ -624,7 +623,7 @@ the site's tree a parent among the pages the manifest's tree rules allow (a pare
 child, and the child's parent types; "No parent (the site's root)" only when the child has no parent types), found with
 `entries.find` in the form's layer. `entries.create` writes where the form's edits go (the working changeset or the
 shared draft), with the form's site for pages and singletons and its locale for a localized type; the core checks every
-rule again and a refusal shows in the dialog. The new entry then opens in the dialog in the editor's own form (a second
+rule again and a refusal shows in the dialog. The new entry then opens in the dialog in the editor's own form (`editor/CreatedForm.tsx`, a second
 `EditorSession` and `useFormValue`, autosaving as the editor does); **Done** writes what is left and picks it. Once the
 entry exists, the dialog closes only through Done.
 
@@ -2303,7 +2302,9 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   changeset in review, open and scheduled ones, an agent's) and takes the screenshot tour (Home, Changesets, a review,
   Settings and Passkeys in English and Norwegian, light and dark, 1440×900 and 390×844) into
   `artifacts/admin-shots/m11-b/` (ignored by git); `e2e-admin.sh` runs it, and it runs alone against a kept host
-  (`ARONIA_E2E_ADMIN_KEEP=1`). The bundle is one chunk (about 200 KB gzipped); since M12-A the editor is a second one.
+  (`ARONIA_E2E_ADMIN_KEEP=1`). The main script, which every page waits for, is about 376 KB gzipped; the entry
+  editor with its field editors, rich text, the changeset page and most other sections are chunks of their own, loaded when
+  first opened (`test/main-script.test.ts` keeps the field editors and the changeset page out of the main script).
   Since M11-C the tour writes to `artifacts/admin-shots/m11-c/` and adds the changeset list's filters at phone width,
   folded and opened (checking the active count), and Passkeys in Norwegian, light.
   Since M11-D `identityShots` adds the host's own pages into `artifacts/admin-shots/m11-d/`: the sign-in page in
