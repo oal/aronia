@@ -373,6 +373,12 @@ public sealed class TreeProperties
     private sealed record Rename(int Layer, int Page) : Change(Layer);
 
     /// <summary>
+    /// A page's slug cleared in a layer: it has no address in the preview, nor has any page below it. It can't publish without one,
+    /// so the layer gets a slug that tells after the preview is read: the published addresses with it are those the preview leaves out.
+    /// </summary>
+    private sealed record Clear(int Layer, int Page) : Change(Layer);
+
+    /// <summary>
     /// The settings pointed in a layer at another page to mount the stories under: one of the case's, or (<c>Page</c> from its
     /// page count on) a new one the layer sees. Only one layer of a case does, or the settings would conflict.
     /// </summary>
@@ -410,6 +416,7 @@ public sealed class TreeProperties
                 (2, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 5], (l, under) => (Change)new CreateBelow(l, under))),
                 (2, Gen.Select(Gen.Int[1, 2], Gen.Int[0, count - 1], Gen.Int[0, 5], (l, page, under) => (Change)new MoveBelow(l, page, under))),
                 (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, count - 1], (l, page) => (Change)new Rename(l, page))),
+                (2, Gen.Select(Gen.Int[0, 2], Gen.Int[0, count - 1], (l, page) => (Change)new Clear(l, page))),
                 (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, count + 5], (l, page) => (Change)new Repoint(l, page))),
                 (2, Gen.Select(Gen.Int[0, 2], l => (Change)new NewStory(l))),
                 (2, Gen.Select(Gen.Int[0, 7], Gen.Int[0, count + 7], Gen.Bool, (page, next, before) => (Change)new SharedMove(page, next, before))),
@@ -430,6 +437,7 @@ public sealed class TreeProperties
         await api.CreateAndPublishAsync(Story("told"));
         var compared = 0;
         var ties = 0;
+        var clears = 0;
         var movedOn = 0L;
         var n = 0;
         // A case whose changesets didn't publish leaves drafts behind (pages created in them, say) that a preview of the
@@ -461,6 +469,24 @@ public sealed class TreeProperties
                 var created = new List<(int Layer, string Id)>();
                 var depths = new Dictionary<string, int>();
                 var drafted = new HashSet<string>();
+                var cleared = new HashSet<(int Layer, int Page)>();
+                async Task<bool> SlugAsync(int layer, int page, string? slug)
+                {
+                    var body = new JsonObject { ["set"] = new JsonObject { ["slug"] = slug } };
+                    if (layer > 0)
+                    {
+                        body["changeset"] = changesets[layer - 1];
+                    }
+                    if ((await api.TrySendAsync(HttpMethod.Patch, $"entries/{pages[page]}", body)).Status != HttpStatusCode.OK)
+                    {
+                        return false;
+                    }
+                    if (layer == 0)
+                    {
+                        drafted.Add(pages[page]);
+                    }
+                    return true;
+                }
                 string? Seen(int layer, int pick) => created.Where(c => c.Layer == 0 || c.Layer == layer).ToList() is { Count: > 0 } seen ? seen[pick % seen.Count].Id : null;
                 var fresh = 0;
                 var tookDown = false;
@@ -489,18 +515,17 @@ public sealed class TreeProperties
                             await api.TrySendAsync(HttpMethod.Post, $"entries/{pages[move.Page]}/move", new JsonObject { ["changeset"] = changesets[move.Layer - 1], ["parent"] = under });
                             break;
                         case Rename rename:
-                        {
-                            var body = new JsonObject { ["set"] = new JsonObject { ["slug"] = $"r{rename.Page}-{rename.Layer}" } };
-                            if (rename.Layer > 0)
+                            if (await SlugAsync(rename.Layer, rename.Page, $"r{rename.Page}-{rename.Layer}"))
                             {
-                                body["changeset"] = changesets[rename.Layer - 1];
-                            }
-                            if ((await api.TrySendAsync(HttpMethod.Patch, $"entries/{pages[rename.Page]}", body)).Status == HttpStatusCode.OK && rename.Layer == 0)
-                            {
-                                drafted.Add(pages[rename.Page]);
+                                cleared.Remove((rename.Layer, rename.Page));
                             }
                             break;
-                        }
+                        case Clear clear:
+                            if (await SlugAsync(clear.Layer, clear.Page, null))
+                            {
+                                cleared.Add((clear.Layer, clear.Page));
+                            }
+                            break;
                         case Repoint repoint when repointed is null || repointed == repoint.Layer:
                         {
                             if ((repoint.Page < pages.Count ? pages[repoint.Page] : Seen(repoint.Layer, repoint.Page - pages.Count)) is not { } page)
@@ -627,6 +652,10 @@ public sealed class TreeProperties
                 var preview = await Walk(token, root);
                 var previewSite = await Walk(token, null);
                 var previewRoutes = await api.RoutesAsync($"/case-{n}", token);
+                foreach (var (layer, page) in cleared)
+                {
+                    Assert.True(await SlugAsync(layer, page, $"cleared-{page}"));
+                }
 
                 // Publish the layers in order: the shared drafts, then each changeset. A changeset publishing refuses
                 // (a page taken down that still has children, say) leaves nothing to compare. The shared draft's new pages
@@ -665,6 +694,8 @@ public sealed class TreeProperties
                 var published = await Walk(null, root);
                 Compare(Reference(rows, Guid.Parse(root), stack.Depth, Reader.Anonymous.Visibility), published, "published");
                 var routes = await api.RoutesAsync($"/case-{n}", null);
+                routes.RemoveAll(r => r.Contains("/cleared-", StringComparison.Ordinal));
+                clears += cleared.Count > 0 ? 1 : 0;
                 if (!routes.SequenceEqual(previewRoutes))
                 {
                     throw new PropertyFailure($"The preview's addresses: {string.Join(", ", previewRoutes.Except(routes))}; published: {string.Join(", ", routes.Except(previewRoutes))}");
@@ -682,6 +713,7 @@ public sealed class TreeProperties
         Assert.True(ties == 0, $"{ties} cases left two siblings with one sort key.");
         // The Tie changes make keys collide on purpose; over a longer run some publish must have moved one on.
         Assert.True(movedOn > 0 || Iterations < 100, "No publish moved a recorded sort key on: the ties didn't happen.");
+        Assert.True(clears > 0 || Iterations < 100, "No case compared had a page without a slug.");
     }
 
     /// <summary>Pages a changeset moved with a position (and no other changeset moved) that publishing gave another key than the recorded one.</summary>

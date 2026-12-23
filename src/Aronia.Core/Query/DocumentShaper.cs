@@ -483,7 +483,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                             Restricted = restricted;
                         }
                     }
-                    known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
+                    // The published document's own URL isn't the page's in a preview that leaves it without an address.
+                    var url = row.Url ?? (scope.Source is StackSource ? null : (string?)target["sys"]?["url"]);
+                    known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], url, true, target["fields"] as JsonObject,
                         row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
                     if (row.AnchorRouteId is { } anchor)
                     {
@@ -913,6 +915,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     {
                         _tags.Add($"a:{anchor}");
                     }
+                }
+                else if (scope.Source is StackSource)
+                {
+                    // Without an address in the preview: the document still has its published one.
+                    sys["url"] = null;
                 }
                 var urlLocale = (string?)sys["locale"] ?? node.Locale;
                 // Alternates the reader can't see are left out, like the documents they lead to.
