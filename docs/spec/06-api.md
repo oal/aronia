@@ -1604,8 +1604,11 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and
-  plain objects at any depth and inside rich text; a shared component is not followed, and a field with a visibility, a
-  permission or withheld personal data, and everything below it, stays out) in the locale's text-search configuration,
+  plain objects at any depth and inside rich text, where the outer rich text stops at embedded components and a
+  component's rich text is searched only through the component's own searchable fields; a shared component is not
+  followed; a field with a visibility, a nested field that asks for a permission, or withheld personal data, and
+  everything below it, stays out — an entry's own searchable field that asks for an edit permission is indexed) in the
+  locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
@@ -1634,8 +1637,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and
   `l:{site}:{type}:{locale}` per searched type. No highlights in v0. **Snippets (since v1):** `snippet=true` (a batch's
   `"snippet": true`) gives each item `meta.snippet`: `{ "text", "matches": [{ "start", "end" }] }`, an excerpt of the
-  entry's searchable text (its `[Searchable]` fields in order, nested components' and plain objects' too, rich text as
-  its text blocks; the title when they are empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
+  entry's searchable text (its `[Searchable]` fields in document order, nested components' and plain objects' too, rich
+  text as its text blocks and stopping at embedded components; nested text cut at 100 000 characters per entry; the
+  title when they are empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
   two fragments of about 30 words joined by ` … `), the matches as UTF-16 offsets into `text`, never markup, so a front
   end renders it as text (`snippetParts` in `@aronia-cms/client` splits it into runs). Only the page's hits are excerpted,
   after the limit; a search without it costs nothing more. With `select=sys` a hit is what a result list shows (title, URL and

@@ -1116,9 +1116,12 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   vector index, whatever `[Searchable]` says; a nested field inherits the rule from every field above it. Adding,
   removing or changing a field's visibility is an `alterField` step: not consumer-safe when it narrows (front ends must
   handle the field missing),
-  `destructive` when it widens (more readers get its values: `allowDestructive`), with a `dropSearchDocuments` action
-  when the field is `[Searchable]` (the type's search documents, drafts' and vector chunks are dropped; the indexers
-  build them again after `schema.applied`). The step's description names who reads it before and after.
+  `destructive` when it widens (more readers get its values: `allowDestructive`). When any searchable field at or below
+  it — in the old or the new schema, whether it is the field itself, a component or plain object it holds, or a
+  component's or plain object's own field — is affected, the step has a `dropSearchDocuments` action for every entry type
+  that can hold it: their published and draft search documents and vector chunks are dropped before the indexers build
+  them again after `schema.applied`, so a search before the indexer runs finds nothing through the hidden field. The
+  step's description names who reads it before and after and the affected types.
 - **Codegen.** The field is optional in the generated TypeScript (`signedInNote?: string | null`, with "Only for
   signed-in readers: left out for others." in its comment); the GraphQL outputs make it nullable.
 - **Typed writes back.** A model's generated `ToFields` leaves a field with a visibility out when it is empty, so

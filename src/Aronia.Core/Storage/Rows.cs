@@ -566,7 +566,7 @@ public sealed record EntrySearchQuery(string Text, Guid Layer, IReadOnlyList<str
     /// <summary>The last row of the previous page: its rank (as text, exactly) and entry id.</summary>
     public (string Rank, Guid Id)? After { get; init; }
 
-    public required IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> Fields { get; init; }
+    public required Query.SearchRules Fields { get; init; }
 }
 
 /// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), its rank as text, and a marked snippet.</summary>

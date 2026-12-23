@@ -333,19 +333,22 @@ public sealed class SearchComponentTextTests
 
 
     [Fact]
-    public async Task The_nested_kept_text_is_the_one_postgres_makes()
+    public async Task The_nested_kept_text_is_the_one_the_document_makes()
     {
-        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres makes the text in SQL too; SQLite has one way to make it.");
         await using var host = await Hosts.StartAsync();
         await SeedAsync(host);
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var fields = QueryEngine.SearchFields(engine.Schema);
-        var different = await Database.ScalarAsync(host, $"""
-            SELECT count(*) FROM aronia.published_documents d
-            JOIN aronia.search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND s.site_id IS NOT DISTINCT FROM d.site_id
-            WHERE s.snippet_text IS DISTINCT FROM {Postgres.SearchSql.SnippetText(fields)}
-            """);
-        Assert.Equal(0, different);
+        await using var db = await TestDb.OpenAsync(host);
+        await using var command = db.Command("SELECT d.doc::text, d.type, s.snippet_text FROM aronia.published_documents d JOIN aronia.search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND s.site_id IS NOT DISTINCT FROM d.site_id");
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = 0;
+        while (await reader.ReadAsync(Ct))
+        {
+            rows++;
+            Assert.Equal(SearchSections.SourceOf(reader.GetString(0), fields, reader.GetString(1)).Text, reader.GetString(2));
+        }
+        Assert.True(rows > 0);
         var kept = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE snippet_text LIKE '%Zebrainneranswer%' AND snippet_text LIKE '%Zebrasocial%'");
         Assert.True(kept > 0, "the kept text holds the nested text");
     }
@@ -451,15 +454,16 @@ public sealed class SearchComponentTextTests
     }
 
     [Fact]
-    public async Task A_page_of_many_components_is_bounded_by_the_snippet_source_limit()
+    public async Task A_page_of_many_components_is_bounded_by_the_entry_nested_limit()
     {
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         var filler = new string('x', 400);
         var sections = new JsonArray();
-        for (var i = 0; i < 100; i++)
+        for (var i = 0; i < 300; i++)
         {
-            // Around 400 characters each: the first occurrences fit in 20 000 characters, the last ones don't.
+            // About 415 characters each: the first occurrences fit in the 100 000 characters nested text may contribute
+            // to an entry, cut in document order; the last ones don't.
             sections.Add(Faq($"f{i}", $"Zebra{i:D3} {filler}", "nothing"));
         }
         var article = await Entries.CreateAndPublishAsync(host, Entries.Article("many", "Many components", author, parent: root, extra: new JsonObject
@@ -468,8 +472,8 @@ public sealed class SearchComponentTextTests
         }));
         await IndexAsync(host);
         Assert.Equal([article], await IdsAsync(host, "search?site=docs&type=article&q=Zebra000"));
-        Assert.Equal([article], await IdsAsync(host, "search?site=docs&type=article&q=Zebra040"));
-        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Zebra099"));
+        Assert.Equal([article], await IdsAsync(host, "search?site=docs&type=article&q=Zebra200"));
+        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Zebra299"));
         var found = (await host.Query.GetJson("search?site=docs&type=article&q=Zebra000&snippet=true&select=sys")).Expect(HttpStatusCode.OK);
         Assert.Contains("Zebra000", (string?)Assert.Single(found.Json["items"]!.AsArray())!["meta"]!["snippet"]!["text"]);
     }
@@ -490,5 +494,172 @@ public sealed class SearchComponentTextTests
             new Operations.Entries.SearchEntries { Q = "Zebrapersonalquestion", Type = ["article"], Site = "docs" }, new ExecutionOptions(who), Ct)).Items.Select(i => i.Snippet.Text));
         Assert.Contains("Zebrapersonalquestion", await FoundAsync(actor), StringComparison.Ordinal);
         Assert.DoesNotContain("Zebrapersonalquestion", await FoundAsync(actor with { WithholdsPersonalData = true }), StringComparison.Ordinal);
+    }
+
+    private static JsonObject TextField(string key, string? searchable = null) => JsonNode.Parse($$"""
+        { "key": "{{key}}", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false{{(searchable is null ? "" : $", \"searchable\": \"{searchable}\"")}} }
+        """)!.AsObject();
+
+    [Fact]
+    public async Task A_component_json_field_with_a_non_string_node_type_does_not_stop_indexing()
+    {
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(JsonNode.Parse("""
+            { "key": "payload", "kind": "json", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """)));
+        await using var host = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("json-component", "Json component", site: "main", extra: new JsonObject
+        {
+            ["content"] = Doc(new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject
+                {
+                    ["key"] = "h",
+                    ["componentType"] = "hero",
+                    ["fields"] = new JsonObject
+                    {
+                        ["headline"] = "Zebrajsonheadline",
+                        ["payload"] = JsonNode.Parse("""{"content":[{"type":5},{"type":"text","text":"x"}]}"""),
+                    },
+                },
+            }),
+        }));
+        await IndexAsync(host);
+        Assert.Equal([page], await IdsAsync(host, "search?site=main&type=landingPage&q=Zebrajsonheadline&snippet=true"));
+        var authoring = (await host.Authoring.GetJson("entries/search?q=Zebrajsonheadline")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([page], [.. authoring["items"]!.AsArray().Select(i => (string)i!["entry"]!["id"]!)]);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task Rich_text_inside_a_component_is_searchable_only_through_its_own_searchable_fields()
+    {
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "landingPage", "content")["searchable"] = "C";
+            EditedModel.Field(m, "faqItem", "answer").Remove("searchable");
+        });
+        await using var host = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("outer-rich", "Outer rich", site: "main", extra: new JsonObject
+        {
+            ["content"] = Doc(Para("Zebraouterparagraph"), RichFaq("rf", "Zebrafaqquestion", "Zebraanswerinsidecomponent")),
+        }));
+        await IndexAsync(host);
+        Assert.Equal([page], await IdsAsync(host, "search?site=main&type=landingPage&q=Zebraouterparagraph"));
+        Assert.Equal([page], await IdsAsync(host, "search?site=main&type=landingPage&q=Zebrafaqquestion"));
+        Assert.Empty(await IdsAsync(host, "search?site=main&type=landingPage&q=Zebraanswerinsidecomponent"));
+        var found = (await host.Query.GetJson("search?site=main&type=landingPage&q=Zebrafaqquestion&snippet=true&select=sys")).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain("Zebraanswerinsidecomponent", (string)found["items"]![0]!["meta"]!["snippet"]!["text"]!, StringComparison.Ordinal);
+        var authoring = (await host.Authoring.GetJson("entries/search?q=Zebraanswerinsidecomponent")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(authoring["items"]!.AsArray());
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task A_model_with_more_than_a_hundred_nested_searchable_fields_is_searched_on_every_surface()
+    {
+        EditedModel.Use(m =>
+        {
+            var fields = SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray();
+            for (var i = 0; i < 105; i++)
+            {
+                fields.Add(TextField($"part{i:D3}", "C"));
+            }
+        });
+        await using var host = await EditedModel.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("many-paths", "Many paths", author, parent: root, extra: new JsonObject
+        {
+            ["feature"] = new JsonObject
+            {
+                ["key"] = "f",
+                ["type"] = "hero",
+                ["fields"] = new JsonObject { ["headline"] = "Path page", ["part104"] = "Zebrapathonehundredfive" },
+            },
+        }));
+        await IndexAsync(host);
+        Assert.Equal([page], await IdsAsync(host, "search?site=docs&type=article&q=Zebrapathonehundredfive"));
+        var found = (await host.Query.GetJson("search?site=docs&type=article&q=Zebrapathonehundredfive&snippet=true&select=sys")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("Zebrapathonehundredfive", (string)found["items"]![0]!["meta"]!["snippet"]!["text"]!, StringComparison.Ordinal);
+        var authoring = (await host.Authoring.GetJson("entries/search?q=Zebrapathonehundredfive")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([page], [.. authoring["items"]!.AsArray().Select(i => (string)i!["entry"]!["id"]!)]);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task Hiding_a_field_that_holds_searchable_components_drops_the_text_before_the_indexer_runs()
+    {
+        EditedModel.Use(_ => { });
+        await using var old = await EditedModel.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(old);
+        var article = await Entries.CreateAndPublishAsync(old, Entries.Article("hidden-branch", "Hidden branch", author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = new JsonArray(Faq("f", "Zebrahiddenbranch", "Visible answer")),
+            ["social"] = new JsonObject { ["title"] = "Zebrasocialkeep" },
+        }));
+        (await Cs.PatchAsync(old, article, null, new JsonObject
+        {
+            ["sections"] = new JsonArray(Faq("f", "Zebradraftedsecret", "Visible answer")),
+        })).Expect(HttpStatusCode.OK);
+        await IndexAsync(old);
+        Assert.Equal([article], await IdsAsync(old, "search?site=docs&type=article&q=Zebrahiddenbranch"));
+        var drafted = (await old.Authoring.GetJson("entries/search?q=Zebradraftedsecret")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([article], [.. drafted["items"]!.AsArray().Select(i => (string)i!["entry"]!["id"]!)]);
+
+        EditedModel.Use(m => EditedModel.Field(m, "article", "sections")["visibility"] = new JsonArray("members"));
+        await using var newer = await old.RestartAsync();
+        // The schema plan dropped the type's search documents (published and drafts) and vector chunks: before the indexer
+        // runs, neither search sees the hidden branch's text.
+        Assert.Empty(await IdsAsync(newer, "search?site=docs&type=article&q=Zebrahiddenbranch"));
+        var before = (await newer.Authoring.GetJson("entries/search?q=Zebradraftedsecret")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(before["items"]!.AsArray());
+
+        await newer.WaitForEventsAsync(Ct);
+        await newer.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        Assert.Equal([article], await IdsAsync(newer, "search?site=docs&type=article&q=Zebrasocialkeep"));
+        Assert.Empty(await IdsAsync(newer, "search?site=docs&type=article&q=Zebrahiddenbranch"));
+        var after = (await newer.Authoring.GetJson("entries/search?q=Zebradraftedsecret")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(after["items"]!.AsArray());
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task Hiding_a_components_or_objects_searchable_field_drops_the_holders_text_before_the_indexer_runs()
+    {
+        EditedModel.Use(_ => { });
+        await using var old = await EditedModel.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(old);
+        var article = await Entries.CreateAndPublishAsync(old, Entries.Article("hidden-own-field", "Hidden own field", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Zebrasummarykept",
+            ["sections"] = new JsonArray(Faq("f", "Zebrafaqsecret", "Zebraanswerkept")),
+            ["social"] = new JsonObject { ["title"] = "Zebraobjsecret" },
+        }));
+        await IndexAsync(old);
+        Assert.Equal([article], await IdsAsync(old, "search?site=docs&type=article&q=Zebrafaqsecret"));
+        Assert.Equal([article], await IdsAsync(old, "search?site=docs&type=article&q=Zebraobjsecret"));
+
+        // A component's own field gaining a visibility drops every entry type that can hold it.
+        EditedModel.Use(m => EditedModel.Field(m, "faqItem", "question")["visibility"] = new JsonArray("members"));
+        await using var componentHidden = await old.RestartAsync();
+        Assert.Empty(await IdsAsync(componentHidden, "search?site=docs&type=article&q=Zebrafaqsecret"));
+        await componentHidden.WaitForEventsAsync(Ct);
+        await componentHidden.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        Assert.Equal([article], await IdsAsync(componentHidden, "search?site=docs&type=article&q=Zebraanswerkept"));
+        Assert.Empty(await IdsAsync(componentHidden, "search?site=docs&type=article&q=Zebrafaqsecret"));
+
+        // A plain object's own field gaining a visibility does too.
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "faqItem", "question")["visibility"] = new JsonArray("members");
+            ((JsonObject)m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "title")!)["visibility"] = new JsonArray("members");
+        });
+        await using var objectHidden = await componentHidden.RestartAsync();
+        Assert.Empty(await IdsAsync(objectHidden, "search?site=docs&type=article&q=Zebraobjsecret"));
+        await objectHidden.WaitForEventsAsync(Ct);
+        await objectHidden.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        Assert.Equal([article], await IdsAsync(objectHidden, "search?site=docs&type=article&q=Zebrasummarykept"));
+        Assert.Empty(await IdsAsync(objectHidden, "search?site=docs&type=article&q=Zebraobjsecret"));
+        EditedModel.Use(_ => { });
     }
 }

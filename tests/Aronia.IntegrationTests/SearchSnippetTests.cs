@@ -49,11 +49,22 @@ public sealed class SearchSnippetTests
         WHERE s.snippet_etag <> d.etag
         """);
 
-    /// <summary>How many kept texts aren't the one Postgres makes of the document.</summary>
-    private static Task<long> MadeOtherwiseAsync(AroniaTestHost host) => Database.ScalarAsync(host, $"""
-        SELECT count(*) FROM aronia.published_documents d JOIN aronia.search_documents s USING (entry_id, locale)
-        WHERE s.snippet_text IS DISTINCT FROM {Postgres.SearchSql.SnippetText(QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema))}
-        """);
+    /// <summary>Whether every kept text is the one C# makes from the document it was made from.</summary>
+    private static async Task<bool> KeptMatchesDocumentsAsync(AroniaTestHost host)
+    {
+        var fields = QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema);
+        await using var db = await TestDb.OpenAsync(host);
+        await using var command = db.Command("SELECT d.doc::text, d.type, s.snippet_text FROM aronia.published_documents d JOIN aronia.search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND coalesce(s.site_id, '') = coalesce(d.site_id, '')");
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            if (SearchSections.SourceOf(reader.GetString(0), fields, reader.GetString(1)).Text != reader.GetString(2))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private static Task ForgetTextsAsync(AroniaTestHost host) => Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_etag = ''");
 
@@ -106,14 +117,13 @@ public sealed class SearchSnippetTests
         Assert.Equal(0, await UnusedAsync(host));
     }
 
-    /// <summary>The text is made in two places, C# for the index and SQL for a document without one there: they are the same.</summary>
+    /// <summary>The kept text is the one the C# definition makes of the document, on both storages.</summary>
     [Fact]
-    public async Task The_kept_text_is_the_one_postgres_makes()
+    public async Task The_kept_text_is_the_one_the_document_makes()
     {
-        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres makes the text in SQL too; SQLite has one way to make it.");
         await using var host = await Hosts.StartAsync();
         await SeedAsync(host);
-        Assert.Equal(0, await MadeOtherwiseAsync(host));
+        Assert.True(await KeptMatchesDocumentsAsync(host));
         Assert.Equal(1, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.search_documents WHERE length(snippet_text) = {SearchSections.SourceLength}"));
     }
 
@@ -233,10 +243,7 @@ public sealed class SearchSnippetTests
         }
         await IndexAsync(host);
         Assert.Equal(0, await UnusedAsync(host));
-        if (!SqliteTestStorage.Selected)
-        {
-            Assert.Equal(0, await MadeOtherwiseAsync(host));
-        }
+        Assert.True(await KeptMatchesDocumentsAsync(host));
 
         var queries = new HashSet<string>(StringComparer.Ordinal);
         while (queries.Count < 60)
@@ -334,6 +341,28 @@ public sealed class SearchSnippetTests
         Assert.Equal(0, await UnusedAsync(host));
     }
 
+    [Fact]
+    public async Task A_plain_only_type_makes_a_fallback_snippet_from_the_searchable_fields_the_selection_omitted()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "landingPage", "body").Remove("searchable"));
+        await using var host = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("plain", "Plain page", site: "main", extra: new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = "Zebraplainold" } }),
+        }));
+        await IndexAsync(host);
+        (await Cs.PatchAsync(host, page, null, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = new JsonObject { ["label"] = "Zebraplainnew" } }),
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        // The old index still matches the old label, but the snippet is made from the document as published now; the selection
+        // omits the link list, so the fallback document is cut to its searchable top-level fields (links) instead.
+        var found = (await host.Query.GetJson("search?site=main&type=landingPage&q=Zebraplainold&snippet=true&select=sys")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("Zebraplainnew", (string?)Assert.Single(found["items"]!.AsArray())!["meta"]!["snippet"]!["text"], StringComparison.Ordinal);
+        EditedModel.Use(_ => { });
+    }
+
     /// <summary>A field given a visibility isn't searched, so a text kept from before (it was indexed by an older model) isn't excerpted from.</summary>
     [Fact]
     public async Task A_text_made_from_other_fields_isnt_used()
@@ -342,9 +371,9 @@ public sealed class SearchSnippetTests
         await SeedAsync(host);
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var fields = QueryEngine.SearchFields(engine.Schema);
-        var fewer = fields.ToDictionary(f => f.Key, f => (IReadOnlyList<SearchField>)[.. f.Value.Where(x => x.Key != "body")], StringComparer.Ordinal);
+        var fewer = fields.WithoutField("article", "body");
         var store = host.Services.GetRequiredService<IStorage>().Query;
-        async Task<string> SnippetAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> by, DocumentFieldCut? cut) =>
+        async Task<string> SnippetAsync(SearchRules by, DocumentFieldCut? cut) =>
             Assert.Single((await store.SearchAsync(new SearchQuery(ReadSource.Published, "docs", "en", ["article"], "savanna", [Reader.PublicVisibility], 10, by) { Snippet = true, Cut = cut }, Ct)).Items).Snippet!;
         var titles = SelectParser.Parse("sys").CutFields(engine.Schema, [engine.Schema.FindType("article")!], Reader.Anonymous);
         foreach (var cut in new[] { null, titles })

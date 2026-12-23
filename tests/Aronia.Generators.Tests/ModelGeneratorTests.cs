@@ -519,6 +519,20 @@ public sealed class ModelGeneratorTests
     }
 
     [Fact]
+    public void Arn0007_says_filterable_inside_a_component_has_no_index()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("e")] public sealed partial record E : IEntry { public Components<C> Sections { get; init; } = []; }
+            [Component("c")] public sealed partial record C : IComponent { [Filterable] public string? Text { get; init; } }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0007");
+        Assert.EndsWith("has no index", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Searchable_fields_inside_components_and_plain_objects_are_accepted()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """

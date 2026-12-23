@@ -6,12 +6,10 @@ using Aronia.Reading;
 namespace Aronia.Query;
 
 /// <summary>
-/// The text a document's search snippets are excerpted from, and where in the document a snippet comes from
-/// (docs/spec/06-api.md#search): the heading above the snippet's first match, so a result can link to the part of the page
-/// that matched. The text is the document's <c>[Searchable]</c> fields in order, rich text as its text blocks joined by a
-/// space. The search indexer keeps it with the search document, with its outline: which heading each part of it is under.
-/// Postgres builds the same text in SQL (<c>SearchSql.SnippetText</c>) for a document whose text isn't kept, as a preview
-/// stack's drafts: a change to one is a change to both, and raises <see cref="Version"/>.
+/// The text a document's search snippets are excerpted from, and its outline: the heading above each part, so a result
+/// can link to the part of the page that matched (docs/spec/06-api.md#search). A snippet is excerpted from the first
+/// <see cref="SourceLength"/> characters of a document's searchable text, which is built by <see cref="SearchTexts"/> in one
+/// pass. The indexer keeps the result with the search document; a document without a kept text is read in process instead.
 /// </summary>
 public static class SearchSections
 {
@@ -21,7 +19,7 @@ public static class SearchSections
     /// <summary>How much of the text before a match is looked for with it when its whole fragment isn't found.</summary>
     private const int Context = 40;
 
-    /// <summary>How much of a document's searchable text a snippet is excerpted from, in characters (<c>SearchSql.SnippetSourceLength</c>).</summary>
+    /// <summary>How much of a document's searchable text a snippet is excerpted from, in characters.</summary>
     public const int SourceLength = 20_000;
 
     /// <summary>How much of a heading's text a section names, in characters; an anchor longer than that is left out (cut, it would lead nowhere).</summary>
@@ -38,35 +36,83 @@ public static class SearchSections
     /// change needs the search documents built again as well (a migration that forgets <c>search.fts</c>; SQLite's
     /// <c>SearchText.Version</c>), or snippets are worked out from the documents from then on.
     /// </summary>
-    private const string Version = "1";
+    private const string Version = "2";
 
     /// <summary>
-    /// What a kept text was made by: this version, and each type's searchable fields. A reader uses one only with its own stamp,
-    /// so a field that isn't searched any more (it was given a visibility, say) isn't excerpted from a text made before.
+    /// What a kept text was made by: this version, and each type's searchable fields and how they reach them. A reader uses
+    /// one only with its own stamp, so a field that isn't searched any more (it was given a visibility, say) isn't excerpted
+    /// from a text made before; and the search indexer rebuilds when the stamp changes.
     /// </summary>
-    public static string Stamp(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    public static string Stamp(SearchRules rules)
     {
-        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(rules);
         var made = new StringBuilder(Version);
-        foreach (var (type, list) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
+        var seen = new Dictionary<SearchRuleSet, int>();
+        var ids = 0;
+        foreach (var (type, root) in rules.EntryTypes.OrderBy(f => f.Key, StringComparer.Ordinal))
         {
             made.Append('\n').Append(type);
-            foreach (var field in list)
-            {
-                made.Append(' ').Append(field.PathSignature()).Append(field.RichText ? "*" : "");
-            }
+            Write(root);
         }
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(made.ToString())))[..16];
+
+        void Write(SearchRuleSet set)
+        {
+            if (seen.TryGetValue(set, out var id))
+            {
+                made.Append(" @").Append(id);
+                return;
+            }
+            seen[set] = ++ids;
+            made.Append(" {");
+            foreach (var rule in set.Rules)
+            {
+                if (rule.Field is { } field)
+                {
+                    made.Append(' ').Append(field.Key).Append(field.RichText ? "*" : "");
+                }
+                if (rule.Child is { } child && rules.Targets(child).Any(t => t.HasSearchable))
+                {
+                    made.Append(" [").Append(child.Key).Append(':').Append(child.Kind);
+                    if (child.Object is not null)
+                    {
+                        made.Append(' ').Append(child.Object);
+                    }
+                    if (child.Components is not null)
+                    {
+                        made.Append(' ').AppendJoin(',', child.Components);
+                    }
+                    made.Append(']');
+                    foreach (var target in rules.Targets(child).Where(t => t.HasSearchable))
+                    {
+                        Write(target);
+                    }
+                }
+            }
+            made.Append(" }");
+        }
     }
+
+    /// <summary>Compatibility overload for top-level fields only.</summary>
+    public static string Stamp(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => Stamp(SearchRules.FromFields(fields));
 
     /// <summary>The text of a stored document that its snippets are excerpted from: its title when its searchable fields are empty.</summary>
     /// <param name="documentJson">The stored document, with at least <c>sys</c> and the searchable fields.</param>
-    /// <param name="fields">The searchable fields of the document's type, in order.</param>
-    public static SnippetSource SourceOf(string documentJson, IReadOnlyList<SearchField> fields)
+    /// <param name="fields">The search rules of the schema.</param>
+    /// <param name="type">The document's entry type.</param>
+    public static SnippetSource SourceOf(string documentJson, SearchRules fields, string type)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        using var document = JsonDocument.Parse(documentJson, Stored);
-        return SourceOf(document.RootElement, fields);
+        try
+        {
+            var document = JsonNode.Parse(documentJson, documentOptions: Stored) as JsonObject ?? new JsonObject();
+            return SearchTexts.Collect(document, fields, type).Source;
+        }
+        catch (JsonException)
+        {
+            // Deeper than Aronia writes one: no text rather than a failed search.
+            return new SnippetSource("", []);
+        }
     }
 
     /// <summary>
@@ -130,258 +176,6 @@ public static class SearchSections
         return section;
     }
 
-    /// <inheritdoc cref="SourceOf(string, IReadOnlyList{SearchField})"/>
-    /// <remarks>
-    /// Read without building the document into nodes: it can be megabytes of rich text. Text blocks are the nodes with a text
-    /// node among their children, in the order Postgres' <c>$.**</c> visits them (document order, an object's keys as jsonb orders them).
-    /// </remarks>
-    private static SnippetSource SourceOf(JsonElement document, IReadOnlyList<SearchField> fields)
-    {
-        var values = Property(document, "fields") is { ValueKind: JsonValueKind.Object } v ? v : (JsonElement?)null;
-        var text = new StringBuilder();
-        var outline = new List<SnippetMark>();
-        var found = new List<(int Top, string Text)>();
-        var any = false;
-        // Parts are joined by a space, empty ones too, as concat_ws and string_agg join them.
-        void Append(string part)
-        {
-            if (any)
-            {
-                text.Append(' ');
-            }
-            any = true;
-            text.Append(part);
-        }
-        // What follows here is under this heading, or under none.
-        void Mark(SnippetSection? section)
-        {
-            if ((outline.Count == 0 ? null : outline[^1].Section) != section)
-            {
-                outline.Add(new SnippetMark(text.Length + (any ? 1 : 0), section));
-            }
-        }
-        void Rich(JsonElement? value, string fieldKey, SnippetSection? inherited)
-        {
-            found.Clear();
-            var room = Enough - text.Length;
-            Walk(value, -1, depth: 0, found, ref room);
-            using var headings = Headings(fieldKey, value).GetEnumerator();
-            var more = headings.MoveNext();
-            var under = inherited;
-            foreach (var (top, block) in found)
-            {
-                for (; more && headings.Current.Top <= top; more = headings.MoveNext())
-                {
-                    under = headings.Current.Section;
-                }
-                Mark(under);
-                Append(block);
-            }
-        }
-        foreach (var field in fields)
-        {
-            if (text.Length >= Enough)
-            {
-                // The rest is past what is excerpted from.
-                break;
-            }
-            if (!field.Nested)
-            {
-                var value = values is { } set ? Property(set, field.Key) : null;
-                Mark(null);
-                if (!field.RichText)
-                {
-                    if (value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
-                    {
-                        Append(Clean(plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain)));
-                    }
-                    continue;
-                }
-                Rich(value, field.Key, inherited: null);
-                continue;
-            }
-            if (values is not { } nested)
-            {
-                continue;
-            }
-            foreach (var (match, context) in Resolve(nested, field))
-            {
-                if (!field.RichText)
-                {
-                    if (match is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
-                    {
-                        Mark(context);
-                        Append(Clean(plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain)));
-                    }
-                }
-                else if (match is { ValueKind: JsonValueKind.Object } doc)
-                {
-                    Rich(doc, field.Key, context);
-                }
-            }
-        }
-        if (text.Length == 0)
-        {
-            // The title is under no heading.
-            outline.Clear();
-            text.Append(Clean(StringOf(Property(document, "sys") is { ValueKind: JsonValueKind.Object } sys ? Property(sys, "title") : null) ?? ""));
-        }
-        // Only the first SourceLength characters are excerpted from (counted as Postgres counts them, by code point).
-        var length = text.Length;
-        for (int i = 0, points = 0; i < text.Length; i++, points++)
-        {
-            if (points == SourceLength)
-            {
-                length = i;
-                break;
-            }
-            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-            {
-                i++;
-            }
-        }
-        text.Length = length;
-        outline.RemoveAll(m => m.Start >= length);
-        return new SnippetSource(text.ToString(), outline);
-    }
-
-    /// <summary>
-    /// The values a nested search field has in a document's fields, each with the heading it is under when its path goes
-    /// through a rich-text component (the nearest heading above that component node, or the one above that).
-    /// </summary>
-    private static List<(JsonElement? Value, SnippetSection? Context)> Resolve(JsonElement fields, SearchField field)
-    {
-        var results = new List<(JsonElement?, SnippetSection?)>();
-        WalkPath(fields, field.Path!, 0, null, lastKey: null, results);
-        return results;
-
-        void WalkPath(JsonElement node, IReadOnlyList<SearchStep> path, int index, SnippetSection? context, string? lastKey, List<(JsonElement?, SnippetSection?)> foundIn)
-        {
-            var step = path[index];
-            var last = index == path.Count - 1;
-            switch (step.Kind)
-            {
-                case SearchStepKind.Key:
-                    if (node.ValueKind == JsonValueKind.Object && step.Key is { } key && node.TryGetProperty(key, out var value))
-                    {
-                        if (last)
-                        {
-                            foundIn.Add((value, context));
-                        }
-                        else
-                        {
-                            WalkPath(value, path, index + 1, context, key, foundIn);
-                        }
-                    }
-                    break;
-                case SearchStepKind.Items:
-                    if (node.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var item in node.EnumerateArray())
-                        {
-                            WalkPath(item, path, index + 1, context, lastKey, foundIn);
-                        }
-                    }
-                    break;
-                case SearchStepKind.ObjectFields:
-                    if (node.ValueKind == JsonValueKind.Object && Property(node, "fields") is { ValueKind: JsonValueKind.Object } objectFields)
-                    {
-                        WalkPath(objectFields, path, index + 1, context, lastKey, foundIn);
-                    }
-                    break;
-                case SearchStepKind.Component:
-                    if (node.ValueKind == JsonValueKind.Object && !IsShared(node) && StringOf(Property(node, "type")) == step.Key
-                        && Property(node, "fields") is { ValueKind: JsonValueKind.Object } componentFields)
-                    {
-                        WalkPath(componentFields, path, index + 1, context, lastKey, foundIn);
-                    }
-                    break;
-                case SearchStepKind.RichTextComponent:
-                    if (node.ValueKind == JsonValueKind.Object && Property(node, "content") is { ValueKind: JsonValueKind.Array } content)
-                    {
-                        var headings = Headings(lastKey ?? field.Key, node).ToList();
-                        var position = -1;
-                        foreach (var item in content.EnumerateArray())
-                        {
-                            position++;
-                            if (item.ValueKind != JsonValueKind.Object || StringOf(Property(item, "type")) != "component"
-                                || Property(item, "attrs") is not { ValueKind: JsonValueKind.Object } attrs
-                                || IsShared(attrs) || StringOf(Property(attrs, "componentType")) != step.Key
-                                || Property(attrs, "fields") is not { ValueKind: JsonValueKind.Object } attrsFields)
-                            {
-                                continue;
-                            }
-                            var section = context;
-                            foreach (var heading in headings)
-                            {
-                                if (heading.Top <= position)
-                                {
-                                    section = heading.Section;
-                                }
-                                else
-                                {
-                                    break;
-                                }
-                            }
-                            WalkPath(attrsFields, path, index + 1, section, lastKey, foundIn);
-                        }
-                    }
-                    break;
-            }
-        }
-    }
-
-    private static bool IsShared(JsonElement item) =>
-        Property(item, "ref") is not null || (Property(item, "sys") is { ValueKind: JsonValueKind.Object } sys && Property(sys, "ref") is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) });
-
-    /// <summary>The top-level headings of a rich text field's document, with where in its <c>content</c> each is.</summary>
-    private static IEnumerable<(int Top, SnippetSection Section)> Headings(string field, JsonElement? document)
-    {
-        if (document is not { ValueKind: JsonValueKind.Object } doc || Property(doc, "content") is not { ValueKind: JsonValueKind.Array } content)
-        {
-            yield break;
-        }
-        var (top, index) = (-1, -1);
-        foreach (var node in content.EnumerateArray())
-        {
-            top++;
-            if (node.ValueKind != JsonValueKind.Object || StringOf(Property(node, "type")) != "heading")
-            {
-                continue;
-            }
-            index++;
-            var text = new StringBuilder();
-            if (Property(node, "content") is { ValueKind: JsonValueKind.Array } inline)
-            {
-                foreach (var n in inline.EnumerateArray())
-                {
-                    if (text.Length > HeadingLength)
-                    {
-                        break;
-                    }
-                    if (n.ValueKind == JsonValueKind.Object)
-                    {
-                        text.Append(StringOf(Property(n, "text")));
-                    }
-                }
-            }
-            if (text.Length > HeadingLength)
-            {
-                text.Length = char.IsHighSurrogate(text[HeadingLength - 1]) ? HeadingLength - 1 : HeadingLength;
-            }
-            var attrs = Property(node, "attrs") is { ValueKind: JsonValueKind.Object } a ? a : (JsonElement?)null;
-            yield return (top, new SnippetSection(field, index, text.ToString(),
-                attrs is { } la && Property(la, "level") is { ValueKind: JsonValueKind.Number } level && level.TryGetInt32(out var l) ? l : 1,
-                attrs is { } ia && Property(ia, "id") is { ValueKind: JsonValueKind.String } id && id.GetString() is { Length: > 0 and <= HeadingLength } anchor ? anchor : null));
-        }
-    }
-
-    /// <summary>
-    /// How much of the text is built before the rest is left out: <see cref="SourceLength"/> code points are at most twice as
-    /// many characters, and what is cut at that length is the same with or without what comes after it.
-    /// </summary>
-    private const int Enough = 2 * SourceLength + 2;
-
     /// <summary>
     /// The text with each tag as a space, and how much shorter it is after each of them. The tags are the parser's, in order,
     /// so each is the next place its text is found.
@@ -410,135 +204,6 @@ public static class SearchSections
         text.Append(source, at, source.Length - at);
         return (text.ToString(), removed);
     }
-
-    /// <summary>A JSON value as Postgres's <c>-&gt;&gt;</c> reads it: a string as itself, null as null, anything else as its JSON text.</summary>
-    private static string? StringOf(JsonElement? node) => node switch
-    {
-        null => null,
-        { ValueKind: JsonValueKind.String } value => value.GetString(),
-        { ValueKind: JsonValueKind.Null } => null,
-        { } value => JsonText(value),
-    };
-
-    /// <summary>A value's JSON text as <see cref="JsonNode.ToJsonString"/> writes it (rare here: a value that should be a string isn't).</summary>
-    private static string JsonText(JsonElement value) => JsonNode.Parse(value.GetRawText(), documentOptions: Stored)!.ToJsonString();
-
-    /// <summary>A property of an object, as <see cref="JsonObject"/>'s indexer finds it; null when it has none.</summary>
-    private static JsonElement? Property(JsonElement obj, string name) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) ? value : null;
-
-    /// <summary>Whether a node's children hold a text node.</summary>
-    private static bool HasText(JsonElement children)
-    {
-        foreach (var child in children.EnumerateArray())
-        {
-            if (IsText(child))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>Whether the node is a text node: <c>type</c> the string <c>"text"</c> (what jsonpath's <c>@.type == "text"</c> matches).</summary>
-    private static bool IsText(JsonElement node) =>
-        node.ValueKind == JsonValueKind.Object && node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.ValueEquals("text");
-
-    /// <summary>The text without the characters storage marks matches with (removed before excerpting).</summary>
-    private static string Clean(string value) => value.Replace(SearchSnippets.Start.ToString(), "", StringComparison.Ordinal).Replace(SearchSnippets.Stop.ToString(), "", StringComparison.Ordinal);
-
-    /// <summary>A depth below any top-level node.</summary>
-    private const int Deep = 3;
-
-    /// <param name="node">A node of the rich text document.</param>
-    /// <param name="top">The top-level node (an index into the document's <c>content</c>) the node is in; -1 for the document.</param>
-    /// <param name="depth">0 for the document, 1 for its <c>content</c> array, 2 for a top-level node.</param>
-    /// <param name="room">How many more characters are wanted (each block counts one more, for the space after it); the walk stops when none are.</param>
-    private static void Walk(JsonElement? node, int top, int depth, List<(int Top, string Text)> found, ref int room)
-    {
-        if (room <= 0 || node is not { } element)
-        {
-            return;
-        }
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.Object:
-                if (Property(element, "content") is { ValueKind: JsonValueKind.Array } children && HasText(children))
-                {
-                    StringBuilder? block = null;
-                    foreach (var child in children.EnumerateArray())
-                    {
-                        // A type that isn't a string is never "text" or "hardBreak" (its JSON text isn't either).
-                        if (Property(child, "type") is { ValueKind: JsonValueKind.String } type)
-                        {
-                            if (type.ValueEquals("text"))
-                            {
-                                if (StringOf(Property(child, "text")) is { } text)
-                                {
-                                    (block ??= new StringBuilder()).Append(text);
-                                }
-                            }
-                            else if (type.ValueEquals("hardBreak"))
-                            {
-                                (block ??= new StringBuilder()).Append(' ');
-                            }
-                        }
-                    }
-                    if (block is not null)
-                    {
-                        var cleaned = Clean(block.ToString());
-                        found.Add((top, cleaned));
-                        room -= cleaned.Length + 1;
-                    }
-                }
-                foreach (var property in InJsonbOrder(element))
-                {
-                    if (room <= 0)
-                    {
-                        return;
-                    }
-                    // Only the document's content array holds the top-level nodes.
-                    Walk(property.Value, top, depth == 0 ? (property.NameEquals("content") ? 1 : Deep) : depth + 1, found, ref room);
-                }
-                break;
-            case JsonValueKind.Array:
-                var i = 0;
-                foreach (var item in element.EnumerateArray())
-                {
-                    if (room <= 0)
-                    {
-                        return;
-                    }
-                    Walk(item, depth == 1 ? i : top, depth + 1, found, ref room);
-                    i++;
-                }
-                break;
-        }
-    }
-
-    /// <summary>
-    /// An object's properties in the order jsonb keeps them (shorter keys first, then by their characters), as Postgres's
-    /// <c>$.**</c> visits them. Text from jsonb has them in that order already, so they are sorted only when they aren't.
-    /// </summary>
-    private static IEnumerable<JsonProperty> InJsonbOrder(JsonElement obj)
-    {
-        string? previous = null;
-        var ordered = true;
-        foreach (var property in obj.EnumerateObject())
-        {
-            var name = property.Name;
-            if (previous is not null && JsonbOrder(previous, name) > 0)
-            {
-                ordered = false;
-                break;
-            }
-            previous = name;
-        }
-        return ordered ? obj.EnumerateObject() : obj.EnumerateObject().OrderBy(p => Encoding.UTF8.GetByteCount(p.Name)).ThenBy(p => p.Name, StringComparer.Ordinal);
-    }
-
-    private static int JsonbOrder(string a, string b) =>
-        Encoding.UTF8.GetByteCount(a).CompareTo(Encoding.UTF8.GetByteCount(b)) is var c and not 0 ? c : StringComparer.Ordinal.Compare(a, b);
 }
 
 /// <summary>The text a document's search snippets are excerpted from, and its outline (<see cref="SearchSections"/>).</summary>

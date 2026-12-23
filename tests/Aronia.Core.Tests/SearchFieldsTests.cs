@@ -49,7 +49,7 @@ public sealed class SearchFieldsTests
     }
 
     [Fact]
-    public void Searchable_fields_inside_components_and_objects_are_collected_with_their_paths_and_weights()
+    public void Searchable_fields_inside_components_and_objects_are_rules_keyed_by_type_and_field()
     {
         var withInner = Schema("""
             { "key": "title", "kind": "text", "searchable": "B" },
@@ -57,31 +57,35 @@ public sealed class SearchFieldsTests
             { "key": "body", "kind": "richText", "searchable": "C" }
             """, Type("inner", "component", Field("deep", "richText", "\"searchable\": \"D\"")));
 
-        var fields = QueryEngine.SearchFields(withInner)["article"];
-        Assert.Equal(
-            ["title", "deep", "body", "title", "deep", "body", "title", "deep", "body", "label", "note", "label", "note", "title", "deep", "body"],
-            fields.Select(f => f.Key));
-        Assert.Equal(["B", "D", "C", "B", "D", "C", "B", "D", "C", "B", "C", "B", "C", "B", "D", "C"], fields.Select(f => f.Weight));
-        Assert.All(fields, f => Assert.True(f.Nested));
-        // Two occurrences of the same field key in different places have different paths and a stamp that tells them apart.
-        Assert.NotEqual(fields[0].PathSignature(), fields[3].PathSignature());
-        Assert.NotEqual(fields[1].PathSignature(), fields[4].PathSignature());
-        Assert.Equal(16, fields.Select(f => f.PathSignature()).Distinct().Count());
-        // Nested plain text and rich text are told apart, and nested rich text is flagged.
-        Assert.True(fields[2].RichText);
-        Assert.False(fields[9].RichText);
+        var rules = QueryEngine.SearchFields(withInner);
+        var article = rules.EntryType("article")!;
+        // Rules follow the type's fields, not the combinations of component types a path could take.
+        Assert.Equal(["section", "blocks", "rich", "thing", "things", "personalCard"], article.Rules.Select(r => r.Key));
+        Assert.Empty(article.Fields);
+        Assert.Equal(SearchChildKind.Component, article.Rules[0].Child!.Kind);
+        Assert.Equal(SearchChildKind.Components, article.Rules[1].Child!.Kind);
+        Assert.Equal(SearchChildKind.RichText, article.Rules[2].Child!.Kind);
+        Assert.Equal(SearchChildKind.Object, article.Rules[3].Child!.Kind);
+        Assert.Equal(SearchChildKind.Objects, article.Rules[4].Child!.Kind);
+        Assert.Equal(["title", "body"], rules.Components["card"].Fields.Select(f => f.Key));
+        Assert.Equal(["B", "C"], rules.Components["card"].Fields.Select(f => f.Weight));
+        Assert.True(rules.Components["card"].Fields[1].RichText);
+        Assert.Equal(["deep"], rules.Components["inner"].Fields.Select(f => f.Key));
+        Assert.Equal(["label", "note"], rules.Objects["Thing"].Fields.Select(f => f.Key));
+        Assert.True(rules.Components["card"].HasSearchable);
+        Assert.True(rules.HasRichText("article"));
+
         // Personal data is included by default and left out for a reader that withholds it, at any depth.
-        Assert.Contains(fields, f => f.Key == "note");
-        var withheld = QueryEngine.SearchFields(withInner, personal: false)["article"];
-        Assert.DoesNotContain(withheld, f => f.Key == "note");
-        // Nothing under a personal-data field is indexed for a reader that withholds it.
-        Assert.DoesNotContain(withheld, f => f.PathSignature().StartsWith("k:personalCard/", StringComparison.Ordinal));
+        Assert.Contains(rules.Objects["Thing"].Fields, f => f.Key == "note");
+        var withheld = QueryEngine.SearchFields(withInner, personal: false);
+        Assert.DoesNotContain(withheld.Objects["Thing"].Fields, f => f.Key == "note");
+        Assert.DoesNotContain(withheld.EntryType("article")!.Rules, r => r.Key == "personalCard");
     }
 
     [Fact]
     public void A_nested_field_inherits_visibility_permission_and_personal_rules_from_above()
     {
-        var manifest = JsonNode.Parse($$"""
+        var manifest = JsonNode.Parse("""
             {
               "formatVersion": 1, "hash": "sha256:test",
               "sites": [ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" } ],
@@ -118,21 +122,76 @@ public sealed class SearchFieldsTests
             }
             """)!.AsObject();
         var schema = ContentSchema.Parse(manifest.ToJsonString());
-        var fields = QueryEngine.SearchFields(schema)["article"];
-        // The visible component: its own field, the nested component below it, its personal field, and the personal branch.
-        Assert.Equal(["shown", "deep", "personalField", "deep", "shown", "deep", "personalField", "deep"], fields.Select(f => f.Key));
-        // A hidden parent takes everything below it out, and a hidden or gated field takes its own branch out.
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:hidden/", StringComparison.Ordinal));
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:gated/", StringComparison.Ordinal));
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:visible/k:outer/c:outer/k:hiddenField", StringComparison.Ordinal));
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:visible/k:outer/c:outer/k:hiddenBranch", StringComparison.Ordinal));
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:visible/k:outer/c:outer/k:gatedField", StringComparison.Ordinal));
-        Assert.DoesNotContain(fields, f => f.PathSignature().StartsWith("k:visible/k:outer/c:outer/k:gatedBranch", StringComparison.Ordinal));
+        var rules = QueryEngine.SearchFields(schema);
+        var article = rules.EntryType("article")!;
+        // A hidden or gated parent takes its branch out; the visible and personal branches remain.
+        Assert.Equal(["visible", "personalParent"], article.Rules.Select(r => r.Key));
+        var outer = rules.Components["outer"];
+        Assert.Equal(["shown", "nested", "personalField", "personalBranch"], outer.Rules.Select(r => r.Key));
+        // A hidden, gated or personal field takes its own branch out.
+        Assert.Equal(["shown", "personalField"], rules.Components["outer"].Rules.Where(r => r.Field is not null).Select(r => r.Key));
+        Assert.Equal(["deep"], rules.Components["inner"].Fields.Select(f => f.Key));
 
-        var withheld = QueryEngine.SearchFields(schema, personal: false)["article"];
-        Assert.Equal(["shown", "deep"], withheld.Select(f => f.Key));
-        Assert.DoesNotContain(withheld, f => f.PathSignature().StartsWith("k:personalParent/", StringComparison.Ordinal));
-        Assert.DoesNotContain(withheld, f => f.PathSignature().Contains("personalField", StringComparison.Ordinal));
-        Assert.DoesNotContain(withheld, f => f.PathSignature().Contains("personalBranch", StringComparison.Ordinal));
+        var withheld = QueryEngine.SearchFields(schema, personal: false);
+        Assert.Equal(["visible"], withheld.EntryType("article")!.Rules.Select(r => r.Key));
+        Assert.Equal(["shown", "nested"], withheld.Components["outer"].Rules.Select(r => r.Key));
+        Assert.DoesNotContain("personalField", withheld.Components["outer"].Fields.Select(f => f.Key));
+        Assert.DoesNotContain("personalBranch", withheld.Components["outer"].Rules.Select(r => r.Key));
+        Assert.Equal(["deep"], withheld.Components["inner"].Fields.Select(f => f.Key));
+    }
+
+    [Fact]
+    public void A_document_with_recursive_containers_is_read_in_one_pass_not_by_path()
+    {
+        // Twenty leaf types and four container types that can each hold the next (and any leaf): the old path walk
+        // built a path for every combination; the rules have one field rule per type and extraction touches each node once.
+        var types = new JsonObject[4];
+        for (var i = 0; i < 4; i++)
+        {
+            var components = new JsonArray();
+            for (var leaf = 0; leaf < 20; leaf++)
+            {
+                components.Add("leaf" + leaf);
+            }
+            for (var next = i; next < 4; next++)
+            {
+                components.Add("box" + next);
+            }
+            types[i] = Type("box" + i, "component", Field("value", "component", $"\"components\": {components.ToJsonString()}, \"nullable\": true"));
+        }
+        var leaves = Enumerable.Range(0, 20).Select(i => Type("leaf" + i, "component", Field("text", "text", "\"searchable\": \"" + (char)('A' + (i % 4)) + "\""))).ToArray();
+        var article = Type("article", "page", Field("slug", "slug", "\"required\": true, \"builtIn\": true"), Field("heading", "text", "\"required\": true"),
+            Field("box", "component", "\"components\": [\"box0\"], \"nullable\": true"));
+        var manifest = new JsonObject
+        {
+            ["formatVersion"] = 1, ["hash"] = "sha256:test",
+            ["sites"] = new JsonArray(new JsonObject { ["id"] = "main", ["locales"] = new JsonArray("en"), ["defaultLocale"] = "en", ["urlStrategy"] = "singleLocale" }),
+            ["types"] = new JsonArray([article, .. types, .. leaves]),
+        };
+        var rules = QueryEngine.SearchFields(ContentSchema.Parse(manifest.ToJsonString()));
+        Assert.Single(rules.EntryType("article")!.Rules);
+        Assert.Equal(4, rules.Components.Count(k => k.Key.StartsWith("box", StringComparison.Ordinal)));
+        Assert.Equal(20, rules.Components.Count(k => k.Key.StartsWith("leaf", StringComparison.Ordinal)));
+        // Four component levels (three boxes and a leaf) hold the leaf's text; it is read once.
+        JsonObject nested = new() { ["key"] = "l", ["type"] = "leaf7", ["fields"] = new JsonObject { ["text"] = "Needle in the boxes" } };
+        for (var i = 2; i >= 0; i--)
+        {
+            nested = new JsonObject { ["key"] = "b" + i, ["type"] = "box" + i, ["fields"] = new JsonObject { ["value"] = nested } };
+        }
+        var document = new JsonObject
+        {
+            ["sys"] = new JsonObject { ["title"] = "Many boxes" },
+            ["fields"] = new JsonObject { ["box"] = nested },
+        };
+        var text = SearchTexts.Collect(document, rules, "article");
+        Assert.Equal("Needle in the boxes", Assert.Single(text.Parts).Text);
+        Assert.Equal("Needle in the boxes", text.WeightedText("D"));
+        // A fifth component level is refused by the document rules: the leaf is not read.
+        var deep = document.DeepClone().AsObject();
+        var holder = deep["fields"]!.AsObject();
+        var four = holder["box"]!;
+        var five = new JsonObject { ["key"] = "extra", ["type"] = "box0", ["fields"] = new JsonObject { ["value"] = four.DeepClone() } };
+        holder["box"] = five;
+        Assert.Empty(SearchTexts.Collect(deep, rules, "article").Parts);
     }
 }

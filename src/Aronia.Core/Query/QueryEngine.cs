@@ -1510,12 +1510,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>A hit's snippet as the Query API returns it, with the section its first match is in when it has one (<see cref="SearchSections"/>).</summary>
-    private static JsonObject SnippetOf(DocumentHit hit, string marked, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    private static JsonObject SnippetOf(DocumentHit hit, string marked, SearchRules fields)
     {
         var snippet = SearchSnippets.ToJson(marked);
-        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
+        if (fields.HasRichText(hit.Type))
         {
-            var source = hit.SnippetSource ?? SearchSections.SourceOf(hit.SnippetDocumentJson ?? hit.DocumentJson, searchable);
+            var source = hit.SnippetSource ?? SearchSections.SourceOf(hit.SnippetDocumentJson ?? hit.DocumentJson, fields, hit.Type);
             if (SearchSections.Find(source, snippet, hit.SnippetTags ?? []) is { } section)
             {
                 snippet["section"] = section;
@@ -1525,87 +1525,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>
-    /// Each entry type's search document fields: its own <c>[Searchable]</c> fields with their weights, and those of its
-    /// embedded components and plain objects at any depth (a shared component is not followed).
+    /// The search rules of each entry type: its own <c>[Searchable]</c> fields with their weights, and those of its
+    /// embedded components and plain objects at any depth (a shared component is not followed). The rules are keyed by
+    /// type and field, not by path, so a document is read once whatever combinations of components its type allows.
     /// </summary>
     /// <remarks>
     /// A field with a visibility is never indexed (M20-B), and nor is anything below one: a search can't find a public
-    /// entry by a hidden value. Nothing below a field that asks for a permission is indexed either, and neither is
-    /// personal data for an actor that withholds it, at any depth.
+    /// entry by a hidden value. An entry's own searchable field that asks for a permission is still indexed; below a field
+    /// that asks for one in a component or plain object nothing is. Personal data is left out for an actor that withholds it,
+    /// at any depth.
     /// </remarks>
     /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values.</param>
-    public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema, bool personal = true) =>
-        schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
-            t => (IReadOnlyList<SearchField>)SearchFieldsOf(schema, t, personal), StringComparer.Ordinal);
-
-    private static List<SearchField> SearchFieldsOf(ContentSchema schema, ContentTypeSchema type, bool personal)
-    {
-        var fields = new List<SearchField>();
-        Walk(schema, type, [], componentDepth: 0, topLevel: true, personal, fields);
-        return fields;
-    }
-
-    private static void Walk(ContentSchema schema, IFieldSet set, IReadOnlyList<SearchStep> path, int componentDepth, bool topLevel, bool personal, List<SearchField> found)
-    {
-        foreach (var field in set.Fields)
-        {
-            var fieldPath = new List<SearchStep>(path.Count + 1);
-            fieldPath.AddRange(path);
-            fieldPath.Add(new SearchStep(SearchStepKind.Key, field.Key));
-            if (field.Manifest.Searchable is { } weight)
-            {
-                var include = topLevel
-                    ? field.Visibility is null && (personal || !(set is ContentTypeSchema owner && owner.IsPersonal(field.Key)))
-                    : field.Kind is FieldKind.Text or FieldKind.Slug or FieldKind.RichText && field.Visibility is null && field.RequiredPermissions.Count == 0 && (personal || !field.PersonalData);
-                if (include)
-                {
-                    found.Add(new SearchField(field.Key, weight, field.Kind == FieldKind.RichText, topLevel ? null : fieldPath));
-                }
-            }
-            // What holds a field carries its rules down: nothing below one that is hidden, needs a permission, or is personal
-            // data (for a reader who withholds it) is indexed either.
-            if (field.Visibility is not null || field.RequiredPermissions.Count > 0 || (!personal && (field.PersonalData || (topLevel && set is ContentTypeSchema owner2 && owner2.IsPersonal(field.Key)))))
-            {
-                continue;
-            }
-            switch (field.Kind)
-            {
-                case FieldKind.Object when field.Object is { } obj:
-                    Walk(schema, obj, fieldPath, componentDepth, topLevel: false, personal, found);
-                    break;
-                case FieldKind.Objects when field.Object is { } items:
-                    Walk(schema, items, [.. fieldPath, new SearchStep(SearchStepKind.Items), new SearchStep(SearchStepKind.ObjectFields)], componentDepth, topLevel: false, personal, found);
-                    break;
-                case FieldKind.Component when componentDepth < ValueNormalizer.MaxComponentDepth:
-                    foreach (var typeKey in field.Components.Distinct(StringComparer.Ordinal))
-                    {
-                        if (schema.FindType(typeKey) is { IsComponent: true } component)
-                        {
-                            Walk(schema, component, [.. fieldPath, new SearchStep(SearchStepKind.Component, typeKey)], componentDepth + 1, topLevel: false, personal, found);
-                        }
-                    }
-                    break;
-                case FieldKind.Components when componentDepth < ValueNormalizer.MaxComponentDepth:
-                    foreach (var typeKey in field.Components.Distinct(StringComparer.Ordinal))
-                    {
-                        if (schema.FindType(typeKey) is { IsComponent: true } component)
-                        {
-                            Walk(schema, component, [.. fieldPath, new SearchStep(SearchStepKind.Items), new SearchStep(SearchStepKind.Component, typeKey)], componentDepth + 1, topLevel: false, personal, found);
-                        }
-                    }
-                    break;
-                case FieldKind.RichText when field.Components.Count > 0 && componentDepth < ValueNormalizer.MaxComponentDepth:
-                    foreach (var typeKey in field.Components.Distinct(StringComparer.Ordinal))
-                    {
-                        if (schema.FindType(typeKey) is { IsComponent: true } component)
-                        {
-                            Walk(schema, component, [.. fieldPath, new SearchStep(SearchStepKind.RichTextComponent, typeKey)], componentDepth + 1, topLevel: false, personal, found);
-                        }
-                    }
-                    break;
-            }
-        }
-    }
+    public static SearchRules SearchFields(ContentSchema schema, bool personal = true) => SearchRules.Build(schema, personal);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Batch

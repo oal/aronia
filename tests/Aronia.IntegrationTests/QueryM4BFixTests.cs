@@ -140,6 +140,30 @@ public sealed class QueryM4BFixTests
     }
 
     [Fact]
+    public async Task A_change_of_the_search_rules_stamp_builds_the_search_documents_again()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("riding", "Riding bikes", author));
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        var fields = QueryEngine.SearchFields(schema);
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(await store.RebuildSearchIfConfigurationChangedAsync(fields, now, TestContext.Current.CancellationToken));
+        Assert.False(await store.RebuildSearchIfConfigurationChangedAsync(fields, now, TestContext.Current.CancellationToken));
+        // One deploy adding a searchable field changes the stamp; an older host may have left the old stamp behind.
+        var changed = fields.WithoutField("article", "summary");
+        Assert.True(await store.RebuildSearchIfConfigurationChangedAsync(changed, now, TestContext.Current.CancellationToken));
+        Assert.False(await store.RebuildSearchIfConfigurationChangedAsync(changed, now, TestContext.Current.CancellationToken));
+        // A fingerprint an older Aronia wrote (locales only, no rules stamp) is rebuilt too.
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.system_keys SET value = (SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), ''), 'UTF8') FROM aronia.locales) WHERE name = 'search.fts'",
+            "UPDATE system_keys SET value = CAST((SELECT group_concat(x, ',') FROM (SELECT code || '=' || fts_config AS x FROM locales ORDER BY code)) AS BLOB) WHERE name = 'search.fts'"));
+        Assert.True(await store.RebuildSearchIfConfigurationChangedAsync(fields, now, TestContext.Current.CancellationToken));
+        Assert.False(await store.RebuildSearchIfConfigurationChangedAsync(fields, now, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task A_listing_over_a_fallback_chain_finds_a_type_whose_key_contains_type()
     {
         await using var host = await Hosts.StartAsync();

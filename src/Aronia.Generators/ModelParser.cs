@@ -1181,7 +1181,7 @@ internal static class ModelParser
                     if (!indexable || context.ObjectPath.Any() || context.InComponent)
                     {
                         diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, sorting ? "Sortable" : "Filterable",
-                            context.InComponent || context.ObjectPath.Any() ? $"a {kind} field inside a component or object" : $"a {kind} field has no index"));
+                            context.InComponent || context.ObjectPath.Any() ? $"a {kind} field inside a component or object has no index" : $"a {kind} field has no index"));
                     }
                     filterable |= !sorting;
                     sortable |= sorting;

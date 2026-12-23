@@ -318,77 +318,6 @@ public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, I
 public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total);
 
 /// <summary>
-/// A field of an entry's search document: its key, its weight (<c>A</c>–<c>D</c>), whether it is rich text (its text nodes
-/// are indexed), and, when it is inside a component or plain object, the path from the entry's fields to its value.
-/// </summary>
-public sealed record SearchField(string Key, string Weight, bool RichText, IReadOnlyList<SearchStep>? Path = null)
-{
-    /// <summary>Whether the field is inside a component or plain object, reached by <see cref="Path"/>.</summary>
-    public bool Nested => Path is { Count: > 0 };
-
-    /// <summary>The entry field the value is under: the field itself when it isn't nested.</summary>
-    public string RootKey => Nested && Path![0] is { Kind: SearchStepKind.Key, Key: { } key } ? key : Key;
-
-    /// <summary>A stable name for the path, for the stamp a kept snippet text carries (<see cref="SearchSections.Stamp"/>).</summary>
-    public string PathSignature()
-    {
-        if (!Nested)
-        {
-            return Key;
-        }
-        var text = new System.Text.StringBuilder();
-        foreach (var step in Path!)
-        {
-            if (text.Length > 0)
-            {
-                text.Append('/');
-            }
-            switch (step.Kind)
-            {
-                case SearchStepKind.Key:
-                    text.Append("k:").Append(step.Key);
-                    break;
-                case SearchStepKind.Items:
-                    text.Append('i');
-                    break;
-                case SearchStepKind.ObjectFields:
-                    text.Append('f');
-                    break;
-                case SearchStepKind.Component:
-                    text.Append("c:").Append(step.Key);
-                    break;
-                case SearchStepKind.RichTextComponent:
-                    text.Append("r:").Append(step.Key);
-                    break;
-            }
-        }
-        return text.ToString();
-    }
-}
-
-/// <summary>A step from an entry's fields to a searchable field's value: a key, an array's items, or a component's or plain object's fields.</summary>
-public enum SearchStepKind
-{
-    /// <summary>An object's property <see cref="SearchStep.Key"/>.</summary>
-    Key,
-
-    /// <summary>Each item of an array.</summary>
-    Items,
-
-    /// <summary>The <c>fields</c> object of an item in a list of plain objects.</summary>
-    ObjectFields,
-
-    /// <summary>An embedded component of type <see cref="SearchStep.Key"/> (in a component field or list), then its <c>fields</c>.</summary>
-    Component,
-
-    /// <summary>An embedded component of type <see cref="SearchStep.Key"/> in a rich-text document's top-level content, then its <c>fields</c>.</summary>
-    RichTextComponent,
-}
-
-/// <summary>A step in a <see cref="SearchField"/>'s path.</summary>
-public readonly record struct SearchStep(SearchStepKind Kind, string? Key = null);
-
-/// <summary>
 /// A full-text search as storage runs it: the documents of a site (site-scoped and shared) in one locale whose search
 /// document matches <see cref="Text"/> (web-search syntax: words, "phrases", or, -word), ranked, paged by keyset on
 /// (rank, id). Published documents are matched through <c>search_documents</c>; a stack's drafted documents get their
@@ -402,7 +331,7 @@ public sealed record SearchQuery(
     string Text,
     IReadOnlyCollection<string>? Visibility,
     int Limit,
-    IReadOnlyDictionary<string, IReadOnlyList<SearchField>> Fields)
+    SearchRules Fields)
 {
     /// <summary>The rank (as text) and id of the last hit of the previous page.</summary>
     public KeysetPosition? After { get; init; }

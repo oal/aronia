@@ -12,50 +12,50 @@ namespace Aronia.Search.Vector;
 /// </summary>
 public static class DocumentText
 {
-    /// <summary>The document's paragraphs: the title first, then each searchable field's text in the model's order.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields)
+    /// <summary>
+    /// The version of what chunks are made of. Chunks and their embeddings are dropped and built again when it changes
+    /// (<see cref="VectorStore"/>), and it is part of a chunk's text hash.
+    /// </summary>
+    public const string Version = "2";
+
+    /// <summary>The document's paragraphs: the title first, then its searchable text in document order.</summary>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(rules);
+        var text = SearchTexts.Collect(document, rules, type);
         var paragraphs = new List<string>();
-        if ((string?)document["sys"]?["title"] is { Length: > 0 } title)
+        if (text.Title is { } title && title.Trim() is { Length: > 0 } trimmedTitle)
         {
-            paragraphs.Add(title.Trim());
+            paragraphs.Add(trimmedTitle);
         }
-        var values = document["fields"] as JsonObject;
-        foreach (var field in fields)
+        foreach (var part in text.Parts)
         {
-            // A nested field's occurrences together contribute no more than a snippet's source does.
-            var left = field.Nested ? SearchSections.SourceLength : int.MaxValue;
-            void Add(string text)
+            if (part.Text.Length == 0)
             {
-                if (left <= 0 || text.Length == 0)
-                {
-                    return;
-                }
-                var taken = SearchTexts.Truncate(text, left);
-                left -= taken.Length + 1;
-                paragraphs.Add(taken);
+                continue;
             }
-            foreach (var value in SearchTexts.Values(values, field))
+            if (part.RichText)
             {
-                if (field.RichText)
+                if (part.Text.Trim() is { Length: > 0 } block)
                 {
-                    foreach (var block in SearchTexts.Blocks(value))
-                    {
-                        Add(block.Trim());
-                    }
+                    paragraphs.Add(block);
                 }
-                else if (value is JsonValue v && v.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            }
+            else
+            {
+                foreach (var paragraph in part.Text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    foreach (var paragraph in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    {
-                        Add(paragraph);
-                    }
+                    paragraphs.Add(paragraph);
                 }
             }
         }
         return paragraphs;
     }
+
+    /// <summary>Compatibility for top-level searchable fields.</summary>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields) =>
+        Paragraphs(document, SearchRules.Of("document", [.. fields]), "document");
 
     /// <summary>The paragraphs as chunks of at most <paramref name="size"/> characters (about), at most <paramref name="max"/> of them.</summary>
     public static IReadOnlyList<string> Chunks(IReadOnlyList<string> paragraphs, int size, int overlap, int max)
