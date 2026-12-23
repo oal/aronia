@@ -34,6 +34,8 @@ export interface ExternalLinkAttrs {
   kind: "external";
   href: string;
   title?: string;
+  /** Open in a new tab (`target="_blank"` with `rel="noopener"`). Omitted when false. */
+  newTab?: boolean;
 }
 
 /**
@@ -52,6 +54,8 @@ export interface InternalLinkAttrs {
   query?: string;
   /** The target's URL with its query and anchor; absent from an older host's reads. */
   url?: string | null;
+  /** Open in a new tab (`target="_blank"` with `rel="noopener"`). Omitted when false. */
+  newTab?: boolean;
 }
 
 export interface LinkMark {

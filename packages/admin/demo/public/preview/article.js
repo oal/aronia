@@ -42,6 +42,10 @@
         el = document.createElement("a");
         var attrs = mark.attrs || {};
         el.href = attrs.kind === "external" && typeof attrs.href === "string" && /^(https?:|mailto:)/i.test(attrs.href) ? attrs.href : "#";
+        if (attrs.newTab === true) {
+          el.target = "_blank";
+          el.rel = "noopener";
+        }
       } else if (tag) {
         el = document.createElement(tag);
       } else {

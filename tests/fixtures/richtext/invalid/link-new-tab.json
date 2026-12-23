@@ -1,0 +1,31 @@
+{
+  "description": "A link's newTab is a boolean, never a string.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.com",
+                  "newTab": "yes"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0/content/0/marks/0/attrs/newTab"
+}

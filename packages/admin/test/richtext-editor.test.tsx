@@ -133,10 +133,11 @@ function editorOf(field: string): { dom: HTMLElement; editor: Editor } {
 }
 
 async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
-  renderAt(path, fake, languages ? { browserLanguages: languages } : {});
+  const rendered = renderAt(path, fake, languages ? { browserLanguages: languages } : {});
   await screen.findByRole("textbox", { name: /Heading/ });
   // The editor is its own chunk: the field shows the text read-only until it has loaded.
   await waitFor(() => expect(document.querySelectorAll(".rt .ProseMirror")).toHaveLength(2));
+  return rendered;
 }
 
 const toolbarOf = (name: RegExp) => screen.getByRole("toolbar", { name });
@@ -356,6 +357,46 @@ describe("the rich-text editor", () => {
     await waitFor(() => expect(screen.queryByTestId("rt-linkbar")).toBeNull());
     expect(editor.getJSON().content?.[0]?.content?.some((n) => (n.marks ?? []).length > 0) ?? false).toBe(false);
   });
+
+  it("sets and clears the new-tab choice in the link dialog", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
+    let dialog = await screen.findByTestId("link-dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /address/i }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Address/ }), { target: { value: "https://example.com/more" } });
+    const check = within(dialog).getByRole("checkbox", { name: "Open in a new tab" });
+    expect(check).toHaveProperty("checked", false);
+    fireEvent.click(check);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(1));
+    const linkAttrs = (n: number) => {
+      const body = (patches(fake)[n]!.body as { set: Fields }).set["note"] as { content: { content: { marks: { attrs: Json }[] }[] }[] };
+      return body.content[0]!.content[1]!.marks[0]!.attrs;
+    };
+    expect(linkAttrs(0)).toMatchObject({ kind: "external", href: "https://example.com/more", newTab: true });
+    act(() => editor.commands.setTextSelection(5));
+    expect(screen.getByTestId("rt-linkbar").textContent).toContain("Opens in a new tab");
+    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
+    dialog = await screen.findByTestId("link-dialog");
+    const again = within(dialog).getByRole("checkbox", { name: "Open in a new tab" });
+    expect(again).toHaveProperty("checked", true);
+    fireEvent.click(again);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(2));
+    const attrs = linkAttrs(1) as { [key: string]: Json };
+    expect(attrs["newTab"]).toBeUndefined();
+  });
+
 
   it("reads pasted Markdown into nodes (a directive becomes a component), and reduces it to what a field allows", async () => {
     const fake = host();

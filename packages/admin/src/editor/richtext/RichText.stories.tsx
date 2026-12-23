@@ -81,6 +81,6 @@ export const LinkDialogNew: Story = { args: states, render: () => <LinkOpen curr
 /** The link dialog over a link the cursor is in: change it or remove it. */
 export const LinkDialogEdit: Story = {
   args: states,
-  render: () => <LinkOpen current={{ kind: "external", href: "https://events.example.org/garden-talk" }} />,
+  render: () => <LinkOpen current={{ kind: "external", href: "https://events.example.org/garden-talk", newTab: true }} />,
   parameters: { fakeHost: formHost(nodeScratch) },
 };

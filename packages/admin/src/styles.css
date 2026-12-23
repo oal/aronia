@@ -2207,6 +2207,11 @@ table.list tbody tr:hover td {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
 }
+.new-tab-mark {
+  color: var(--text-3);
+  font-size: 0.8em;
+  vertical-align: super;
+}
 .reference .muted {
   font-size: var(--text-sm);
 }
@@ -4268,6 +4273,9 @@ img.ProseMirror-separator {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.rt-linkbar-note {
+  white-space: nowrap;
 }
 .rt-content {
   min-width: 0;

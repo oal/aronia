@@ -1380,13 +1380,16 @@ export interface ToMarkdownOptions<C extends ComponentLike = never> {
   internalLinks?: "url" | "ref";
   /** With `internalLinks: "ref"`: the key an entry's id has in a plan, so its links are written `aronia:$key` (undefined: `aronia:<id>`). */
   keyOf?: (id: string) => string | undefined;
+  /** Receives each kind of thing Markdown couldn't write and dropped (`newTab`). */
+  warnings?: string[];
 }
 
 /**
  * Writes a document as Markdown (the subset `fromMarkdown` reads, so its output reads back as the same document).
- * What Markdown can't express is left out: underline, subscript and superscript marks (their text stays), heading
- * ids, table cell spans and alignment, a header row that isn't one, components a directive can't express (without a
- * `component` renderer), and links without a URL or with an unsafe one (their text stays).
+ * What Markdown can't express is left out: underline, subscript and superscript marks (their text stays), a link's
+ * `newTab`, heading ids, table cell spans and alignment, a header row that isn't one, components a directive can't
+ * express (without a `component` renderer), and links without a URL or with an unsafe one (their text stays). With
+ * `warnings`, each dropped `newTab` is named there.
  */
 export function toMarkdown<C extends ComponentLike = never>(doc: RichText<C> | MarkdownDocument, options: ToMarkdownOptions<C> = {}): string {
   const parts: string[] = [];
@@ -1566,6 +1569,9 @@ function inlineMd(nodes: readonly InlineNode[], options: ToMarkdownOptions<Compo
       flush();
       tokens.push({ kind: "text", text: "\\\n" });
       continue;
+    }
+    if (options.warnings !== undefined && !options.warnings.includes("newTab") && (node.marks ?? []).some((m) => m.type === "link" && m.attrs.newTab === true)) {
+      options.warnings.push("newTab");
     }
     const marks = expressible(node, options);
     const only = marks.length === 1 && marks[0]!.type === "link" ? linkTarget(marks[0] as LinkMark, options) : null;

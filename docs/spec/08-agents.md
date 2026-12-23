@@ -499,7 +499,8 @@ publish: true
   else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`,
   components as directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten
   only when what it says changed: another table separator, or a directive without the key its component has in that
-  place, is the same), inline otherwise, and JSON when Markdown can't say it. Values are written as a write takes
+  place, is the same), inline otherwise, and JSON when Markdown can't say it (so a link's `newTab` is kept as JSON,
+  not lost). Values are written as a write takes
   them: a link without the `url` the host computes, a shared component as its `sys.ref` (a `$key`) without the fields
   read with it. Fields at their default are left out unless the plan set them, and so are empty values inside them
   (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the plan's order. A step that

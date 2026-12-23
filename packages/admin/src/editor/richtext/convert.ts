@@ -83,7 +83,7 @@ function nodeOut(node: PMNode): JsonObject {
       out["marks"] = node.marks.map((mark) => {
         const m: JsonObject = { type: mark.type.name };
         const attrs: JsonObject = {};
-        for (const [k, v] of Object.entries(mark.attrs as { [key: string]: unknown })) if (v !== undefined) attrs[k] = v as JsonValue;
+        for (const [k, v] of Object.entries(mark.attrs as { [key: string]: unknown })) if (v !== undefined && !(k === "newTab" && v === false)) attrs[k] = v as JsonValue;
         if (Object.keys(attrs).length > 0) m["attrs"] = attrs;
         return m;
       });

@@ -5,7 +5,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElement, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Editor, getSchema } from "@tiptap/core";
+import { RichText as RichTextView, type RichTextProps } from "@aronia-cms/react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { RichText } from "@aronia-cms/richtext";
 import { describe, expect, it } from "vitest";
@@ -13,6 +16,7 @@ import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
 import { fromEditorNode, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, toEditorNode } from "../src/editor/richtext/convert.js";
 import { allowedOf, MARKS, richTextExtensions } from "../src/editor/richtext/schema.js";
 import { valueAsText } from "../src/editor/leave.js";
+import { reviewMarks } from "../src/components/FieldDiff.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/richtext");
 
@@ -270,6 +274,45 @@ describe("pasted HTML", () => {
     expect(mark["attrs"]).toEqual({ kind: "internal", ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77", type: "article" }, anchor: "install", query: "tab=news" });
   });
 
+  it("ignores a foreign target and keeps newTab only from the editor's marker, through copy and paste", () => {
+    const id = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
+    const doc = load('<p><a href="https://example.com" target="_blank" rel="noopener">a</a><a data-aronia-ref="' + id + '" target="_BLANK">b</a><a href="/x" data-aronia-new-tab="">c</a><a data-aronia-ref="' + id + '" data-aronia-new-tab="">d</a></p>');
+    const text = first(doc)["content"] as JsonObject[];
+    expect((text[0]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "external", href: "https://example.com" });
+    expect((text[1]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "internal", ref: { id } });
+    expect((text[2]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "external", href: "/x", newTab: true });
+    expect((text[3]!["marks"] as JsonObject[])[0]!["attrs"]).toEqual({ kind: "internal", ref: { id }, newTab: true });
+
+    const chosen: JsonObject = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "c", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }] }] }],
+    };
+    const editor = new Editor({ extensions, content: toEditorJson(chosen), injectCSS: false });
+    let copied = "";
+    try {
+      copied = editor.getHTML();
+    } finally {
+      editor.destroy();
+    }
+    expect(copied).toContain('data-aronia-new-tab=""');
+    const back = load(copied);
+    expect((((first(back)["content"] as JsonObject[])[0]!["marks"] as JsonObject[])[0]!["attrs"])).toEqual({ kind: "external", href: "https://example.com", newTab: true });
+  });
+
+  it("does not take newTab from the review's HTML for a link without newTab", () => {
+    const doc: RichText = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com" } }] }] }],
+    };
+    const Review = RichTextView as unknown as ComponentType<Pick<RichTextProps<never>, "value" | "marks">>;
+    const html = renderToStaticMarkup(createElement(Review, { value: doc, marks: reviewMarks }));
+    expect(html).toContain('target="_blank"');
+    const pasted = load(html);
+    expect((((first(pasted)["content"] as JsonObject[])[0]!["marks"] as JsonObject[])[0]!["attrs"])).toEqual({ kind: "external", href: "https://example.com" });
+  });
+
   it("loads a read link's resolved url and writes the stored format without it", () => {
     const id = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
     const link = (url?: string) => ({
@@ -304,5 +347,16 @@ describe("what isn't saved, as text", () => {
     expect(canonical(markdownToDoc(text, allowed, { defaults: () => ({}), bodyField: () => null }, () => "k", new Set()))).toBe(canonical(value));
     expect(valueAsText("plain")).toBe("plain");
     expect(valueAsText(3)).toBe("3");
+  });
+
+  it("reports newTab when copying rich text as Markdown", () => {
+    const warnings: string[] = [];
+    const value: JsonObject = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }] }] }],
+    };
+    expect(valueAsText(value, warnings)).toBe("[Read](https://example.com)");
+    expect(warnings).toEqual(["newTab"]);
   });
 });

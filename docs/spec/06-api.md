@@ -878,7 +878,7 @@ plan's step and (M5-B) the MCP and CLI get the same document; the result is then
 can't express (raw HTML and images kept as text, unsafe links without the link, table alignment dropped, quotes and
 list items nested deeper than six kept as text) add a `markdownUnsupported` warning per kind, at the pointer of the
 top-level block it ended up in (`/fields/body/content/2`), naming the kind and where it is in the Markdown (`html, at
-line 3, column 84`; a tab counts as four columns). A directive (`:::callout{#k1 tone=tip}` … `:::`, see
+line 3, column 84`; a tab counts as four columns). Markdown has no syntax for a link's `newTab`, so it never sets it. A directive (`:::callout{#k1 tone=tip}` … `:::`, see
 [07](07-frontend.md#rich-text)) is a component node at the top level: its attributes set fields, `#k1` its key (without one it keeps the key of the
 component in its place, [03](03-content-model.md#components)), and its body, parsed as Markdown, goes into the component type's first rich-text field (`fieldInvalid` at `…/attrs/body` when
 the type has none or the directive sets that field too; a component node sent as the AST may carry `attrs.body` the

@@ -598,6 +598,74 @@
         ]
       },
       "html": "<h2>x</h2><ol><li><p>a</p></li></ol><ol start=\"3\"><li><p>b</p></li></ol><table><tbody><tr><td><p>c</p></td><th colspan=\"2\" rowspan=\"3\"><p>d</p></th></tr></tbody></table>"
+    },
+    {
+      "description": "A link with newTab opens in a new tab, external or internal, with its resolved address",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "https://example.com",
+                      "newTab": true
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                        "sys": {
+                          "title": "T",
+                          "url": "/jam"
+                        }
+                      },
+                      "anchor": "section",
+                      "query": "tab=all",
+                      "url": "/jam?tab=all#section",
+                      "newTab": true
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "c",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "/x",
+                      "newTab": false
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "html": "<p><a href=\"https://example.com\" target=\"_blank\" rel=\"noopener\">a</a><a href=\"/jam?tab=all#section\" target=\"_blank\" rel=\"noopener\">b</a><a href=\"/x\">c</a></p>"
     }
   ]
 }

@@ -225,8 +225,8 @@ write to stays the core's: a write the core refuses is held in the form as any r
 *M12-B2*: switching layers (the header's menu, the banner's **Back to the shared draft**, a new changeset) asks the open
 form first, the same check as leaving the page (`editor/leave.tsx`): the form writes what is typed, waits for the
 answer, and when anything is still held or in a conflict, a dialog lists it with **Keep editing**, **Copy what isn't
-saved** (to the clipboard, else into a text box to copy from) and **Discard and switch**; nothing unmounts before the
-answer (the working-in context runs the open forms' guards before it changes). Following a link into a changeset
+saved** (to the clipboard, else into a text box to copy from) and **Discard and switch**; a line says when the copied
+Markdown drops a link's `newTab`; nothing unmounts before the answer (the working-in context runs the open forms' guards before it changes). Following a link into a changeset
 (`?changeset=`) doesn't ask: the editor follows its address. The banner reads the changeset again every 30 seconds and
 when the tab becomes visible; once it no longer takes edits (or a write was refused with `changesetNotOpen`), the banner
 turns into an alert naming its state, with **Back to the shared draft** as the primary action.
@@ -510,10 +510,13 @@ Decisions the bullets above leave open:
   A shared component shows its entry's title, read-only, with a link that opens it.
 - **Links**: a dialog (the toolbar, Mod-K) for internal links (the entry picker over types with an address, Create new
   included, with an optional anchor; an existing query is kept, not shown) or external ones (`isSafeHref` before Apply),
-  with an optional title; a link bar under the toolbar names the link the cursor is in (anchor and query included) and
-  edits or removes it. Copying and pasting internal links in the editor keeps their anchor and query
-  (`data-aronia-anchor`/`data-aronia-query`), and the schema has no `target`: opening a new window is the front end's
-  choice.
+  with an optional title and **Open in a new tab** (`newTab: true`, stored only when true); a link bar under the toolbar
+  names the link the cursor is in (anchor and query included), says when it opens in a new tab, and edits or removes
+  it. Copying and pasting links in the editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/
+  `data-aronia-query`, and the editor's own `data-aronia-new-tab` marker); pasted HTML keeps `newTab` only from that
+  marker, never from a foreign `target="_blank"` (the admin's own external links carry `target` in reviews, read-only
+  fields and assistant answers). The schema has no free `target`. The review diff marks a link that opens in a new
+  tab.
 - **Paste**: plain text that reads as Markdown (a block marker at a line's start, emphasis, code or a link, decided in
   linear time) and comes without structured HTML goes through `fromMarkdown`, and directives become components (their
   attributes as fields over the type's defaults, the directive's content into the type's first rich-text field); the

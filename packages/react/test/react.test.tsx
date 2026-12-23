@@ -62,6 +62,29 @@ describe("RichText", () => {
     );
   });
 
+  it("passes newTab to a custom link renderer and writes target and rel by default", () => {
+    const linked: RichTextValue = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read more", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }] }] }],
+    };
+    expect(renderToStaticMarkup(<RichText value={linked} />)).toBe('<p><a href="https://example.com" target="_blank" rel="noopener">Read more</a></p>');
+    const custom = renderToStaticMarkup(
+      <RichText
+        value={linked}
+        marks={{
+          link: ({ mark, children }) => (
+            <>
+              <a href={mark.attrs.kind === "external" ? mark.attrs.href : undefined}>{children}</a>
+              {mark.attrs.newTab ? <span aria-hidden="true"> ↗</span> : null}
+            </>
+          ),
+        }}
+      />,
+    );
+    expect(custom).toBe('<p><a href="https://example.com">Read more</a><span aria-hidden="true"> ↗</span></p>');
+  });
+
   it("requires a renderer for every component type the field allows", () => {
     // @ts-expect-error quote has no renderer
     void (<RichText value={doc} components={{ hero: () => null }} />);

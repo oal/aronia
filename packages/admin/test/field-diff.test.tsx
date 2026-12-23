@@ -177,6 +177,30 @@ describe("the diff's labels", () => {
     expect(container.textContent).toContain("?tab=all");
   });
 
+  it("marks a rich-text link that opens in a new tab", () => {
+    const linkDoc = (newTab: boolean) => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "the guide",
+              marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com/guide", ...(newTab ? { newTab: true } : {}) } }],
+            },
+          ],
+        },
+      ],
+    });
+    const { container } = show("en", [{ path: "body", before: linkDoc(false), after: linkDoc(true) }]);
+    const edited = container.querySelector(".block-edited") as HTMLElement;
+    expect(edited.querySelector("a")?.getAttribute("href")).toBe("https://example.com/guide");
+    expect(edited.querySelector(".new-tab-mark")?.textContent).toBe("↗");
+    expect(edited.textContent).toContain("opens in a new tab");
+  });
+
   it("uses the model's translations in Norwegian", () => {
     const { container } = show("nb");
     const seo = container.querySelector('[data-field="seo"]') as HTMLElement;

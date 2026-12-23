@@ -1543,6 +1543,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await picker.getByRole("button", { name: /About us/ }).first().click({ timeout: 15_000 });
   await dialog.getByText("About us").first().waitFor({ timeout: 10_000 });
   await dialog.getByLabel("Title (optional)").fill("Who we are");
+  await dialog.getByRole("checkbox", { name: "Open in a new tab" }).check();
   await check(a.page, a.errors, "link dialog (en, light, desktop)");
   await shoot(a.page, "link-dialog-en-light-desktop");
   await dialog.getByRole("button", { name: "Apply" }).click();
@@ -1584,6 +1585,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
       linkMark?.attrs?.kind === "internal" &&
       linkMark?.attrs?.ref?.id === about &&
       linkMark?.attrs?.title === "Who we are" &&
+      linkMark?.attrs?.newTab === true &&
       quoteNode?.attrs?.fields?.attribution === "Ingrid Berg" &&
       typeof quoteNode?.attrs?.key === "string" &&
       list

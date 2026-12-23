@@ -86,7 +86,7 @@ public sealed class ShelfReadTests : IDisposable
 
     private const string Body = """
         "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
-          { "type": "paragraph", "content": [ { "type": "text", "text": "Go ", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "$key": "home" } } } ] } ] },
+          { "type": "paragraph", "content": [ { "type": "text", "text": "Go ", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "$key": "home" }, "newTab": true } } ] } ] },
           { "type": "component", "attrs": { "key": "own", "componentType": "quote", "fields": { "text": "Own", "by": { "$key": "nora" } } } },
           { "type": "component", "attrs": { "key": "lent", "componentType": "quote", "ref": { "$key": "shared" } } } ] }
         """;
@@ -131,7 +131,7 @@ public sealed class ShelfReadTests : IDisposable
 
         var written = RichText<IBlock>.FromJson((JsonObject)JsonNode.Parse($$"""
             { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
-              { "type": "paragraph", "content": [ { "type": "text", "text": "Go ", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{Id("home")}}" } } } ] } ] },
+              { "type": "paragraph", "content": [ { "type": "text", "text": "Go ", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{Id("home")}}" }, "newTab": true } } ] } ] },
               { "type": "component", "attrs": { "key": "own", "componentType": "quote", "fields": { "text": "Own", "by": { "id": "{{Id("nora")}}" } } } },
               { "type": "component", "attrs": { "key": "lent", "componentType": "quote", "ref": "{{Id("shared")}}" } } ] }
             """)!);
@@ -244,6 +244,7 @@ public sealed class ShelfReadTests : IDisposable
         var rest = (await host.Query.GetJson("sites/shelf/resolve?path=/nb/tekst")).Expect(HttpStatusCode.OK);
         var body = rest.Json["entry"]!["fields"]!["body"]!["content"]!.AsArray();
         Assert.Equal("/nb", (string?)body[0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"]!["url"]);
+        Assert.True((bool)body[0]!["content"]![0]!["marks"]![0]!["attrs"]!["newTab"]!);
         Assert.Equal("Shared", (string?)body[2]!["attrs"]!["fields"]!["text"]);
 
         var site = await OpenAsync(host, request: new ReadRequest { Locale = "nb" });
