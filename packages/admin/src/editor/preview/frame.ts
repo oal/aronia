@@ -173,7 +173,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   if (secret !== opened.current.secret || reloads !== opened.current.reloads || start !== opened.current.start) {
     const fresh = start !== opened.current.start;
     const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
-    const keep = fresh && sameFrame && showing !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, showing));
+    // Where the frame is: the page it shows, or while a link loads, that link's (the page before it is on its way out).
+    const at = ready ? showing : linkPath.current;
+    const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, at));
     if (!keep) {
       const before = linkPath.current;
       linkPath.current = fresh || showing === null ? start : showing;

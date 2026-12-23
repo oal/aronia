@@ -6134,7 +6134,8 @@ a.button:hover {
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.compare-picker > .select-field {
+.compare-picker > .select-field,
+.compare-picker > .compare-pages-note {
   flex: 1 1 10rem;
   min-width: 0;
 }

@@ -5766,12 +5766,18 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // picking the article by its title brings its heading into view.)
   const pick = (page, title) => page.getByTestId("compare-entry-pick").filter({ hasText: title });
   const tickOf = (page, title) => page.getByTestId("compare-entry").filter({ hasText: title }).locator("label.checkbox");
-  // The first pick of an entry loads both frames anew. The changes made just before the route opened may still have them
-  // refreshing, and leaving a page then aborts its loaders, which it logs as an error (#30, #455): let them finish first.
+  // The changes made just before the route opened may still have the frames refreshing, and a pick that takes them to another
+  // page then aborts its loaders, which the page logs as an error (#30, #455): let them finish first.
+  // This pick is on the page showing, so it keeps both pages loaded (#458); the wait doesn't rely on that.
   await refreshesA.settled("the frames before the first pick");
+  for (const side of ["before", "after"]) await siteOf(a.page, side).locator("html").evaluate(() => void (window.__keptByPick = true));
   await pick(a.page, "The compare walk").click();
   await until("picking the article didn't bring its heading into view", async () => (await scrollY(a.page, "after")) < 400 && (await scrollY(a.page, "before")) < 400);
   await a.page.waitForTimeout(500);
+  for (const side of ["before", "after"]) {
+    if (!(await siteOf(a.page, side).locator("html").evaluate(() => window.__keptByPick === true))) fail(`the first pick of the article, on the page showing, loaded ${side} again`);
+  }
+  ok("the first pick of an entry on the page showing kept both frames' pages");
   const startBefore = await scrollY(a.page, "before");
   const box = await frameOf(a.page, "after").boundingBox();
   await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -5924,7 +5930,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (frameTop > tall * 0.6) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen`);
   ok(`on a phone the rail is two selects and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
   // The author from the entry select: its card comes into view. The author is the entry selected at first; the article,
-  // below, is the first pick (as above).
+  // below, is the first pick. Both are on the page showing, so the frame stays (#458); the wait is as above.
   await refreshesB.settled("the phone's frame before the first pick");
   await b.page.locator(".compare-pick-entry .select-button").click();
   await b.page.getByRole("option", { name: /Hedda Compare/ }).click();

@@ -1701,8 +1701,10 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   the other as `aronia:scrollTo` (`scroll.ts`) while **Scroll together** is on: the overlay keeps the content both pages share at
   the same height, holding while the other frame is in content only it has. Picking an entry or a page in the rail (and the first
   page) brings the entry's first outlined region into view in both frames, once each frame shows the page asked for (an author's
-  card far down an article, say). A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry (and, as above,
-  the sides show one at a time). A page the person goes to inside a frame is shown in both, and a
+  card far down an article, say). While a newly picked entry's pages are read, the frames keep the page they show and only the rail
+  (on a phone, the selects) says it is loading (#458): an entry on the page already showing never loads it again. What the person does
+  meanwhile counts for the entry picked, on the page the frames show. A frame whose overlay doesn't compare gets `aronia:highlight`
+  of the selected entry (and, as above, the sides show one at a time). A page the person goes to inside a frame is shown in both, and a
   region of another of the changeset's entries clicked there selects it.
 - **Flip mode** below 1100 px, or chosen beside **Side by side**: one frame in the place of both, with **Live now** and **With this
   changeset** (F toggles them, not while typing). The other frame stays loaded under it and scrolls along, so flipping keeps the
