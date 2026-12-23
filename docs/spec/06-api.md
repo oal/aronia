@@ -944,7 +944,9 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
 - **Cost.** One statement finds a page (filters, sort and keyset position in SQL, with the schema facts it needs passed
   in: which types have variants, the blob fields' keys, each site's default locale); the page's entries and canonical
   routes are then read in bulk (`GetEntryInputsAsync`, one routes read) and summarised without further reads: no query
-  per row, and no reference expansion (a summary needs none). *As built (M11-A2)*: sorted by `updatedAt` or `title`,
+  per row, and no reference expansion (a summary needs none). Storage cuts each draft and version to what a summary shows (title fields, an
+  asset's file, a reference its address goes by), so a list doesn't send or parse its entries' texts; `entries.search`, where used, `sites.tree`,
+  `changesets.get` and `changesets.compare` read their entries the same way. *As built (M11-A2)*: sorted by `updatedAt` or `title`,
   a page reads `entry_find_keys` ([05](05-storage.md)), the sort keys the content store keeps for each
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
