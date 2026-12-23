@@ -2,7 +2,7 @@
 // handlers (with their parked events), over state kept in memory for the life of the page. The seed data is the
 // stories' library data; the actions work as the core's would, without the core's rules.
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
-import { deliveryList, eventTypes, handlers as seedHandlers, jobs as seedJobs, parkedFailures, webhooks as seedWebhooks } from "../testing/fixtures.js";
+import { deliveryList, eventTypes, handlers as seedHandlers, jobs as seedJobs, parkedFailures, updatedWebhook, webhooks as seedWebhooks } from "../testing/fixtures.js";
 
 const BASE = "/api/authoring/v1";
 type Row = { [key: string]: Json };
@@ -156,9 +156,9 @@ export function createSystemHost(options: SystemHostOptions): (call: Call) => An
       if (!hook) return hookNotFound();
       if (action === "" && call.method === "GET") return ok(copy(hook));
       if (action === "" && call.method === "PATCH") {
-        const next = copy({ ...hook, ...body, updatedAt: now() }) as Row;
-        if (!dry) hooks.set(hook["id"] as string, next);
-        return ok(copy(next));
+        const answer = updatedWebhook(hook, { ...body, updatedAt: now() });
+        if (!dry && answer?.status === 200) hooks.set(hook["id"] as string, copy(answer.body as Json) as Row);
+        return answer;
       }
       if (action === "delete" && call.method === "POST") {
         if (!dry) {

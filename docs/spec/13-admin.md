@@ -1953,7 +1953,8 @@ tab for each it holds:
 
 - **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
   attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
-  once, when it is made, with a copy button; header values never (the API returns their names). Webhooks from
+  once, when it is made, with a copy button; header values never (the API returns their names). When the address moves to another server the core
+  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
   configuration are read only, saying so; a disabled one says why and offers to enable it again. The event picker
   comes from `events.types` (grouped: entries, changesets, schema, people; labels in en and nb); `where` and `select`
   show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person

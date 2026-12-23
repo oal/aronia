@@ -96,6 +96,22 @@ describe("the System section", () => {
     expect(row.textContent).toContain("Internal Server Error");
   });
 
+  it("asks for the headers again when the address moves to another server", async () => {
+    const host = fakeHost(systemHost());
+    renderAt(`/system/webhooks/${webhooks.slack.id}`, host);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByTestId("webhook-dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Address" }), { target: { value: "https://other.example.org/hooks" } });
+    await waitFor(() => expect(within(dialog).getByText(/The new address is on another server, so the values of X-Channel-Key don't go along/)).toBeTruthy(), { timeout: 3000 });
+    // The headers are in the folded part, which opens to show it.
+    expect(within(dialog).getByRole("textbox", { name: "Headers" }).closest("details")?.open).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Send no headers" }));
+    await waitFor(() => expect(within(dialog).queryByText(/The new address is on another server/)).toBeNull(), { timeout: 3000 });
+    fireEvent.click(within(dialog).getByTestId("webhook-save"));
+    await waitFor(() => expect(host.calls.find((c) => c.method === "PATCH" && !c.path.includes("dryRun"))?.body).toMatchObject({ url: "https://other.example.org/hooks", headers: {} }));
+  });
+
   it("redelivers a delivery from a webhook's page", async () => {
     const host = fakeHost(systemHost());
     renderAt(`/system/webhooks/${webhooks.search.id}`, host);
