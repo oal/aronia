@@ -1030,7 +1030,7 @@ public sealed class SyncTests : IDisposable
 
         // Staging: the push becomes a sync changeset waiting for a person's approval; nothing is published.
         await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         var pushed = await staging.ExecuteAsync(new SyncPush { Changes = changes });
         Assert.Equal("pushed", pushed.Step);
         var finished = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
@@ -1050,6 +1050,41 @@ public sealed class SyncTests : IDisposable
         var direct = await development.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
         Assert.Equal("published", direct.Step);
         (await development.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Pushes_are_taken_only_from_the_environments_the_target_lists()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+        Assert.Equal("development", changes.Environment.Name);
+        async Task<Problem?> PushAsync(string kind, params string[] from)
+        {
+            var configuration = new Dictionary<string, string?> { ["Aronia:Environment"] = kind, ["Aronia:Authoring:DevelopmentToken"] = null };
+            for (var i = 0; i < from.Length; i++)
+            {
+                configuration[$"Aronia:Sync:PushFrom:{i}"] = from[i];
+            }
+            await using var target = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
+            var pushed = await Record.ExceptionAsync(() => target.ExecuteAsync(new SyncPush { Changes = changes }));
+            var finished = await Record.ExceptionAsync(() => target.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true }));
+            Assert.Equal((pushed as ProblemException)?.Problem.Reason, (finished as ProblemException)?.Problem.Reason);
+            Assert.True(pushed is null or ProblemException, pushed?.ToString());
+            return (pushed as ProblemException)?.Problem;
+        }
+
+        var none = await PushAsync("staging");
+        Assert.Equal((ProblemCode.Refused, "syncPushNotAccepted"), (none!.Code, none.Reason));
+        Assert.Contains("Aronia:Sync:PushFrom", none.Detail, StringComparison.Ordinal);
+        var other = await PushAsync("staging", "preview");
+        Assert.Equal("syncPushNotAccepted", other!.Reason);
+        Assert.Contains("'development'", other.Detail, StringComparison.Ordinal);
+        Assert.Null(await PushAsync("staging", "preview", "development"));
+        // Its database's id names it more narrowly.
+        Assert.Null(await PushAsync("staging", changes.Environment.Id!.Value.ToString()));
+        // A development environment takes any while it lists none, and goes by its list once it has one.
+        Assert.Null(await PushAsync("development"));
+        Assert.Equal("syncPushNotAccepted", (await PushAsync("development", "preview"))!.Reason);
     }
 
     [Fact]
@@ -1172,7 +1207,7 @@ public sealed class SyncTests : IDisposable
         var changes = await local.ExecuteAsync(new GetSyncChanges());
 
         await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         Assert.Equal("pushed", (await staging.ExecuteAsync(new SyncPush { Changes = changes })).Step);
         var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
         Assert.Equal("awaitingApproval", waiting.Step);
@@ -1203,7 +1238,7 @@ public sealed class SyncTests : IDisposable
         var changes = await local.ExecuteAsync(new GetSyncChanges());
 
         await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         await staging.ExecuteAsync(new SyncPush { Changes = changes });
         var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
         Assert.Equal("awaitingApproval", waiting.Step);
@@ -1243,7 +1278,7 @@ public sealed class SyncTests : IDisposable
         var changes = await local.ExecuteAsync(new GetSyncChanges());
 
         await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         var pushed = await staging.ExecuteAsync(new SyncPush { Changes = changes });
         Guid changeset;
         if (reviewedBeforeHashes)
@@ -1282,7 +1317,7 @@ public sealed class SyncTests : IDisposable
         await WaitForFeedAsync(local, items => Shows(items, kari));
         var changes = await local.ExecuteAsync(new GetSyncChanges());
         await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         await staging.ExecuteAsync(new SyncPush { Changes = changes });
         var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
         Assert.Equal(1, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
@@ -1359,7 +1394,7 @@ public sealed class SyncTests : IDisposable
     {
         var staging = new Dictionary<string, string?>
         {
-            ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null,
             ["Aronia:Access:Roles:sync-source:0"] = "content.read", ["Aronia:Access:Roles:sync-source:1"] = "sync.readPersonalData",
             ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "sync-source", ["Aronia:Access:Grants:kari@example.com:Roles:0"] = "admin",
         };

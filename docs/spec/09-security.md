@@ -832,7 +832,7 @@ changed:
 | Agent clients may publish | ✓ | ✓ | only with a person's approval of the changeset |
 | Approval required to publish | – | configurable | configurable (by site, type, client kind) |
 | `reset`, `seed --wipe` | ✓ | refused | refused |
-| `sync push` to this environment | applies directly | becomes a changeset awaiting approval | becomes a changeset awaiting approval |
+| `sync push` to this environment | applies directly, from any environment while none is listed | from the environments listed in `Aronia:Sync:PushFrom` only; becomes a changeset awaiting approval | as staging |
 | Scheduler and jobs on a restored database | off until enabled | off until enabled | on |
 
 As built (M10-B), `sync push`: finishing a push publishes its sync changeset in a `development` target and asks for its
@@ -840,6 +840,14 @@ review everywhere else, so it waits for a person's approval (M8-B2's gate decide
 publishes unless the target's approval policy needs an approval, and then waits too. A sync source is read with a
 token of the source carrying `content:read` only, kept in the target's configuration; files fall through from that
 source only, checked against their SHA-256.
+
+**An environment takes pushes only from those it lists** (`Aronia:Sync:PushFrom`: names, `Aronia:EnvironmentName` of the sender, or the ids of
+their databases, which `aronia env status` shows). With none listed it takes none; a `development` environment then takes any,
+as a push there is a developer's own, and goes by the list once it has one. Another sender is refused with
+`refused`/`syncPushNotAccepted`, which names the setting, before anything is read or written. What the name proves is little: the
+protocol has no key of an environment's, so both the name and the id are what the sender says of itself, and someone with a token of the
+target can say another's. **The token is what authorizes a push** (`content:write` here), and the approval what publishes it. The list keeps a push from the wrong
+environment, or to one that was never meant to take any, from happening by mistake or with a token that was made for something else.
 
 As built (M10-B2): personal data leaves a source unscrubbed only where both hold: `Aronia:Sync:RequireScrub` is off
 (it is on by default everywhere but development) and the reader's actor has `sync.readPersonalData`. Otherwise

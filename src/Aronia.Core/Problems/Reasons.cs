@@ -89,6 +89,9 @@ public enum RefusedReason
     ProviderSignInRequired,
     MissingScope,
     EnvironmentPolicy,
+
+    /// <summary>This environment's <c>Aronia:Sync:PushFrom</c> doesn't list the environment pushing content to it.</summary>
+    SyncPushNotAccepted,
     DestructiveNotAllowed,
 
     /// <summary>The resource is configured in code or configuration, so the API can't change it.</summary>
