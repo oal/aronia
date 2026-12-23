@@ -1,9 +1,8 @@
 // A page whose script can't be loaded (docs/spec/13-admin.md#pages-that-load-when-opened): a tab left open across an
 // upgrade, whose old files are gone, and a host that doesn't answer.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Suspense } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { ErrorBoundary } from "./boundary.js";
 import { assistantConfig, assistantHost } from "../testing/assistantFixtures.js";
 import { holdReload, lazyPage, PageLoadError } from "../src/lazyPage.js";
 import { axeViolations, fakeHost, renderAt } from "./harness.js";
@@ -12,10 +11,24 @@ vi.mock("../src/pages/People.js", () => {
   throw new TypeError("Failed to fetch dynamically imported module");
 });
 
-const page = (build: string) => `<!doctype html><script type="module" crossorigin src="/admin/static/index-${build}.js"></script>`;
+const page = (build: string) => `<!doctype html><meta name="aronia-config" content="{}" /><script type="module" crossorigin src="/admin/static/index-${build}.js"></script>`;
 const serves = (build: string) => vi.fn(async () => new Response(page(build)));
 
 let reload: Mock<() => void>;
+
+/** Tells what its children threw, and shows nothing in their place. */
+class ErrorBoundary extends Component<{ onError: (error: unknown) => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /** The build this tab runs, as its page names it. */
 function runs(build: string) {
@@ -38,9 +51,9 @@ afterEach(() => {
 });
 
 /** Opens a page whose script is gone; what came of it: the error, or nothing while the reload is on its way. */
-async function open(): Promise<unknown> {
+async function open(load: () => Promise<never> = () => Promise.reject(new TypeError("Importing a module script failed."))): Promise<unknown> {
   let error: unknown = null;
-  const Page = lazyPage(() => Promise.reject(new TypeError("Importing a module script failed.")));
+  const Page = lazyPage(load);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   const { unmount } = render(
     <ErrorBoundary onError={(e) => (error = e)}>
@@ -74,6 +87,7 @@ describe("a page whose script is gone", () => {
     ["the host serves the build the tab runs", serves("old")],
     ["the host can't be reached", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")))],
     ["the host is starting", vi.fn(async () => new Response("Starting", { status: 503 }))],
+    ["a proxy answers with a page of its own", vi.fn(async () => new Response("<!doctype html>Down for maintenance"))],
   ])("doesn't reload when %s", async (_, answer) => {
     vi.stubGlobal("fetch", answer);
     expect(await open()).toBeInstanceOf(PageLoadError);
@@ -86,7 +100,7 @@ describe("a page whose script is gone", () => {
 
   it("doesn't reload while something would be lost, nor under a person who went on to another page", async () => {
     vi.stubGlobal("fetch", serves("new"));
-    const release = holdReload(() => true);
+    const release = holdReload();
     expect(await open()).toBeInstanceOf(PageLoadError);
     release();
     const before = window.location.href;
@@ -95,6 +109,14 @@ describe("a page whose script is gone", () => {
       return new Response(page("new"));
     }));
     expect(await open()).toBeInstanceOf(PageLoadError);
+    window.history.replaceState(null, "", before);
+    // Gone on while the script itself was awaited.
+    vi.stubGlobal("fetch", serves("new"));
+    const slow = async () => {
+      window.history.replaceState(null, "", "/admin/entries/elsewhere");
+      throw new TypeError("Importing a module script failed.");
+    };
+    expect(await open(slow)).toBeInstanceOf(PageLoadError);
     window.history.replaceState(null, "", before);
     expect(reload).not.toHaveBeenCalled();
   });

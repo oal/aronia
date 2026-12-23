@@ -109,12 +109,12 @@ Changesets.
 
 Most pages are scripts of their own, loaded when first opened (`lazyPage` in `src/lazyPage.ts`, for every such route in `router.tsx`),
 from files named by their content. A tab opened before an upgrade asks for names the upgraded host no longer has. So when a page's
-script doesn't load, the tab reads the address asked for again, and **if the host now serves another build** (its main script has another
-name than the tab's) it reloads there by itself. It does so once for each build, so hosts that answer with different builds in turn never
-keep it reloading. In every other case the page's place says that it couldn't load, with **Reload** (`components/PageError.tsx`), and the
+script doesn't load, the tab reads the address asked for again, and **if the host now serves another build** (the admin's page, whose main
+script has another name than the tab's) it reloads there by itself. It does so once for each build, so hosts that answer with different builds in turn never
+keep it reloading. In every other case the page's place says that it couldn't load, with **Reload** and a link to Home (`components/PageError.tsx`), and the
 rest of the admin stays: the host doesn't answer or is starting, the build is the same, or the reload didn't help.
 
-A reload never takes work with it. Leaving a form writes what isn't saved, or asks, before the next page's script is asked for. The
+The tab never reloads by itself when that would take work with it. Leaving a form writes what isn't saved, or asks, before the next page's script is asked for. The
 full-screen preview hands an unsaved edit to the editor only once the editor's script is there, and asks about it otherwise. The tab doesn't
 reload by itself while the assistant has a turn on its way or unsent text in its box (`holdReload`), nor when the person has gone on to
 another page meanwhile. A part of a page in use never reloads it: the rich-text editor's field shows its text read-only and says to reload.

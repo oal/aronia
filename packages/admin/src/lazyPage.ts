@@ -10,34 +10,37 @@ export class PageLoadError extends Error {
   override readonly name = "PageLoadError";
 }
 
-const holds = new Set<() => boolean>();
+const holds = new Set<symbol>();
 
 /** Says what a reload would lose now, though leaving the page doesn't (the assistant's text and turn). Returns the undo. */
-export function holdReload(hold: () => boolean): () => void {
+export function holdReload(): () => void {
+  const hold = Symbol();
   holds.add(hold);
   return () => void holds.delete(hold);
 }
 
 /** `React.lazy` for a page: one whose script is gone since an upgrade loads the admin again. */
 export const lazyPage: typeof lazy = (load) =>
-  lazy(() =>
-    load().catch(async (cause: unknown): Promise<never> => {
-      if (!(await upgraded())) throw new PageLoadError("The page's script couldn't be loaded.", { cause });
+  lazy(() => {
+    const asked = window.location.pathname;
+    return load().catch(async (cause: unknown): Promise<never> => {
+      if (!(await upgraded(asked))) throw new PageLoadError("The page's script couldn't be loaded.", { cause });
       window.location.reload();
       return new Promise(() => {});
-    }),
-  );
+    });
+  });
 
-/** Whether the host now serves another build than this tab runs, which this tab may load by itself. */
-async function upgraded(): Promise<boolean> {
+/** Whether the host now serves another build than this tab runs, which this tab may load by itself for the page asked for. */
+async function upgraded(asked: string): Promise<boolean> {
   const build = document.querySelector('script[type="module"][src]')?.getAttribute("src");
   if (!build) return false;
-  const asked = window.location.pathname;
   try {
     const page = await fetch(window.location.href, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
-    if (!page.ok || (await page.text()).includes(build)) return false;
+    const html = await page.text();
+    // Another page than the admin's (a proxy's, while the host is down) is no build either.
+    if (!page.ok || !html.includes('name="aronia-config"') || html.includes(build)) return false;
     // The person has gone on to another page meanwhile, where they may be writing, or something here would go.
-    if (window.location.pathname !== asked || [...holds].some((hold) => hold())) return false;
+    if (window.location.pathname !== asked || holds.size > 0) return false;
     // Once for each build, so hosts that answer with different ones in turn can't keep a tab reloading.
     const key = `aronia:reloaded:${build}`;
     if (sessionStorage.getItem(key) !== null) return false;

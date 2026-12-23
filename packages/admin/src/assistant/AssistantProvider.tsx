@@ -288,7 +288,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
 
   // Opening another page keeps the text in the box and the turn on its way; the page loading itself again wouldn't.
   const keeps = running || draft.trim().length > 0;
-  useEffect(() => (keeps ? holdReload(() => true) : undefined), [keeps]);
+  useEffect(() => (keeps ? holdReload() : undefined), [keeps]);
 
   const state = useQuery({
     queryKey: ["assistant-state"],
