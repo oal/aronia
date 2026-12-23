@@ -17,14 +17,17 @@ export interface OutlineBlock {
 }
 
 /**
- * An entry to outline: its regions at those paths (the changed ones), or all of its regions without `paths`; and,
- * where it has changed blocks, those inside the field's region (with `current` the index of the one being reviewed).
+ * An entry to outline: its regions at those paths (the changed ones), or all of its regions without `paths`; where it
+ * has changed blocks, those inside the field's region (with `current` the index of the one being reviewed); and a
+ * changed field or component (`currentPath`, e.g. `body[k:q]`) whose own regions are the current one when it has no
+ * block fingerprint.
  */
 export interface OutlineEntry {
   entry: string;
   paths?: string[];
   blocks?: OutlineBlock[];
   current?: number;
+  currentPath?: string;
 }
 
 /**
@@ -235,7 +238,7 @@ export function readOutline(data: unknown, version: number): OutlineMessage | nu
   const entries: OutlineEntry[] = [];
   for (const item of m.entries) {
     if (typeof item !== "object" || item === null) return null;
-    const { entry, paths, blocks: rawBlocks, current } = item as { entry?: unknown; paths?: unknown; blocks?: unknown; current?: unknown };
+    const { entry, paths, blocks: rawBlocks, current, currentPath } = item as { entry?: unknown; paths?: unknown; blocks?: unknown; current?: unknown; currentPath?: unknown };
     if (typeof entry !== "string" || entry.length === 0) return null;
     const entryOut: OutlineEntry = { entry };
     if (paths !== undefined) {
@@ -252,6 +255,10 @@ export function readOutline(data: unknown, version: number): OutlineMessage | nu
         if (current < entryOut.blocks.length) entryOut.current = current;
       }
     } else if (current !== undefined) return null;
+    if (currentPath !== undefined) {
+      if (typeof currentPath !== "string" || currentPath.length === 0) return null;
+      entryOut.currentPath = currentPath;
+    }
     entries.push(entryOut);
   }
   const labels: Record<string, string> = {};

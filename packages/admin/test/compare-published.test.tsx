@@ -1,7 +1,7 @@
 // Comparing a published changeset on its pages (M24-B2, docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host:
 // each side on a version-overlay token (before, after), the sides named for a published changeset, when and by whom in the bar
 // instead of a decision, its entries from changesets.compare with their notes (changed again since, before missing, moved) and
-// placeholders (created, unpublished), the drawer's field changes from entries.diff between the versions, Looked at ticks bound
+// placeholders (created, unpublished), the drawer's field changes from entries.diff between the versions, Checked ticks bound
 // to the versions it published, a token the Query API calls outdated made again unasked (and said only if that fails too), and
 // the changeset's page listing its entries with Compare.
 import { RouterProvider } from "@tanstack/react-router";
@@ -75,6 +75,39 @@ describe("comparing a published changeset", () => {
     expect(changesetsGetEntries(fake)).toBe(true);
   });
 
+  it("keeps the previous view while a published entry's diff is still pending, without flashing pages", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let waited = false;
+    const base = publishedCompareHost();
+    const fake = fakeHost(async (call) => {
+      if (pathOf(call).includes(`/entries/${ids.board}/diff`)) {
+        waited = true;
+        await gate;
+      }
+      return base(call);
+    });
+    const router = memoryRouter(at(`?entry=${ids.contact}`));
+    render(
+      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    // Contact changed text only: it opens on Text and page.
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("both"));
+    const rail = screen.getByTestId("compare-rail");
+    fireEvent.click(within(rail).getByText("Board members"));
+    await waitFor(() => expect((router.state.location.search as { entry?: string }).entry).toBe(ids.board));
+    await waitFor(() => expect(waited).toBe(true));
+    // Pending isn't a diff without parts (which would open Pages): the previous view stays Both until the diff arrives.
+    expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("both");
+    expect(screen.getByTestId("compare-diff")).toBeTruthy();
+    release();
+    // Board members moved, so once its diff is known it opens on Pages.
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("pages"));
+    expect(screen.getByTestId("compare-drawer")).toBeTruthy();
+  });
+
   it("labels each side's outline with the title the entry had there: Before with the version it replaced (id@version)", async () => {
     open(at());
     const before = await iframeOf("before");
@@ -124,7 +157,7 @@ describe("comparing a published changeset", () => {
     expect(within(screen.getByTestId("compare-drawer")).queryByText("No field changes")).toBeNull();
   });
 
-  it("ticks Looked at, bound to the versions it published", async () => {
+  it("ticks Checked, bound to the versions it published", async () => {
     open(at());
     const rail = await screen.findByTestId("compare-rail");
     await waitFor(() => expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(5));

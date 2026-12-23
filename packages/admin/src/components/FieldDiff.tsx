@@ -21,6 +21,7 @@ import {
   isReference,
   isRichText,
   type InlineSpan,
+  type ListItemDiff,
   type RichBlock,
   type RichTextRow,
   type TableCellDiff,
@@ -511,27 +512,48 @@ function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode 
   return out;
 }
 
-/** Words kept, inserted or deleted: the inline part of an edited block or table cell. */
+/** Words kept, inserted or deleted: the inline part of an edited block or table cell, with marks or link changes named. */
 function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
   const { t } = useI18n();
+  const notes: ("formatting" | "link")[] = [];
+  for (const span of spans) {
+    for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
+  }
   const rendered = spans.map((span, i) => {
     if (span.hardBreak) return span.op === "del" ? null : <br key={i} />;
     const text = marked(span.text, span.marks);
+    const changed =
+      span.changes !== undefined && span.changes.length > 0 ? (
+        <span className="diff-mark-change" data-change={span.changes.join(" ")}>
+          {text}
+        </span>
+      ) : (
+        text
+      );
     if (span.op === "ins")
       return (
         <ins key={i} data-mark={t("diff.inserted")}>
-          {text}
+          {changed}
         </ins>
       );
     if (span.op === "del")
       return (
         <del key={i} data-mark={t("diff.deleted")}>
-          {text}
+          {changed}
         </del>
       );
-    return <Fragment key={i}>{text}</Fragment>;
+    return <Fragment key={i}>{changed}</Fragment>;
   });
-  return <>{rendered}</>;
+  return (
+    <>
+      {rendered}
+      {notes.map((change) => (
+        <span key={change} className="diff-change-note" data-change={change}>
+          {t(change === "link" ? "diff.linkChanged" : "diff.formattingChanged")}
+        </span>
+      ))}
+    </>
+  );
 }
 
 /** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
@@ -660,10 +682,51 @@ function TableDiff({ row, model, titles, rowAttrs }: { row: Extract<RichTextRow,
   });
   flush();
   return (
-    <div className="diff-table-scroll">
+    <div className="diff-table-scroll" role="region" aria-label={t("diff.table")} tabIndex={0} data-testid="diff-table-scroll">
       <table className="diff-table">
         <tbody>{body}</tbody>
       </table>
+    </div>
+  );
+}
+
+/** A list item's blocks as the site renders them. */
+function ListItemContent({ item, model, titles }: { item: { content?: readonly unknown[] }; model: FormModel; titles: Titles }) {
+  return (
+    <>
+      {(item.content ?? []).map((block, i) => (
+        <WholeBlock key={i} block={block as RichBlock} model={model} titles={titles} />
+      ))}
+    </>
+  );
+}
+
+/** A paired list, item by item: unchanged items kept, changed ones word-diffed inside their paragraph, and added or removed items whole. */
+function ListDiff({ row, model, titles, attrs }: { row: Extract<RichTextRow, { kind: "list" }>; model: FormModel; titles: Titles; attrs: ChangeAttrs }) {
+  const { t } = useI18n();
+  const Tag = row.after.type === "orderedList" ? "ol" : "ul";
+  const start = row.after.type === "orderedList" && (row.after as { attrs?: { start?: number } }).attrs?.start;
+  const children = row.items.map((item: ListItemDiff, i) => {
+    if (item.kind === "same") return <li key={i}><ListItemContent item={item.after} model={model} titles={titles} /></li>;
+    if (item.kind === "edited") return <li key={i}><InlineSpans spans={item.spans} /></li>;
+    if (item.kind === "removed") {
+      return (
+        <li key={i} className="list-item-removed">
+          <span className="visually-hidden">{t("diff.removed")}</span>
+          <ListItemContent item={item.item} model={model} titles={titles} />
+        </li>
+      );
+    }
+    return (
+      <li key={i} className="list-item-added">
+        <span className="visually-hidden">{t("diff.added")}</span>
+        <ListItemContent item={item.item} model={model} titles={titles} />
+      </li>
+    );
+  });
+  return (
+    <div className="block block-list" {...attrs}>
+      {createElement(Tag, start !== undefined && start !== 1 ? { start } : null, ...children)}
     </div>
   );
 }
@@ -699,9 +762,17 @@ export function RichTextDiff({ before, after, titles, model, changePath }: { bef
         if (row.kind === "same") return <SameBlocks key={i} blocks={row.blocks} model={model} titles={titles} />;
         if (row.kind === "edited") return <EditedBlock key={i} row={row} attrs={attrs(i)} />;
         if (row.kind === "table") return <TableDiff key={i} row={row} model={model} titles={titles} rowAttrs={(r) => attrs(i, r)} />;
+        if (row.kind === "list") return <ListDiff key={i} row={row} model={model} titles={titles} attrs={attrs(i)} />;
+        const whole = <WholeBlock block={row.block} model={model} titles={titles} />;
         return (
           <div key={i} className={`block block-${row.kind}`} role="group" aria-label={t(row.kind === "added" ? "diff.added" : "diff.removed")} {...attrs(i)}>
-            <WholeBlock block={row.block} model={model} titles={titles} />
+            {row.block.type === "table" ? (
+              <div className="diff-table-scroll" role="region" aria-label={t("diff.table")} tabIndex={0} data-testid="diff-table-scroll">
+                {whole}
+              </div>
+            ) : (
+              whole
+            )}
           </div>
         );
       })}

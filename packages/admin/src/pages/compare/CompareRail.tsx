@@ -1,6 +1,6 @@
 // The compare route's rail (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): the changeset's entries in its order,
 // each by its title (its type for assistive tech and where titles collide), only the badges that stand out, and a
-// Reviewed tick (Looked at, for a published changeset; the reviewer's own note, kept in this browser), how many are
+// Reviewed tick (Checked, for a published changeset; the reviewer's own note, kept in this browser), how many are
 // ticked, and for the selected entry its own address and one folded disclosure of the pages that use it one step out
 // (leading with page titles, with how many entries use it without a page inside). Picking a page loads it in both
 // frames. On a phone's screen the rail is two selects above the frames instead (`ComparePicker`): the entry (ticked
@@ -10,7 +10,7 @@ import { Badge, CheckboxField, SelectField, type Tone } from "../../components/u
 import { Icon } from "../../components/icons.js";
 import { useI18n } from "../../i18n/i18n.js";
 
-/** What a tick means: Reviewed (an open changeset) or Looked at (a published one, M24-B2). */
+/** What a tick means: Reviewed (an open changeset) or Checked (a published one, M24-B2). */
 export type TickWording = "reviewed" | "looked";
 
 /** An entry in the rail, as the page worked it out from changesets.get. */
@@ -40,7 +40,7 @@ export interface CompareRailProps {
   onSelect: (entry: string) => void;
   /** Ticked entries (their ids), as they are now. */
   reviewed: ReadonlySet<string>;
-  /** Reviewed (the default) or Looked at. */
+  /** Reviewed (the default) or Checked. */
   wording?: TickWording;
   onReviewed: (entry: RailEntry, reviewed: boolean) => void;
   /** The selected entry's pages; null while they are read. */
@@ -180,11 +180,12 @@ export function ComparePicker({ entries, selected, onSelect, reviewed, wording =
   const ticked = entries.filter((e) => reviewed.has(e.id)).length;
   return (
     <div className="compare-picker" role="group" aria-label={t("compare.rail")} data-testid="compare-picker">
-      {selected !== null ? <SelectField className="compare-pick-entry" label={t("compare.pick.entry")} value={selected} onChange={onSelect} options={entryOptions} /> : null}
+      {selected !== null ? <SelectField className="compare-pick-entry" label={t("compare.pick.entry")} hideLabel value={selected} onChange={onSelect} options={entryOptions} /> : null}
       {pageOptions.length > 0 && current !== null && pageOptions.some((o) => o.id === current) ? (
         <SelectField
           className="compare-pick-page"
           label={t("compare.pick.page")}
+          hideLabel
           value={current}
           onChange={(key) => {
             const page = pages?.find((p) => p.key === key);

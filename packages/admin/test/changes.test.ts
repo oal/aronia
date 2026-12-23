@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
 import { changesetDiff, changesets, ids } from "../testing/fixtures.js";
-import { defaultCompareView, listEntryChanges, outlineBlocks, type EntryLike } from "../src/model/changes.js";
+import { defaultCompareView, listEntryChanges, outlineBlocks, outlineWindow, type EntryLike } from "../src/model/changes.js";
 import type { FormModel } from "../src/model/form.js";
 
 const type = (fields: [string, string][]): FormModel =>
@@ -55,12 +55,72 @@ describe("listEntryChanges", () => {
     expect(added.scrollBefore).toEqual({ path: "body", text: "Read about our opening hours before you come.", occurrence: 0 });
     expect(added.scrollAfter).toEqual(added.after);
     expect(added.scrollBefore?.occurrence).toBe(0);
-    // The outline's blocks are the changed ones per side, with the current index when one is current.
+    // The outline's blocks are only the ones each side has (the added block isn't borrowed onto Before), and the
+    // current change is indexed per side only where that side has it.
     const outline = outlineBlocks(changes, "p0:body:b0");
-    expect(outline.before).toHaveLength(2);
+    expect(outline.before).toHaveLength(1);
     expect(outline.after).toHaveLength(2);
-    expect(outline.current).toBe(0);
-    expect(outlineBlocks(changes, "p0:summary").current).toBeUndefined();
+    expect(outline.currentBefore).toBe(0);
+    expect(outline.currentAfter).toBe(0);
+    const addedOutline = outlineBlocks(changes, added.key);
+    expect(addedOutline.before).toHaveLength(1);
+    expect(addedOutline.after).toHaveLength(2);
+    expect(addedOutline.currentBefore).toBeUndefined();
+    expect(addedOutline.currentAfter).toBe(1);
+    const summary = outlineBlocks(changes, "p0:summary");
+    expect(summary.currentBefore).toBeUndefined();
+    expect(summary.currentAfter).toBeUndefined();
+  });
+
+  it("doesn't borrow a block reference onto the other side to outline an unchanged equal block", () => {
+    const note = p("Note");
+    const a = p("A");
+    const changes = listEntryChanges(
+      { type: "eventPage", created: false, parts: [{ locale: "en", changes: [{ path: "body", before: doc(a, note), after: doc(note, a, note) }] }], changes: [] },
+      fieldDefs,
+    );
+    const outline = outlineBlocks(changes, null);
+    // Only the added leading Note changed; the unchanged A and Note before it are not outlined by a borrowed reference.
+    expect(outline.before).toEqual([]);
+    expect(outline.after).toEqual([{ path: "body", text: "Note", occurrence: 0 }]);
+    const added = changes.find((c) => c.kind === "block" && c.after?.text === "Note" && c.before === undefined)!;
+    expect(added.after).toEqual({ path: "body", text: "Note", occurrence: 0 });
+    expect(added.before).toBeUndefined();
+    const current = outlineBlocks(changes, added.key);
+    expect(current.currentBefore).toBeUndefined();
+    expect(current.currentAfter).toBe(0);
+  });
+
+  it("names a changed component inside rich text by its own address, alongside other changed blocks", () => {
+    const component = (text: string): JsonValue => ({ type: "component", attrs: { key: "q1", componentType: "quote", fields: { text } } });
+    const before = doc(p("One old sentence"), component("Quoted old"));
+    const after = doc(p("One new sentence"), component("Quoted new"), p("Added later"));
+    const changes = listEntryChanges(
+      { type: "eventPage", created: false, parts: [{ locale: "en", changes: [{ path: "body", before, after }] }], changes: [] },
+      fieldDefs,
+    );
+    const blockChanges = changes.filter((c) => c.kind === "block");
+    expect(blockChanges.some((c) => c.before !== undefined && c.after !== undefined)).toBe(true);
+    expect(blockChanges.some((c) => c.beforeComponent === "body[k:q1]")).toBe(true);
+    expect(blockChanges.some((c) => c.afterComponent === "body[k:q1]")).toBe(true);
+    const outline = outlineBlocks(changes, null);
+    expect(outline.beforeComponents).toEqual(["body[k:q1]"]);
+    expect(outline.afterComponents).toEqual(["body[k:q1]"]);
+    expect(outline.before.length).toBeGreaterThan(0);
+    expect(outline.after.length).toBeGreaterThan(0);
+    const componentChange = blockChanges.find((c) => c.beforeComponent !== undefined)!;
+    expect(outlineBlocks(changes, componentChange.key).currentComponentBefore).toBe("body[k:q1]");
+  });
+
+  it("windows outline blocks around the current one so it stays outlined past the overlay's cap", () => {
+    const blocks = Array.from({ length: 80 }, (_, i) => p(`Block ${i} text`));
+    const window = outlineWindow(blocks, 70, 64);
+    expect(window.items).toHaveLength(64);
+    expect(window.current).toBeDefined();
+    expect(window.items[window.current!]).toEqual(blocks[70]);
+    expect(outlineWindow(blocks, 5, 64).items[0]).toEqual(blocks[0]);
+    expect(outlineWindow(blocks, 5, 64).current).toBe(5);
+    expect(outlineWindow(blocks, undefined, 64).items).toHaveLength(64);
   });
 
   it("counts each changed table row as its own change", () => {

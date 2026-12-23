@@ -56,7 +56,7 @@ export const Flipped: Story = { globals: { viewport: { value: "tablet", isRotate
 export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };
 
 /**
- * A published changeset (M24-B2): Before this changeset and As it published it, when and by whom in the bar, Looked at ticks,
+ * A published changeset (M24-B2): Before this changeset and As it published it, when and by whom in the bar, Checked ticks,
  * at an entry published again since (the note says After still shows this changeset's version).
  */
 export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost() } };

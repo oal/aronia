@@ -1930,26 +1930,31 @@ the hover rules say (its outline was transparent before), and with `open: "tap"`
 [plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
 
-- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current? }], style,
-  labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of the
-  entry's) are outlined, `solid` or `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry
+- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current?, currentPath? }],
+  style, labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of
+  the entry's) are outlined, `solid` or `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry
   without one gets none), above the right end of the entry's first region, clear of the text a region usually starts with, and
   inside it only at the page's top edge. A region found twice (an attribute and the mark in its own text) is drawn once. A path
   with no region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from
   `data-aronia` and stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an
   article, article cards on a listing), and leaves out a region inside one of the entry's it already outlines. `blocks` (at most
   64, read strictly) names changed blocks inside a field's region as `{ path, text, occurrence }` — `text` a fingerprint of the
-  block's or table row's text without stega marks, whitespace collapsed, at most 64 characters, `occurrence` the match among
-  the field's same-text blocks — and `current` indexes the one being reviewed. The overlay finds the block-level elements
+  block's, list's or table row's text without stega marks, whitespace collapsed, at most 64 characters, `occurrence` the match
+  among the field's same-text blocks — and `current` indexes the one being reviewed on this side; the admin sends each side
+  only the blocks it has (a one-sided block marks nothing on the other side) and past 64 sends a window around the current one.
+  `currentPath` names a changed field or rich-text component (`body[k:q]`) whose own regions are the current one when it has no
+  block fingerprint: the admin adds it to `paths` beside the field's other changed paths instead of the field's whole path, so
+  a changed component beside another changed block still outlines its own region. The overlay finds the block-level elements
   inside that field's region whose text matches, and outlines them faintly, the current one stronger; a block not found falls
-  back to the field's region outline. The outlines are a set of their own, apart from the highlight, drawn again after each
-  render and on a resize, and on any scrolling — the page's own too, so an outline in a sticky or fixed element follows it, at
-  most once per animation frame and re-measuring only the regions already found. An empty `entries` clears them. It is
-  accepted only from the admin origin, as a highlight is, and it is the admin's cue: the page sends no `aronia:scroll` before
-  one came. A reference shown only through a stub's title (a byline) has no mark and isn't outlined. A site can recolour them
-  with `--aronia-compare-after-color` and `--aronia-compare-before-color`. An overlay that names only `compare` (not the
-  additive feature `blocks`) gets the outline without blocks or a current index, and the old scroll target, so older packages
-  keep working beside a new admin; a new overlay keeps reading an older admin's messages.
+  back to the field's region outline only (never filled, even when current). The outlines are a set of their own, apart from
+  the highlight, drawn again after each render and on a resize, and on any scrolling — the page's own too, so an outline in a
+  sticky or fixed element follows it, at most once per animation frame and re-measuring only the regions already found. An
+  empty `entries` clears them. It is accepted only from the admin origin, as a highlight is, and it is the admin's cue: the
+  page sends no `aronia:scroll` before one came. A reference shown only through a stub's title (a byline) has no mark and
+  isn't outlined. A site can recolour them with `--aronia-compare-after-color` and `--aronia-compare-before-color`. An overlay
+  that names only `compare` (not the additive feature `blocks`) gets the outline without blocks, `current` or `currentPath`,
+  and the old scroll target, keeping the field's whole outline, so older packages keep working beside a new admin; a new
+  overlay keeps reading an older admin's messages.
 - **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
   within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
   Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 24) are

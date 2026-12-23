@@ -253,4 +253,60 @@ describe("rich-text tables in a diff", () => {
     // The removed row keeps its background/bar through the cell, and its accessible label.
     expect(removed.getAttribute("aria-label")).toBe("Removed");
   });
+
+  it("shows a small changed list item by item, with a changed item's words diffed and added or removed items whole", () => {
+    const doc = (items: string[]): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "bulletList", content: items.map((text) => ({ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })) }],
+    });
+    const { container } = show("en", [{ path: "body", before: doc(["Alpha one", "Beta two", "Gamma three"]), after: doc(["Alpha one changed", "Beta two", "Delta four entire"]) }]);
+    const list = container.querySelector(".block-list ul") as HTMLElement;
+    expect(list).not.toBeNull();
+    expect([...list.querySelectorAll("li")].map((li) => li.className)).toEqual(["", "", "list-item-removed", "list-item-added"]);
+    expect(list.querySelector("li ins")?.textContent).toBe(" changed");
+    expect(list.querySelector("li.list-item-removed")?.getAttribute("aria-label")).toBeNull();
+    expect(list.querySelector("li.list-item-removed .visually-hidden")?.textContent).toBe("Removed");
+    expect(list.querySelector("li.list-item-added")?.textContent).toContain("Delta four entire");
+  });
+
+  it("marks formatting and link target changes on kept words and names them in words, in paragraphs and table cells", () => {
+    const doc = (text: string, marks?: JsonValue): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text, ...(marks ? { marks: [marks] } : {}) }] }],
+    });
+    const bold: JsonValue = { type: "bold" };
+    const plain = doc("Make this bold");
+    const formatted = doc("Make this bold", bold);
+    const formatting = show("en", [{ path: "body", before: plain, after: formatted }]);
+    const marked = formatting.container.querySelector(".diff-mark-change") as HTMLElement;
+    expect(marked).not.toBeNull();
+    expect(marked.textContent).toBe("Make this bold");
+    expect(marked.getAttribute("data-change")).toBe("formatting");
+    expect(within(formatting.container).getByText("Formatting changed")).toBeTruthy();
+    formatting.unmount();
+
+    const link = (href: string): JsonValue => ({ type: "link", attrs: { kind: "external", href } });
+    const linkDoc = doc("Read the guide", link("https://example.com/old"));
+    const linkChanged = show("en", [{ path: "body", before: linkDoc, after: doc("Read the guide", link("https://example.com/new")) }]);
+    expect(linkChanged.container.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
+    expect(within(linkChanged.container).getByText("Link changed")).toBeTruthy();
+    linkChanged.unmount();
+
+    // The same inside a table cell: the cell is diffed word by word, and its changed link is named there too.
+    const cell = (type: "tableHeader" | "tableCell", value: JsonValue) => ({ type, content: [(value as { content: JsonValue[] }).content[0]!] });
+    const tableDoc = (href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "table", content: [{ type: "tableRow", content: [cell("tableCell", doc("Read the guide", link(href)))] }] }],
+    });
+    const table = show("en", [{ path: "body", before: tableDoc("https://example.com/old"), after: tableDoc("https://example.com/new") }]);
+    const scroller = table.container.querySelector(".diff-table-scroll") as HTMLElement;
+    expect(scroller.getAttribute("role")).toBe("region");
+    expect(scroller.getAttribute("aria-label")).toBe("Table changes");
+    expect(scroller.tabIndex).toBe(0);
+    expect(scroller.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
+    expect(within(scroller).getByText("Link changed")).toBeTruthy();
+  });
 });

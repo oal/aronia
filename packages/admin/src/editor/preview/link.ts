@@ -339,10 +339,22 @@ export interface OutlineBlock {
 /**
  * What a frame outlines (`aronia:outline`, M24): the changed entry's regions (at `paths`, the changed ones; all of an
  * entry's without), and the changed blocks inside a rich-text field's region (with `current` the one being reviewed),
- * `solid` (after) or `dashed` (before), with a label per entry (by id). Blocks go only to an overlay that names `blocks`.
+ * `solid` (after) or `dashed` (before), with a label per entry (by id). `currentPath` names a changed field or
+ * component (`body[k:q]`) whose own regions are the current one when it has no block fingerprint. Blocks and the
+ * current path go only to an overlay that names `blocks`.
  */
 export interface OutlineSet {
-  entries: { entry: string; paths?: string[]; blocks?: OutlineBlock[]; current?: number }[];
+  entries: {
+    entry: string;
+    paths?: string[];
+    /** Paths whose rich-text changes are named by `blocks`/`componentPaths` when the overlay takes blocks. */
+    coveredPaths?: string[];
+    /** Changed components' own addresses (`body[k:q]`), sent only to an overlay that takes blocks. */
+    componentPaths?: string[];
+    blocks?: OutlineBlock[];
+    current?: number;
+    currentPath?: string;
+  }[];
   style: "solid" | "dashed";
   labels: Record<string, string>;
 }
@@ -668,12 +680,19 @@ export class PreviewChannel {
       type: "aronia:outline",
       version: PROTOCOL_VERSION,
       entries: sent.entries.map((e) => {
-        const out: { entry: string; paths?: string[]; blocks?: OutlineBlock[]; current?: number } = { entry: e.entry, ...(e.paths !== undefined ? { paths: [...e.paths] } : {}) };
+        const out: { entry: string; paths?: string[]; blocks?: OutlineBlock[]; current?: number; currentPath?: string } = { entry: e.entry };
+        if (e.paths !== undefined) {
+          // An older overlay (no blocks) outlines the rich-text field whole; a blocks-aware one gets the changed
+          // blocks/components instead (even a side with none, so its field isn't outlined on that side).
+          const covered = new Set(blocks ? (e.coveredPaths ?? []) : []);
+          out.paths = [...new Set([...e.paths.filter((p) => !covered.has(p)), ...(blocks ? (e.componentPaths ?? []) : [])])];
+        }
         if (blocks && e.blocks !== undefined && e.blocks.length > 0) {
           const list = e.blocks.slice(0, MAX_OUTLINE_BLOCKS).map((b) => ({ ...b }));
           out.blocks = list;
           if (e.current !== undefined && e.current >= 0 && e.current < list.length) out.current = e.current;
         }
+        if (blocks && e.currentPath !== undefined && e.currentPath.length > 0) out.currentPath = e.currentPath;
         return out;
       }),
       style: sent.style,

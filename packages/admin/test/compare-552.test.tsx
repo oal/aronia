@@ -76,6 +76,11 @@ function textOnly(handler: Handler): Handler {
   };
 }
 
+async function displayMenu(testId: string) {
+  if (screen.queryByTestId(testId) === null) fireEvent.click(await screen.findByTestId("compare-display"));
+  fireEvent.click(await screen.findByTestId(testId));
+}
+
 function open(path: string, options: { textOnly?: boolean; handler?: Handler } = {}) {
   const base = options.handler ?? compareHost(CS);
   const fake = fakeHost(options.textOnly ? textOnly(base) : base);
@@ -261,11 +266,20 @@ describe("change by change", () => {
     expect((lastAfter["block"] as { text: string }).text).toMatch(/^Bring your questions/);
     expect(lastBefore).toMatchObject({ type: "aronia:scrollTo", entry: ids.gardenTalk, path: "body", block: { path: "body", occurrence: 0 } });
     expect((lastBefore["block"] as { text: string }).text).toMatch(/^Bring your questions.*free\.$/);
-    // Step to the added block: After goes to it, Before to the last kept block before it.
+    // Step to the added block: After goes to it, Before to the last kept block before it. Only After has the block
+    // (no borrowed outline on Before, no current there).
     fireEvent.click(screen.getByTestId("compare-next-change"));
     await waitFor(() => expect(((checks(after, "aronia:outline").at(-1)!["entries"] as { current?: number }[])[0]!).current).toBe(1));
     expect(checks(after, "aronia:scrollTo").at(-1)).toMatchObject({ entry: ids.gardenTalk, block: { path: "body", text: expect.stringMatching(/^The courtyard is step-free/) } });
     expect(checks(before, "aronia:scrollTo").at(-1)).toMatchObject({ entry: ids.gardenTalk, block: { path: "body", text: "Read about our opening hours before you come.", occurrence: 0 } });
+    const beforeEntry = (checks(before, "aronia:outline").at(-1)!["entries"] as { blocks?: unknown[]; current?: number }[])[0]!;
+    expect(beforeEntry.blocks).toHaveLength(1);
+    expect(beforeEntry.current).toBeUndefined();
+    const afterEntry = (checks(after, "aronia:outline").at(-1)!["entries"] as { blocks?: unknown[]; current?: number }[])[0]!;
+    expect(afterEntry.blocks).toHaveLength(2);
+    expect(afterEntry.current).toBe(1);
+    // The rich-text field's path is not outlined whole beside its blocks; only the other changed fields keep their paths.
+    expect((beforeEntry as { paths?: string[] }).paths).toEqual(["summary"]);
     // An older overlay (no blocks feature) gets no blocks/current and no block or path in scrollTo.
     cleanup();
     open(at(), { textOnly: true });
@@ -278,6 +292,84 @@ describe("change by change", () => {
     await waitFor(() => expect(checks(old, "aronia:scrollTo").length).toBeGreaterThan(0));
     expect(checks(old, "aronia:scrollTo").at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: ids.gardenTalk });
     expect((router.state.location.search as { view?: string }).view).toBeUndefined();
+  });
+
+  it("names a changed component inside rich text by its own address, alongside another changed block", async () => {
+    const cellDoc = (paragraph: string, component: string) => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: paragraph }] },
+        { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: component } } },
+      ],
+    });
+    const base = compareHost(CS);
+    const handler: Handler = async (call) => {
+      const answer = await base(call);
+      if (/^\/api\/authoring\/v1\/changesets\/[^/]+\/diff$/.test(pathOf(call)) && answer && "body" in answer && answer.status === 200) {
+        const body = answer.body as { entries?: { entry?: string; parts?: { changes?: unknown[] }[] }[] };
+        return {
+          ...answer,
+          body: {
+            ...body,
+            entries: (body.entries ?? []).map((entry) =>
+              entry.entry === ids.gardenTalk ? { ...entry, parts: [{ locale: "en", changes: [{ path: "body", before: cellDoc("Old sentence here", "Old quote"), after: cellDoc("New sentence here", "New quote") }], conflicts: [] }] } : entry,
+            ),
+          },
+        } as Answer;
+      }
+      return answer;
+    };
+    open(at(), { handler });
+    // A component changed inside rich text is not text-only: it opens on Pages.
+    await waitFor(() => expect(workspace().dataset["view"]).toBe("pages"));
+    const after = await frameOf("after");
+    fromSite(after, ready("/garden-talk-in-april"));
+    await waitFor(() => expect(checks(after, "aronia:outline").at(-1)).toBeDefined());
+    const entry = (checks(after, "aronia:outline").at(-1)!["entries"] as { paths?: string[]; blocks?: unknown[] }[])[0]!;
+    expect(entry.paths).toContain("body[k:q1]");
+    expect(entry.paths).not.toContain("body");
+    expect(entry.blocks).toHaveLength(1);
+    // Stepping to the component change marks its address current.
+    const progress = () => screen.getByTestId("compare-change-progress").textContent ?? "";
+    for (let i = 0; i < 4; i++) {
+      const before = progress();
+      fireEvent.click(screen.getByTestId("compare-next-change"));
+      await waitFor(() => expect(progress()).not.toBe(before));
+      const current = (checks(after, "aronia:outline").at(-1)!["entries"] as { currentPath?: string }[])[0]!;
+      if (current.currentPath === "body[k:q1]") break;
+    }
+    expect((checks(after, "aronia:outline").at(-1)!["entries"] as { currentPath?: string }[])[0]!.currentPath).toBe("body[k:q1]");
+  });
+
+  it("sends the outline window around a current block past the overlay's cap of 64", async () => {
+    const paragraph = (i: number, word: string) => ({ type: "paragraph", content: [{ type: "text", text: `Paragraph ${i} ${word}` }] });
+    const before = { type: "doc", attrs: { schemaVersion: 1 }, content: Array.from({ length: 70 }, (_, i) => paragraph(i, "old")) };
+    const after = { type: "doc", attrs: { schemaVersion: 1 }, content: Array.from({ length: 70 }, (_, i) => paragraph(i, "new")) };
+    const base = compareHost(CS);
+    const handler: Handler = async (call) => {
+      const answer = await base(call);
+      if (/^\/api\/authoring\/v1\/changesets\/[^/]+\/diff$/.test(pathOf(call)) && answer && "body" in answer && answer.status === 200) {
+        const body = answer.body as { entries?: { entry?: string }[] };
+        return { ...answer, body: { ...body, entries: (body.entries ?? []).map((entry) => (entry.entry === ids.gardenTalk ? { ...entry, parts: [{ locale: "en", changes: [{ path: "body", before, after }], conflicts: [] }] } : entry)) } } as Answer;
+      }
+      return answer;
+    };
+    open(at(), { textOnly: true, handler });
+    await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
+    const afterFrame = await frameOf("after");
+    fromSite(afterFrame, ready("/garden-talk-in-april"));
+    await waitFor(() => expect(checks(afterFrame, "aronia:outline").at(-1)).toBeDefined());
+    for (let i = 0; i < 69; i++) {
+      fireEvent.click(screen.getByTestId("compare-next-change"));
+      await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toContain(`Change ${i + 2} of`));
+    }
+    await waitFor(() => {
+      const entry = (checks(afterFrame, "aronia:outline").at(-1)!["entries"] as { blocks?: { text: string }[]; current?: number }[])[0]!;
+      expect(entry.blocks).toHaveLength(64);
+      expect(entry.current).toBeDefined();
+      expect(entry.blocks![entry.current!]!.text).toContain("Paragraph 69 new");
+    });
   });
 
   it("updates the current change when the diff scrolls, and moves the frames there", async () => {
@@ -314,6 +406,112 @@ describe("change by change", () => {
     await waitFor(() => expect((router.state.location.search as { entry?: string }).entry).toBe(ids.springHours));
     const boxes = within(screen.getByTestId("compare-rail")).getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes.map((b) => b.checked)).toEqual([true, false, false]);
+  });
+});
+
+describe("the toolbar, keys and display menu", () => {
+  it("lays out step, views, side/layout, then Display and Reviewed at the end, with key hints in tooltips and aria-keyshortcuts", async () => {
+    open(at(), { textOnly: true });
+    await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
+    const row = document.querySelector<HTMLElement>(".compare-toolbar-row")!;
+    const step = row.querySelector<HTMLElement>(".compare-step")!;
+    const views = row.querySelector<HTMLElement>(".compare-views")!;
+    const side = row.querySelector<HTMLElement>(".compare-side-toggle")!;
+    const end = row.querySelector<HTMLElement>(".compare-toolbar-end")!;
+    expect(step.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(views.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(end).getByTestId("compare-display")).toBeTruthy();
+    expect(within(end).getByTestId("compare-next-reviewed")).toBeTruthy();
+    const prev = screen.getByTestId("compare-previous-change");
+    const next = screen.getByTestId("compare-next-change");
+    expect(prev.getAttribute("title")).toBe("Previous change (K)");
+    expect(prev.getAttribute("aria-keyshortcuts")).toBe("K");
+    expect(next.getAttribute("title")).toBe("Next change (J)");
+    expect(next.getAttribute("aria-keyshortcuts")).toBe("J");
+    const beforeSide = screen.getByTestId("compare-side-before");
+    expect(beforeSide.getAttribute("title")).toBe("Show Live now (F flips)");
+    expect(beforeSide.getAttribute("aria-keyshortcuts")).toBe("F");
+    expect(document.querySelector(".compare-hint")).toBeNull();
+    expect(screen.queryByTestId("compare-keys-hint")).toBeNull();
+    expect(screen.queryByTestId("compare-flip-hint")).toBeNull();
+    // One Display menu holds the device width and the two overlay choices.
+    fireEvent.click(screen.getByTestId("compare-display"));
+    const menu = await screen.findByRole("menu");
+    expect(menu.getAttribute("aria-label")).toBe("Display options");
+    expect(within(menu).getByText("Desktop")).toBeTruthy();
+    expect(within(menu).getByText("Phone")).toBeTruthy();
+    expect(within(menu).getByText("Outline changes")).toBeTruthy();
+    expect(within(menu).getByText("Scroll together")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  });
+
+  it("leaves key hints out on touch", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => {
+      const list = original.call(window, query);
+      if (!query.includes("pointer: coarse")) return list;
+      return {
+        media: query,
+        matches: true,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      } as unknown as MediaQueryList;
+    }) as typeof window.matchMedia;
+    try {
+      open(at(), { textOnly: true });
+      await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
+      await screen.findByTestId("compare-side-before");
+      for (const id of ["compare-previous-change", "compare-next-change", "compare-side-before", "compare-side-after"]) {
+        const button = screen.queryByTestId(id);
+        if (button === null) continue;
+        expect(button.getAttribute("title"), id).toBeNull();
+        expect(button.getAttribute("aria-keyshortcuts"), id).toBeNull();
+      }
+      expect(document.querySelector("kbd")).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("ignores j, k and f while a dialog is open, wherever focus is", async () => {
+    open(at(), { textOnly: true });
+    await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
+    const progress = () => screen.getByTestId("compare-change-progress").textContent;
+    expect(progress()).toBe("Change 1 of 4");
+    const approve = screen.getByTestId("compare-approve");
+    await waitFor(() => expect(approve.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(approve);
+    await screen.findByRole("dialog");
+    // Focus outside the dialog too: the shortcut still does nothing while any dialog is open.
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "j" });
+    fireEvent.keyDown(document.body, { key: "k" });
+    fireEvent.keyDown(document.body, { key: "f" });
+    expect(progress()).toBe("Change 1 of 4");
+    expect(screen.getByTestId("compare-frame-after").getAttribute("data-hidden")).toBeNull();
+    expect(screen.getByTestId("compare-frame-before").getAttribute("data-hidden")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+  });
+
+  it("disables Reviewed, next entry and says every entry is reviewed once all are ticked", async () => {
+    open(at());
+    const rail = await screen.findByTestId("compare-rail");
+    await waitFor(() => expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(3));
+    for (let i = 0; i < 3; i++) {
+      fireEvent.click(within(rail).getAllByRole("checkbox")[i]!);
+      await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe(`Reviewed ${i + 1} of 3`));
+    }
+    const next = screen.getByTestId("compare-next-reviewed");
+    expect(next.hasAttribute("disabled")).toBe(true);
+    expect(next.getAttribute("title")).toBe("Every entry is reviewed");
   });
 });
 
@@ -356,19 +554,51 @@ describe("the changeset page folds ticked cards", () => {
     expect(boxes[0]!.checked).toBe(true);
   });
 
-  it("folds a published changeset's ticked entry too, with Looked at and Show changes", async () => {
+  it("keeps the conflict link visible when a ticked card is folded", async () => {
+    const base = compareHost(CS);
+    const handler: Handler = async (call) => {
+      const answer = await base(call);
+      if (pathOf(call) === `/api/authoring/v1/changesets/${CS}` && answer && "body" in answer && answer.status === 200) {
+        const body = answer.body as { entries?: { id?: string; parts?: { locale?: string | null; conflicts?: unknown[] }[] }[] };
+        return {
+          ...answer,
+          body: {
+            ...body,
+            entries: (body.entries ?? []).map((entry) =>
+              entry.id === ids.gardenTalk
+                ? { ...entry, parts: (entry.parts ?? []).map((p) => (p.locale === "en" ? { ...p, conflicts: [{ path: "summary" }] } : p)) }
+                : entry,
+            ),
+          },
+        } as Answer;
+      }
+      return answer;
+    };
+    openChangeset(`/admin/changesets/${CS}`, handler);
+    const list = await screen.findByTestId("changeset-entries");
+    const card = list.querySelector<HTMLElement>(`li[data-entry="${ids.gardenTalk}"]`)!;
+    await waitFor(() => expect(within(card).getByTestId("entry-conflict")).toBeTruthy());
+    fireEvent.click(within(card).getByRole("checkbox", { name: /Reviewed/ }));
+    await waitFor(() => expect(card.querySelector(".cs-entry-body")).toBeNull());
+    expect(within(card).getByTestId("entry-conflict").textContent).toMatch(/conflict/i);
+  });
+
+  it("folds a published changeset's ticked entry too, with Checked and Show changes, keeping the changed-again note visible", async () => {
     openChangeset(`/admin/changesets/${changesets.published}`, publishedCompareHost());
     const list = await screen.findByTestId("published-entries");
     const card = within(list).getAllByTestId("published-entry")[0]!;
+    const note = within(card).getByText(/Published again since/);
+    expect(note.closest(".cs-entry-body")).toBeNull();
     fireEvent.click(within(card).getByRole("checkbox"));
     await waitFor(() => expect(within(card).getByTestId("entry-fold")).toBeTruthy());
     expect(within(card).getByTestId("entry-fold").textContent).toBe("Show changes");
     expect(card.querySelector(".cs-entry-body")).toBeNull();
+    expect(within(card).getByText(/Published again since/)).toBeTruthy();
     fireEvent.click(within(card).getByTestId("entry-fold"));
     await waitFor(() => expect(card.querySelector(".cs-entry-body")).not.toBeNull());
     expect((within(card).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
-    expect(within(card).queryByText("Published again since")).toBeNull();
-    // The note and path are in the unfolded body.
+    expect(within(card).getByText(/Published again since/)).toBeTruthy();
+    // The path is in the unfolded body.
     expect(card.querySelector(".cs-entry-body")!.textContent).toContain("/garden-talk-in-april");
   });
 });

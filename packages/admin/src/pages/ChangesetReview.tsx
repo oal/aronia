@@ -92,7 +92,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
 
   const changedValues = useMemo(() => (loaded?.entries ?? []).flatMap((entry) => entry.parts.flatMap((part) => part.changes.flatMap((change) => [change.before, change.after]))), [loaded]);
   const titles = useReferenceTitles(changedValues);
-  // The Reviewed ticks (Looked at, for a published changeset) the compare route keeps in this browser, shown on each entry here too.
+  // The Reviewed ticks (Checked, for a published changeset) the compare route keeps in this browser, shown on each entry here too.
   const user = useSessionInfo()?.user.id ?? null;
   const { ticks, set: setTick } = useReviewed(user, id);
 
@@ -464,6 +464,10 @@ function PublishedEntry({ entry, changeset, model, compare, ticks, onTick }: { e
           </Button>
         ) : null}
       </div>
+      {/* The note that it changed again since stays visible when the card folds. */}
+      {entry.changedAgain ? (
+        <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
+      ) : null}
       {folded ? null : (
         <div id={bodyId} className="cs-entry-body">
           {page ? (
@@ -471,9 +475,6 @@ function PublishedEntry({ entry, changeset, model, compare, ticks, onTick }: { e
               {page.path ?? page.previousPath}
               {page.path !== null && page.previousPath ? ` ← ${page.previousPath}` : null}
             </p>
-          ) : null}
-          {entry.changedAgain ? (
-            <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
           ) : null}
           {compare ? <PagePictures changeset={changeset} entry={entry.entry} title={title} published place={publishedPlace(entry)} shownOn={entry.shownOn ?? null} /> : null}
         </div>

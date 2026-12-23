@@ -140,7 +140,7 @@
 #      bar through the step-up page back to the route; on a phone, the entry and page selects above the frame, Phone by
 #      default, picking the author there, flip mode with F, Norwegian and dark. Since M24-B2 a changeset plans.apply
 #      published, with the article published again since: its page's list, both frames at the versions it replaced and
-#      published, outlines, the changed-again note, the placeholders of a page it made and one it took down, Looked at, and
+#      published, outlines, the changed-again note, the placeholders of a page it made and one it took down, Checked, and
 #      Norwegian and dark. Since M24-C an edit inside a paragraph diffed inline on the changeset's page, the pages' pictures
 #      loaded static with no request to the preview stream (a pair opens the route at its entry), Home's Recently published
 #      with Compare, and a published changeset's pictures without Validation. Screenshots in artifacts/admin-shots/m24/

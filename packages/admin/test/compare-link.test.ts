@@ -110,4 +110,25 @@ describe("the channel's blocks (M24)", () => {
     c.reveal("a1", "body", blocks[0]!);
     expect(sent.at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1" });
   });
+
+  it("filters covered rich-text paths and adds component paths/currentPath only where blocks are understood", () => {
+    const set: OutlineSet = {
+      entries: [{ entry: "a1", paths: ["summary", "body"], coveredPaths: ["body"], componentPaths: ["body[k:q]"], blocks, current: 1, currentPath: "body[k:q]" }],
+      style: "solid",
+      labels: {},
+    };
+    const { c, sent } = channel();
+    c.ready(["compare", "blocks"]);
+    c.outline(set);
+    expect(sent.at(-1)).toEqual({
+      type: "aronia:outline",
+      version: 2,
+      entries: [{ entry: "a1", paths: ["summary", "body[k:q]"], blocks, current: 1, currentPath: "body[k:q]" }],
+      style: "solid",
+      labels: {},
+    });
+    sent.length = 0;
+    c.ready(["compare"]);
+    expect(sent.at(-1)).toEqual({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["summary", "body"] }], style: "solid", labels: {} });
+  });
 });

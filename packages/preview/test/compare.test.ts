@@ -325,8 +325,35 @@ describe("changed blocks and sticky outlines (M24)", () => {
     expect(fallback).toHaveLength(1);
     expect(fallback[0]!.hasAttribute("data-block")).toBe(false);
     expect(fallback[0]!.hasAttribute("data-current")).toBe(true);
+    expect(fallback[0]!.hasAttribute("data-fallback")).toBe(true);
     expect(fallback[0]!.style.top).toBe("100px");
     expect(fallback[0]!.getAttribute("data-style")).toBe("dashed");
+    // The fallback is only outlined, never filled, even when it is the current change.
+    expect(document.head.querySelector("style")?.textContent).toContain("[data-fallback][data-current]{background-color:transparent}");
+    // A side with no blocks (a one-sided change's other side) outlines nothing of the field.
+    send({ type: "aronia:outline", entries: [{ entry: "a2", paths: [], blocks: [] }], style: "dashed", labels: {} });
+    expect(document.querySelectorAll(".aronia-compare-outline")).toHaveLength(0);
+  });
+
+  it("outlines a changed component's own field regions by its address, marked current, without outlining the whole rich text", () => {
+    const by = page(`<div id="rich2" data-aronia="a2:en:body"><p id="b1">A paragraph</p></div><div id="comp" data-aronia="a2:en:body[k:q1].text"><p id="ct">Quoted text</p></div>`);
+    at(by("#rich2"), 100, 500);
+    at(by("#b1"), 110, 40);
+    at(by("#comp"), 700, 120);
+    at(by("#ct"), 710, 60);
+    send({ type: "aronia:outline", entries: [{ entry: "a2", paths: ["body[k:q1]"], currentPath: "body[k:q1]" }], style: "solid", labels: {} });
+    const boxes = [...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")];
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]!.style.top).toBe("700px");
+    expect(boxes[0]!.hasAttribute("data-current")).toBe(true);
+    // With a changed block in the same field too, the component path and the block both outline.
+    send({
+      type: "aronia:outline",
+      entries: [{ entry: "a2", paths: ["body[k:q1]"], blocks: [{ path: "body", text: "A paragraph", occurrence: 0 }], current: 0 }],
+      style: "solid",
+      labels: {},
+    });
+    expect([...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")].map((b) => b.style.top).sort((a, b) => parseFloat(a) - parseFloat(b))).toEqual(["110px", "700px"]);
   });
 
   it("finds a changed table row by its text and scrolls to a named block (falling back to its field)", () => {
@@ -384,6 +411,12 @@ describe("changed blocks and sticky outlines (M24)", () => {
       style: "solid",
       labels: {},
     });
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["body[k:q]"], currentPath: "body[k:q]" }], style: "solid", labels: {} }, 2)?.entries[0]).toEqual({
+      entry: "a1",
+      paths: ["body[k:q]"],
+      currentPath: "body[k:q]",
+    });
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", currentPath: "" }], style: "solid", labels: {} }, 2)).toBeNull();
     expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1", path: "body", block: { path: "body", text: "x", occurrence: 0 } }, 2)).toEqual({
       type: "aronia:scrollTo",
       version: 2,

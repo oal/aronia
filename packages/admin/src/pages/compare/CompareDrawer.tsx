@@ -14,7 +14,7 @@ export interface CompareDrawerProps {
   open: boolean;
   onOpen: (open: boolean) => void;
   reviewed: boolean;
-  /** Reviewed (the default) or Looked at, for a published changeset. */
+  /** Reviewed (the default) or Checked, for a published changeset. */
   wording?: TickWording;
   onReviewed: (reviewed: boolean) => void;
   /** The scrolling drawer itself (the compare route scrolls it to the current change). */

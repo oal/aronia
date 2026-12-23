@@ -43,9 +43,11 @@ export interface BlockRef {
 
 /**
  * One change in reading order: a structural or visibility change, a field change (text, reference, image, component, a
- * whole rich-text field), a block in rich text, or a table row in it. `before`/`after` are the block's place on each side
- * where it is one; `scrollBefore`/`scrollAfter` are where the frames go on each side to show it (a block only one side
- * has names the nearest kept block before it on the other side).
+ * whole rich-text field), a block in rich text, a component node in it, or a table row in it. `before`/`after` are the
+ * block's place on each side where it has a text fingerprint; a component's own address (`body[k:q]`) is in
+ * `beforeComponent`/`afterComponent` instead (its rendered text isn't stored). `scrollBefore`/`scrollAfter` are where
+ * the frames go on each side to show it (a block only one side has names the nearest kept block before it on the other
+ * side).
  */
 export interface EntryChange {
   key: string;
@@ -55,6 +57,9 @@ export interface EntryChange {
   kind: "structure" | "visibility" | "field" | "block" | "tableRow";
   before?: BlockRef | undefined;
   after?: BlockRef | undefined;
+  /** A rich-text component's own address on the side that has it (no block text to fingerprint). */
+  beforeComponent?: string | undefined;
+  afterComponent?: string | undefined;
   scrollBefore?: BlockRef | undefined;
   scrollAfter?: BlockRef | undefined;
 }
@@ -94,6 +99,14 @@ function blockText(block: RichBlock): string | null {
 function rowText(row: TableRowNode): string | null {
   const text = rawText(row.content);
   return text === null ? null : fingerprintText(text);
+}
+
+/** A rich-text component node's own address for the overlay: its field and key (`body[k:q]`), or null when it has none. */
+function componentPath(block: RichBlock, path: string): string | null {
+  if (block.type !== "component") return null;
+  const attrs = (block as unknown as { attrs?: { key?: unknown } }).attrs;
+  const key = attrs?.key;
+  return typeof key === "string" && key.length > 0 ? `${path}[k:${key}]` : path;
 }
 
 function cellRaw(cell: TableHeaderNode | TableCellNode): string | null {
@@ -277,22 +290,30 @@ function richTextChanges(change: Change, part: number, base: string, changes: En
     }
     if (row.kind === "removed") {
       const before = beforeCounts.count(path, blockText(row.block));
+      const beforeComponent = componentPath(row.block, path) ?? undefined;
       if (row.block.type === "table") {
         const table = row.block as unknown as TableNode;
         for (const tableRow of table.content ?? []) beforeCounts.count(path, rowText(tableRow));
       }
       const scrollAfter = afterCounts.last;
-      changes.push({ key, part, path, kind: "block", before, scrollBefore: before, scrollAfter });
+      changes.push({ key, part, path, kind: "block", before, ...(beforeComponent !== undefined ? { beforeComponent } : {}), scrollBefore: before, scrollAfter });
       return;
     }
     if (row.kind === "added") {
       const after = afterCounts.count(path, blockText(row.block));
+      const afterComponent = componentPath(row.block, path) ?? undefined;
       if (row.block.type === "table") {
         const table = row.block as unknown as TableNode;
         for (const tableRow of table.content ?? []) afterCounts.count(path, rowText(tableRow));
       }
       const scrollBefore = beforeCounts.last;
-      changes.push({ key, part, path, kind: "block", after, scrollBefore, scrollAfter: after });
+      changes.push({ key, part, path, kind: "block", after, ...(afterComponent !== undefined ? { afterComponent } : {}), scrollBefore, scrollAfter: after });
+      return;
+    }
+    if (row.kind === "list") {
+      const before = beforeCounts.count(path, blockText(row.before as unknown as RichBlock));
+      const after = afterCounts.count(path, blockText(row.after as unknown as RichBlock));
+      changes.push({ key: `${base}:b${i}`, part, path, kind: "block", before, after, scrollBefore: before, scrollAfter: after });
       return;
     }
     tableChanges(row, path, base, part, beforeCounts, afterCounts, changes, i);
@@ -389,23 +410,71 @@ export function richTextChangeKey(part: number, path: string, rowIndex: number, 
   return `p${part}:${path}:b${rowIndex}${tableRow === undefined ? "" : `:r${tableRow}`}`;
 }
 
+/** The changed blocks, components and current change of one side, for the overlay's outline. */
+export interface OutlineBlocks {
+  before: BlockRef[];
+  after: BlockRef[];
+  /** Changed components' own addresses (`body[k:q]`) on each side. */
+  beforeComponents: string[];
+  afterComponents: string[];
+  /** The current change's index in `before`/`after`, only on the side that has that block. */
+  currentBefore?: number;
+  currentAfter?: number;
+  /** The current change's component address, only on the side that has it. */
+  currentComponentBefore?: string;
+  currentComponentAfter?: string;
+}
+
 /**
- * The changed blocks (and table rows) of an entry in reading order, per side for the overlay's outline. A block one
- * side doesn't have is named by the other side's reference too, so the overlay falls back to its field's region outline;
- * `current` is the index of the change being reviewed, when it is one of them.
+ * The changed blocks (and table rows) of an entry in reading order, per side for the overlay's outline: each side gets
+ * only what it has (a one-sided block is not borrowed onto the other side, where it would outline an equal unchanged
+ * block), and a changed component is named by its own address. The current change is indexed separately per side, when
+ * that side has it.
  */
-export function outlineBlocks(changes: readonly EntryChange[], currentKey: string | null): { before: BlockRef[]; after: BlockRef[]; current?: number } {
+export function outlineBlocks(changes: readonly EntryChange[], currentKey: string | null): OutlineBlocks {
   const before: BlockRef[] = [];
   const after: BlockRef[] = [];
-  let current: number | undefined;
+  const beforeComponents: string[] = [];
+  const afterComponents: string[] = [];
+  let currentBefore: number | undefined;
+  let currentAfter: number | undefined;
+  let currentComponentBefore: string | undefined;
+  let currentComponentAfter: string | undefined;
   for (const change of changes) {
     if (change.kind !== "block" && change.kind !== "tableRow") continue;
-    const b = change.before ?? change.after;
-    const a = change.after ?? change.before;
-    if (b === undefined || a === undefined) continue;
-    if (change.key === currentKey) current = before.length;
-    before.push(b);
-    after.push(a);
+    const current = change.key === currentKey;
+    if (change.before !== undefined) {
+      if (current) currentBefore = before.length;
+      before.push(change.before);
+    } else if (change.beforeComponent !== undefined) {
+      if (current) currentComponentBefore = change.beforeComponent;
+      if (!beforeComponents.includes(change.beforeComponent)) beforeComponents.push(change.beforeComponent);
+    }
+    if (change.after !== undefined) {
+      if (current) currentAfter = after.length;
+      after.push(change.after);
+    } else if (change.afterComponent !== undefined) {
+      if (current) currentComponentAfter = change.afterComponent;
+      if (!afterComponents.includes(change.afterComponent)) afterComponents.push(change.afterComponent);
+    }
   }
-  return { before, after, ...(current === undefined ? {} : { current }) };
+  return {
+    before,
+    after,
+    beforeComponents,
+    afterComponents,
+    ...(currentBefore === undefined ? {} : { currentBefore }),
+    ...(currentAfter === undefined ? {} : { currentAfter }),
+    ...(currentComponentBefore === undefined ? {} : { currentComponentBefore }),
+    ...(currentComponentAfter === undefined ? {} : { currentComponentAfter }),
+  };
+}
+
+/** At most `max` items, as a window around `current` when it is past the first window (so the current one stays in it). */
+export function outlineWindow<T>(items: readonly T[], current: number | undefined, max: number): { items: T[]; current?: number } {
+  if (items.length <= max) return { items: [...items], ...(current !== undefined && current >= 0 && current < items.length ? { current } : {}) };
+  if (current === undefined || current < 0 || current >= items.length) return { items: items.slice(0, max) };
+  const half = Math.floor(max / 2);
+  const start = Math.max(0, Math.min(current - half, items.length - max));
+  return { items: items.slice(start, start + max), current: current - start };
 }

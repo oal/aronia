@@ -41,13 +41,32 @@ describe("diffRichText", () => {
     expect(diffRichText(null, null)).toEqual([]);
   });
 
-  it("ignores marks for matching but keeps them on the text", () => {
+  it("compares marks and link targets on kept words, keeping the after side's marks", () => {
     const bold: JsonValue = { type: "paragraph", content: [{ type: "text", text: "a b " }, { type: "text", text: "c", marks: [{ type: "bold" }] }] };
     const rows = diffRichText(doc(p("a b c")), doc(bold));
     expect(kinds(rows)).toEqual(["edited"]);
     const spans = rows[0]?.kind === "edited" ? rows[0].spans : [];
     expect(spans.every((s) => s.op === "same")).toBe(true);
-    expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }] });
+    expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }], changes: ["formatting"] });
+    expect(spans.slice(0, -1).every((s) => s.changes === undefined)).toBe(true);
+    // A link whose target changed on the same words is a link change, not a text edit.
+    const link = (href: string): JsonValue => ({ type: "paragraph", content: [{ type: "text", text: "Read more", marks: [{ type: "link", attrs: { kind: "external", href } }] }] });
+    const linked = diffRichText(doc(link("https://example.com/a")), doc(link("https://example.com/b")));
+    expect(kinds(linked)).toEqual(["edited"]);
+    const linkSpans = linked[0]?.kind === "edited" ? linked[0].spans : [];
+    expect(linkSpans.map((s) => `${s.op}:${s.text}:${(s.changes ?? []).join(",")}`).join("|")).toBe("same:Read more:link");
+    // A link moved to the same target with another title is a link change; the same target with attributes in another
+    // order is not a change at all.
+    const internal = (id: string, query = "a=1"): JsonValue => ({
+      type: "paragraph",
+      content: [{ type: "text", text: "Entry", marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "page", sys: { url: "/one" } }, query } }] }],
+    });
+    const targetChanged = diffRichText(doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90")), doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91")));
+    expect(kinds(targetChanged)).toEqual(["edited"]);
+    expect(targetChanged[0]?.kind === "edited" ? targetChanged[0].spans[0]?.changes : []).toEqual(["link"]);
+    const queryChanged = diffRichText(doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "a=1")), doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "a=2")));
+    expect(kinds(queryChanged)).toEqual(["edited"]);
+    expect(queryChanged[0]?.kind === "edited" ? queryChanged[0].spans[0]?.changes : []).toEqual(["link"]);
   });
 
   it("keeps line breaks as their own spans", () => {
@@ -214,6 +233,51 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(row.cells.map((c) => c.kind)).toEqual(["edited", "edited"]);
   });
 
+  it("pairs rows by similarity across a changed gap, so a row added above an edited one doesn't hide the edit", () => {
+    const before = doc(table([["Name", "Value"], ["Alpha", "One"], ["Gamma", "Three"]]));
+    const after = doc(table([["Name", "Value"], ["Inserted entirely new", "Unrelated words here"], ["Alpha", "One changed"], ["Gamma", "Three"]]));
+    const rows = diffRichText(before, after);
+    expect(rows.map((r) => r.kind)).toEqual(["table"]);
+    const changed = rows[0]!.kind === "table" ? rows[0]! : null;
+    expect(changed!.rows.map((r) => r.kind)).toEqual(["same", "added", "edited", "same"]);
+    const edited = changed!.rows[2]!;
+    if (edited.kind !== "edited") throw new Error("expected an edited row");
+    expect(edited.cells.map((c) => c.kind)).toEqual(["same", "edited"]);
+    const cell = edited.cells[1]!;
+    if (cell.kind !== "edited") throw new Error("expected an edited cell");
+    expect(cell.spans.map((s) => `${s.op}:${s.text}`)).toEqual(["same:One", "ins: changed"]);
+  });
+
+  it("folds unchanged rows into counts, keeping the header row shown", () => {
+    const before = doc(table([["Name", "Value"], ["Alpha", "One"], ["Beta", "Two"], ["Gamma", "Three"]]));
+    const after = doc(table([["Name", "Value"], ["Alpha", "One"], ["Beta", "Two"], ["Gamma", "Three changed"]]));
+    const rows = diffRichText(before, after);
+    const changed = rows[0]!.kind === "table" ? rows[0]! : null;
+    expect(changed!.rows.map((r) => r.kind)).toEqual(["same", "same", "same", "edited"]);
+  });
+
+  it("pairs a small changed list by item and diffs a changed item's words; different lists stand whole", () => {
+    const kinds = (rows: ReturnType<typeof diffRichText>) => rows.map((r) => (r.kind === "same" ? `same:${r.blocks.length}` : r.kind));
+    const list = (type: "bulletList" | "orderedList", items: string[]): JsonValue => ({
+      type,
+      content: items.map((text) => ({ type: "listItem", content: [p(text)] })),
+    });
+    const rows = diffRichText(doc(list("bulletList", ["Alpha one", "Beta two", "Gamma three"])), doc(list("bulletList", ["Alpha one changed", "Beta two", "Delta four entire"])));
+    expect(rows.map((r) => r.kind)).toEqual(["list"]);
+    const changed = rows[0]!.kind === "list" ? rows[0]! : null;
+    expect(changed!.items.map((i) => i.kind)).toEqual(["edited", "same", "removed", "added"]);
+    const edited = changed!.items[0]!;
+    if (edited.kind !== "edited") throw new Error("expected an edited item");
+    expect(edited.spans.map((s) => `${s.op}:${s.text}`)).toEqual(["same:Alpha one", "ins: changed"]);
+    // A different list type or an item that isn't one paragraph stands whole.
+    expect(kinds(diffRichText(doc(list("bulletList", ["One two"])), doc(list("orderedList", ["One two"]))))).toEqual(["removed", "added"]);
+    const nested: JsonValue = { type: "bulletList", content: [{ type: "listItem", content: [p("One"), p("Two")] }] };
+    expect(kinds(diffRichText(doc(list("bulletList", ["One"])), doc(nested)))).toEqual(["removed", "added"]);
+    // Lists larger than the pairing cap stand whole.
+    const many = (extra: string) => doc(list("bulletList", [...Array.from({ length: 21 }, (_, i) => `Item ${i} same`), `Last ${extra}`]));
+    expect(kinds(diffRichText(many("one"), many("two")))).toEqual(["removed", "added"]);
+  });
+
   it("falls back to whole tables when the column count differs or a row changes too much", () => {
     const wrongColumns = diffRichText(doc(table([["A", "B"], ["one", "two"]])), doc(table([["A", "B", "C"], ["one", "two", "three"]])));
     expect(wrongColumns.map((r) => r.kind)).toEqual(["removed", "added"]);
@@ -234,7 +298,7 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(performance.now() - started).toBeLessThan(3_000);
   });
 
-  it("folds an unchanged run of fewer than three words between two edits into them, and leaves three words split", () => {
+  it("folds an unchanged run of fewer than three words between two edits into both sides, and leaves three words split", () => {
     const spans = (a: string, b: string) => {
       const rows = diffRichText(doc(p(a)), doc(p(b)));
       const row = rows[0];
@@ -248,5 +312,23 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(kept).toContain("del:b");
     expect(kept).toContain("ins:X");
     expect(kept).toContain("same: c d e ");
+  });
+
+  it("keeps a short unchanged run between two deletions (or two insertions) on both sides, so no kept word is lost", () => {
+    const rebuild = (a: string, b: string) => {
+      const row = diffRichText(doc(p(a)), doc(p(b)))[0];
+      if (row?.kind !== "edited") throw new Error("expected an edited paragraph");
+      const before = row.spans.filter((s) => s.op !== "ins").map((s) => s.text).join("");
+      const after = row.spans.filter((s) => s.op !== "del").map((s) => s.text).join("");
+      return { before, after, spans: row.spans.map((s) => `${s.op}:${s.text}`).join("|") };
+    };
+    const result = rebuild("The host never deletes your old files after a restore.", "The host deletes files after a restore.");
+    expect(result.before).toBe("The host never deletes your old files after a restore.");
+    expect(result.after).toBe("The host deletes files after a restore.");
+    expect(result.spans).not.toMatch(/del:[^|]*deletes/);
+    // The same between two insertions: the kept word stays in After.
+    const inserted = rebuild("a c e", "a b c d e");
+    expect(inserted.before).toBe("a c e");
+    expect(inserted.after).toBe("a b c d e");
   });
 });

@@ -1621,7 +1621,7 @@ page; the working-in switch's **New changeset…** works in it where the person 
   editor, the pictures of its page, and its field changes in full (`EntryChanges.tsx`, read with `changesets.diff` as its
   pages arrive; "Reading its changes…" until its page is in, "No field changes." when the diff doesn't list it). An entry the
   diff lists before `changesets.get` does gets a card from the diff alone. The count, the diff's progress and Add an entry
-  head the list. A published changeset's list (**Entries it published**) has the **Looked at** tick on each entry too.
+  head the list. A published changeset's list (**Entries it published**) has the **Checked** tick on each entry too.
 - The page reads `changesets.get` every 30 seconds and when the tab comes back into view; its state and review badges
   come from it, and when its content hash changes the diff and validation are read again, so an approval dropped by a
   later edit (an agent's, say) shows without a reload (and the last decision's "Approved" message goes); Home's cards
@@ -1694,12 +1694,16 @@ change, as they were and as they will be. The author checking their own work bef
   together, anchored on the changed regions rather than on pixels, since the two pages differ in length: the frame the person
   scrolls leads, the other follows at once. The selected entry's changed fields' regions are outlined in both, solid and in the
   changeset colour after, dashed and amber before, with its label, wherever the entry renders on the page (an author card on an
-  article too); inside a rich-text field each changed block (or table row) is outlined on its own, the current change stronger.
+  article too); inside a rich-text field each changed block (or table row) is outlined on its own, the current change stronger,
+  and each side gets only what it has (a one-sided block is not borrowed onto the other side, where it would outline an
+  unchanged equal block; a changed component is outlined by its own address). A block not found falls back to its field's
+  region as an outline only, never filled.
 - **Change by change**: previous and next walk an entry's changes in reading order (each changed field, and inside rich text
-  each changed block or table row; `k` and `j`, not while typing or with modifiers) with "Change 2 of 5", continuing into the
-  neighbouring entry. The text views scroll the diff to the change and mark it, and scrolling the diff updates the change and
-  moves the page; in Pages the frames go to it and the drawer scrolls to it. **Reviewed, next entry** (Looked at, for a
-  published changeset) ticks the entry and goes to the next unticked one; Approve remains the distinct decision in the bar.
+  each changed block, component or table row or paired list item; `k` and `j`, not while typing, with modifiers or while any
+  dialog or menu is open) with "Change 2 of 5", continuing into the neighbouring entry. The text views scroll the diff to the
+  change and mark it, and scrolling the diff updates the change and moves the page; in Pages the frames go to it and the drawer
+  scrolls to it. **Reviewed, next entry** (**Checked, next entry** for a published changeset; disabled and explained when every
+  entry is ticked) ticks the entry and goes to the next unticked one; Approve remains the distinct decision in the bar.
 - **Flip mode** in Pages: below about 1100 px there is room for one frame, with a Before/After toggle (the F key toggles it
   too); the other frame stays loaded under it.
 - **The rail**, on the left: the changeset's entries, each its title (its type for assistive technology, and shown where
@@ -1710,8 +1714,8 @@ change, as they were and as they will be. The author checking their own work bef
   in the changeset or as published finds the pages one step out; an author shows on the articles that name them. Picking a
   page loads it in both frames.
 - **The field changes** of the selected entry, as the changeset page shows them (rich text diffed inline by word, tables by
-  row and then by word in each cell, images as thumbnails; M24-C): the scrolling column in the text views, or a drawer below
-  the frames in Pages.
+  row and then by word in each cell, small changed lists by item, marks and link targets compared and named in words, images
+  as thumbnails; M24-C): the scrolling column in the text views, or a drawer below the frames in Pages.
 - **Approve** and **Reject** in the top bar for a changeset in review, with the changeset page's flow (a comment, step-up), as
   `access.mine` allows.
 - **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff; small before and after pictures per entry on
@@ -1759,10 +1763,14 @@ and Text and page share their frames; switching view doesn't reload them). An en
   is outlined (with the paths the diff says changed, the whole entry for a structural change), solid in After and dashed in
   Before, each side labelling it with its type and its own title (After the changeset's, Before the one it has outside the
   changeset, as the review page reads references; one the changeset creates by its type alone); **Outline changes** turns them
-  off. A changed rich-text block or table row is found by a fingerprint of its text (without stega marks, whitespace
+  off. A changed rich-text block, list or table row is found by a fingerprint of its text (without stega marks, whitespace
   collapsed, at most 64 characters) and its occurrence inside the field's region, outlined faintly, the current change
-  stronger; a block not found falls back to the field's region outline, and a block on one side only scrolls the other side
-  to the nearest kept block before it. A frame's `aronia:scroll` goes to the other as `aronia:scrollTo` (`scroll.ts`) while
+  stronger; a block not found falls back to its field's region as an outline only, and a block on one side only scrolls the
+  other side to the nearest kept block before it and marks nothing there. Each side is sent only the blocks it has, and the
+  current block's index per side; past 64 blocks the admin sends a window around the current one. A changed rich-text
+  component (no stored text to fingerprint) is outlined by its own address (`body[k:q]`), with `currentPath` when it is the
+  current change, even beside other changed blocks in the field; an older overlay (without `blocks`) keeps the field's whole
+  region outline. A frame's `aronia:scroll` goes to the other as `aronia:scrollTo` (`scroll.ts`) while
   **Scroll together** is on: the overlay keeps the content both pages share at the same height, holding while the other frame
   is in content only it has. `aronia:scrollTo` names the entry (with a field `path` or a changed `block` when the admin is
   walking changes), else anchors and ratio, and brings that region into view. Picking an entry or a page in the rail (and the
@@ -1794,9 +1802,16 @@ and Text and page share their frames; switching view doesn't reload them). An en
   tick and the current change marked. Open, it is a third of the screen high whatever the entry's changes (they scroll inside
   it), so the frames keep their size from entry to entry; it starts folded on a screen under 900 px high, and the tab remembers
   it open or folded (`sessionStorage`). A skip button before the frames (shown when focused) goes to its toggle, since the
-  frames hold the site's own tab stops. A side toggle (and the hint *F flips*) shows in flip mode and in Text and page; the
-  change toolbar has previous/next, the three views and **Reviewed, next entry** / **Looked at, next entry**, with the `K`/`J`
-  hint. Each story and test covers the views and the change walk.
+  frames hold the site's own tab stops. A side toggle shows in flip mode and in Text and page. **The toolbar** is one row at
+  1280 px and wider, in English and Norwegian, in this order: previous / "Change n of m" / next; the views (hidden for an entry
+  without a page); Side by side or Flip, or the Before/After toggle; then, pushed right, a **Display** menu (Desktop/Phone,
+  Outline changes, Scroll together) and **Reviewed, next entry** / **Checked, next entry**, disabled with a tooltip when every
+  entry is ticked. Key hints live in the buttons' tooltips and `aria-keyshortcuts` (not text in the bar, and left out on
+  touch); `F` flips, `K`/`J` walk changes, and none acts while a dialog or menu is open. On a phone the bar, picker and
+  toolbar are compact (the back link is its arrow for sighted readers, the picker's labels are for assistive technology).
+  In the text view every field has padding, so the current change's ring clears its label and text without a shift; a current
+  table row is outlined, never filled, so its removed/added colours stay. Each story and test covers the views and the change
+  walk.
 - **Approve…** and **Reject…** open a dialog each over the comparison, with the changeset page's flow (`useChangesetDecision` in
   `changeset/decision.ts`, which both pages share): the hash the person opened is the one Approve sends, a change since asks them
   to confirm first, and step-up comes back to the compare route with only a nonce in the address.
@@ -1825,9 +1840,11 @@ and Text and page share their frames; switching view doesn't reload them). An en
   made) it makes a new token once, silently, and only when the next probe says the same does the frame say so (`compare.outdated`).
 - **The bar** says when and by whom it was published (`publishedAt`, `publishedBy`) where Approve and Reject would be.
 - **The rail** shows each entry's title and only the notes that stand out as badges: **New entry**, **Taken down**, **Moved**,
-  **Changed again since**. Its ticks read **Looked at**, keyed to the parts' after versions
-  (`publishedFingerprint`). Under the bar, `CompareNotes.tsx` says what the selected entry's notes mean: who published it again and
-  when, that Before shows today's published version where the replaced one is missing, and the old address of a page it moved.
+  **Changed again since**. Its ticks read **Checked**, keyed to the parts' after versions
+  (`publishedFingerprint`). While a published entry's diff is still pending it is treated as unknown, so the previous view
+  stays rather than flashing Pages. Under the bar, `CompareNotes.tsx` says what the selected entry's notes mean: who published
+  it again and when, that Before shows today's published version where the replaced one is missing, and the old address of a
+  page it moved.
 - **Places** come from `changesets.compare`'s pages (`publishedPlace`): a page it created has a placeholder before, one it took down
   a placeholder after and opens at its last address; the pages that use an entry are `entries.whereUsed` of the published content.
 - **The drawer** shows `entries.diff` per part between the before and after versions it published (`usePublishedDiff`; from `none`
@@ -1835,17 +1852,18 @@ and Text and page share their frames; switching view doesn't reload them). An en
 - **The changeset's page** for a published changeset lists `changesets.compare`'s entries under **Entries it published**, in place of
   its entries and what publishing it changes (`published-entries`): the title, type and
   kind, a **Changed again since** badge with who and when, the address with the old one for a move, and **Compare** at that entry;
-  **Compare on pages** sits in the header. Every entry's card, open or published, carries the same Reviewed / Looked at tick as
+  **Compare on pages** sits in the header. Every entry's card, open or published, carries the same Reviewed / Checked tick as
   the compare route (the same `reviewed.ts` storage and fingerprints, so a tick on one page shows on the other) and folds its
-  body when ticked, with a Show changes button to unfold it without unticking.
+  body when ticked, with a Show changes button to unfold it without unticking; anything needing attention (a conflict link,
+  problems, warnings, the changed-again note) stays visible outside the fold.
 - Stories: `ComparePage.stories.tsx`'s `Published` (and a created, an unpublished, a moved entry and a missing before),
   `CompareRail.stories.tsx`'s `Published` and on a phone, `CompareDrawer.stories.tsx`'s `Published` and `Notes`, and
   `ChangesetReview.stories.tsx`'s `Published`, on `publishedCompareHost` (`testing/fixtures.ts`). Tests:
-  `test/compare-published.test.tsx` (tokens, labels, placeholders, notes, the drawer's diffs, Looked at, the outdated retry) and
+  `test/compare-published.test.tsx` (tokens, labels, placeholders, notes, the drawer's diffs, Checked, the outdated retry) and
   `test/demo-published.test.ts`: the demonstration records what each publish replaced and answers `changesets.compare` and versions
   tokens from it. `E2E_ONLY=m24` goes on with a changeset `plans.apply` publishes (a changed article and author, a created and an
   unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
-  the placeholders, Looked at, and Norwegian in dark.
+  the placeholders, Checked, and Norwegian in dark.
 
 **As built (M24-C).** The ways in and the better diffs.
 
@@ -1853,18 +1871,24 @@ and Text and page share their frames; switching view doesn't reload them). An en
   sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
   removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
-  marks, matched by text alone; kept text takes the after side's marks; a line break is its own token), shown as `<ins>` and `<del>`
-  in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or
-  added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). An unchanged run of fewer than
-  three words between two edits is folded into the edits around it, so a diff doesn't become confetti. A removed and an added
-  table of the same column count are paired and diffed by row (longest common subsequence on rows, then unpaired rows paired in
-  place when they keep a third of their words), then word by word in each cell; unchanged rows fold into "N unchanged rows" (the
-  header row always shown); a different column count or a limit hit falls back to whole tables. It stays linear-ish: the common
-  start and end are matched first, and the rest is compared cell by cell only up to `DIFF_LIMITS` (250 000 cells per comparison,
-  2 000 000 for all of a field's word diffs); beyond them blocks are shown whole. Lists and quotes aren't paired: they are
-  removed and added whole. Whole removed blocks keep their background, bar and accessible "Removed" label without a
-  strikethrough (deleted words in an edited block keep it), and table cells use `overflow-wrap: break-word` with fixed layout so
-  columns don't collapse and a narrow screen doesn't scroll sideways.
+  marks, matched by text while marks and link targets are compared too: a kept word whose formatting or link target changed is
+  marked and named in words, "Formatting changed" / "Link changed", in paragraphs and table cells alike; kept text takes the
+  after side's marks; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by
+  its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or added whole, and runs of unchanged blocks fold
+  into "… N paragraphs unchanged" (a `<details>`). An unchanged run of fewer than three words between two edits is folded into
+  the edits around it only when the edits around it include both a deletion and an insertion, and then appears on both sides (so
+  the before and the after text can both be rebuilt; a run between two deletions or two insertions stays unchanged), so a diff
+  doesn't become confetti. A removed and an added table of the same column count are paired and diffed by row (longest common
+  subsequence on rows, then unpaired rows paired by similarity within the budget, then in place), then word by word in each
+  cell; unchanged rows fold into "N unchanged rows" (the header row always shown); a different column count or a limit hit
+  falls back to whole tables. A removed and an added list of the same type and attributes with one-paragraph items, at most 40
+  items together, is paired item by item the same way (a changed item word-diffed inside its paragraph); otherwise lists and
+  quotes stand whole. It stays linear-ish: the common start and end are matched first, and the rest is compared cell by cell
+  only up to `DIFF_LIMITS` (250 000 cells per comparison, 2 000 000 for all of a field's word diffs); beyond them blocks are
+  shown whole. Whole removed blocks keep their background, bar and accessible "Removed" label without a strikethrough (deleted
+  words in an edited block keep it). Tables use auto layout with a 9 rem minimum column width so words aren't broken, inside a
+  keyboard-reachable scrolling box (`.diff-table-scroll`, a named region) that scrolls sideways instead of the page even at
+  320 px.
 - **Files and images** in diffs (`FieldDiff.tsx`): a blob value shows a small thumbnail beside its facts; a reference to an asset (an
   `asset` field, or a reference to an asset type) shows its file's thumbnail with its title, file name and size, its entry read
   with `entries.get` in the changeset and the part's locale (`DiffReads`, given by the changeset page), else as published.

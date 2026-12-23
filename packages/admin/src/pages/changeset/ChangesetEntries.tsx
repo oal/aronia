@@ -245,21 +245,22 @@ function HeldEntry({
             ) : null}
           </span>
         </header>
+        {/* What needs attention (a conflict link) stays visible when the card folds. */}
+        {held ? (
+          <p className="cs-entry-summary">
+            {summaryOf(held, model, builtIn, i18n)}
+            {conflictLocale !== undefined ? (
+              <>
+                {" · "}
+                <Link to="/entries/$id" params={{ id }} search={{ changeset, ...(conflictLocale ? { locale: conflictLocale } : {}) }} className="text-link cs-entry-conflict" data-testid="entry-conflict">
+                  {t("csEntries.conflicts", { count: conflicts })}
+                </Link>
+              </>
+            ) : null}
+          </p>
+        ) : null}
         {folded ? null : (
           <div id={bodyId} className="cs-entry-body">
-            {held ? (
-              <p className="cs-entry-summary">
-                {summaryOf(held, model, builtIn, i18n)}
-                {conflictLocale !== undefined ? (
-                  <>
-                    {" · "}
-                    <Link to="/entries/$id" params={{ id }} search={{ changeset, ...(conflictLocale ? { locale: conflictLocale } : {}) }} className="text-link cs-entry-conflict" data-testid="entry-conflict">
-                      {t("csEntries.conflicts", { count: conflicts })}
-                    </Link>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
             {compare ? (
               <PagePictures
                 changeset={changeset}

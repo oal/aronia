@@ -32,8 +32,7 @@ export function readCompareSearch(search: Record<string, unknown>): CompareSearc
   if (path) out.path = path.startsWith("/") ? path : `/${path}`;
   if (locale) out.locale = locale;
   if (search["device"] === "phone" || search["device"] === "desktop") out.device = search["device"];
-  if (search["view"] === "text" || search["view"] === "pages") out.view = search["view"];
-  else if (search["view"] === "both" || search["view"] === "text-and-page" || search["view"] === "textAndPage") out.view = "both";
+  if (search["view"] === "text" || search["view"] === "both" || search["view"] === "pages") out.view = search["view"];
   if (resume) out.resume = resume;
   return out;
 }

@@ -478,6 +478,7 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 #aronia-regions>.aronia-compare-outline[data-block]{outline-width:1.5px;opacity:.55}
 #aronia-regions>.aronia-compare-outline[data-current]{outline-width:3px;opacity:1;background-color:color-mix(in srgb,var(--aronia-compare-after-color,#0f766e) 12%,transparent)}
 #aronia-regions>.aronia-compare-outline[data-style=dashed][data-current]{background-color:color-mix(in srgb,var(--aronia-compare-before-color,#b45309) 12%,transparent)}
+#aronia-regions>.aronia-compare-outline[data-fallback][data-current]{background-color:transparent}
 #aronia-regions>.aronia-compare-label{outline:none;padding:.1em .45em;border-radius:3px;background:var(--aronia-compare-after-color,#0f766e);color:#fff;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap}
 #aronia-regions>.aronia-compare-label[data-style=dashed]{background:var(--aronia-compare-before-color,#b45309)}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
@@ -1267,7 +1268,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       // A region found twice (an attribute and the mark in its own text, two changed paths of one component) is drawn once.
       const drawn = new Set<string>();
       const before = outlineTargets.length;
-      const addTarget = (entry: string, region: Element | MarkRegion, style: { block?: boolean; current?: boolean } = {}) => {
+      const addTarget = (entry: string, region: Element | MarkRegion, style: { block?: boolean; current?: boolean; fallback?: boolean } = {}) => {
         const rects = rectsOfRegion(region);
         if (rects.length === 0) return;
         const key = rects.map((x) => `${Math.round(x.left)},${Math.round(x.top)},${Math.round(x.width)},${Math.round(x.height)}`).join(";");
@@ -1279,6 +1280,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         box.setAttribute("data-entry", entry);
         if (style.block === true) box.setAttribute("data-block", "");
         if (style.current === true) box.setAttribute("data-current", "");
+        if (style.fallback === true) box.setAttribute("data-fallback", "");
         layer.appendChild(box);
         place(box, rects);
         outlineTargets.push({ entry, region, box });
@@ -1287,7 +1289,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const blockPaths = new Set(blocks.map((b) => b.path));
       const pathFilter = want.paths === undefined ? (blocks.length > 0 ? [] : undefined) : want.paths.filter((p) => !blockPaths.has(p));
       const normal = pathFilter === undefined ? outlinedRegions(want, regions) : pathFilter.length > 0 ? outlinedRegions({ entry: want.entry, paths: pathFilter }, regions) : [];
-      for (const r of normal) addTarget(want.entry, r.region);
+      for (const r of normal) {
+        const current = want.currentPath !== undefined && pathWithin(r.path, want.currentPath);
+        addTarget(want.entry, r.region, { current });
+      }
       if (blocks.length > 0) {
         const indexes = new Map<string, Map<string, Element[]>>();
         const indexOf = (path: string) => {
@@ -1305,7 +1310,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
           else missing.set(block.path, (missing.get(block.path) ?? false) || want.current === i);
         });
         for (const [path, current] of missing) {
-          for (const r of outlinedRegions({ entry: want.entry, paths: [path] }, regions)) addTarget(want.entry, r.region, { current });
+          for (const r of outlinedRegions({ entry: want.entry, paths: [path] }, regions)) addTarget(want.entry, r.region, { current, fallback: true });
         }
       }
       const text = outline.labels[want.entry];

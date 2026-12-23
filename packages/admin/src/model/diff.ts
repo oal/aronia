@@ -2,7 +2,7 @@
 // content model when the manifest names the field, else from its shape), which top-level rich-text blocks changed,
 // which components (by key) were added, removed, changed or moved, and which entries it references.
 import type { JsonValue } from "@aronia-cms/client";
-import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
+import type { BlockNode, BulletListNode, ComponentLike, ComponentNode, ListItemNode, Mark, OrderedListNode, RichText, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
 
 export type JsonObject = { [key: string]: JsonValue };
 
@@ -133,11 +133,16 @@ export function canonical(value: JsonValue | undefined): string {
 
 export type RichBlock = BlockNode | ComponentNode<ComponentLike>;
 
+/** What changed about kept text without its words changing: its formatting, or its link's target. */
+export type InlineChange = "formatting" | "link";
+
 /** One run of an inline diff: text kept, inserted or deleted, with the marks it has (the after side's for kept text). */
 export interface InlineSpan {
   op: "same" | "ins" | "del";
   text: string;
   marks: readonly Mark[];
+  /** Kept words whose marks or link target changed; the marks are the after side's. */
+  changes?: readonly InlineChange[];
   /** A line break (`hardBreak`) rather than text. */
   hardBreak?: true;
 }
@@ -147,12 +152,22 @@ export interface InlineSpan {
  * place (a removed block paired with the added block beside it, of the same type and attributes, diffed word by word),
  * and blocks removed or added whole.
  */
+export type ListBlock = BulletListNode | OrderedListNode;
+
+/** One item of a paired list: kept, changed by word inside its paragraph, removed or added. */
+export type ListItemDiff =
+  | { kind: "same"; before: ListItemNode; after: ListItemNode }
+  | { kind: "edited"; before: ListItemNode; after: ListItemNode; spans: InlineSpan[] }
+  | { kind: "removed"; item: ListItemNode }
+  | { kind: "added"; item: ListItemNode };
+
 export type RichTextRow =
   | { kind: "same"; blocks: RichBlock[] }
   | { kind: "edited"; before: RichBlock; after: RichBlock; spans: InlineSpan[] }
   | { kind: "removed"; block: RichBlock }
   | { kind: "added"; block: RichBlock }
-  | { kind: "table"; before: TableNode; after: TableNode; rows: TableRowDiff[] };
+  | { kind: "table"; before: TableNode; after: TableNode; rows: TableRowDiff[] }
+  | { kind: "list"; before: ListBlock; after: ListBlock; items: ListItemDiff[] };
 
 /** A table cell of a changed table row: a changed cell's words diffed, or a removed or added cell whole. */
 export type TableCellDiff =
@@ -256,20 +271,64 @@ function tokensOf(block: RichBlock): Token[] {
 const tokenKey = (t: Token) => (t.hardBreak ? "\u0000br" : t.text);
 const isWord = (t: Token) => !t.hardBreak && !/^\s+$/.test(t.text);
 
-function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token) {
+/**
+ * A mark's identity for comparing runs: a link by what it points at (its kind, target, query, anchor and title, not a
+ * resolved URL or other read-time fields), every other mark by its own JSON. Marks are sorted by this key, so their
+ * order in the stored array isn't a change.
+ */
+function markKey(mark: Mark): string {
+  if (mark.type === "link") {
+    const attrs = mark.attrs;
+    if (attrs.kind === "internal") {
+      const ref = typeof attrs.ref?.id === "string" ? attrs.ref.id : null;
+      return canonical({ type: "link", kind: "internal", ref, query: attrs.query ?? null, anchor: attrs.anchor ?? null, title: attrs.title ?? null });
+    }
+    return canonical({ type: "link", kind: "external", href: attrs.href, title: attrs.title ?? null });
+  }
+  return canonical(mark as unknown as JsonValue);
+}
+
+function marksKey(marks: readonly Mark[]): string {
+  return marks.map(markKey).sort().join("\u0001");
+}
+
+/** What a kept word's marks changed: formatting, link target, or both. */
+function changesOfMarks(before: readonly Mark[], after: readonly Mark[]): InlineChange[] {
+  if (marksKey(before) === marksKey(after)) return [];
+  const formatting = (marks: readonly Mark[]) => marksKey(marks.filter((m) => m.type !== "link"));
+  const links = (marks: readonly Mark[]) => marksKey(marks.filter((m) => m.type === "link"));
+  const out: InlineChange[] = [];
+  if (formatting(before) !== formatting(after)) out.push("formatting");
+  if (links(before) !== links(after)) out.push("link");
+  return out;
+}
+
+function sameMarksKey(a: readonly Mark[], b: readonly Mark[]): boolean {
+  return marksKey(a) === marksKey(b);
+}
+
+function sameChanges(a: readonly InlineChange[] | undefined, b: readonly InlineChange[] | undefined): boolean {
+  if (a === undefined || a.length === 0) return b === undefined || b.length === 0;
+  if (b === undefined || a.length !== b.length) return false;
+  return a.every((change, i) => change === b[i]);
+}
+
+function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token, changes?: readonly InlineChange[]) {
   const last = spans[spans.length - 1];
+  const changed = changes !== undefined && changes.length > 0 ? changes : undefined;
   if (token.hardBreak) {
     spans.push({ op, text: "\n", marks: [], hardBreak: true });
     return;
   }
-  if (last && !last.hardBreak && last.op === op && canonical(last.marks as unknown as JsonValue) === canonical(token.marks as unknown as JsonValue)) last.text += token.text;
-  else spans.push({ op, text: token.text, marks: token.marks });
+  if (last && !last.hardBreak && last.op === op && sameMarksKey(last.marks, token.marks) && sameChanges(last.changes, changed)) last.text += token.text;
+  else spans.push({ op, text: token.text, marks: token.marks, ...(changed !== undefined ? { changes: changed } : {}) });
 }
 
-/** A token's step in an inline diff: kept, inserted or deleted. */
+/** A token's step in an inline diff: kept, inserted, deleted, or kept with different marks or link target. */
 interface Step {
   op: "same" | "ins" | "del";
   token: Token;
+  changes?: readonly InlineChange[];
 }
 
 function isWordToken(token: Token): boolean {
@@ -277,21 +336,22 @@ function isWordToken(token: Token): boolean {
 }
 
 /**
- * Turns a token-level alignment into spans, folding an unchanged run of fewer than 3 words between two edits into
- * the edit around it (so small gaps don't turn a sentence into confetti): a run between two deletions is deleted,
- * one between two insertions inserted, and one between a deletion and an insertion appears on both sides.
+ * Turns a token-level alignment into spans. An unchanged run of fewer than 3 words between edits is folded into them
+ * only when the edits around it include both a deletion and an insertion; the run then appears on both sides (in the
+ * deletion and in the insertion), so both the before and the after text can be rebuilt. Between two deletions or two
+ * insertions it stays `same`: folding it would lose words no edit inserted or deleted.
  */
 function spansOf(steps: readonly Step[]): InlineSpan[] {
   interface Segment {
-    kind: "same" | "edit";
+    kind: "same" | "edit" | "marks";
     steps: Step[];
     words: number;
   }
   const segments: Segment[] = [];
   for (const step of steps) {
-    const kind = step.op === "same" ? "same" : "edit";
+    const kind = step.op === "same" && (step.changes === undefined || step.changes.length === 0) ? "same" : step.op === "same" ? "marks" : "edit";
     const last = segments[segments.length - 1];
-    if (last && last.kind === kind) {
+    if (last && last.kind === kind && kind !== "marks") {
       last.steps.push(step);
       if (kind === "same" && isWordToken(step.token)) last.words++;
     } else segments.push({ kind, steps: [step], words: kind === "same" && isWordToken(step.token) ? 1 : 0 });
@@ -303,23 +363,35 @@ function spansOf(steps: readonly Step[]): InlineSpan[] {
     if (cluster.length === 0) return;
     const hasDel = cluster.some((s) => s.op === "del");
     const hasIns = cluster.some((s) => s.op === "ins");
+    if (!hasDel || !hasIns) {
+      // Only deletions or only insertions: nothing is folded; the kept run stays on both sides where it was.
+      for (const step of cluster) pushSpan(spans, step.op, step.token);
+      cluster = [];
+      return;
+    }
     const emit = (op: "del" | "ins") => {
       for (const step of cluster) {
         if (step.op === op || (step.op === "same" && (op === "del" ? hasDel : hasIns))) pushSpan(spans, op, step.token);
       }
     };
-    if (hasDel) emit("del");
-    if (hasIns) emit("ins");
+    emit("del");
+    emit("ins");
     cluster = [];
   };
-  segments.forEach((seg, i) => {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg.kind === "marks") {
+      flush();
+      for (const step of seg.steps) pushSpan(spans, "same", step.token, step.changes);
+      continue;
+    }
     if (seg.kind === "same" && !fold[i]) {
       flush();
       for (const step of seg.steps) pushSpan(spans, "same", step.token);
-      return;
+      continue;
     }
     for (const step of seg.steps) cluster.push(seg.kind === "same" ? { op: "same", token: step.token } : step);
-  });
+  }
   flush();
   return spans;
 }
@@ -332,7 +404,10 @@ function stepsOf(a: readonly Token[], b: readonly Token[], pairs: readonly [numb
     while (i < pi) steps.push({ op: "del", token: a[i++]! });
     while (j < pj) steps.push({ op: "ins", token: b[j++]! });
     if (pi < a.length) {
-      steps.push({ op: "same", token: b[pj]! });
+      const before = a[i]!;
+      const after = b[j]!;
+      const changes = changesOfMarks(before.marks, after.marks);
+      steps.push({ op: "same", token: after, ...(changes.length > 0 ? { changes } : {}) });
       i++;
       j++;
     }
@@ -437,9 +512,125 @@ function diffRow(before: TableRowNode, after: TableRowNode, limits: DiffLimits, 
   return { kind: "edited", before, after, cells };
 }
 
+/** How alike two table rows are, for pairing across a changed gap: words kept over the larger count, or null when they can't pair. */
+function rowSimilarity(before: TableRowNode, after: TableRowNode): number | null {
+  const a = cellsOf(before);
+  const b = cellsOf(after);
+  if (a.length !== b.length) return null;
+  let kept = 0;
+  let words = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.type !== y.type || canonical(((x as unknown as { attrs?: JsonValue }).attrs ?? null) as JsonValue) !== canonical(((y as unknown as { attrs?: JsonValue }).attrs ?? null) as JsonValue)) return null;
+    const ta = cellTokens(x);
+    const tb = cellTokens(y);
+    if (ta === null || tb === null) return null;
+    const count = (tokens: readonly Token[]) => {
+      const map = new Map<string, number>();
+      for (const token of tokens) if (isWord(token)) map.set(tokenKey(token), (map.get(tokenKey(token)) ?? 0) + 1);
+      return map;
+    };
+    const ca = count(ta);
+    const cb = count(tb);
+    let wa = 0;
+    let wb = 0;
+    for (const n of ca.values()) wa += n;
+    for (const n of cb.values()) wb += n;
+    for (const [key, n] of ca) kept += Math.min(n, cb.get(key) ?? 0);
+    words += Math.max(wa, wb);
+  }
+  if (words > 0 && kept * 3 < words) return null;
+  return words === 0 ? 0 : kept / words;
+}
+
+/** The paired and unmatched items of one gap, in an order that keeps each side's original sequence. */
+function mergeMatched<T>(removed: readonly T[], added: readonly T[], matchOfRemoved: readonly (number | undefined)[]): (readonly [T, T] | { removed: T } | { added: T })[] {
+  const matchOfAdded = new Map<number, number>();
+  matchOfRemoved.forEach((di, ri) => {
+    if (di !== undefined) matchOfAdded.set(di, ri);
+  });
+  const out: (readonly [T, T] | { removed: T } | { added: T })[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < removed.length || j < added.length) {
+    if (i >= removed.length) {
+      out.push({ added: added[j++]! });
+      continue;
+    }
+    if (j >= added.length) {
+      out.push({ removed: removed[i++]! });
+      continue;
+    }
+    const di = matchOfRemoved[i];
+    const ri = matchOfAdded.get(j);
+    if (di === j) {
+      out.push([removed[i]!, added[j]!] as const);
+      i++;
+      j++;
+    } else if (di !== undefined && di > j) {
+      out.push({ added: added[j++]! });
+    } else if (ri !== undefined && ri > i) {
+      out.push({ removed: removed[i++]! });
+    } else if (di === undefined && ri === undefined) {
+      out.push({ removed: removed[i++]! }, { added: added[j++]! });
+    } else if (di !== undefined) {
+      out.push({ removed: removed[i++]! });
+    } else {
+      out.push({ added: added[j++]! });
+    }
+  }
+  return out;
+}
+
+/** Pairs rows across a changed gap by similarity (best first, within the budget), else in order when the gap is too big to score. */
+function pairRows(removed: TableRowNode[], added: TableRowNode[], limits: DiffLimits, budget: { left: number }): (readonly [TableRowNode, TableRowNode] | TableRowNode)[] {
+  const n = removed.length;
+  const m = added.length;
+  const pairCost = n * m;
+  if ((n === 1 && m === 1) || n === 0 || m === 0 || pairCost > Math.min(limits.cells, budget.left)) {
+    // Nothing to pair, or a gap too large to compare by similarity: pair by place as before.
+    if (pairCost > 0 && pairCost <= Math.min(limits.cells, budget.left)) budget.left -= pairCost;
+    const out: (readonly [TableRowNode, TableRowNode] | TableRowNode)[] = [];
+    for (let k = 0; k < Math.max(n, m); k++) {
+      const r = removed[k];
+      const d = added[k];
+      if (r && d) out.push([r, d]);
+      else if (r) out.push(r);
+      else if (d) out.push(d);
+    }
+    return out;
+  }
+  budget.left -= pairCost;
+  const candidates: { ri: number; di: number; score: number }[] = [];
+  for (let ri = 0; ri < n; ri++) {
+    for (let di = 0; di < m; di++) {
+      const score = rowSimilarity(removed[ri]!, added[di]!);
+      if (score !== null) candidates.push({ ri, di, score });
+    }
+  }
+  candidates.sort((x, y) => y.score - x.score || Math.abs(x.di - x.ri) - Math.abs(y.di - y.ri) || x.ri - y.ri);
+  const matchOfRemoved = new Array<number | undefined>(n);
+  const matchedAdded = new Set<number>();
+  for (const c of candidates) {
+    if (c.score <= 0 || matchOfRemoved[c.ri] !== undefined || matchedAdded.has(c.di)) continue;
+    // Keep the matching order-preserving (no crossed pairs), so a side reads its rows in their original order.
+    const crosses = matchOfRemoved.some((di, ri) => di !== undefined && ((ri < c.ri && di > c.di) || (ri > c.ri && di < c.di)));
+    if (crosses) continue;
+    matchOfRemoved[c.ri] = c.di;
+    matchedAdded.add(c.di);
+  }
+  return mergeMatched(removed, added, matchOfRemoved).map((entry) => {
+    if ("removed" in entry) return entry.removed;
+    if ("added" in entry) return entry.added;
+    return entry as readonly [TableRowNode, TableRowNode];
+  });
+}
+
 /**
- * A removed and an added table diffed by row (LCS on rows), then unpaired rows paired in place when similar enough and
- * diffed cell by cell word by word. Null (fall back to whole tables) when the column count differs or a limit is hit.
+ * A removed and an added table diffed by row (LCS on rows), then unpaired rows paired by similarity (or place when the
+ * gap is too large to score) when similar enough and diffed cell by cell word by word. Null (fall back to whole
+ * tables) when the column count differs or a limit is hit.
  */
 function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budget: { left: number }): TableRowDiff[] | null {
   const a = rowsOf(before);
@@ -457,26 +648,149 @@ function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budg
   for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
     const removed = a.slice(i, pi);
     const added = b.slice(j, pj);
-    const n = Math.max(removed.length, added.length);
-    for (let k = 0; k < n; k++) {
-      const r = removed[k];
-      const d = added[k];
-      if (r && d) {
-        const paired = diffRow(r, d, limits, budget);
-        if (paired === "limit") return null;
-        if (paired !== null) rows.push(paired);
-        else {
-          rows.push({ kind: "removed", row: r });
-          rows.push({ kind: "added", row: d });
-        }
-      } else if (r) rows.push({ kind: "removed", row: r });
-      else if (d) rows.push({ kind: "added", row: d });
+    for (const item of pairRows(removed, added, limits, budget)) {
+      if (!Array.isArray(item)) {
+        const row = item as TableRowNode;
+        if (removed.includes(row)) rows.push({ kind: "removed", row });
+        else rows.push({ kind: "added", row });
+        continue;
+      }
+      const [r, d] = item as readonly [TableRowNode, TableRowNode];
+      const paired = diffRow(r, d, limits, budget);
+      if (paired === "limit") return null;
+      if (paired !== null) rows.push(paired);
+      else {
+        rows.push({ kind: "removed", row: r });
+        rows.push({ kind: "added", row: d });
+      }
     }
     if (pi < a.length) rows.push({ kind: "same", before: a[pi]!, after: b[pj]! });
     i = pi + 1;
     j = pj + 1;
   }
   return rows;
+}
+
+/** How many items (before and after together) a paired list may have; larger lists stand whole. */
+export const MAX_PAIRED_LIST_ITEMS = 40;
+
+/** A list item's single paragraph tokens, or null when the item isn't one paragraph (the list stands whole). */
+function itemTokens(item: ListItemNode): Token[] | null {
+  const content = (item as unknown as { content?: unknown }).content;
+  if (!Array.isArray(content) || content.length !== 1) return null;
+  const block = content[0] as RichBlock | undefined;
+  if (block === undefined || block.type !== "paragraph") return null;
+  return tokensOf(block);
+}
+
+function itemSimilarity(before: ListItemNode, after: ListItemNode): number | null {
+  const a = itemTokens(before);
+  const b = itemTokens(after);
+  if (a === null || b === null) return null;
+  const count = (tokens: readonly Token[]) => {
+    const map = new Map<string, number>();
+    for (const token of tokens) if (isWord(token)) map.set(tokenKey(token), (map.get(tokenKey(token)) ?? 0) + 1);
+    return map;
+  };
+  const ca = count(a);
+  const cb = count(b);
+  let kept = 0;
+  let wa = 0;
+  let wb = 0;
+  for (const n of ca.values()) wa += n;
+  for (const n of cb.values()) wb += n;
+  for (const [key, n] of ca) kept += Math.min(n, cb.get(key) ?? 0);
+  const words = Math.max(wa, wb);
+  if (words > 0 && kept * 3 < words) return null;
+  return words === 0 ? 0 : kept / words;
+}
+
+/** Pairs removed/added list items across a gap: by similarity when a small gap fits the budget, else in place. */
+function pairListItems(removed: ListItemNode[], added: ListItemNode[], limits: DiffLimits, budget: { left: number }): (readonly [ListItemNode, ListItemNode] | ListItemNode)[] {
+  const n = removed.length;
+  const m = added.length;
+  const pairCost = n * m;
+  if ((n === 1 && m === 1) || n === 0 || m === 0 || pairCost > Math.min(limits.cells, budget.left)) {
+    const out: (readonly [ListItemNode, ListItemNode] | ListItemNode)[] = [];
+    for (let k = 0; k < Math.max(n, m); k++) {
+      const r = removed[k];
+      const d = added[k];
+      if (r && d) out.push([r, d]);
+      else if (r) out.push(r);
+      else if (d) out.push(d);
+    }
+    return out;
+  }
+  budget.left -= pairCost;
+  const candidates: { ri: number; di: number; score: number }[] = [];
+  for (let ri = 0; ri < n; ri++) for (let di = 0; di < m; di++) {
+    const score = itemSimilarity(removed[ri]!, added[di]!);
+    if (score !== null) candidates.push({ ri, di, score });
+  }
+  candidates.sort((x, y) => y.score - x.score || Math.abs(x.di - x.ri) - Math.abs(y.di - y.ri) || x.ri - y.ri);
+  const matchOfRemoved = new Array<number | undefined>(n);
+  for (const c of candidates) {
+    if (c.score <= 0 || matchOfRemoved[c.ri] !== undefined || matchOfRemoved.includes(c.di)) continue;
+    const crosses = matchOfRemoved.some((di, ri) => di !== undefined && ((ri < c.ri && di > c.di) || (ri > c.ri && di < c.di)));
+    if (crosses) continue;
+    matchOfRemoved[c.ri] = c.di;
+  }
+  return mergeMatched(removed, added, matchOfRemoved).map((entry) => {
+    if ("removed" in entry) return entry.removed;
+    if ("added" in entry) return entry.added;
+    return entry as readonly [ListItemNode, ListItemNode];
+  });
+}
+
+/** Two similar small lists (same type and attributes, each item one paragraph) paired item by item, or null to stand whole. */
+function diffList(before: ListBlock, after: ListBlock, limits: DiffLimits, budget: { left: number }): ListItemDiff[] | null {
+  if (before.type !== after.type) return null;
+  if (canonical(((before as { attrs?: JsonValue }).attrs ?? null) as JsonValue) !== canonical(((after as { attrs?: JsonValue }).attrs ?? null) as JsonValue)) return null;
+  const a = before.content ?? [];
+  const b = after.content ?? [];
+  if (a.length + b.length > MAX_PAIRED_LIST_ITEMS) return null;
+  if (a.some((item) => itemTokens(item) === null) || b.some((item) => itemTokens(item) === null)) return null;
+  const cost = { cells: 0 };
+  const pairs = lcsWithin(
+    a.map((item) => canonical(item as unknown as JsonValue)),
+    b.map((item) => canonical(item as unknown as JsonValue)),
+    Math.min(limits.cells, budget.left),
+    cost,
+  );
+  if (pairs === null) return null;
+  budget.left -= cost.cells;
+  const items: ListItemDiff[] = [];
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
+    const removed = a.slice(i, pi);
+    const added = b.slice(j, pj);
+    for (const entry of pairListItems(removed, added, limits, budget)) {
+      if (!Array.isArray(entry)) {
+        const item = entry as ListItemNode;
+        items.push(removed.includes(item) ? { kind: "removed", item } : { kind: "added", item });
+        continue;
+      }
+      const [r, d] = entry as readonly [ListItemNode, ListItemNode];
+      const ta = itemTokens(r);
+      const tb = itemTokens(d);
+      if (ta === null || tb === null) return null;
+      const diff = wordsOf(ta, tb, limits, budget);
+      if (diff === null) return null;
+      if (diff.words > 0 && diff.kept * 3 < diff.words) {
+        items.push({ kind: "removed", item: r }, { kind: "added", item: d });
+      } else {
+        items.push({ kind: "edited", before: r, after: d, spans: diff.spans });
+      }
+    }
+    if (pi < a.length) items.push({ kind: "same", before: a[pi]!, after: b[pj]! });
+    i = pi + 1;
+    j = pj + 1;
+  }
+  // Very different small lists still pair their similar items; when none kept a word, leave the lists whole.
+  const changed = items.some((item) => item.kind === "edited");
+  if (!changed) return null;
+  return items;
 }
 
 /** Whether a removed and an added block can be shown as one edited in place: text blocks of one type and attributes. */
@@ -519,6 +833,13 @@ export function diffRichText(before: JsonValue, after: JsonValue, limits: DiffLi
         const rowsDiff = diffTable(r as unknown as TableNode, d as unknown as TableNode, limits, budget);
         if (rowsDiff !== null) {
           rows.push({ kind: "table", before: r as unknown as TableNode, after: d as unknown as TableNode, rows: rowsDiff });
+          continue;
+        }
+      }
+      if (r && d && (r.type === "bulletList" || r.type === "orderedList") && (d.type === "bulletList" || d.type === "orderedList")) {
+        const itemsDiff = diffList(r as unknown as ListBlock, d as unknown as ListBlock, limits, budget);
+        if (itemsDiff !== null) {
+          rows.push({ kind: "list", before: r as unknown as ListBlock, after: d as unknown as ListBlock, items: itemsDiff });
           continue;
         }
       }
