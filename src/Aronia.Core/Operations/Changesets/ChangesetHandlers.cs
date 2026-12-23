@@ -26,9 +26,16 @@ internal static class ChangesetViews
                 continue;
             }
             var entry = input.Entry;
+            var created = changes.Any(c => c.EntryId == id && c.Kind == ChangeKinds.Create);
+            if (!ctx.Actor.ReadsSite(entry.SiteId))
+            {
+                // Named, as in a diff: what it changes isn't shown (docs/spec/09-security.md#grant-limits-m21).
+                entries.Add(new ChangesetEntry(id, entry.Type, null, created, [], []));
+                continue;
+            }
             var title = Title(ctx, input, row);
             entries.Add(new ChangesetEntry(id, entry.Type, title,
-                changes.Any(c => c.EntryId == id && c.Kind == ChangeKinds.Create),
+                created,
                 [.. drafts.Where(d => d.EntryId == id).Select(d => new ChangesetPart(d.Locale.Length == 0 ? null : d.Locale, d.Revision, d.ChangedFields, d.Conflicts))],
                 [.. changes.Where(c => c.EntryId == id && c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
         }
@@ -54,9 +61,9 @@ internal static class ChangesetViews
             CreatedAt = row.CreatedAt,
             UpdatedAt = row.UpdatedAt,
             PublishedAt = row.PublishedAt,
-            Failure = row.Failure,
+            Failure = TreeCycles.Shown(ctx.Actor, row.Failure),
             Entries = entries,
-            Conflicts = drafts.Sum(d => d.Conflicts.Count),
+            Conflicts = entries.Sum(e => e.Parts.Sum(p => p.Conflicts.Count)),
             Review = review,
         };
     }

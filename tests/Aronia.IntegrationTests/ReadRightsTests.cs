@@ -120,4 +120,93 @@ public sealed class ReadRightsTests
         // Found by it all the same: only what is said of the match leaves it out.
         Assert.DoesNotContain("nordmann", await FoundAsync(person with { WithholdsPersonalData = true }), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_token_that_writes_without_reading_gets_no_stored_values_back()
+    {
+        const string stored = "Stored text";
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", stored, site: "main"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", stored, site: "main", parent: home));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, page, changeset, new JsonObject { ["heading"] = stored + ", drafted" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = stored + ", edited" })).Expect(HttpStatusCode.OK);
+        using var writer = await ClientAsync(host, Editor, "content:write", "content:publish", "content:delete");
+        using var reader = await ClientAsync(host, Editor, "content:read", "content:write", "content:publish", "content:delete");
+
+        async Task<string> HiddenAsync(HttpMethod method, string url, JsonObject? body = null)
+        {
+            var reply = await writer.SendJsonAsync(method, url, body?.DeepClone());
+            Assert.True((int)reply.Status < 500, $"{url}: {Text(reply)}");
+            Assert.False(Text(reply).Contains(stored, StringComparison.Ordinal), $"{url}: {Text(reply)}");
+            return Text(reply);
+        }
+        var update = new JsonObject { ["set"] = new JsonObject { ["slug"] = "page-two" }, ["target"] = "shared" };
+        Assert.Contains(stored, Text(await reader.PatchJson($"entries/{page}?dryRun=true", update.DeepClone())), StringComparison.Ordinal);
+
+        Assert.Contains("\"withheld\"", await HiddenAsync(HttpMethod.Patch, $"entries/{page}?dryRun=true", update), StringComparison.Ordinal);
+        await HiddenAsync(HttpMethod.Patch, $"entries/{page}?dryRun=true", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Mine" }, ["baseRevision"] = 1, ["target"] = "shared" });
+        await HiddenAsync(HttpMethod.Post, $"entries/{page}/publish?dryRun=true");
+        await HiddenAsync(HttpMethod.Post, $"entries/{page}/unpublish?dryRun=true");
+        await HiddenAsync(HttpMethod.Post, $"entries/{page}/delete?dryRun=true");
+        await HiddenAsync(HttpMethod.Post, $"entries/{page}/move?dryRun=true", new JsonObject { ["root"] = true });
+        await HiddenAsync(HttpMethod.Post, $"entries/{page}/duplicate?dryRun=true");
+        await HiddenAsync(HttpMethod.Patch, $"changesets/{changeset}?dryRun=true", new JsonObject { ["title"] = "Renamed" });
+
+        // One that reads the entry to write it still can (the values it embeds are the shared entry's).
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = stored } });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAsync(host, Entries.Article("sections", stored, author, root, "en",
+            new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["key"] = "s1", ["type"] = "hero", ["ref"] = hero }) }));
+        Assert.Contains("\"withheld\"", await HiddenAsync(HttpMethod.Post, $"entries/{article}/components/s1/inline", new JsonObject { ["locale"] = "en" }), StringComparison.Ordinal);
+        Assert.Equal(stored, (string?)(await Cs.EntryAsync(host, article, locale: "en"))["fields"]!["sections"]![0]!["fields"]!["headline"]);
+
+        // The write itself works, and what comes back is enough to go on from.
+        var written = (await writer.PatchJson($"entries/{page}", update.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.True((long)written["entry"]!["sys"]!["revision"]! > 0);
+        Assert.Null(written["entry"]!["sys"]!["title"]);
+        Assert.Equal("page-two", (string?)(await Cs.EntryAsync(host, page))["fields"]!["slug"]);
+    }
+
+    [Fact]
+    public async Task What_a_changeset_and_its_problems_say_of_another_site_stays_there()
+    {
+        const string secret = "docs-secret";
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var about = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about", site: "main", parent: home));
+        var (author, root) = await Entries.DocsRootAsync(host);
+        await Entries.CreateAndPublishAsync(host, Entries.Article(secret, "Taken", author, root, "en"));
+        var other = await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, root, "en"));
+        using var limited = await ClientAsync(host, MainOnly);
+
+        // A changeset that can't publish: its docs page would take another's address.
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, about, changeset, new JsonObject { ["heading"] = "About, edited" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, other, changeset, new JsonObject { ["slug"] = secret }, "en")).Expect(HttpStatusCode.OK);
+
+        Assert.Contains(secret, Text(await host.Authoring.PostJson($"changesets/{changeset}/validate")), StringComparison.Ordinal);
+        var validated = (await limited.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK);
+        Assert.False((bool)validated.Json["valid"]!);
+        Assert.Equal("routeTaken", (string?)validated.Json["problem"]!["reason"]);
+        Assert.DoesNotContain(secret, Text(validated), StringComparison.Ordinal);
+
+        // Kept on the changeset, each reader gets it by their own rights.
+        var problem = await Assert.ThrowsAsync<Problems.ProblemException>(() => host.ExecuteAsync(new PublishChangeset { Changeset = Guid.Parse(changeset) }));
+        await using (var session = await host.Services.GetRequiredService<Storage.IStorage>().BeginAsync(Ct))
+        {
+            var row = (await session.Content.LockChangesetAsync(Guid.Parse(changeset), exclusive: true, Ct))!;
+            await session.Content.UpdateChangesetAsync(row with { State = ChangesetStates.Failed, Failure = Operations.Entries.TreeCycles.ToStored(problem.Problem) }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        var whole = await Cs.GetAsync(host, changeset);
+        Assert.Contains(secret, whole["failure"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Null(whole["failure"]!["entrySite"]);
+        var shown = (await limited.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK);
+        Assert.Equal("routeTaken", (string?)shown.Json["failure"]!["reason"]);
+        Assert.DoesNotContain(secret, Text(shown), StringComparison.Ordinal);
+        var named = shown.Json["entries"]!.AsArray().Single(e => (string?)e!["id"] == other)!;
+        Assert.Null(named["title"]);
+        JsonAssert.Empty(named["parts"]);
+    }
 }

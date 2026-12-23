@@ -39,6 +39,9 @@ public sealed class WithheldResultTests
 
     private static readonly Actor Withholding = Person with { WithholdsPersonalData = true };
 
+    /// <summary>Everything but reading content: no value at all is its to see (docs/spec/09-security.md#authorization).</summary>
+    private static readonly Actor Writing = Person with { Permissions = [.. Operations.Access.Permissions.BuiltIn.Where(p => p != Operations.Access.Permissions.ContentRead)] };
+
     private static Task<AroniaTestHost> StartAsync() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddStatistics().WithSmallestBudget());
 
     /// <summary>An author whose email changed both in a changeset and in published content.</summary>
@@ -123,6 +126,8 @@ public sealed class WithheldResultTests
             {
                 var answer = await AnswerAsync(operation, Withholding, inChangeset);
                 Assert.False(answer?.Contains(Mark, StringComparison.Ordinal) == true, $"{operation.Name}: {answer}");
+                var unread = await AnswerAsync(operation, Writing, inChangeset);
+                Assert.False(unread?.Contains(Mark, StringComparison.Ordinal) == true || unread?.Contains("\"Kari\"", StringComparison.Ordinal) == true, $"{operation.Name}: {unread}");
                 if ((await AnswerAsync(operation, Person, inChangeset))?.Contains(Mark, StringComparison.Ordinal) == true)
                 {
                     shown.Add(operation.Name);
