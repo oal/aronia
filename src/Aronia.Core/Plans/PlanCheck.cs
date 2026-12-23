@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Aronia.Content;
 using Aronia.Operations;
+using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -12,13 +13,14 @@ namespace Aronia.Plans;
 
 /// <summary>
 /// Checks a plan without applying it (docs/spec/08-agents.md#plans; issue 507): what can be told from the plan, the
-/// model and (in bulk) the entries it names, with every problem at once and no step limit. It reads nothing else and
-/// writes nothing; it takes no locks and emits no events. The result lists what it did not check (routes, uniqueness,
-/// permissions on entries, stored fields the plan leaves alone, blobs, changesets).
+/// model and (in bulk) the entries it names, with every problem at once, without a transaction or low dry-run limit.
+/// It reads nothing else and writes nothing; it takes no locks and emits no events. The result lists what it did not
+/// check (routes, uniqueness, plan-wide permissions, stored fields the plan leaves alone, blobs, changesets).
 /// </summary>
 [Operation("plans.check", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no step limit. Says what it did not check: routes, uniqueness, permissions on entries, stored fields left alone, blobs and changesets.")]
+    Summary = "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets.")]
 [HttpEndpoint("POST", "plans/check")]
+[OperationReasons(UsageReason.TooComplex)]
 [OperationExample("Check a plan before applying it", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CheckPlan : IOperation<PlanCheckResult>
@@ -28,7 +30,8 @@ public sealed record CheckPlan : IOperation<PlanCheckResult>
 
 /// <summary>
 /// What <c>plans.check</c> found. <see cref="Problems"/> stops at 100 while <see cref="ProblemCount"/> is the full
-/// count. <see cref="PublishOnly"/> tells a problem only publishing would refuse from one applying refuses now.
+/// count. <see cref="PublishOnly"/> tells a problem only publishing would refuse from one applying refuses now; with
+/// <c>publish: false</c> those are <see cref="Warnings"/> and do not make the plan invalid.
 /// <see cref="NotChecked"/> says plainly what the check does not cover. <see cref="UnresolvedKeys"/> are keys no step
 /// defines: applying looks them up in stored entries, which the check does not decide.
 /// </summary>
@@ -36,6 +39,16 @@ public sealed record PlanCheckResult(bool Valid, IReadOnlyList<PlanCheckProblem>
 {
     /// <summary>What the check does not cover, in plain words.</summary>
     public IReadOnlyList<string> NotChecked { get; init; } = [];
+
+    /// <summary>Publishing-only problems a non-publishing plan may carry (at most 100; <see cref="WarningCount"/> is all).</summary>
+    public IReadOnlyList<PlanCheckProblem> Warnings { get; init; } = [];
+
+    /// <summary>How many publishing-only problems a non-publishing plan carries.</summary>
+    public int WarningCount { get; init; }
+
+    /// <summary>Work counted for the cost tests (steps and fields visited, link keys collected, characters described).</summary>
+    [JsonIgnore]
+    internal long Work { get; init; }
 
     /// <summary>Keys the plan uses that no create step defines (at most 100; <see cref="UnresolvedKeyCount"/> is all).</summary>
     public IReadOnlyList<PlanCheckUnresolvedKey> UnresolvedKeys { get; init; } = [];
@@ -68,6 +81,7 @@ public static class PlanCheck
         "routes: whether pages fit the tree, take a free address and follow the route rules (publishing checks these)",
         "uniqueness: [Unique] fields and singleton keys against stored entries (publishing checks these)",
         "permissions on entries: the actor's rights to change the entries the plan names, and field permissions (the executor checks these when applying)",
+        "plan-wide permissions: whether the actor may apply the plan (content.write) and, when it asks for them, publish it (content.publish), set visibility (content.visibility) or backdate entries (content.backdate)",
         "stored fields the plan leaves alone: required fields and limits of stored values a step doesn't give",
         "references to stored entries outside the actor's grants: they answer as missing, so their existence isn't checked",
         "blobs: whether a $asset or blob value names a file already uploaded, and its media type (the host checks these when applying)",
@@ -75,10 +89,10 @@ public static class PlanCheck
     ];
 }
 
-internal sealed class CheckPlanHandler : IOperationHandler<CheckPlan, PlanCheckResult>
+internal sealed class CheckPlanHandler(PlanOptions options) : IOperationHandler<CheckPlan, PlanCheckResult>
 {
     public ValueTask<PlanCheckResult> Handle(CheckPlan op, OperationContext ctx, CancellationToken ct) =>
-        PlanChecker.CheckAsync(ctx, op.Plan, ct);
+        PlanChecker.CheckAsync(ctx, op.Plan, options.CheckStepLimit, ct);
 }
 
 internal sealed class PlanChecker
@@ -94,12 +108,18 @@ internal sealed class PlanChecker
     private readonly HashSet<string> _extraNotChecked = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, PlanEntryState> _states = [];
     private readonly Dictionary<Guid, EntryInfo> _known = [];
+    private readonly Dictionary<Guid, EntryHead> _storedHeads = [];
     private readonly Dictionary<Guid, EntryHead> _heads = [];
     private readonly Dictionary<Guid, EntryHead> _allHeads = [];
+    private readonly Dictionary<Guid, ChangesetRow> _otherChangesets = [];
+    private readonly HashSet<Guid> _leftBehind = [];
+    private readonly HashSet<Guid> _otherChangeset = [];
     private readonly HashSet<Guid> _unknownAssetTypes = [];
     private readonly HashSet<string> _problemSeen = new(StringComparer.Ordinal);
     private readonly HashSet<Guid> _deleted = [];
-    private readonly HashSet<Guid> _seenCreates = [];
+    private readonly HashSet<Guid> _unpublishedAll = [];
+    private readonly HashSet<(Guid Entry, string Locale)> _unpublishedLocales = [];
+    private long _work;
     private Guid? _layer;
 
     private PlanChecker(OperationContext ctx, PlanDocument plan, PlanNames names)
@@ -140,14 +160,28 @@ internal sealed class PlanChecker
         ProblemException? SiteError,
         ProblemException? KeyError,
         ProblemException? ModeError,
-        bool SiteResolved);
+        bool SiteResolved,
+        bool ExistingActive = false,
+        ProblemException? ExistingError = null);
 
-    public static async ValueTask<PlanCheckResult> CheckAsync(OperationContext ctx, PlanDocument plan, CancellationToken ct)
+    public static async ValueTask<PlanCheckResult> CheckAsync(OperationContext ctx, PlanDocument plan, int maxSteps, CancellationToken ct)
     {
+        if (plan.Steps.Count > maxSteps)
+        {
+            throw Fail.Usage(UsageReason.TooComplex,
+                $"The plan has {plan.Steps.Count} steps, more than the check limit ({maxSteps}).",
+                $"Split the plan into at most {maxSteps} steps, or raise Aronia:Plans:CheckStepLimit on the host.");
+        }
         var names = new PlanNames(plan, throwOnDuplicate: false);
         var checker = new PlanChecker(ctx, plan, names);
         return await checker.RunAsync(ct).ConfigureAwait(false);
     }
+
+    private static ProblemException EntryExists(Guid id) =>
+        Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' already exists.", "Use mode upsert (the default) to update it.");
+
+    private static ProblemException WrongTypeForExisting(Guid id, string storedType, string requested) =>
+        Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' is a '{storedType}', not a '{requested}'.", "Give the step another key.");
 
     private async ValueTask<PlanCheckResult> RunAsync(CancellationToken ct)
     {
@@ -178,22 +212,204 @@ internal sealed class PlanChecker
 
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            _work++;
             if (_plan.Steps[i].Key is { } key)
             {
                 _definedKeys.Add(key);
             }
         }
 
-        // First pass: what each create step defines, and the ids the plan names, read in bulk (never one by one).
+        // First pass: the ids the plan names, read in bulk (never one by one), and the changesets of entries that exist
+        // only in another changeset, also read in bulk.
         var infos = new StepInfo[_plan.Steps.Count];
         var ids = new HashSet<Guid>();
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            _work++;
             var step = _plan.Steps[i];
             if (step.Create is not null)
             {
-                ContentTypeSchema? type = null;
-                ProblemException? typeError = null;
+                if (step.Id is { } given)
+                {
+                    ids.Add(given);
+                }
+                else if (step.Key is { } key)
+                {
+                    try
+                    {
+                        ids.Add(_names.IdOf(key));
+                    }
+                    catch (ProblemException)
+                    {
+                        // Reported in the step's own turn, with its path.
+                    }
+                }
+            }
+            else if ((step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is { } target)
+            {
+                AddTargetId(ids, target);
+            }
+            AddTargetId(ids, step.Parent);
+            AddTargetId(ids, step.After);
+            AddTargetId(ids, step.Before);
+        }
+
+        if (ids.Count > 0)
+        {
+            foreach (var (id, head) in await _ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false))
+            {
+                if (!_ctx.Actor.ReadsSite(head.SiteId))
+                {
+                    continue;
+                }
+                _storedHeads[id] = head;
+                _allHeads[id] = head;
+            }
+        }
+        var otherChangesets = _storedHeads.Values
+            .Where(h => h.CreatedIn is { } createdIn && createdIn != _layer)
+            .Select(h => h.CreatedIn!.Value)
+            .Distinct()
+            .ToList();
+        if (otherChangesets.Count > 0)
+        {
+            foreach (var row in (await _ctx.Content.GetChangesetsAsync(otherChangesets, ct).ConfigureAwait(false)).Values)
+            {
+                _otherChangesets[row.Id] = row;
+            }
+        }
+        foreach (var (id, head) in _storedHeads)
+        {
+            if (head.CreatedIn is { } createdIn && createdIn != _layer)
+            {
+                if (!_otherChangesets.TryGetValue(createdIn, out var other) || other.State is ChangesetStates.Abandoned or ChangesetStates.Published)
+                {
+                    // Left in an abandoned or published changeset: apply removes it and creates the entry afresh.
+                    _leftBehind.Add(id);
+                }
+                else
+                {
+                    _otherChangeset.Add(id);
+                }
+            }
+            else if (head.Lifecycle == "active")
+            {
+                _heads[id] = head;
+            }
+        }
+
+        for (var i = 0; i < _plan.Steps.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            _work++;
+            var step = _plan.Steps[i];
+            if (step.Create is null)
+            {
+                continue;
+            }
+            string? mode = null;
+            ProblemException? modeError = null;
+            try
+            {
+                mode = PlanExecutor.Mode(step);
+            }
+            catch (ProblemException ex)
+            {
+                modeError = ex;
+            }
+            Guid? id = null;
+            ProblemException? keyError = null;
+            if (step.Id is { } given)
+            {
+                id = given;
+            }
+            else if (step.Key is { } key)
+            {
+                try
+                {
+                    id = _names.IdOf(key);
+                }
+                catch (ProblemException ex)
+                {
+                    keyError = ex;
+                }
+            }
+
+            ContentTypeSchema? type = null;
+            string? siteId = null;
+            var siteResolved = false;
+            ProblemException? typeError = null;
+            ProblemException? siteError = null;
+            ProblemException? existingError = null;
+            var existingActive = false;
+            if (id is { } knownId)
+            {
+                if (_known.TryGetValue(knownId, out var earlier))
+                {
+                    existingActive = true;
+                    var requested = _ctx.Schema.FindType(step.Create);
+                    if (mode == "create")
+                    {
+                        existingError = EntryExists(knownId);
+                    }
+                    else if (requested?.Key != earlier.Type.Key)
+                    {
+                        existingError = WrongTypeForExisting(knownId, earlier.Type.Key, step.Create);
+                    }
+                    else
+                    {
+                        type = earlier.Type;
+                        siteId = earlier.SiteId;
+                        siteResolved = true;
+                    }
+                }
+                else if (_otherChangeset.Contains(knownId))
+                {
+                    existingError = Fail.Conflict(ConflictReason.EntryInAnotherChangeset,
+                        $"The entry '{knownId}' exists only in another changeset, not in the one the plan applies into.",
+                        "Publish or abandon that changeset, or apply the plan into it.",
+                        extensions: new JsonObject { ["entry"] = knownId.ToString() });
+                }
+                else if (_heads.TryGetValue(knownId, out var activeHead))
+                {
+                    existingActive = true;
+                    var existingType = _ctx.Schema.FindType(activeHead.Type) ?? _ctx.Schema.FindTypeOrAlias(activeHead.Type);
+                    var requested = _ctx.Schema.FindType(step.Create);
+                    if (mode == "create")
+                    {
+                        existingError = EntryExists(knownId);
+                    }
+                    else if (requested?.Key != existingType?.Key)
+                    {
+                        existingError = WrongTypeForExisting(knownId, activeHead.Type, step.Create);
+                    }
+                    else
+                    {
+                        type = existingType;
+                        siteId = activeHead.SiteId;
+                        siteResolved = true;
+                    }
+                }
+                else if (_storedHeads.TryGetValue(knownId, out var storedHead) && !_leftBehind.Contains(knownId) && storedHead.Lifecycle != "active")
+                {
+                    if (mode == "create")
+                    {
+                        existingError = EntryExists(knownId);
+                    }
+                    else
+                    {
+                        var requested = _ctx.Schema.FindType(step.Create);
+                        var storedType = _ctx.Schema.FindType(storedHead.Type) ?? _ctx.Schema.FindTypeOrAlias(storedHead.Type);
+                        existingError = requested?.Key != storedType?.Key
+                            ? WrongTypeForExisting(knownId, storedHead.Type, step.Create)
+                            : Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{knownId}'.");
+                    }
+                }
+            }
+            if (existingError is null && !existingActive)
+            {
                 try
                 {
                     type = CreateEntryHandler.ResolveType(_ctx.Schema, step.Create);
@@ -202,9 +418,6 @@ internal sealed class PlanChecker
                 {
                     typeError = ex;
                 }
-                string? siteId = null;
-                ProblemException? siteError = null;
-                var siteResolved = false;
                 if (type is not null)
                 {
                     try
@@ -217,76 +430,12 @@ internal sealed class PlanChecker
                         siteError = ex;
                     }
                 }
-                Guid? id = null;
-                ProblemException? keyError = null;
-                if (step.Id is { } given)
-                {
-                    id = given;
-                }
-                else if (step.Key is { } key)
-                {
-                    try
-                    {
-                        id = _names.IdOf(key);
-                    }
-                    catch (ProblemException ex)
-                    {
-                        keyError = ex;
-                    }
-                }
-                string? mode = null;
-                ProblemException? modeError = null;
-                try
-                {
-                    mode = PlanExecutor.Mode(step);
-                }
-                catch (ProblemException ex)
-                {
-                    modeError = ex;
-                }
-                infos[i] = new StepInfo(type, siteId, id, step.Key, mode, typeError, siteError, keyError, modeError, siteResolved);
-                if (id is { } knownId)
-                {
-                    ids.Add(knownId);
-                    if (type is not null && mode != "update")
-                    {
-                        if (_known.TryGetValue(knownId, out var earlier) && earlier.Type.Key != type.Key)
-                        {
-                            AddProblem(i, "/create", Fail.Conflict(ConflictReason.EntryExists,
-                                $"The entry '{knownId}' is a '{earlier.Type.Key}', not a '{step.Create}'.", "Give the step another key.", extensions: null));
-                        }
-                        else
-                        {
-                            _known.TryAdd(knownId, new EntryInfo(type, siteId, i));
-                        }
-                    }
-                }
-                AddTargetId(ids, step.Parent);
-                AddTargetId(ids, step.After);
-                AddTargetId(ids, step.Before);
             }
-            else
+            infos[i] = new StepInfo(type, siteId, id, step.Key, mode, typeError, siteError, keyError, modeError, siteResolved, existingActive, existingError);
+            if (id is { } createId && type is not null && mode != "update" && existingError is null && !existingActive && !_known.ContainsKey(createId))
             {
-                var target = step.Set ?? step.Move ?? step.Delete ?? step.Unpublish;
-                if (target is not null)
-                {
-                    AddTargetId(ids, target);
-                }
-            }
-        }
-
-        if (ids.Count > 0)
-        {
-            foreach (var (id, head) in await _ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false))
-            {
-                if (_ctx.Actor.ReadsSite(head.SiteId))
-                {
-                    _allHeads[id] = head;
-                    if (head.Lifecycle == "active")
-                    {
-                        _heads[id] = head;
-                    }
-                }
+                // An entry this plan creates (or recreates after it was left behind) is real for references and later steps.
+                _known[createId] = new EntryInfo(type, siteId, i);
             }
         }
 
@@ -300,9 +449,11 @@ internal sealed class PlanChecker
         // apply writes the steps (a create step created without fields first, then its fields written in its turn).
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            _work++;
             var step = _plan.Steps[i];
             var info = infos[i];
-            if (step.Create is null || info.Id is not { } id || info.Type is not { } type)
+            if (step.Create is null || info.Id is not { } id || info.Type is not { } type || info.ExistingError is not null)
             {
                 continue;
             }
@@ -310,8 +461,7 @@ internal sealed class PlanChecker
             {
                 continue;
             }
-            var partial = info.Mode == "update" ||
-                (info.Mode != "create" && _heads.TryGetValue(id, out var head) && head.Lifecycle == "active");
+            var partial = info.Mode == "update" || (info.Mode != "create" && info.ExistingActive);
             var fresh = !partial;
             var state = new PlanEntryState { Type = type, SiteId = info.SiteId, Fresh = fresh, Partial = partial };
             var locale = LocaleKey(type, step.Locale, info.SiteId, info.SiteResolved);
@@ -323,6 +473,8 @@ internal sealed class PlanChecker
 
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            _work++;
             await CheckStepAsync(i, _plan.Steps[i], infos[i], ct).ConfigureAwait(false);
         }
 
@@ -337,33 +489,44 @@ internal sealed class PlanChecker
             .ThenBy(p => p.Reason, StringComparer.Ordinal)
             .ThenBy(p => p.Message, StringComparer.Ordinal)
             .ToList();
+        var covered = orderedProblems;
         var orderedKeys = _unresolved
+            .Where(k => !covered.Any(p => p.Step == k.Step && PathsOverlap(p.Path, k.Path)))
             .OrderBy(k => k.Step ?? -1)
             .ThenBy(k => k.Path, StringComparer.Ordinal)
             .ThenBy(k => k.Key, StringComparer.Ordinal)
             .ToList();
+        // With publish: false, publishing-only problems are warnings: the plan is valid and applying accepts it.
+        var warnings = _plan.Publish ? [] : orderedProblems.Where(p => p.PublishOnly).ToList();
+        var problems = _plan.Publish ? orderedProblems : orderedProblems.Where(p => !p.PublishOnly).ToList();
         var notChecked = new List<string>(PlanCheck.NotChecked);
         notChecked.AddRange(_extraNotChecked.Order(StringComparer.Ordinal));
-        return new PlanCheckResult(orderedProblems.Count == 0, [.. orderedProblems.Take(PlanCheck.MaxListedProblems)], orderedProblems.Count)
+        PlanCheckProblem Described(PlanCheckProblem problem) => problem with { Message = _names.DescribeIds(problem.Message) };
+        return new PlanCheckResult(problems.Count == 0, [.. problems.Take(PlanCheck.MaxListedProblems).Select(Described)], problems.Count)
         {
             NotChecked = notChecked,
+            Warnings = [.. warnings.Take(PlanCheck.MaxListedProblems).Select(Described)],
+            WarningCount = warnings.Count,
             UnresolvedKeys = [.. orderedKeys.Take(PlanCheck.MaxListedProblems)],
             UnresolvedKeyCount = orderedKeys.Count,
+            Work = _work + _names.DescribeWork,
         };
     }
 
+    private static bool PathsOverlap(string problem, string key) =>
+        problem == key || problem.StartsWith(key + "/", StringComparison.Ordinal) || key.StartsWith(problem + "/", StringComparison.Ordinal);
+
     private void AddTargetId(HashSet<Guid> ids, JsonNode? target)
     {
-        if (target is null || (target is JsonObject o && (o.ContainsKey("path") || (string?)o["$key"] is null && o["id"] is null)))
+        if (target is null || (target is JsonObject o && (o.ContainsKey("path") || (o["$key"] is null && o["id"] is null))))
         {
             return;
         }
         try
         {
-            var id = PlanExecutor.Target(target, key => _names.IdOf(key));
-            ids.Add(id);
+            ids.Add(PlanExecutor.Target(target, key => _names.IdOf(key)));
         }
-        catch (Exception ex) when (ex is ProblemException or InvalidOperationException or FormatException)
+        catch (ProblemException)
         {
             // Reported in the step's own turn, with its path.
         }
@@ -443,6 +606,11 @@ internal sealed class PlanChecker
 
     private async ValueTask CheckCreateAsync(int index, PlanStep step, StepInfo info, CancellationToken ct)
     {
+        if (info.ExistingError is { } existingError)
+        {
+            AddProblem(index, "/create", existingError);
+            return;
+        }
         if (info.TypeError is { } typeError)
         {
             AddProblem(index, "/create", typeError);
@@ -461,6 +629,11 @@ internal sealed class PlanChecker
         }
         var type = info.Type;
         var id = info.Id;
+        if (info.Mode == "update" && (id is null || (!info.ExistingActive && !(id is { } knownId && _known.ContainsKey(knownId)))))
+        {
+            Add(index, "/create", "not_found", "entry", id is { } missing ? $"There is no entry '{missing}' to update." : "A create with mode update needs a key or id to name the entry.");
+            return;
+        }
         if (type is null)
         {
             await CheckFieldsDirectivesAsync(index, step, null, null, ct).ConfigureAwait(false);
@@ -489,45 +662,49 @@ internal sealed class PlanChecker
             }
         }
 
-        // Parent and neighbours: resolve their targets, and a key no step defines is recorded as unresolved.
-        var parent = TargetRef(index, step.Parent, "/parent", out var parentPath);
-        var after = TargetRef(index, step.After, "/after", out _);
-        var before = TargetRef(index, step.Before, "/before", out _);
-        try
+        // When the entry already exists, apply updates it: the create-only type, site and placement rules don't run.
+        if (!info.ExistingActive)
         {
-            CreateEntryHandler.ValidatePlacement(type, parent is not null || parentPath ? new EntryRef(parent?.Id ?? Guid.Empty) : null, after, before);
+            var parent = TargetRef(index, step.Parent, "/parent", out var parentPath);
+            var after = TargetRef(index, step.After, "/after", out _);
+            var before = TargetRef(index, step.Before, "/before", out _);
+            try
+            {
+                CreateEntryHandler.ValidatePlacement(type, parent is not null || parentPath ? new EntryRef(parent?.Id ?? Guid.Empty) : null, after, before);
+            }
+            catch (ProblemException ex)
+            {
+                AddProblem(index, "/parent", ex);
+            }
+            CheckReferenceTarget(index, parent, "/parent");
+            CheckReferenceTarget(index, after, "/after");
+            CheckReferenceTarget(index, before, "/before");
         }
-        catch (ProblemException ex)
+        else if (step.After is not null || step.Before is not null)
         {
-            AddProblem(index, "/parent", ex);
+            // An existing page still moves to the sibling a step names; its parent is not used.
+            var after = TargetRef(index, step.After, "/after", out _);
+            var before = TargetRef(index, step.Before, "/before", out _);
+            CheckReferenceTarget(index, after, "/after");
+            CheckReferenceTarget(index, before, "/before");
         }
-        CheckReferenceTarget(index, parent, "/parent");
-        CheckReferenceTarget(index, after, "/after");
-        CheckReferenceTarget(index, before, "/before");
 
-        if (id is { } createdId)
-        {
-            if (_deleted.Contains(createdId))
-            {
-                Add(index, "/create", "not_found", "entry", $"There is no entry '{createdId}'; an earlier step deleted it.");
-            }
-            if (info.Mode == "create" && (_heads.ContainsKey(createdId) || (_seenCreates.Contains(createdId) && _states.TryGetValue(createdId, out var createdState) && createdState.Fresh)))
-            {
-                Add(index, "/create", "conflict", "entryExists", $"The entry '{createdId}' already exists. Use mode upsert (the default) to update it.");
-            }
-            _seenCreates.Add(createdId);
-        }
-        var state = id is { } knownId && _states.TryGetValue(knownId, out var existing) && existing.Type.Key == type.Key ? existing : null;
         var localeKey = LocaleKey(type, step.Locale, info.SiteId, info.SiteResolved);
+        if (id is { } takenId && IsTakenDown(takenId, localeKey))
+        {
+            Add(index, "/create", "usage", "badInput", TakenDownMessage(takenId));
+            return;
+        }
+        if (id is { } createdId && _deleted.Contains(createdId))
+        {
+            Add(index, "/create", "not_found", "entry", $"There is no entry '{createdId}'; an earlier step deleted it.");
+        }
+        var state = id is { } stateId && _states.TryGetValue(stateId, out var existing) && existing.Type.Key == type.Key ? existing : null;
         if (state is not null && !state.Snapshots.ContainsKey(localeKey))
         {
             state.Snapshots[localeKey] = NewSnapshot(state, type);
             state.Touched[localeKey] = [];
             state.Last[localeKey] = (index, step);
-        }
-        if (info.Mode == "update" && id is { } updateId && !_known.ContainsKey(updateId) && !_heads.ContainsKey(updateId))
-        {
-            Add(index, "/create", "not_found", "entry", $"There is no entry '{updateId}' to update.");
         }
         if (state is not null && state.Fresh && type.IsSingleton && type.SingletonKey is { } keyField)
         {
@@ -548,6 +725,11 @@ internal sealed class PlanChecker
             CheckState(updated, type, touched, partial: info.Mode == "update" || (id is { } mismatchId && _heads.ContainsKey(mismatchId)), index, step);
         }
     }
+
+    private bool IsTakenDown(Guid id, string localeKey) =>
+        _deleted.Contains(id) || _unpublishedAll.Contains(id) || _unpublishedLocales.Contains((id, localeKey));
+
+    private static string TakenDownMessage(Guid id) => $"The changeset takes the entry '{id}' down, so it can't also draft it.";
 
     private void CheckSingletonKey(int index, ContentTypeSchema type, string keyField, PlanStep step, PlanEntryState state)
     {
@@ -591,12 +773,13 @@ internal sealed class PlanChecker
         {
             AddProblem(index, "/set", ex);
         }
-        if (id is { } deletedTarget && _deleted.Contains(deletedTarget))
+        var info = id is { } knownId ? KnownEntry(knownId) : null;
+        var localeKey = info is not null ? LocaleKey(info.Type, step.Locale, info.SiteId, siteResolved: true) : step.Locale ?? "";
+        if (id is { } taken && IsTakenDown(taken, localeKey))
         {
-            Add(index, "/set", "not_found", "entry", $"There is no entry '{deletedTarget}'; an earlier step deleted it.");
+            Add(index, "/set", "usage", "badInput", TakenDownMessage(taken));
             return;
         }
-        var info = id is { } knownId ? KnownEntry(knownId) : null;
         if (info is null)
         {
             if (id is { } missing && !_heads.ContainsKey(missing))
@@ -621,7 +804,6 @@ internal sealed class PlanChecker
                 AddProblem(index, "/locale", ex);
             }
         }
-        var localeKey = LocaleKey(type, step.Locale, siteId, siteResolved: true);
         if (id is { } knownId2 && _states.TryGetValue(knownId2, out var state))
         {
             if (!state.Snapshots.ContainsKey(localeKey))
@@ -726,12 +908,18 @@ internal sealed class PlanChecker
         }
         if (id is { } deletedTarget && _deleted.Contains(deletedTarget))
         {
+            if (action == "delete")
+            {
+                // Applying the same delete again changes nothing.
+                return;
+            }
             Add(index, path, "not_found", "entry", $"There is no entry '{deletedTarget}'; an earlier step deleted it.");
             return;
         }
         if (id is { } planCreated && _states.TryGetValue(planCreated, out var created) && created.Fresh && action is "delete" or "unpublish")
         {
             Add(index, path, "usage", "badInput", "The entry was created in this changeset, so there is nothing to take down.");
+            return;
         }
         var info = id is { } knownId ? KnownEntry(knownId) : null;
         if (info is null && id is { } missingTarget && !_heads.ContainsKey(missingTarget))
@@ -741,6 +929,19 @@ internal sealed class PlanChecker
         if (action == "delete" && id is { } deleteId)
         {
             _deleted.Add(deleteId);
+            _unpublishedAll.Remove(deleteId);
+            _unpublishedLocales.RemoveWhere(u => u.Entry == deleteId);
+        }
+        if (action == "unpublish" && id is { } unpublishId)
+        {
+            if (step.Locale is null)
+            {
+                _unpublishedAll.Add(unpublishId);
+            }
+            else
+            {
+                _unpublishedLocales.Add((unpublishId, step.Locale));
+            }
         }
         if (action == "unpublish" && step.Locale is not null && info is { } known)
         {
@@ -895,6 +1096,7 @@ internal sealed class PlanChecker
         }
         foreach (var (top, entries) in groups)
         {
+            _work += entries.Count;
             if (failedFields.Contains(top))
             {
                 continue;
@@ -907,23 +1109,34 @@ internal sealed class PlanChecker
             }
             if (type is not null && partial && entries.Any(e => e.Key != e.Key.Split('.', '[')[0]))
             {
-                // A nested path needs the stored value it addresses; without reading stored entries it can't be checked.
-                _extraNotChecked.Add("nested field paths on entries whose stored values aren't read");
+                if (type.FindField(top) is null)
+                {
+                    var path = entries[0].Key;
+                    AddProblem(index, groupPointer, Fail.Usage(UsageReason.UnknownField, $"'{type.Key}' has no field '{top}'.",
+                        $"'{type.Key}' has the fields: {string.Join(", ", type.Fields.Select(f => f.Key))}.",
+                        [new ProblemError("/fields/" + path, "unknownField", $"'{type.Key}' has no field '{top}'")]), mapFields: fieldBase);
+                }
+                else
+                {
+                    // A nested path into a field that exists needs the stored value it addresses; without reading stored entries it can't be checked.
+                    _extraNotChecked.Add("nested field paths on entries whose stored values aren't read");
+                }
                 continue;
             }
-            var beforeLinks = new HashSet<string>(_names.LinkKeys, StringComparer.Ordinal);
+            var linkKeys = new HashSet<string>(StringComparer.Ordinal);
             JsonNode? resolved;
             try
             {
-                resolved = PlanExecutor.ResolveKeys(group, key => _names.IdOf(key), _names, null);
+                resolved = PlanExecutor.ResolveKeys(group, key => _names.IdOf(key), _names, null, linkKeys);
             }
             catch (ProblemException ex)
             {
                 AddProblem(index, groupPointer, ex);
                 continue;
             }
-            foreach (var linkKey in _names.LinkKeys.Where(k => !beforeLinks.Contains(k)))
+            foreach (var linkKey in linkKeys)
             {
+                _work++;
                 if (!_definedKeys.Contains(linkKey))
                 {
                     NoteKey(index, groupPointer, linkKey);
@@ -954,7 +1167,12 @@ internal sealed class PlanChecker
             {
                 touched.Add(EntryWrites.TopField(change.Path));
             }
+            var beforeWrite = snapshot;
             var outcome = Drafts.Apply(snapshot, changes);
+            foreach (var problem in EntryWrites.ReadOnlyProblems(_ctx.Schema, type, beforeWrite, outcome.Snapshot, outcome.ChangedFields))
+            {
+                AddProblem(index, "/fields", problem, mapFields: fieldBase);
+            }
             snapshot = outcome.Snapshot;
             foreach (var reference in normalizer.References)
             {
@@ -1080,7 +1298,7 @@ internal sealed class PlanChecker
     {
         switch (value)
         {
-            case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
+            case JsonObject o when o.Count == 1 && PlanExecutor.TryString(o["$key"], out var key):
                 if (!_definedKeys.Contains(key))
                 {
                     NoteKey(index, pointer, key);
@@ -1125,7 +1343,7 @@ internal sealed class PlanChecker
     }
 
     private static string? KeyOf(JsonNode? target) =>
-        target is JsonObject o && o.Count == 1 && o["$key"] is JsonValue v && v.TryGetValue<string>(out var key) ? key : null;
+        target is JsonObject o && o.Count == 1 && PlanExecutor.TryString(o["$key"], out var key) ? key : null;
 
     private void CheckFinalStates()
     {
@@ -1212,7 +1430,7 @@ internal sealed class PlanChecker
 
     private void AddProblem(int? step, string? path, ProblemException ex, bool publishOnly = false, string mapFields = "/fields")
     {
-        var detail = _names.DescribeIds(ex.Problem.Detail ?? ex.Problem.Title);
+        var detail = ex.Problem.Detail ?? ex.Problem.Title;
         var code = ex.Problem.Code.WireName();
         if (ex.Problem.Errors.Count > 0)
         {
@@ -1222,7 +1440,7 @@ internal sealed class PlanChecker
                 var full = step is int s && !mapped.StartsWith("/steps/", StringComparison.Ordinal) && !mapped.StartsWith("/plan/", StringComparison.Ordinal)
                     ? StepPath(s, mapped)
                     : mapped.StartsWith("/plan/", StringComparison.Ordinal) ? mapped["/plan".Length..] : mapped;
-                Add(step ?? StepOf(full), full, code, error.Code ?? ex.Problem.Reason ?? "", _names.DescribeIds(error.Message) is { Length: > 0 } m ? m : detail, publishOnly, fullPath: true);
+                Add(step ?? StepOf(full), full, code, error.Code ?? ex.Problem.Reason ?? "", error.Message is { Length: > 0 } m ? m : detail, publishOnly, fullPath: true);
             }
         }
         else
@@ -1243,6 +1461,7 @@ internal sealed class PlanChecker
         {
             return;
         }
+        _work++;
         _problems.Add(new PlanCheckProblem(actualStep, full, code, reason, message, publishOnly));
     }
 

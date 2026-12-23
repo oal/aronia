@@ -24,6 +24,12 @@ public sealed class PlanOptions
 
     /// <summary>Steps per transaction when a plan applies as a run. Default 100.</summary>
     public int ChunkSize { get; set; } = 100;
+
+    /// <summary>
+    /// The most steps <c>plans.check</c> accepts in one plan (docs/spec/08-agents.md#plans): a read-only check still has
+    /// to hold the plan and its problems in memory. Default 50,000.
+    /// </summary>
+    public int CheckStepLimit { get; set; } = 50_000;
 }
 
 /// <summary>

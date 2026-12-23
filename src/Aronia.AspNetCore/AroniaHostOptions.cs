@@ -132,6 +132,10 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         {
             failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
         }
+        if (options.Plans.CheckStepLimit < 1)
+        {
+            failures.Add("Aronia:Plans:CheckStepLimit must be at least 1.");
+        }
         if (configuration is not null)
         {
             failures.AddRange(GrantConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Access:Grants")));

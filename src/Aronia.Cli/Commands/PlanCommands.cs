@@ -26,7 +26,7 @@ internal static class PlanCommands
         var skipRefused = SkipRefusedFiles();
         var noWait = Common.NoWait();
         var noPublish = NoPublish();
-        var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published, and there is no step limit. Exits 5 when it finds problems." };
+        var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
         var command = new Command("apply",
             "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction, no step limit, no uploads).")
         {
@@ -42,6 +42,18 @@ internal static class PlanCommands
             if (result.GetValue(check) && result.GetValue(write.Confirm) is not null)
             {
                 result.AddError("--check can't be combined with --confirm: --check changes nothing, so it needs no confirmation.");
+            }
+            if (result.GetValue(check) && result.GetValue(write.IdempotencyKey) is not null)
+            {
+                result.AddError("--check can't be combined with --idempotency-key: --check is a read, so there is nothing to repeat.");
+            }
+            if (result.GetValue(check) && result.GetValue(noWait))
+            {
+                result.AddError("--check can't be combined with --no-wait: --check starts no run to wait for.");
+            }
+            if (result.GetValue(check) && result.GetValue(skipRefused))
+            {
+                result.AddError("--check can't be combined with --skip-refused-files: --check uploads no files, so none can be refused.");
             }
         });
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
@@ -146,6 +158,27 @@ internal static class PlanCommands
             if (count > problems.Count)
             {
                 text.Append($"\n  ({count} in all; showing the first {problems.Count})");
+            }
+        }
+        var warnings = data?["warnings"]?.AsArray() ?? [];
+        var warningCount = (int?)data?["warningCount"] ?? 0;
+        if (warningCount > 0)
+        {
+            text.Append($"\n{warningCount} publishing {(warningCount == 1 ? "warning" : "warnings")} (applying accepts the plan; publishing refuses it):");
+            foreach (var warning in warnings)
+            {
+                if (warning is not JsonObject w)
+                {
+                    continue;
+                }
+                var step = (int?)w["step"];
+                var path = (string?)w["path"] ?? "";
+                var message = (string?)w["message"] ?? "";
+                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}");
+            }
+            if (warningCount > warnings.Count)
+            {
+                text.Append($"\n  ({warningCount} in all; showing the first {warnings.Count})");
             }
         }
         var keys = data?["unresolvedKeys"]?.AsArray() ?? [];

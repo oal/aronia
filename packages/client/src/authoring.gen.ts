@@ -5247,6 +5247,15 @@ export interface PlansCheckResult {
   })[];
   problemCount: number;
   notChecked?: string[];
+  warnings?: ({
+    step: number | null;
+    path: string;
+    code: string;
+    reason: string;
+    message: string;
+    publishOnly: boolean;
+  })[];
+  warningCount?: number;
   unresolvedKeys?: ({
     step: number | null;
     path: string;
@@ -7364,7 +7373,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no step limit. Says what it did not check: routes, uniqueness, permissions on entries, stored fields left alone, blobs and changesets. */
+  /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. */
   "plans.check": { input: PlansCheckInput; result: PlansCheckResult };
   /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };

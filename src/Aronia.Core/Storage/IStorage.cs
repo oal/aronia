@@ -829,6 +829,9 @@ public interface IContentStore
 
     ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>Reads the changesets with these ids in one query, keyed by id; an id with no row is left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>
     /// Reads a changeset with its row locked (<c>FOR NO KEY UPDATE</c>: the key share a draft's
     /// foreign key holds on it doesn't wait for it, ADR 0022): what a write that changed a changeset's content as a

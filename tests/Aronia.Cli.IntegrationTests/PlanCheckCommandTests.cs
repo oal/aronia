@@ -108,6 +108,15 @@ public sealed class PlanCheckCommandTests
         var conflictConfirm = await cli.RunAsync("apply", plan, "--check", "--confirm", "token", "--json");
         Assert.NotEqual(0, conflictConfirm.Exit);
         Assert.Contains("--check can't be combined with --confirm", (string?)conflictConfirm.Problem["message"], StringComparison.Ordinal);
+        var conflictKey = await cli.RunAsync("apply", plan, "--check", "--idempotency-key", "again", "--json");
+        Assert.NotEqual(0, conflictKey.Exit);
+        Assert.Contains("--check can't be combined with --idempotency-key", (string?)conflictKey.Problem["message"], StringComparison.Ordinal);
+        var conflictWait = await cli.RunAsync("apply", plan, "--check", "--no-wait", "--json");
+        Assert.NotEqual(0, conflictWait.Exit);
+        Assert.Contains("--check can't be combined with --no-wait", (string?)conflictWait.Problem["message"], StringComparison.Ordinal);
+        var conflictSkip = await cli.RunAsync("apply", plan, "--check", "--skip-refused-files", "--json");
+        Assert.NotEqual(0, conflictSkip.Exit);
+        Assert.Contains("--check can't be combined with --skip-refused-files", (string?)conflictSkip.Problem["message"], StringComparison.Ordinal);
 
         cli.Requests.Clear();
         var missing = await cli.RunAsync("apply", plan, "--check", "--json");
@@ -117,4 +126,36 @@ public sealed class PlanCheckCommandTests
         Assert.DoesNotContain(cli.Requests, r => r.Contains("uploads", StringComparison.Ordinal));
         Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Check_lists_publishing_warnings_and_exits_zero_for_a_non_publishing_plan()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var plan = Path.Combine(cli.Home, "draft.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 0d6c2b1a-3e4f-4a5b-8c7d-9e0f1a2b3c4d
+            publish: false
+            steps:
+              - create: author
+                key: kari
+                fields: { }
+            """);
+        var json = await cli.RunAsync("apply", plan, "--check", "--json");
+        Assert.Equal(0, json.Exit);
+        Assert.True((bool)json.Data!["valid"]!);
+        Assert.Equal(0, (int?)json.Data["problemCount"]);
+        Assert.Equal(1, (int?)json.Data["warningCount"]);
+        Assert.Empty(json.Data["problems"]!.AsArray());
+        Assert.Equal("requiredMissing", (string?)json.Data["warnings"]![0]!["reason"]);
+
+        var text = await cli.RunAsync("apply", plan, "--check", "--text");
+        Assert.Equal(0, text.Exit);
+        Assert.Contains("valid", text.Out, StringComparison.Ordinal);
+        Assert.Contains("publishing warning", text.Out, StringComparison.Ordinal);
+        Assert.Contains("required", text.Out, StringComparison.Ordinal);
+    }
+
 }

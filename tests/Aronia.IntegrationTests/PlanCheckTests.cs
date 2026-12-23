@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Plans;
 using Aronia.Problems;
 using Aronia.Testing;
 
@@ -54,7 +55,10 @@ public sealed class PlanCheckTests
         Assert.True((bool)result["valid"]!);
         Assert.Equal(0, (int)result["problemCount"]!);
         Assert.Empty(result["problems"]!.AsArray());
-        Assert.Contains(result["notChecked"]!.AsArray(), n => ((string)n!).Contains("routes", StringComparison.Ordinal));
+        var notChecked = result["notChecked"]!.AsArray().Select(n => (string)n!).ToList();
+        Assert.Contains(notChecked, n => n.Contains("routes", StringComparison.Ordinal));
+        Assert.Contains(notChecked, n => n.Contains("content.write", StringComparison.Ordinal) && n.Contains("content.publish", StringComparison.Ordinal)
+            && n.Contains("content.visibility", StringComparison.Ordinal) && n.Contains("content.backdate", StringComparison.Ordinal));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
 
@@ -105,6 +109,14 @@ public sealed class PlanCheckTests
         // Applying it does not refuse the write; publishing the changeset does.
         var noPublish = (JsonObject)plan.DeepClone();
         noPublish["publish"] = false;
+        var draft = await CheckAsync(host, noPublish);
+        Assert.True((bool)draft["valid"]!);
+        Assert.Equal(0, (int)draft["problemCount"]!);
+        Assert.Equal(1, (int)draft["warningCount"]!);
+        Assert.Empty(draft["problems"]!.AsArray());
+        var warning = Assert.Single(draft["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)warning["reason"]);
+        Assert.True((bool)warning["publishOnly"]!);
         var dry = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = noPublish })).Expect(HttpStatusCode.OK).Json;
         Assert.Empty(dry["warnings"]!.AsArray().Where(w => (string?)w!["code"] != "requiredMissing").ToList());
     }
@@ -135,36 +147,131 @@ public sealed class PlanCheckTests
         Assert.Contains(result["notChecked"]!.AsArray(), n => ((string)n!).Contains("routes", StringComparison.Ordinal));
     }
 
+    private sealed record ParityCase(string Name, Func<AroniaTestHost, Task<JsonNode>> Plan, Func<AroniaTestHost, Task<AroniaTestHost>>? Prepare = null, string? AllowedNotChecked = null);
+
+    private static string EntryId(string key) => Aronia.Plans.DeterministicId.Create(Seed, key).ToString();
+
+    private static JsonNode PlanJson(bool publish, params string[] steps) =>
+        JsonNode.Parse($$"""{ "version": 1, "namespace": "{{Seed}}", "publish": {{(publish ? "true" : "false")}}, "steps": [ {{string.Join(",", steps)}} ] }""")!;
+
+    private static async Task<Guid> ApplySetupAsync(AroniaTestHost host, bool publish, params string[] steps)
+    {
+        var document = System.Text.Json.JsonSerializer.Deserialize<Aronia.Plans.PlanDocument>(PlanJson(publish, steps).ToJsonString(), Aronia.Json.AroniaJson.Options)!;
+        return (await host.ApplyAsync(document)).Changeset!.Value;
+    }
+
+    private static async Task<Guid> OpenChangesetAsync(AroniaTestHost host, string key, string type, string fields)
+    {
+        var document = System.Text.Json.JsonSerializer.Deserialize<Aronia.Plans.PlanDocument>(
+            PlanJson(false, $$"""{ "create": "{{type}}", "key": "{{key}}", "fields": {{fields}} }""").ToJsonString(), Aronia.Json.AroniaJson.Options)!;
+        var result = await host.ApplyAsync(document);
+        Assert.False(result.Published);
+        return result.Changeset!.Value;
+    }
+
     [Fact]
     public async Task Check_and_apply_agree_on_a_list_of_bad_and_good_plans()
     {
-        await using var host = await StartAsync();
-        await Routes.PageAsync(host, "home");
-        var good = """
-            { "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "publish": false,
-              "steps": [ { "create": "author", "key": "ok", "fields": { "name": "Ok" } } ] }
-            """;
-        var bad = new[]
+        const string GoodAuthor = """{ "create": "author", "key": "ok", "fields": { "name": "Ok" } }""";
+        var cases = new List<ParityCase>
         {
-            """{ "version": 2, "steps": [] }""",
-            """{ "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "steps": [ { "create": "nope", "key": "a" } ] }""",
-            """{ "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "steps": [ { "create": "author", "key": "a", "fields": { "nope": 1 } } ] }""",
-            """{ "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "steps": [ { "create": "author", "key": "a", "fields": { "name": 3 } } ] }""",
-            """{ "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "steps": [ { "create": "author", "key": "a", "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "fields": { "name": "A" } }, { "create": "author", "key": "a", "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91", "fields": { "name": "A" } } ] }""",
-            """{ "version": 1, "namespace": "4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30", "steps": [ { "create": "author", "key": "a", "fields": { "name": "A" } }, { "set": { "$key": "b" }, "fields": { "name": "B" } } ] }""",
-        };
-        var goodResult = await CheckAsync(host, JsonNode.Parse(good)!);
-        Assert.True((bool)goodResult["valid"]!);
-        Assert.Null(ApplyError(host, JsonNode.Parse(good)!));
-        foreach (var text in bad)
-        {
-            var plan = JsonNode.Parse(text)!;
-            var result = await CheckAsync(host, plan);
-            Assert.False((bool)result["valid"]!, text);
-            Assert.NotNull(ApplyError(host, plan));
-        }
-    }
+            // The cases that already agreed.
+            new("version 2", _ => Task.FromResult(JsonNode.Parse("""{ "version": 2, "steps": [] }""")!)),
+            new("unknown type", _ => Task.FromResult(PlanJson(false, """{ "create": "nope", "key": "unknowntype" }"""))),
+            new("unknown field", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "unknownfield", "fields": { "nope": 1 } }"""))),
+            new("wrong value shape", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "badshape", "fields": { "name": 3 } }"""))),
+            new("duplicate key ids", _ => Task.FromResult(PlanJson(false,
+                $$"""{ "create": "author", "key": "dup", "id": "{{Guid.NewGuid()}}", "fields": { "name": "A" } }""",
+                $$"""{ "create": "author", "key": "dup", "id": "{{Guid.NewGuid()}}", "fields": { "name": "A" } }"""))),
+            new("set an undefined key", _ => Task.FromResult(PlanJson(false,
+                """{ "create": "author", "key": "setundefined", "fields": { "name": "A" } }""",
+                """{ "set": { "$key": "b" }, "fields": { "name": "B" } }"""))),
+            new("good author", _ => Task.FromResult(PlanJson(false, GoodAuthor))),
+            new("required field with publish false", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "requireddraft", "fields": { } }"""))),
+            new("required field with publish true", _ => Task.FromResult(PlanJson(true, """{ "create": "author", "key": "requiredpublish", "fields": { } }"""))),
+            new("fresh page needing a parent", _ => Task.FromResult(PlanJson(false, """{ "create": "legalPage", "key": "freshlegal", "site": "main", "fields": { "heading": "Legal" } }"""))),
+            new("fresh page without a site", _ => Task.FromResult(PlanJson(false, """{ "create": "landingPage", "key": "freshnos", "fields": { "slug": "fresh-nos", "heading": "H", "publishedOn": "2027-03-01" } }"""))),
+            new("mode create on an existing entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "createexisting", "fields": { "name": "Old" } }"""); return PlanJson(false, """{ "create": "author", "key": "createexisting", "mode": "create", "fields": { "name": "New" } }"""); }),
+            new("mode update on a missing entry", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "updatemissing", "mode": "update", "fields": { "name": "New" } }"""))),
 
+            // A. Check said valid, apply refused.
+            new("create tag by a key that is a stored author (upsert)", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "wrongtypetag", "fields": { "name": "Kari One" } }"""); return PlanJson(false, """{ "create": "tag", "key": "wrongtypetag", "fields": { "label": "Tag" } }"""); }),
+            new("create tag by a key that is a stored author (update)", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "wrongtypetagupdate", "fields": { "name": "Kari Two" } }"""); return PlanJson(false, """{ "create": "tag", "key": "wrongtypetagupdate", "mode": "update", "fields": { "label": "Tag" } }"""); }),
+            new("create an entry that exists only in another open changeset", async _ => { await OpenChangesetAsync(_, "openupsert", "author", """{ "name": "Open" }"""); return PlanJson(false, """{ "create": "author", "key": "openupsert", "fields": { "name": "Again" } }"""); }),
+            new("set an entry that exists only in another open changeset", async _ => { await OpenChangesetAsync(_, "openset", "author", """{ "name": "Open" }"""); return PlanJson(false, $$"""{ "set": { "id": "{{EntryId("openset")}}" }, "fields": { "bio": "No" } }"""); }),
+            new("delete an entry that exists only in another open changeset", async _ => { await OpenChangesetAsync(_, "opendelete", "author", """{ "name": "Open" }"""); return PlanJson(false, $$"""{ "delete": { "id": "{{EntryId("opendelete")}}" } }"""); }),
+            new("create an entry left in an abandoned changeset", async _ => { var cs = await OpenChangesetAsync(_, "leftabandoned", "author", """{ "name": "Left" }"""); await Database.ExecuteAsync(_, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "abandoned", cs); return PlanJson(false, """{ "create": "author", "key": "leftabandoned", "fields": { "name": "Again" } }"""); }),
+            new("create an entry left in a published changeset", async _ => { var cs = await OpenChangesetAsync(_, "leftpublished", "author", """{ "name": "Left" }"""); await Database.ExecuteAsync(_, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "published", cs); return PlanJson(false, """{ "create": "author", "key": "leftpublished", "fields": { "name": "Again" } }"""); }),
+            new("update an entry left in an abandoned changeset", async _ => { var cs = await OpenChangesetAsync(_, "leftupdate", "author", """{ "name": "Left" }"""); await Database.ExecuteAsync(_, "UPDATE aronia.changesets SET state = $1 WHERE id = $2::uuid", "abandoned", cs); return PlanJson(false, """{ "create": "author", "key": "leftupdate", "mode": "update", "fields": { "name": "Again" } }"""); }),
+            new("upsert a deleted entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletedupsert", "fields": { "name": "Gone" } }"""); await _.ExecuteAsync(new Aronia.Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(Guid.Parse(EntryId("deletedupsert"))) }); return PlanJson(false, """{ "create": "author", "key": "deletedupsert", "fields": { "name": "Again" } }"""); }),
+            new("write a retired field on create", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "retiredcreate", "fields": { "name": "R", "nickname": "x" } }"""))),
+            new("write a retired field on set", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "retiredset", "fields": { "name": "R" } }"""); return PlanJson(false, $$"""{ "set": { "id": "{{EntryId("retiredset")}}" }, "fields": { "nickname": "x" } }"""); }),
+            new("write a retired field inside a component", _ => Task.FromResult(PlanJson(false, """{ "create": "article", "key": "retiredcomponent", "site": "docs", "fields": { "slug": "retired-component", "heading": "H", "publishedOn": "2027-03-01", "sections": [ { "type": "hero", "key": "h", "fields": { "headline": "Headline", "kicker": "x" } } ] } }"""))),
+            new("set after unpublish", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "unpubset", "fields": { "name": "U" } }"""); var id = EntryId("unpubset"); return PlanJson(false, $$"""{ "unpublish": "{{id}}" }""", $$"""{ "set": "{{id}}", "fields": { "bio": "After" } }"""); }),
+
+            // B. Check refused, apply accepted, for an entry that already exists.
+            new("existing page without site", async _ => { await ApplySetupAsync(_, true, """{ "create": "landingPage", "key": "existingnos", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "existing-nos", "heading": "Home", "publishedOn": "2027-03-01" } }"""); return PlanJson(false, """{ "create": "landingPage", "key": "existingnos", "fields": { "heading": "Updated" } }"""); }),
+            new("existing page needing a parent without parent", async _ => { await ApplySetupAsync(_, true, """{ "create": "landingPage", "key": "legalroot", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "legal-root", "heading": "Root", "publishedOn": "2027-03-01" } }""", """{ "create": "legalPage", "key": "existinglegal", "site": "main", "parent": { "$key": "legalroot" }, "fields": { "slug": "existing-legal", "heading": "Legal" } }"""); return PlanJson(false, """{ "create": "legalPage", "key": "existinglegal", "site": "main", "fields": { "heading": "Updated" } }"""); }),
+            new("mode update with an unknown parent on an existing entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "landingPage", "key": "existingparent", "site": "main", "parent": { "$key": "parityroot" }, "fields": { "slug": "existing-parent", "heading": "Home", "publishedOn": "2027-03-01" } }"""); return PlanJson(false, """{ "create": "landingPage", "key": "existingparent", "site": "main", "mode": "update", "parent": { "$key": "nope" }, "fields": { "heading": "Updated" } }"""); }),
+            new("delete twice", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletetwice", "fields": { "name": "D" } }"""); var id = EntryId("deletetwice"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", $$"""{ "delete": "{{id}}" }"""); }),
+            new("upsert an existing entry of a retired type", _ => Task.FromResult(PlanJson(false, """{ "create": "panel", "key": "retiredtypepanel", "fields": { "heading": "New" } }""")),
+                async h => { await Entries.CreateAsync(h, new JsonObject { ["id"] = Guid.Parse(EntryId("retiredtypepanel")), ["type"] = "panel", ["site"] = "main", ["fields"] = new JsonObject { ["key"] = "panel-one", ["heading"] = "Old" } }); EditedModel.Use(m => SchemaPlanTests.Type(m, "panel")["retired"] = true); return await h.RestartAsync(); }),
+
+            // Smaller parity cases: bad shapes are typed problems, and more step kinds agree.
+            new("non-string $key target", _ => Task.FromResult(PlanJson(false, """{ "set": { "$key": 3 }, "fields": { "bio": "x" } }"""))),
+            new("non-string id target", _ => Task.FromResult(PlanJson(false, """{ "set": { "id": 3 }, "fields": { "bio": "x" } }"""))),
+            new("non-object set target", _ => Task.FromResult(PlanJson(false, """{ "set": 3, "fields": { "bio": "x" } }"""))),
+            new("non-string $key in fields", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "badkeyfield", "fields": { "name": { "$key": 3 } } }"""))),
+            new("non-string asset sha256", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "key": "badasset", "fields": { "name": "A", "portrait": { "$asset": { "sha256": 3 } } } }"""))),
+            new("create with mode update and no key or id", _ => Task.FromResult(PlanJson(false, """{ "create": "author", "mode": "update", "fields": { "name": "Nobody" } }"""))),
+            new("set an unknown nested path on a stored entry", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "nestedunknown", "fields": { "name": "Nested" } }"""); return PlanJson(false, $$"""{ "set": "{{EntryId("nestedunknown")}}", "fields": { "nope.deep": "x" } }"""); }),
+            new("set after delete", async _ => { await ApplySetupAsync(_, true, """{ "create": "author", "key": "deletedthenset", "fields": { "name": "Deleted" } }"""); var id = EntryId("deletedthenset"); return PlanJson(false, $$"""{ "delete": "{{id}}" }""", $$"""{ "set": "{{id}}", "fields": { "bio": "After" } }"""); }),
+        };
+
+        var host = await EditedModel.StartAsync();
+        var failures = new List<string>();
+        try
+        {
+            await ApplySetupAsync(host, true, """{ "create": "landingPage", "key": "parityroot", "site": "main", "fields": { "slug": "parity-root", "heading": "Root", "publishedOn": "2027-03-01" } }""");
+            foreach (var c in cases)
+            {
+                if (c.Prepare is not null)
+                {
+                    host = await c.Prepare(host);
+                }
+                var plan = await c.Plan(host);
+                var check = await CheckAsync(host, plan);
+                var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() });
+                var checkValid = (bool)check["valid"]!;
+                var applyOk = apply.Status is HttpStatusCode.OK or HttpStatusCode.Created;
+                var allowed = c.AllowedNotChecked is { } required
+                    && check["notChecked"]!.AsArray().Any(n => ((string?)n ?? "").Contains(required, StringComparison.Ordinal));
+                if (checkValid != applyOk)
+                {
+                    if (!allowed)
+                    {
+                        failures.Add($"{c.Name}: check valid={checkValid}, apply {apply.Status}: {apply.Body?.ToJsonString()}; check: {check.ToJsonString()}");
+                    }
+                    continue;
+                }
+                if (!applyOk)
+                {
+                    var applyCode = (string?)apply.Json["code"];
+                    var applyReason = (string?)apply.Json["reason"];
+                    var matching = check["problems"]!.AsArray().Any(p => (string?)p!["code"] == applyCode && (string?)p["reason"] == applyReason);
+                    if (!matching && !allowed)
+                    {
+                        failures.Add($"{c.Name}: apply refused {applyCode}/{applyReason}, check problems: {check["problems"]!.ToJsonString()}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
 
     [Fact]
     public async Task Set_and_create_modes_on_stored_entries_match_apply()
@@ -184,7 +291,9 @@ public sealed class PlanCheckTests
 
         var empty = JsonNode.Parse($$"""{ "version": 1, "steps": [ { "set": "{{author}}", "fields": { "name": "" } } ] }""")!;
         var emptyResult = await CheckAsync(host, empty);
-        var missing = Assert.Single(emptyResult["problems"]!.AsArray(), p => (string?)p!["reason"] == "requiredMissing")!;
+        Assert.True((bool)emptyResult["valid"]!);
+        Assert.Empty(emptyResult["problems"]!.AsArray());
+        var missing = Assert.Single(emptyResult["warnings"]!.AsArray(), p => (string?)p!["reason"] == "requiredMissing")!;
         Assert.Equal("/steps/0/fields/name", (string?)missing["path"]);
         Assert.True((bool)missing["publishOnly"]!);
         Assert.Null(ApplyError(host, empty));
@@ -241,7 +350,7 @@ public sealed class PlanCheckTests
             ] }
             """)!;
         var result = await CheckAsync(host, deletedThenSet);
-        Assert.Contains(result["problems"]!.AsArray(), p => (int?)p!["step"] == 1 && (string?)p["path"] == "/steps/1/set" && (string?)p["reason"] == "entry");
+        Assert.Contains(result["problems"]!.AsArray(), p => (int?)p!["step"] == 1 && (string?)p["path"] == "/steps/1/set" && (string?)p["reason"] == "badInput");
         Assert.NotNull(ApplyError(host, deletedThenSet));
     }
 
@@ -337,4 +446,81 @@ public sealed class PlanCheckTests
         Assert.True((bool)result["valid"]!, result.ToJsonString().Length > 500 ? result.ToJsonString()[..500] : result.ToJsonString());
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
+
+    [Fact]
+    public async Task An_unresolved_key_is_not_also_reported_as_missing()
+    {
+        await using var host = await StartAsync();
+        var plan = PlanJson(false, """{ "set": { "$key": "nobody" }, "fields": { "bio": "No" } }""");
+        var result = await CheckAsync(host, plan);
+        Assert.False((bool)result["valid"]!);
+        Assert.Contains(result["problems"]!.AsArray(), p => (string?)p!["reason"] == "entry" && (string?)p!["code"] == "not_found");
+        Assert.Empty(result["unresolvedKeys"]!.AsArray());
+        Assert.Equal(0, (int)result["unresolvedKeyCount"]!);
+    }
+
+    [Fact]
+    public async Task A_plan_over_the_check_step_limit_is_refused_typed()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:CheckStepLimit"] = "2" });
+        var plan = PlanJson(false,
+            """{ "create": "author", "key": "one", "fields": { "name": "One" } }""",
+            """{ "create": "author", "key": "two", "fields": { "name": "Two" } }""",
+            """{ "create": "author", "key": "three", "fields": { "name": "Three" } }""");
+        var reply = await host.Authoring.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone() });
+        reply.Expect(HttpStatusCode.BadRequest);
+        Assert.Equal("usage", (string?)reply.Json["code"]);
+        Assert.Equal("tooComplex", (string?)reply.Json["reason"]);
+        Assert.Contains("CheckStepLimit", reply.Json.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<(long Work, int Problems)> MeasureProblemsAsync(AroniaTestHost host, int count)
+    {
+        var steps = string.Join(",", Enumerable.Range(0, count).Select(i =>
+            $$"""{ "create": "author", "key": "p{{i}}", "fields": { "nope": 1 } }"""));
+        var plan = JsonNode.Parse($$"""{ "version": 1, "namespace": "{{Seed}}", "steps": [ {{steps}} ] }""")!;
+        var document = System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(plan.ToJsonString(), Aronia.Json.AroniaJson.Options)!;
+        var result = await host.ExecuteAsync(new CheckPlan { Plan = document });
+        Assert.Equal(count, result.ProblemCount);
+        return (result.Work, result.ProblemCount);
+    }
+
+    [Fact]
+    public async Task Many_problems_cost_about_four_times_as_much_for_four_times_the_steps()
+    {
+        await using var host = await StartAsync();
+        var small = await MeasureProblemsAsync(host, 2_000);
+        var large = await MeasureProblemsAsync(host, 8_000);
+        var ratio = (double)large.Work / small.Work;
+        Assert.InRange(ratio, 3.0, 5.2);
+    }
+
+    private static async Task<long> MeasureLinksAsync(AroniaTestHost host, int count)
+    {
+        var steps = new List<string>();
+        for (var i = 0; i < count; i++)
+        {
+            steps.Add($$"""{ "create": "author", "key": "t{{i}}", "fields": { "name": "Target {{i}}" } }""");
+        }
+        for (var i = 0; i < count; i++)
+        {
+            steps.Add($$"""{ "create": "landingPage", "key": "l{{i}}", "site": "main", "fields": { "slug": "link-{{i}}", "heading": "Link {{i}}", "publishedOn": "2027-03-01", "body": { "$markdown": "[target](aronia:$t{{i}})" } } }""");
+        }
+        var plan = PlanJson(false, [.. steps]);
+        var document = System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(plan.ToJsonString(), Aronia.Json.AroniaJson.Options)!;
+        var result = await host.ExecuteAsync(new CheckPlan { Plan = document });
+        Assert.True(result.Valid, string.Join("; ", result.Problems.Take(3).Select(p => p.Message)));
+        return result.Work;
+    }
+
+    [Fact]
+    public async Task Many_links_cost_about_four_times_as_much_for_four_times_the_steps()
+    {
+        await using var host = await StartAsync();
+        var small = await MeasureLinksAsync(host, 250);
+        var large = await MeasureLinksAsync(host, 1_000);
+        var ratio = (double)large / small;
+        Assert.InRange(ratio, 3.0, 5.5);
+    }
+
 }

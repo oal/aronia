@@ -536,6 +536,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
 
+    public async ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0
+            ? new Dictionary<Guid, ChangesetRow>()
+            : (await ListAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id IN (SELECT value FROM json_each($1))", MapChangeset, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
+                .ToDictionary(c => c.Id);
+
     public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);

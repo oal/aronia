@@ -961,6 +961,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
 
+    public async ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0
+            ? new Dictionary<Guid, ChangesetRow>()
+            : (await ListAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = ANY($1)", MapChangeset, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
+                .ToDictionary(c => c.Id);
+
     public ValueTask<ChangesetRow?> GetChangesetForUpdateAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR NO KEY UPDATE", MapChangeset, ct, Sql.Uuid(id));
 
