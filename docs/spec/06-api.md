@@ -424,7 +424,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Cursor paging** with keyset cursors (opaque, signed). `limit` defaults to 50, with a maximum of 500.
+- **Cursor paging** with keyset cursors (opaque, sealed). `limit` defaults to 50, with a maximum of 500.
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -1246,7 +1246,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   ascending and first descending, and a field that is `null` counts as missing (as built, M4-B: content fields are
   read as `NULLIF(doc->'fields'->'key', 'null')`, the expression the field indexes are built on, so index scans serve
   both directions).
-- **Paging** is keyset: `next` is an opaque cursor, signed with HMAC-SHA256 (`Aronia:Query:CursorKey`, the same on
+- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
   every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
   shares), bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
   every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
@@ -1416,7 +1416,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   nothing: they have no row in the tree index. So a page's cost follows the page and the budget, never the size or
   shape of the tree (docs/perf/v1-readiness.md, finding 3: about 1–4 ms of statement for a page of 500 on a site of
   100 000 or 960 000 pages, at any position in the walk).
-- **Cursors** are signed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
+- **Cursors** are sealed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
   path of (sort key, id) pairs from the root down to where the page ended, up to 64 levels: about 140 characters one
   level down, about 700 at depth 40. A cursor is bound to the site, locale, `root` and `depth`; `limit` and `select`
   may change between pages. A cursor sent with another query, altered or unreadable is `usage`/`badCursor`.

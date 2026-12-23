@@ -344,8 +344,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     public QueryOptions Options => options;
 
     /// <summary>
-    /// The key cursors are signed with: <c>Aronia:Query:CursorKey</c> when configured, else a random key made once and kept
-    /// in the system schema (<c>system_keys</c>), so every replica signs alike and cursors can't be forged.
+    /// The key cursors are sealed with: <c>Aronia:Query:CursorKey</c> when configured, else a random key made once and kept
+    /// in the system schema (<c>system_keys</c>), so every replica seals alike and cursors can't be read or forged.
     /// </summary>
     private async ValueTask<byte[]> CursorKeyAsync(CancellationToken ct) =>
         _cursorKey ??= options.CursorKey is { Length: > 0 } configured
@@ -584,7 +584,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// parent in <c>sys.parent</c>. Pages not live in the locale, or hidden from the reader, drop out with their
     /// descendants. A page holds at most <c>limit</c> items, fewer when the work budget (<see cref="QueryOptions.TreeBudget"/>
     /// pages hidden from the reader stepped over) runs out first; only <c>next: null</c> ends the walk. <c>next</c> is a
-    /// signed position (<see cref="TreeCursor"/>), not a snapshot: <c>meta.treeVersion</c> changes when the locale's tree
+    /// sealed position (<see cref="TreeCursor"/>), not a snapshot: <c>meta.treeVersion</c> changes when the locale's tree
     /// may have changed, so a client paging through can tell.
     /// </summary>
     public async ValueTask<QueryResult> TreeAsync(ReadScope scope, TreeRequest request, CancellationToken ct)
@@ -1386,7 +1386,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, m.ToString());
         KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
             QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
-        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))
+        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts), key))
         {
             // The next page of a search that fell back to full text goes on in full text (its cursor is full text's).
             fallback = true;
