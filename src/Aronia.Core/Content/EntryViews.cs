@@ -282,11 +282,19 @@ public sealed record FieldChange(string Path, JsonNode? Before, JsonNode? After)
 
 public sealed record WriteWarning(string Code, string? Path, string Message)
 {
-    /// <summary>How many things the warning is about, when it counts them (<c>unplacedChildren</c>: the pages; <c>notDryRun</c>: the plan's steps).</summary>
+    /// <summary>How many things the warning is about, when it counts them (<c>unplacedChildren</c>: the pages; <c>notDryRun</c>: the plan's steps; <c>unnamedEntries</c>: the entries).</summary>
     public int? Count { get; init; }
 
-    /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order).</summary>
+    /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order; <c>unnamedEntries</c>: up to 10, in id order).</summary>
     public IReadOnlyList<Guid>? Entries { get; init; }
+
+    /// <summary>
+    /// Set when the warning's text was already written with the acting actor's readable sites and content permission in
+    /// mind (<c>unnamedEntries</c>), so withholding it again for the same actor leaves it as it is. A stored result loses
+    /// it, so a replay is withheld as for any actor.
+    /// </summary>
+    [JsonIgnore]
+    internal bool RestrictedChecked { get; init; }
 }
 
 public sealed record WriteLinks(string? Preview, string? Admin, string? Live);

@@ -418,6 +418,18 @@ publish: true
   because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
   `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
   line per problem with the entry's id and type, and the count when it stops at 100.
+- **Entries the plan doesn't name (issue 506).** *As built:* a plan applied into an existing open changeset (its
+  `changeset.id`) warns `unnamedEntries` for every entry the changeset holds, by a draft or a structural change, that
+  no step of the plan names or touches. A `$key` renamed between applies gets a new id, and the old entry's draft
+  stays in the changeset and would be published with the plan. `count` is the total, `entries` the first 10 ids in id
+  order, and the message lists up to 10 with their type, title (or keyed singleton's key) and id, then how many more.
+  Nothing recorded tells an earlier apply's entries from a person's edits or another plan's entries in the same
+  changeset, so the warning says only what is certain (that this plan doesn't name them), removes and refuses
+  nothing, and a dry run shows the same warning as the real call. A plan into a new changeset doesn't warn; a plan
+  applied as a run reports one `unnamedEntries` warning at its end, not per chunk. The title of an entry the actor
+  can't read (its sites, or `content.read`) isn't shown; a title from a `[PersonalData]` field is never in a stored
+  result's warning, so a replay shows none. Take an entry out with `changesets.removeEntry` (`aronia op
+  changesets.removeEntry changeset=… entry=…`).
 - `$key` refers forward or backward within the plan: the entries the plan's create steps make are created, without
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a

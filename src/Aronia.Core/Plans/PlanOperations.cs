@@ -258,7 +258,8 @@ internal static class PlanExecutor
 
         var published = false;
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
-        var hasContent = drafts.Count > 0 || (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        var changes = await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false);
+        var hasContent = drafts.Count > 0 || changes.Count > 0;
         if (hasContent && createdHere && !plan.Publish && plan.Changeset?.Id is null && await RepeatsSharedDraftsAsync(ctx, changesetId, drafts, ct).ConfigureAwait(false))
         {
             // Each apply would leave another changeset for review that holds only what the shared drafts already have.
@@ -272,6 +273,11 @@ internal static class PlanExecutor
             await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
             ctx.DiscardEvents(changesetId);
             return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = CapWarnings(warnings) };
+        }
+        if (!createdHere && hasContent
+            && await UnnamedEntriesAsync(ctx, plan, changesetId, [.. results.Select(r => r.Entry)], drafts, changes, plan.Publish, ct).ConfigureAwait(false) is { } unnamed)
+        {
+            warnings.Add(unnamed);
         }
         if (plan.Publish && hasContent)
         {
@@ -320,6 +326,110 @@ internal static class PlanExecutor
         }
         var rest = warnings.Count - max;
         return [.. warnings.Take(max), new WriteWarning("moreWarnings", null, $"{rest} more warning(s) were not shown.") { Count = rest }];
+    }
+
+    /// <summary>The most entries an <c>unnamedEntries</c> warning names; <c>count</c> has the total.</summary>
+    internal const int MaxNamedUnnamedEntries = 10;
+
+    /// <summary>Whether a create step makes an entry with a fresh id (no key or id to name it by on another apply).</summary>
+    internal static bool IsKeylessCreate(PlanStep step) =>
+        step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null;
+
+    /// <summary>
+    /// The entries a changeset holds (its drafts and structural changes) that no step of the plan names or touches:
+    /// applying into an open changeset leaves earlier drafts and changes of other entries in it, and a changed plan's
+    /// renamed key leaves its old entry behind. Nothing recorded tells an earlier apply's entries from a person's work
+    /// or another plan's entries in the same changeset, so the warning names only what is certain: the plan doesn't
+    /// name them. It removes nothing and refuses nothing. The warning's text hides titles the actor may not read (its
+    /// sites and <c>content.read</c>); a title that comes from a <c>[PersonalData]</c> field is never put in a stored
+    /// result's warning text at all, so a replay to an actor that withholds personal data shows none.
+    /// </summary>
+    internal static async ValueTask<WriteWarning?> UnnamedEntriesAsync(OperationContext ctx, PlanDocument plan, Guid changesetId,
+        IReadOnlyCollection<Guid> touched, IReadOnlyList<DraftRow> drafts, IReadOnlyList<ChangeRow> changes, bool published, CancellationToken ct)
+    {
+        if (drafts.Count == 0 && changes.Count == 0)
+        {
+            return null;
+        }
+        var names = new PlanNames(plan);
+        var named = new HashSet<Guid>(touched);
+        foreach (var id in NamedIds(plan, names))
+        {
+            named.Add(id);
+        }
+        var unnamed = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Where(id => !named.Contains(id)).Order().ToList();
+        if (unnamed.Count == 0)
+        {
+            return null;
+        }
+        var shown = unnamed.Take(MaxNamedUnnamedEntries).ToList();
+        var inputs = await EntryLoader.SummaryInputsAsync(ctx, shown, ct).ConfigureAwait(false);
+        var parts = new List<string>();
+        foreach (var id in shown)
+        {
+            if (!inputs.TryGetValue(id, out var input))
+            {
+                continue;
+            }
+            var typeKey = input.Entry.Type;
+            var type = ctx.Schema.FindType(typeKey);
+            // A title from a personal-data field is never in the warning text: a stored result can be replayed to someone
+            // who withholds personal data.
+            var title = type is not null && type.TitleFields.Any(type.IsPersonal)
+                ? null
+                : EntryLoader.TitleIn(ctx, input, changesetId);
+            if (title is not null && EntryLoader.IsBlank(title))
+            {
+                title = null;
+            }
+            string? label = title is not null ? $"'{title}'" : null;
+            if (label is null && input.Entry.SingletonKey is { Length: > 0 } singleton
+                && ctx.Actor.ReadsContent && ctx.Actor.ReadsSite(input.Entry.SiteId)
+                && type is { SingletonKey: { } keyField } && type.FindField(keyField)?.PersonalData != true)
+            {
+                label = $"key '{singleton}'";
+            }
+            parts.Add(label is null ? $"{typeKey} ({id})" : $"{typeKey} {label} ({id})");
+        }
+        var count = unnamed.Count;
+        var noun = count == 1 ? "entry" : "entries";
+        var listed = string.Join(", ", parts);
+        if (parts.Count < count)
+        {
+            listed += $", and {count - parts.Count} more";
+        }
+        var message = $"The changeset also {(published ? "held" : "holds")} {count} {noun} this plan doesn't name: {listed}. " +
+            (published
+                ? $"They were published with it. To leave one out next time, apply the plan with publish: false and take it out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>) before publishing."
+                : $"Take one out with changesets.removeEntry (aronia op changesets.removeEntry changeset={changesetId} entry=<entry id>); applying the plan again doesn't remove them.");
+        return new WriteWarning("unnamedEntries", null, message)
+        {
+            Count = count,
+            Entries = shown,
+            RestrictedChecked = true,
+        };
+    }
+
+    /// <summary>Every entry the plan names or touches: its create steps' ids, targets, parents, neighbours, assets and references.</summary>
+    private static IEnumerable<Guid> NamedIds(PlanDocument plan, PlanNames names)
+    {
+        Guid IdOf(string key) => names.IdOf(key);
+        var creates = CreateSteps(plan, names);
+        foreach (var step in plan.Steps)
+        {
+            if (step.Action == "create" && (step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
+            {
+                yield return id;
+            }
+            foreach (var asset in AssetValues(step.Fields))
+            {
+                yield return AssetId(asset.Sha256, IdOf);
+            }
+            foreach (var referenced in Referenced(step, names, creates))
+            {
+                yield return referenced;
+            }
+        }
     }
 
     /// <summary>
