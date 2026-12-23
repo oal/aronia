@@ -20,11 +20,12 @@ public sealed class FindKeysPlanTests
         var home = Guid.Parse(await Routes.PageAsync(host, "home"));
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
-        // auto_explain hands this connection the plans of the statements inside the function.
+        // auto_explain hands this connection the plans of the statements inside the function. With jit_above_cost at 0 any statement that may
+        // be compiled is, so the test doesn't hang on an estimate.
         await ExecuteAsync(connection, $"""
             SET search_path = aronia;
             INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
-                SELECT uuidv7(), 'story', 'main', 'active', e.created_at, e.created_by FROM entries e, generate_series(1, 500) WHERE e.id = '{home}';
+                SELECT uuidv7(), 'story', 'main', 'active', e.created_at, e.created_by FROM entries e, generate_series(1, 5) WHERE e.id = '{home}';
             {BulkSeeds.PublishedParts("SELECT id FROM entries WHERE type = 'story'", home.ToString())}
             ANALYZE;
             LOAD 'auto_explain';
@@ -35,6 +36,7 @@ public sealed class FindKeysPlanTests
             SET auto_explain.log_format = json;
             SET auto_explain.log_level = notice;
             SET jit = on;
+            SET jit_above_cost = 0;
             """);
 
         var (cost, compiled) = await RefreshAsync();
