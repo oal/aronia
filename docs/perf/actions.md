@@ -309,3 +309,8 @@ leave nothing behind to reset ([02](../spec/02-architecture.md#connections-witho
 
 It saves no round trips, and allocations are the same. Times fell too (a page's p50 from 7.4 to 4.2 ms), but the machine was busy and actions that
 don't use these connections fell as much, so these runs don't show how much faster a page got.
+
+**Find keys without JIT (#452).** What a transaction's entries are found and sorted by (`refresh_entry_find_keys`, at commit) was estimated at a cost
+of 112 000 for 50 pages, so Postgres compiled the statement, 437 functions, before running it: about 60 ms, for 3 to 4 ms of work. The function now runs without JIT. The estimate is just over
+`jit_above_cost` there and follows the tables' statistics, so not every run before compiled it. It was the only statement of a publish
+over that cost, with 50 pages and with 500.
