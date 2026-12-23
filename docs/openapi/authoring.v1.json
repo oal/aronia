@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:6839acf36b03ce0254dd276388ea52fb3aeb00b065b8a788c82ee5b869f27587"
+    "x-aronia-catalog-hash": "sha256:1afc8df900c461bec59a85ff082bcfb7d88f41bb243e3bab4eebd0412f85b765"
   },
   "servers": [
     {
@@ -21104,12 +21104,6 @@
                   ]
                 }
               },
-              "errorCount": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
               "extensions": {
                 "type": [
                   "object",
@@ -21167,12 +21161,6 @@
                     },
                     "errors": {
                       "$ref": "#/components/schemas/ChangesetsValidateResult/properties/problem/properties/errors"
-                    },
-                    "errorCount": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ]
                     },
                     "extensions": {
                       "type": [
@@ -48444,10 +48432,6 @@
               }
             }
           },
-          "errorCount": {
-            "type": "integer",
-            "description": "How many errors there were, when errors doesn't list them all (it lists the first 100)."
-          },
           "errors": {
             "type": "array",
             "items": {
@@ -48608,8 +48592,8 @@
           {
             "code": "usage",
             "reason": "tooComplex",
-            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields, or the cost budget of what it asks for with its variables bound; a where with too many terms; a request body that is too large; a plan whose steps come before too many of the parents they need; an answer whose references and shared components come to too much.",
-            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; a plan whose steps come before too many of the parents they need; an answer whose references and shared components come to too much.",
+            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
           },
           {
             "code": "usage",

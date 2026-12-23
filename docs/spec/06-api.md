@@ -72,8 +72,8 @@ changeset's `version`), and `?dryRun=true` or `Aronia-Dry-Run: true` asks for a 
 any other value is `usage`/`badInput`, so a mistyped dry run never writes; both MCP servers treat a tool's `dryRun`,
 `full` and `diff` that aren't JSON booleans the same way). An empty body is the same as
 `{}`. A string or property name holding U+0000 anywhere in the input is `usage`/`badInput` (with its pointer) before
-anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (its errors reported together, [the first 100](#input-limits), each with a
-JSON Pointer; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
+anything looks it up, for every surface, since no stored text can hold one. The executor then validates the input against the operation's JSON Schema (its errors reported together, each with a
+JSON Pointer, the first 50 of them, which the problem's `detail` then says; unknown properties are `usage`/`badInput`, a malformed entry ref `usage`/`badRef`) before
 deserializing it, for every surface. An unknown property is refused at every depth (an op of `entries.update`, a grant,
 a plan and its steps), naming it and the ones the object takes, except in the page `sync.push` receives, which a host
 of a newer version may send ([11](11-dx-testing.md#environment-sync)); field values, a job's input and a webhook's
@@ -435,7 +435,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Cursor paging** with keyset cursors (opaque, signed). `limit` defaults to 50, with a maximum of 500.
+- **Cursor paging** with keyset cursors (opaque, sealed). `limit` defaults to 50, with a maximum of 500.
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -838,7 +838,7 @@ How large an operation's input may be is part of its definition (`MaxInputBytes`
 
 - A larger body is `usage`/`tooComplex`. An actor who may not run the operation whatever its input is refused before the body is read.
 - The web server's own limit (Kestrel's `MaxRequestBodySize`) follows the operation's on each request, so a raised setting is enough. A proxy in front has its own.
-- A refusal lists the first 100 errors. When there were more, `errorCount` and the `detail` say how many.
+- A refusal of an input lists its first 50 errors, and says so in its `detail` when it has that many.
 - A list's and a text's limits are in the input schema (`maxItems`, `maxProperties`, `maxLength`, from `[MaxItems]` and `[MaxLength]` on the input's property) and are checked before what is inside: a
   patch has at most 1 000 `ops`, and 2 000 paths in `set` and `unset` together; a token, a client or a user at most 100 scopes, roles, grants or groups; a
   changeset's title 500 characters and its description 10 000, a review's comment 2 000; a plan step's key 200.
@@ -1219,7 +1219,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 | `GET /sites/{site}/tree?root=&depth=&locale=&select=&limit=&cursor=` | `{ items: [{ …entry, depth, hasChildren }], next, meta: { treeVersion } }`: a page of a depth-first walk from `root` (the site's root page by default) down to `depth` levels (unlimited by default, at most 64), at most `limit` items (default 50, at most 500); see [Trees](#trees) |
 | `GET /sites/{site}/singletons/{type}?key=&locale=&select=` | The site's singleton (a keyed one, such as a menu, with `key`); `404` (`not_found`/`singleton`) when none is published, `usage`/`unknownType` for a type the site doesn't allow (`[AllowedIn]`), as a listing of it there answers |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size (about 2 ms for 500 routes of 100 000, in a locale or across all). Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own. For a tree of the site, walk the tree endpoint |
-| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't and was ever published in that locale: a variant never published gets no `remove`, a type without variants goes by its invariant part, and when that can't be told (the entry's parts can't be read, or the host doesn't know its type) the `remove` is kept. `since=latest` starts at the end of the log now: `{ items: [], next, more: false }`, where `next` is the cursor after the last event of transactions finished before every transaction in flight (a cursor is signed text, so the word can't be mistaken for one). A page whose URL moved without its own publish is named too (M10-C2): a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags; M10-D). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries (M10-D): an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site, its parts' first publish times and per-locale visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). A cursor from before the database was restored on another Postgres server is refused too ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
+| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't, was ever published in that locale and the reader could read it before (as it was last live, its parents' visibility then included, or before a visibility change among the events read: `entry.visibilityChanged` carries the `previous` effective visibility, `null` for an entry that never was live): an entry the reader never could read isn't named. When it can't be told (an event without `previous`, which an older host wrote) the `remove` is kept. A variant never published gets no `remove`, a type without variants goes by its invariant part, and when that can't be told (the entry's parts can't be read, or the host doesn't know its type) the `remove` is kept. `since=latest` starts at the end of the log now: `{ items: [], next, more: false }`, where `next` is the cursor after the last event of transactions finished before every transaction in flight (a cursor is signed text, so the word can't be mistaken for one). A page whose URL moved without its own publish is named too (M10-C2): a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags; M10-D). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries (M10-D): an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site, its parts' first publish times and its visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). A cursor from before the database was restored on another Postgres server is refused too ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 
@@ -1300,9 +1300,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   ascending and first descending, and a field that is `null` counts as missing (as built, M4-B: content fields are
   read as `NULLIF(doc->'fields'->'key', 'null')`, the expression the field indexes are built on, so index scans serve
   both directions).
-- **Paging** is keyset: `next` is an opaque cursor, signed with HMAC-SHA256 (`Aronia:Query:CursorKey`, the same on
+- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
   every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
-  shares), bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
+  shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
   every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
   variables shares its cursors); a cursor sent with another query, altered, or carrying
   values that don't fit the sort keys (or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
@@ -1473,7 +1473,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   nothing: they have no row in the tree index. So a page's cost follows the page and the budget, never the size or
   shape of the tree (docs/perf/v1-readiness.md, finding 3: about 1–4 ms of statement for a page of 500 on a site of
   100 000 or 960 000 pages, at any position in the walk).
-- **Cursors** are signed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
+- **Cursors** are sealed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
   path of (sort key, id) pairs from the root down to where the page ended, up to 64 levels: about 140 characters one
   level down, about 700 at depth 40. A cursor is bound to the site, locale, `root` and `depth`; `limit` and `select`
   may change between pages. A cursor sent with another query, altered or unreadable is `usage`/`badCursor`.
@@ -1658,6 +1658,24 @@ needed; development and loopback only) issues a personal access token for the lo
 is `same-origin`: a browser's form post from the host's own sign-in page, which sends `Referrer-Policy: no-referrer`), and
 takes `Content-Type: application/json` only (so a browser must preflight, which it never answers).
 
+### The cost budget
+
+What a request may ask for is estimated before anything is read, by the same rule for REST, a batch and GraphQL
+(`QueryCost` in the engine), and refused as `usage`/`tooComplex` over `Aronia:Query:CostBudget` (20 000). A single read is
+held to it by itself, a batch by the sum of its sub-queries and a GraphQL operation by the sum of its root fields.
+
+| What | Costs |
+| --- | --- |
+| The entries a query may return | 1 each: one for `resolve`, an entry by id and a singleton; `limit` (GraphQL's `first`), or the default page size, for a listing, a search and a tree |
+| What each of them expands | The expanded entry's own cost for each reference, link or asset field, times 10 in a list. Lists of components and plain objects inside one another are one stored document, so together they count as one list |
+| A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
+| A search | 1 000: it ranks up to a thousand matches whatever its page size |
+| A page of a tree | 500: the walk may step over pages hidden from the reader |
+
+A stub costs nothing. The default has room for a page of 500 entries that each expand three lists of references, or for eight
+counts beside a page's own reads (a request of nothing but counts is refused at ten); the message names what each part cost. The host's own code reading in process
+([07](07-frontend.md#reading)) isn't a request and isn't held to it.
+
 ### Batch
 
 [ADR 0018](../adr/0018-batch-queries.md). A page shell usually needs several reads: the route, a menu, the footer, a
@@ -1672,7 +1690,8 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
 ```
 
 - The response has the same keys, each holding exactly what the single endpoint would have returned, or its problem.
-  One failing sub-query doesn't fail the others.
+  One failing sub-query doesn't fail the others. Together they share one [cost budget](#the-cost-budget): over it the
+  whole batch is refused and none runs.
 - Sub-queries run in the query engine with shared batching, so their reference expansions share SQL round trips.
 - **Caching:** `GET /batch?q=<canonical encoding>` is cacheable like any other read. The client encodes it
   deterministically, so equal batches share a CDN entry. `POST` is for batches too large for a URL and is not
@@ -1860,12 +1879,7 @@ and M9-B's plan), and since M9-B1 served:
   undefined fragment, included; every step of the walk is a counted selection, so it takes at most 1 000 steps and any
   fragment bomb costs no more than the cap, M9-B2) and depth (16); Hot Chocolate's validator then runs with its
   merge-comparison and fragment-visit caps tied to those; after variables are bound, root fields (10), page size and
-  expansion depth (the engine's checks) and a **cost budget** (10 000) summed over the root fields: each costs the
-  entries it may return (1 for `resolve`, `entry` and a singleton; `first` or the default page size for a listing or
-  search, or a tree's page) times what each expands (1, plus each expanded reference's own cost, times 10 for a
-  list of references or components). A count costs 1 000 plus the values it may return (`first` or the default page size): it reads every entry its
-  filter matches, however few values come back, and that number isn't known before it runs. 1 000 is two of the largest plain
-  pages, so a page's listings have room for a few counts beside them, and ten counts in one operation are refused. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
+  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.

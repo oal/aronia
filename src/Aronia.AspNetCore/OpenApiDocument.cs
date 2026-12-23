@@ -292,7 +292,6 @@ public static partial class OpenApiDocument
                     ["type"] = new JsonArray("object", "null"),
                     ["properties"] = new JsonObject { ["operation"] = new JsonObject { ["type"] = "string" }, ["input"] = new JsonObject { ["type"] = "object" } },
                 },
-                ["errorCount"] = new JsonObject { ["type"] = "integer", ["description"] = $"How many errors there were, when errors doesn't list them all (it lists the first {ProblemErrors.Most})." },
                 ["errors"] = new JsonObject
                 {
                     ["type"] = "array",

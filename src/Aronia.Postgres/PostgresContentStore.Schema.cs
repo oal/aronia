@@ -170,12 +170,12 @@ internal sealed partial class PostgresContentStore
     /// <summary>Whether a stored visibility value (<c>a|b&amp;c</c>) names the group <c>$1</c>.</summary>
     private static string NamesGroup(string column) => $"string_to_array(replace({column}, '&', '|'), '|') @> ARRAY[$1::text]";
 
-    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken ct)
+    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, bool takenDown, CancellationToken ct)
     {
         var ids = await ListAsync(
             $"""
             SELECT e.id FROM entries e
-            WHERE e.lifecycle = 'active' AND ({NamesGroup("e.visibility")} OR {NamesGroup("e.effective_visibility")}
+            WHERE e.lifecycle = 'active' AND ({NamesGroup("e.visibility")} OR ({NamesGroup("e.effective_visibility")}{(takenDown ? "" : " AND EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = e.id)")})
                OR EXISTS (SELECT 1 FROM changes c WHERE c.entry_id = e.id AND c.kind = 'visibility' AND {NamesGroup("c.payload ->> 'visibility'")}))
             ORDER BY e.id
             """,
@@ -247,10 +247,25 @@ internal sealed partial class PostgresContentStore
             """,
             ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
 
+    public async ValueTask RenameEventGroupAsync(string from, string to, CancellationToken ct) =>
+        // A group's key is letters and digits, so quoted it is a whole name.
+        await WriteAsync(
+            """
+            UPDATE events SET payload = payload || (
+                SELECT jsonb_object_agg(key, replace(value::text, '"' || $1 || '"', '"' || $2 || '"')::jsonb) FROM jsonb_each(payload)
+                WHERE key IN ('visibility', 'effective', 'previous'))
+            WHERE type = 'entry.visibilityChanged'
+              AND strpos(concat(payload -> 'visibility', payload -> 'effective', payload -> 'previous'), '"' || $1 || '"') > 0
+            """,
+            ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
         await ListAsync(
-            "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
-            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
+            "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id, " +
+            "EXISTS (SELECT 1 FROM parts x WHERE x.entry_id = e.id AND x.first_published_at IS NOT NULL), " +
+            "EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = e.id) " +
+            "FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
+            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(6), r.GetBoolean(7)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
 
     /// <summary>
     /// The stored type, own visibility and placement parent of these entries and every placed ancestor, one lookup per row.

@@ -1668,7 +1668,6 @@ export interface ChangesetsValidateResult {
       locale?: string | null;
       target?: string | null;
     })[];
-    errorCount?: number | null;
     extensions?: { [key: string]: JsonValue } | null;
   } | null;
   contentHash: string;
@@ -1692,7 +1691,6 @@ export interface ChangesetsValidateResult {
         locale?: string | null;
         target?: string | null;
       })[];
-      errorCount?: number | null;
       extensions?: { [key: string]: JsonValue } | null;
     };
   })[];

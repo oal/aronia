@@ -24,31 +24,36 @@ internal static partial class AuthoringEndpoints
 {
     public const string BasePath = "/api/authoring/v1";
 
+    /// <summary>The headers of an API that answers JSON. An endpoint that serves something else (an asset's file) sets its own over them.</summary>
+    internal static void HardenJson(RouteGroupBuilder group) => ((IEndpointConventionBuilder)group).Finally(endpoint =>
+    {
+        var next = endpoint.RequestDelegate ?? throw new InvalidOperationException("An API endpoint needs its request delegate.");
+        endpoint.RequestDelegate = context =>
+        {
+            var headers = context.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
+            headers["Referrer-Policy"] = "no-referrer";
+            return next(context);
+        };
+    });
+
     public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup(BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Authoring);
         // JSON for bearer tokens, never a page: nothing may sniff, frame or render it, and no referrer leaves it (09: web
         // hardening). Set before the handler writes, on every answer (problems and rate-limit refusals too).
-        ((IEndpointConventionBuilder)group).Finally(endpoint =>
-        {
-            var next = endpoint.RequestDelegate ?? throw new InvalidOperationException("An Authoring API endpoint needs its request delegate.");
-            endpoint.RequestDelegate = context =>
-            {
-                var headers = context.Response.Headers;
-                headers.XContentTypeOptions = "nosniff";
-                headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
-                headers["Referrer-Policy"] = "no-referrer";
-                return next(context);
-            };
-        });
+        HardenJson(group);
         var catalog = endpoints.ServiceProvider.GetRequiredService<OperationCatalog>();
         var limits = endpoints.ServiceProvider.GetRequiredService<OperationLimits>();
+
+        var openApi = new Lazy<byte[]>(() => DocumentBytes(OpenApiDocument.Build(catalog)));
 
         group.MapGet("meta", (HttpContext context) => Run(context, () => MetaAsync(context)));
         group.MapGet("operations", (HttpContext context) => Run(context, () => DescribeAllAsync(context, catalog, limits)));
         group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, limits, (string)context.Request.RouteValues["name"]!)));
-        group.MapGet("openapi.json", (HttpContext context) => Run(context, () => OpenApiAsync(context)));
+        group.MapGet("openapi.json", (HttpContext context) => Run(context, () => WriteDocumentAsync(context, openApi.Value)));
         group.MapPost("auth/local", (HttpContext context) => Run(context, () => LocalLoginAsync(context)));
 
         foreach (var operation in catalog.Operations)
@@ -411,11 +416,14 @@ internal static partial class AuthoringEndpoints
         await JsonSerializer.SerializeAsync(context.Response.Body, created, AroniaJson.Context.CreatedToken, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static async Task OpenApiAsync(HttpContext context)
+    /// <summary>An OpenAPI document as it is sent. It is the same for as long as the host runs, so each is written once.</summary>
+    internal static byte[] DocumentBytes(JsonObject document) => System.Text.Encoding.UTF8.GetBytes(document.ToJsonString(OpenApiDocument.WriteOptions));
+
+    internal static async Task WriteDocumentAsync(HttpContext context, byte[] document)
     {
-        var document = OpenApiDocument.Build(context.RequestServices.GetRequiredService<OperationCatalog>());
         context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.WriteAsync(document.ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
+        context.Response.ContentLength = document.Length;
+        await context.Response.Body.WriteAsync(document, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static async Task MetaAsync(HttpContext context)

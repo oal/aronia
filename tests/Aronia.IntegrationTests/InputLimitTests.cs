@@ -104,27 +104,26 @@ public sealed class InputLimitTests
         })).ToString(), StringComparison.Ordinal);
 
     [Fact]
-    public async Task A_refusal_lists_100_errors_and_says_how_many_there_were()
+    public async Task A_refusal_of_an_input_lists_50_errors_and_says_so()
     {
         await using var host = await Hosts.StartAsync();
         // By the schema.
         var steps = new JsonArray([.. Enumerable.Range(0, 5000).Select(_ => (JsonNode)new JsonObject { ["nothing"] = 1 })]);
         var problem = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = new JsonObject { ["version"] = 1, ["steps"] = steps } })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
-        Assert.Equal(ProblemErrors.Most, problem["errors"]!.AsArray().Count);
-        Assert.Equal(5000, (int)problem["errorCount"]!);
-        Assert.Equal("/plan/steps/99/nothing", (string?)problem["errors"]![99]!["pointer"]);
-        Assert.EndsWith("The first 100 of 5000 errors are listed.", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Equal(InputBinding.MaxErrors, problem["errors"]!.AsArray().Count);
+        Assert.Equal("/plan/steps/49/nothing", (string?)problem["errors"]![49]!["pointer"]);
+        Assert.EndsWith("Only the first 50 errors are listed.", (string?)problem["detail"], StringComparison.Ordinal);
 
         // By the input's own rules.
         var ops = new JsonArray([.. Enumerable.Range(0, 900).Select(_ => (JsonNode)new JsonObject { ["op"] = "move", ["path"] = "sections" })]);
         problem = (await host.Authoring.PatchJson("entries/0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", new JsonObject { ["ops"] = ops })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
-        Assert.Equal(ProblemErrors.Most, problem["errors"]!.AsArray().Count);
-        Assert.Equal(900, (int)problem["errorCount"]!);
+        Assert.Equal(InputBinding.MaxErrors, problem["errors"]!.AsArray().Count);
+        Assert.EndsWith("Only the first 50 errors are listed.", (string?)problem["detail"], StringComparison.Ordinal);
 
-        // All of them when they are few, without a count.
+        // All of them when they are few.
         problem = (await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "x", ["a"] = 1, ["b"] = 1 })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Equal(2, problem["errors"]!.AsArray().Count);
-        Assert.Null(problem["errorCount"]);
+        Assert.DoesNotContain("listed", (string?)problem["detail"], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -178,6 +177,6 @@ public sealed partial class RemoteMcpTests
         Assert.Contains("\"reason\":\"tooComplex\"", await CallAsync("create_changeset", new() { ["title"] = "x", ["description"] = new string('d', InputSizes.Default) }), StringComparison.Ordinal);
         Assert.Contains("at most 500 characters", await CallAsync("create_changeset", new() { ["title"] = new string('t', 501) }), StringComparison.Ordinal);
         var many = await CallAsync("update_entry", new() { ["entry"] = Guid.NewGuid().ToString(), ["ops"] = Enumerable.Range(0, 900).Select(_ => new { op = "move", path = "s" }).ToArray() });
-        Assert.Contains("\"errorCount\":900", many, StringComparison.Ordinal);
+        Assert.Contains("Only the first 50 errors are listed.", many, StringComparison.Ordinal);
     }
 }

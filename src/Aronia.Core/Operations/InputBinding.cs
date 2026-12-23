@@ -108,13 +108,19 @@ public static class InputBinding
         }
     }
 
+    /// <summary>The most errors one refusal lists: enough to mend an input by, however many a large one has.</summary>
+    public const int MaxErrors = 50;
+
+    /// <summary>What a refusal that lists <see cref="MaxErrors"/> errors says of the rest.</summary>
+    public static string More(int errors) => errors >= MaxErrors ? $" Only the first {MaxErrors} errors are listed." : "";
+
     /// <summary>
-    /// Validates a JSON value against a JSON Schema (the subset the operation schemas use); returns its errors, those
-    /// past <see cref="ProblemErrors.Most"/> only counted.
+    /// Validates a JSON value against a JSON Schema (the subset the operation schemas use); returns its errors, the first
+    /// <see cref="MaxErrors"/> at most: it looks no further once it has them.
     /// </summary>
-    public static ProblemErrors Validate(JsonElement schema, JsonNode? value)
+    public static List<ProblemError> Validate(JsonElement schema, JsonNode? value)
     {
-        var errors = new ProblemErrors();
+        var errors = new List<ProblemError>();
         Validate(schema, schema, value, errors, 0);
         return errors;
     }
@@ -131,10 +137,10 @@ public static class InputBinding
     internal static Regex PatternOf(string pattern) =>
         Patterns.GetOrAdd(pattern, static p => new Regex(p, RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout));
 
-    /// <summary>Adds what is wrong with a value, at pointers from the value itself (<see cref="ProblemErrors.Under"/> puts them in their place).</summary>
-    private static void Validate(JsonElement root, JsonElement schema, JsonNode? value, ProblemErrors errors, int depth)
+    /// <summary>Adds what is wrong with a value, at pointers from the value itself (<see cref="Under"/> puts them in their place).</summary>
+    private static void Validate(JsonElement root, JsonElement schema, JsonNode? value, List<ProblemError> errors, int depth)
     {
-        if (depth > MaxDepth || schema.ValueKind != JsonValueKind.Object)
+        if (errors.Count >= MaxErrors || depth > MaxDepth || schema.ValueKind != JsonValueKind.Object)
         {
             return;
         }
@@ -147,13 +153,13 @@ public static class InputBinding
         var kind = KindOf(value);
         if (types.Count > 0 && !types.Contains(kind) && !(kind == "integer" && types.Contains("number")))
         {
-            errors.Add(new ProblemError("", "badInput", errors.IsFull ? "" : $"must be {string.Join(" or ", types)}, not {kind}"));
+            errors.Add(new ProblemError("", "badInput", $"must be {string.Join(" or ", types)}, not {kind}"));
             return;
         }
         if (schema.TryGetProperty("enum", out var allowed) && allowed.ValueKind == JsonValueKind.Array &&
             !allowed.EnumerateArray().Any(a => JsonNode.DeepEquals(JsonNode.Parse(a.GetRawText()), value)))
         {
-            errors.Add(new ProblemError("", "badInput", errors.IsFull ? "" : $"must be one of {string.Join(", ", allowed.EnumerateArray().Select(a => a.GetRawText()))}"));
+            errors.Add(new ProblemError("", "badInput", $"must be one of {string.Join(", ", allowed.EnumerateArray().Select(a => a.GetRawText()))}"));
             return;
         }
         // A limit is checked before what is inside: a list that is too long says so once.
@@ -177,13 +183,13 @@ public static class InputBinding
                 ValidateObject(root, schema, obj, errors, depth);
                 break;
             case JsonArray array when schema.TryGetProperty("items", out var items):
-                for (var i = 0; i < array.Count; i++)
+                for (var i = 0; i < array.Count && errors.Count < MaxErrors; i++)
                 {
                     var before = errors.Count;
                     Validate(root, items, array[i], errors, depth + 1);
                     if (errors.Count > before)
                     {
-                        errors.Under(i.ToString(CultureInfo.InvariantCulture), before);
+                        Under(errors, before, i.ToString(CultureInfo.InvariantCulture));
                     }
                 }
                 break;
@@ -192,11 +198,11 @@ public static class InputBinding
             {
                 if (schema.TryGetProperty("minimum", out var minimum) && minimum.TryGetDouble(out var min) && number < min)
                 {
-                    errors.Add(new ProblemError("", "badInput", errors.IsFull ? "" : $"must be at least {minimum.GetRawText()}"));
+                    errors.Add(new ProblemError("", "badInput", $"must be at least {minimum.GetRawText()}"));
                 }
                 else if (schema.TryGetProperty("maximum", out var maximum) && maximum.TryGetDouble(out var max) && number > max)
                 {
-                    errors.Add(new ProblemError("", "badInput", errors.IsFull ? "" : $"must be at most {maximum.GetRawText()}"));
+                    errors.Add(new ProblemError("", "badInput", $"must be at most {maximum.GetRawText()}"));
                 }
                 break;
             }
@@ -209,7 +215,7 @@ public static class InputBinding
                     // A schema can name the reason its pattern stands for (an entry reference's is badRef).
                     var code = schema.TryGetProperty("x-aronia-reason", out var reason) ? reason.GetString() ?? "badInput" : "badInput";
                     var what = schema.TryGetProperty("description", out var description) ? description.GetString() : null;
-                    errors.Add(new ProblemError("", code, errors.IsFull ? "" : what is null ? $"must match {regex}" : $"'{Shorten(text)}' isn't {char.ToLowerInvariant(what[0])}{what[1..].TrimEnd('.')}"));
+                    errors.Add(new ProblemError("", code, what is null ? $"must match {regex}" : $"'{Shorten(text)}' isn't {char.ToLowerInvariant(what[0])}{what[1..].TrimEnd('.')}"));
                 }
                 if (schema.TryGetProperty("format", out var format) && format.GetString() is "date-time" &&
                     !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
@@ -240,12 +246,12 @@ public static class InputBinding
 
     private static int Validate(JsonElement root, JsonElement schema, JsonNode? value)
     {
-        var errors = new ProblemErrors();
+        var errors = new List<ProblemError>();
         Validate(root, schema, value, errors, 1);
         return errors.Count;
     }
 
-    private static void ValidateObject(JsonElement root, JsonElement schema, JsonObject obj, ProblemErrors errors, int depth)
+    private static void ValidateObject(JsonElement root, JsonElement schema, JsonObject obj, List<ProblemError> errors, int depth)
     {
         var properties = schema.TryGetProperty("properties", out var p) && p.ValueKind == JsonValueKind.Object ? p : (JsonElement?)null;
         if (schema.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Array)
@@ -254,13 +260,17 @@ public static class InputBinding
             {
                 if (!obj.ContainsKey(name))
                 {
-                    errors.Add(new ProblemError("/" + Escape(name), "badInput", errors.IsFull ? "" : $"'{name}' is required"));
+                    errors.Add(new ProblemError("/" + Escape(name), "badInput", $"'{name}' is required"));
                 }
             }
         }
         var additional = schema.TryGetProperty("additionalProperties", out var a) ? a : (JsonElement?)null;
         foreach (var (name, child) in obj)
         {
+            if (errors.Count >= MaxErrors)
+            {
+                return;
+            }
             var before = errors.Count;
             if (properties is { } props && props.TryGetProperty(name, out var propertySchema))
             {
@@ -269,7 +279,7 @@ public static class InputBinding
             else if (additional is { ValueKind: JsonValueKind.False })
             {
                 var known = properties is { } k ? string.Join(", ", k.EnumerateObject().Select(o => o.Name)) : "none";
-                errors.Add(new ProblemError("", "badInput", errors.IsFull ? "" : $"'{Shorten(name)}' isn't a property here (properties: {known})"));
+                errors.Add(new ProblemError("", "badInput", $"'{Shorten(name)}' isn't a property here (properties: {known})"));
             }
             else if (additional is { ValueKind: JsonValueKind.Object } additionalSchema)
             {
@@ -277,8 +287,17 @@ public static class InputBinding
             }
             if (errors.Count > before)
             {
-                errors.Under(Segment(name), before);
+                Under(errors, before, Segment(name));
             }
+        }
+    }
+
+    /// <summary>Puts the errors from <paramref name="from"/> on under a segment: what was wrong inside a value is now said of where the value is.</summary>
+    private static void Under(List<ProblemError> errors, int from, string segment)
+    {
+        for (var i = from; i < errors.Count; i++)
+        {
+            errors[i] = errors[i] with { Pointer = "/" + segment + errors[i].Pointer };
         }
     }
 

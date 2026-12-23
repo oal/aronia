@@ -32,6 +32,7 @@ internal static class QueryEndpoints
         _ = endpoints.ServiceProvider.GetRequiredService<SiteOrigins>();
         var group = endpoints.MapGroup(prefix + BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query);
+        AuthoringEndpoints.HardenJson(group);
         foreach (var endpoint in QueryApi.Endpoints)
         {
             var route = group.MapMethods(endpoint.Path, endpoint.Head ? [endpoint.Method, "HEAD"] : [endpoint.Method], (HttpContext context) => AuthoringEndpoints.Run(context, () => endpoint.Handle(context)));
@@ -577,11 +578,12 @@ internal static class QueryEndpoints
         await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static async Task OpenApiAsync(HttpContext context)
+    private static readonly Lazy<byte[]> OpenApi = new(() => AuthoringEndpoints.DocumentBytes(QueryOpenApi.Build()));
+
+    private static Task OpenApiAsync(HttpContext context)
     {
         QueryApi.CheckKnown(context, []);
-        context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.WriteAsync(QueryOpenApi.Build().ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
+        return AuthoringEndpoints.WriteDocumentAsync(context, OpenApi.Value);
     }
 
     internal static void SetSchemaHeader(HttpContext context, SchemaView view) =>

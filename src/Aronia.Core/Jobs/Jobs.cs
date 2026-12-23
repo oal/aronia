@@ -173,8 +173,7 @@ public sealed record JobRegistration(JobDefinition Definition, Type Type)
         var errors = InputBinding.Validate(InputSchema!.Value, input);
         if (errors.Count > 0)
         {
-            errors.Under("input");
-            return errors;
+            return [.. errors.Select(e => e with { Pointer = "/input" + e.Pointer })];
         }
         try
         {

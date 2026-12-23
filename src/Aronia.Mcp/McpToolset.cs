@@ -206,7 +206,7 @@ public sealed partial class McpToolset
         }
         catch (ProblemException ex)
         {
-            var p = ex.Problem.Listed();
+            var p = ex.Problem;
             var error = Error(p.Code.WireName(), p.Reason ?? "", p.Detail ?? p.Title, p.Hint);
             if (p.Reason is "approvalRequired" or "approvalStale" && (string?)p.Extensions?["approvalPath"] is { } path && origin is not null)
             {
@@ -234,10 +234,6 @@ public sealed partial class McpToolset
                     }
                     return (JsonNode)item;
                 })]);
-                if (p.ErrorCount is { } count)
-                {
-                    error["error"]!["errorCount"] = count;
-                }
             }
             if (p.Extensions?["pages"] is { } pages)
             {
