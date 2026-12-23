@@ -1,0 +1,8 @@
+@using Aronia.Navigation
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+<nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
+@code {
+    private Menu? _menu; private SiteSettings? _settings;
+    protected override async Task OnInitializedAsync() { _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry; _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry; }
+}

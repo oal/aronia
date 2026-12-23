@@ -92,12 +92,22 @@ below). The principles below hold in both.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
     and an unknown address costs the same hashing work. TOTP stays after v1.
+  - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery
+    requests, device codes, registrations) wait for each other to be counted, on both storages, so a limit is the number it
+    says however the attempts arrive. The cap on unused registered clients is held the same way
+    ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)).
   - **Invitations** (`users.invite`, `users.manage`; granting roles with it needs `roles.manage`) create the user and
     queue a link emailed by the `users.recovery` job (`/auth/invitation?token=`, 32 random bytes, only the SHA-256
     stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
-    verified email finds the invited user (with `Provisioning: false` too).
+    verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
+    sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
+    as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
+  - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
+    emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
+    `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
+    is still answered, to the user's own address.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
     email only carries it, so a host without an email sender (or an administrator who would rather pass it on in
     person) gets the link in the operation's result instead: the same single-use link, valid for
@@ -200,7 +210,8 @@ below). The principles below hold in both.
     `oidc:{provider}`, `local`) and when the person signed in, and (M8-B2) when it last stepped up. The cookie is
     `aronia_session`, or `Aronia:Identity:SessionCookie` when set (used as it is, in every environment; blank is unset;
     a `__Host-` or `__Secure-` prefix is refused, since the cookie is Secure over https only, and so is a name of
-    Aronia's other cookies). Browsers keep
+    Aronia's other cookies). "Over https" is the request's scheme or the issuer's: with an https `Aronia:Identity:Issuer` every
+    cookie of these pages is Secure, also where a proxy that ends TLS isn't named in `Aronia:ForwardedHeaders`. Browsers keep
     cookies per host name, not per port, so in development (without the setting) a request on a port other than 80 or
     443 gets the request's port in the name (`aronia_session_5280`): two hosts on one machine (`http://localhost:5280`
     and `http://localhost:5380`) then don't sign each other out. The other identity cookies that aren't per flow (the
@@ -356,7 +367,10 @@ below). The principles below hold in both.
     development, and `users.get` and `users.list` there don't show it; an administrator of that host assigning the role
     again (`users.setRoles`, within their own permissions, as for any new role) makes the grant theirs, and it applies.
     An invitation it sent (`user_links.local_developer`) can't be accepted there (the link's page says to ask for a new
-    invitation); inviting again sends one that can. The host's startup warning lists both. Tokens and service clients
+    invitation); inviting again sends one that can. The host's startup warning lists both. A session it started in
+    development signs nobody in there, and its user id holds no permissions. No identity provider signs anyone in as it
+    either: a subject that is an id Aronia uses itself (`local-developer`, `system`, `system:…`, `service:…`,
+    `deleted-user:…`) never becomes a user's id. Tokens and service clients
     made through a chain of its credentials before M10-C2 stamped them (a token's parent, a service token's or service
     client's own tokens, a client a service registered) were stamped (once, when the stamp was introduced), which also took each existing
     grant's granter from the event log (`user.rolesChanged`). Host code passing an actor to the executor itself is

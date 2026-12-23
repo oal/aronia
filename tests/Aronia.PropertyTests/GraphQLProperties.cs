@@ -113,8 +113,11 @@ public sealed class GraphQLProperties
         /// <summary>The field counts go by.</summary>
         public string? By { get; init; }
 
+        /// <summary>The locale read in (null for the site's default).</summary>
+        public string? Locale { get; init; }
+
         public override string ToString() =>
-            $"{Kind} {Site} {Type ?? string.Join("+", Types)} by={By} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
+            $"{Kind} {Site} {Type ?? string.Join("+", Types)} locale={Locale} by={By} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
             string.Join(" ", PerType.Select(p => $"{p.Type}{{{Describe(p.Fields)}}}"));
 
         private static string Describe(IEnumerable<Sel> sels) => string.Join(",", sels.Select(s => s switch
@@ -160,7 +163,8 @@ public sealed class GraphQLProperties
                 (5, ArticleWhere(content)),
                 (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["memberNote"] = new JsonObject { ["exists"] = b } })),
                 (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["memberPick"] = new JsonObject { ["eq"] = b } }))), Gen.Int[1, 5], Gen.Bool,
-            (by, where, first, preview) => new Spec("counts", "docs", "article", [], [], where, [], first, 0, preview) { By = by })));
+            Gen.OneOfConst<string?>(null, "nb"),
+            (by, where, first, preview, locale) => new Spec("counts", "docs", "article", [], [], where, [], first, 0, preview) { By = by, Locale = locale })));
 
     private static Gen<string[]> SortOf(params string[] keys) =>
         Gen.Int[0, 2].SelectMany(count => Gen.Shuffle(keys, count)).SelectMany(picked => Gen.Bool.Array[picked.Length].Select(desc => picked.Select((k, i) => desc[i] ? "-" + k : k).ToArray()));
@@ -169,8 +173,8 @@ public sealed class GraphQLProperties
         (3, Counts(content)),
         (3, Gen.Select(LandingFields(), LandingWhere, SortOf("readingMinutes", "title", "summary", "eventStart", "status"), Gen.Int[1, 4], Gen.Bool,
             (fields, where, sort, first, preview) => new Spec("listing", "main", "landingPage", [], [("landingPage", fields)], where, sort, first, 0, preview))),
-        (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Gen.Bool,
-            (fields, where, sort, first, preview) => new Spec("listing", "docs", "article", [], [("article", fields)], where, sort, first, 0, preview))),
+        (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Gen.Bool, Gen.OneOfConst<string?>(null, "nb"),
+            (fields, where, sort, first, preview, locale) => new Spec("listing", "docs", "article", [], [("article", fields)], where, sort, first, 0, preview) { Locale = locale })),
         (2, Gen.Select(CategoryFields(), SortOf("title", "createdAt"), Gen.Int[1, 3], Gen.Bool,
             (fields, sort, first, preview) => new Spec("listing", "main", "category", [], [("category", fields)], null, sort, first, 0, preview))),
         (2, Gen.Select(Gen.Shuffle(new[] { "landingPage", "author", "tag" }, 2), Gen.Int[2, 6], Gen.Bool, (types, first, preview) => (types, first, preview))
@@ -181,7 +185,11 @@ public sealed class GraphQLProperties
             (fields, depth, size, preview) => new Spec("tree", "main", null, [], [("landingPage", fields)], null, [], depth, size, preview))),
         (2, Gen.Select(Gen.Int[0, content.ById.Count - 1], LandingFields(), ArticleFields(0), AuthorFields(), TagFields(0), Gen.Bool,
             (target, landing, article, author, tag, preview) => new Spec("entry", content.ById[target].Site, null, [],
-                [("landingPage", landing), ("article", article), ("author", author), ("tag", tag)], null, [], 0, target, preview))));
+                [("landingPage", landing), ("article", article), ("author", author), ("tag", tag)], null, [], 0, target, preview))),
+        // The docs site in nb (source in fallback, a target live in both): reading it resolves references in nb.
+        (2, Gen.Select(Gen.Int[0, content.Docs.Count - 1], LandingFields(), ArticleFields(0), AuthorFields(), TagFields(0), Gen.Bool,
+            (pick, landing, article, author, tag, preview) => new Spec("entry", "docs", null, [],
+                [("landingPage", landing), ("article", article), ("author", author), ("tag", tag)], null, [], 0, content.Docs[pick], preview) { Locale = "nb" })));
 
     // ---------------------------------------------------------------------------------------------------------------
     // Writing a selection in each syntax
@@ -316,7 +324,46 @@ public sealed class GraphQLProperties
     private const string EditorMarker = "Editors-note";
     private const string ClosedMarker = "Members tag";
 
-    private sealed record Content(List<string> Authors, List<string> Tags, List<(string Id, string Site)> ById, string Token);
+    private sealed record Content(List<string> Authors, List<string> Tags, List<(string Id, string Site)> ById, string Token)
+    {
+        /// <summary>Indices in <see cref="ById"/> of the docs site's articles (the last of which are the fallback pair).</summary>
+        public IReadOnlyList<int> Docs { get; init; } = [];
+    }
+
+    /// <summary>Seed data for a target live in both locales, and a source live only in en that references it.</summary>
+    private static async Task<string> SourceAsync(Api api, string author, string target)
+    {
+        var source = await api.CreateAndPublishAsync(new JsonObject
+        {
+            ["type"] = "article", ["site"] = "docs", ["parent"] = target,
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "source", ["heading"] = "Source", ["publishedOn"] = "2027-01-01", ["author"] = author,
+                ["related"] = new JsonObject { ["id"] = target },
+                ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = target },
+                ["body"] = LinkedParagraph("Source", target),
+            },
+        });
+        return source;
+    }
+
+    private static JsonObject LinkedParagraph(string text, string target) => new()
+    {
+        ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+        ["content"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "paragraph",
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "text", ["text"] = text,
+                ["marks"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "link",
+                    ["attrs"] = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = target } },
+                }),
+            }),
+        }),
+    };
 
     private static async Task<Content> SeedAsync(Api api)
     {
@@ -378,6 +425,7 @@ public sealed class GraphQLProperties
         {
             ["type"] = "article", ["site"] = "docs", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Docs", ["publishedOn"] = "2027-01-01", ["author"] = authors[0] },
         });
+        await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" });
         var articles = new List<string> { docsRoot };
         for (var i = 0; i < 6; i++)
         {
@@ -403,6 +451,21 @@ public sealed class GraphQLProperties
             }));
         }
 
+        // A target live in both locales, and a source live only in en referencing it: read in nb it is a fallback
+        // document whose references resolve in nb. The preview stack edits entries around them.
+        var target = await api.CreateAndPublishAsync(new JsonObject
+        {
+            ["type"] = "article", ["site"] = "docs", ["parent"] = docsRoot,
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "target", ["heading"] = "Target", ["publishedOn"] = "2027-01-01", ["author"] = authors[0],
+                ["body"] = Paragraphs("Target en."), ["tags"] = new JsonArray(tags[0]),
+            },
+        });
+        await api.AddAndPublishLocaleAsync(target, "nb", new JsonObject { ["slug"] = "mal", ["heading"] = "Mål", ["body"] = Paragraphs("Target nb.") });
+        var source = await SourceAsync(api, authors[1], target);
+        articles.Add(target);
+        articles.Add(source);
         // A preview stack over it: the shared drafts and a changeset that edit, add and take down.
         var changeset = (string)(await api.SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Preview" }, HttpStatusCode.Created))["id"]!;
         await api.SendAsync(HttpMethod.Patch, $"entries/{pages[1]}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Page drafted", ["readingMinutes"] = 59 } }, HttpStatusCode.OK);
@@ -422,7 +485,7 @@ public sealed class GraphQLProperties
         var docsToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens", new JsonObject { ["site"] = "docs", ["shared"] = true, ["changesets"] = new JsonArray(changeset) }, HttpStatusCode.Created))["secret"]!;
         api.DocsToken = docsToken;
         var byId = pages.Select(p => (p, "main")).Concat(articles.Select(a => (a, "docs"))).Concat(authors.Select(a => (a, "main"))).Concat(tags.Select(t => (t, "main"))).ToList();
-        return new Content(authors, tags, byId, token);
+        return new Content(authors, tags, byId, token) { Docs = [.. Enumerable.Range(pages.Count, articles.Count)] };
     }
 
     private static JsonObject Paragraphs(string text) => new()
@@ -514,6 +577,11 @@ public sealed class GraphQLProperties
                 var fields = spec.PerType[0].Fields;
                 query = new JsonObject { ["site"] = spec.Site, ["type"] = spec.Type, ["select"] = Rest(fields), ["limit"] = spec.First };
                 var arguments = new List<string> { $"site: \"{spec.Site}\"", $"first: {spec.First}" };
+                if (spec.Locale is not null)
+                {
+                    query["locale"] = spec.Locale;
+                    arguments.Insert(1, $"locale: \"{spec.Locale}\"");
+                }
                 if (spec.Where is not null)
                 {
                     query["where"] = Reversed(spec.Where);
@@ -545,6 +613,11 @@ public sealed class GraphQLProperties
                 var select = string.Join(",", spec.PerType.Select(p => $"...{p.Type}{{{Rest(p.Fields)}}}"));
                 var inner = new JsonObject { ["site"] = spec.Site, ["type"] = string.Join(",", spec.Types), ["select"] = select, ["limit"] = spec.First };
                 var arguments = new List<string> { $"site: \"{spec.Site}\"", $"types: [{string.Join(", ", spec.Types)}]", $"first: {spec.First}" };
+                if (spec.Locale is not null)
+                {
+                    inner["locale"] = spec.Locale;
+                    arguments.Insert(1, $"locale: \"{spec.Locale}\"");
+                }
                 if (spec.Sort.Length > 0)
                 {
                     inner["sort"] = new JsonArray([.. spec.Sort.Select(s => (JsonNode)s)]);
@@ -565,6 +638,11 @@ public sealed class GraphQLProperties
             {
                 var inner = new JsonObject { ["site"] = spec.Site, ["type"] = spec.Type, ["by"] = spec.By, ["limit"] = spec.First };
                 var arguments = $"site: \"{spec.Site}\", by: $by, first: {spec.First}";
+                if (spec.Locale is not null)
+                {
+                    inner["locale"] = spec.Locale;
+                    arguments = $"site: \"{spec.Site}\", locale: \"{spec.Locale}\", by: $by, first: {spec.First}";
+                }
                 var declared = $"$by: {TypeNames[spec.Type!]}CountBy!";
                 variables["by"] = spec.By;
                 if (spec.Where is not null)
@@ -583,8 +661,15 @@ public sealed class GraphQLProperties
             {
                 var (id, site) = content.ById[spec.Target];
                 var select = string.Join(",", spec.PerType.Select(p => $"...{p.Type}{{{Rest(p.Fields)}}}"));
-                query = new JsonObject { ["q"] = new JsonObject { ["entry"] = new JsonObject { ["site"] = site, ["id"] = id, ["select"] = select } } };
-                document = $"{{ r: entry(id: \"{id}\", site: \"{site}\") {{ __typename id {string.Join(" ", spec.PerType.Select(p => $"... on {TypeNames[p.Type]} {{ {GraphQL(p.Fields)} }}"))} }} }}";
+                var entryQuery = new JsonObject { ["site"] = site, ["id"] = id, ["select"] = select };
+                var entryArguments = $"id: \"{id}\", site: \"{site}\"";
+                if (spec.Locale is not null)
+                {
+                    entryQuery["locale"] = spec.Locale;
+                    entryArguments += $", locale: \"{spec.Locale}\"";
+                }
+                query = new JsonObject { ["q"] = new JsonObject { ["entry"] = entryQuery } };
+                document = $"{{ r: entry({entryArguments}) {{ __typename id {string.Join(" ", spec.PerType.Select(p => $"... on {TypeNames[p.Type]} {{ {GraphQL(p.Fields)} }}"))} }} }}";
                 break;
             }
         }
@@ -649,6 +734,12 @@ public sealed class GraphQLProperties
             var id = (string)(await SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
             await SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
             return id;
+        }
+
+        public async Task AddAndPublishLocaleAsync(string id, string locale, JsonObject fields)
+        {
+            await SendAsync(HttpMethod.Post, $"entries/{id}/locales", new JsonObject { ["locale"] = locale, ["fields"] = fields }, HttpStatusCode.Created);
+            await SendAsync(HttpMethod.Post, $"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray(locale) }, HttpStatusCode.OK);
         }
 
         public async Task<JsonObject> PostQueryAsync(string url, JsonObject body, string? token, bool stega = false)

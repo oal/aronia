@@ -86,16 +86,34 @@ internal static class Referenced
                 continue;
             }
             var own = d.Site is null ? null : RouteSql.Serving(db, source, id, d.Site, d.Locale, d.Locale);
-            var local = urls is null || d.Site is null || d.Locale == urls.Locale ? null : InLocale(db, source, id, d.Site, urls);
+            var url = own?.Path;
+            var anchor = own?.Anchor;
+            var urlLocale = d.Locale;
+            var inReadLocale = false;
+            string? urlVisibility = null;
+            if (urls is not null && d.Site is not null && d.Locale != urls.Locale && Seen(urls.Visibilities, d.Visibility)
+                && RouteSql.Serving(db, source, id, d.Site, urls.Locale, d.Locale) is { } local)
+            {
+                url = local.Path;
+                anchor = local.Anchor;
+                urlLocale = urls.Locale;
+                inReadLocale = true;
+                urlVisibility = d.Visibility;
+            }
             result.Add(new ReferencedRow(id, entries[0].Type, d.Locale, d.Json)
             {
-                Url = local?.Path ?? own?.Path, AnchorRouteId = local is null ? own?.Anchor : local.AnchorRouteId, Visibility = d.Visibility,
-                SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = local is null ? d.Locale : urls!.Locale,
-                UrlInReadLocale = local is not null, UrlVisibility = local?.Visibility, Whole = all,
+                Url = url, AnchorRouteId = anchor, Visibility = d.Visibility,
+                SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = urlLocale,
+                UrlInReadLocale = inReadLocale, UrlVisibility = urlVisibility, Whole = all,
             });
         }
         return result;
     }
+
+    /// <summary>Whether a reader that unlocks <paramref name="seen"/> (null: every one) is admitted by <paramref name="visibility"/>.</summary>
+    private static bool Seen(IReadOnlyCollection<string>? seen, string visibility) =>
+        seen is null || seen.Contains(visibility)
+        || (visibility.IndexOfAny(['|', '&']) >= 0 && Aronia.Content.VisibilityRule.Parse(visibility).Admits(seen.ToHashSet(StringComparer.Ordinal)));
 
     /// <summary>What a stub shows of a document (<see cref="ReferencedRow.Whole"/>), read in the database: the rest never becomes a string.</summary>
     private const string Cut = """

@@ -170,6 +170,8 @@ internal sealed partial class SqliteIdentityStore
         await ListAsync($"SELECT {ClientColumns} FROM clients WHERE ($1 IS NULL OR kind = $1) AND ($2 IS NULL OR id > $2) ORDER BY id LIMIT $3",
             MapClient, ct, Sql.Text(kind), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
 
+    public async ValueTask LockRegistrationsAsync(CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+
     public async ValueTask<int> CountUnusedClientsAsync(DateTimeOffset now, CancellationToken ct) =>
         (await ListAsync("SELECT count(*) FROM clients WHERE kind = 'dynamic' AND last_used_at IS NULL AND expires_at > $1", r => r.GetInt32(0), ct, Sql.Time(now))
             .ConfigureAwait(false))[0];

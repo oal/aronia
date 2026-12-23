@@ -253,6 +253,9 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
             SELECT {ClientColumns} FROM clients WHERE ($1::text IS NULL OR kind = $1) AND ($2::text IS NULL OR id > $2) ORDER BY id LIMIT $3
             """, MapClient, ct, Sql.Text(kind), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
 
+    public async ValueTask LockRegistrationsAsync(CancellationToken ct) =>
+        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":registrations"))).ConfigureAwait(false);
+
     public async ValueTask<int> CountUnusedClientsAsync(DateTimeOffset now, CancellationToken ct)
     {
         await using var command = await CommandAsync(ct, "SELECT count(*)::int FROM clients WHERE kind = 'dynamic' AND last_used_at IS NULL AND expires_at > $1", Sql.Time(now));
@@ -824,6 +827,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<int> HitThrottleAsync(string key, DateTimeOffset now, TimeSpan window, CancellationToken ct)
     {
+        // A statement of its own, so the count below sees what whoever held the key before committed.
+        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":throttle:" + key))).ConfigureAwait(false);
         await ExecuteAsync("INSERT INTO throttle_hits (key, at) VALUES ($1, $2)", ct, Sql.Text(key), Sql.Time(now)).ConfigureAwait(false);
         await using var command = await CommandAsync(ct, "SELECT count(*)::int FROM throttle_hits WHERE key = $1 AND at > $2", Sql.Text(key), Sql.Time(now - window));
         return (int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
