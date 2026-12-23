@@ -767,7 +767,10 @@ metadata.
   `GET /operations`, so there is one definition; its developer tools (`schema_status`, `schema_plan`, `codegen`) and
   `upload_asset` (a file from the project folder) stay in the CLI. Calls run through the executor as the token's actor.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form
-  elicitation when the host declares it, or returns `{ needsConfirmation, confirmToken, dryRun }`; the user can also
+  elicitation when the host declares it (`elicitation.form`, or a bare `elicitation`; one that declares only `elicitation.url`
+  shows no forms), or returns `{ needsConfirmation, confirmToken, dryRun }`. Once the user answered, the call runs with the
+  rights they hold then, read again as stored work's are ([09](09-security.md#identity)): who lost the
+  right, was disabled or was disconnected while the question was open publishes nothing. The user can also
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
   reason, message, hint and fix. Arguments that aren't well-formed JSON by the API's rules ([06](06-api.md#authoring-api): half a
   surrogate pair, a property given twice, bytes that aren't UTF-8) are `usage`/`badInput`, with the place as a JSON Pointer, before
