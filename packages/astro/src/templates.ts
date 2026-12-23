@@ -1,11 +1,11 @@
-import type { JsonLdContext, JsonLdPieces, PageKeyOf, ResolvedEntry, SchemaShape, Selected, ShareImage } from "@aronia-cms/client";
+import type { JsonLdContext, JsonLdPieces, LocaleOf, PageKeyOf, ResolvedEntry, SchemaShape, Selected, ShareImage } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
 export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"], X = undefined> {
   /** The entry as the page's `select` returns it (`X`, what `resolvePage` was given; the whole entry without one). */
   entry: Selected<S, K, X>;
-  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>;
 }
 
 /** Page-head data a template derives from its entry. The title comes from `sys.title` unless it gives one. */
@@ -74,7 +74,7 @@ export interface PageHead {
  */
 export function pageHead<S extends SchemaShape, X = undefined>(
   templates: Templates<S, X>,
-  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
+  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>,
 ): PageHead {
   const template = templateFor(templates, page.entry.type);
   const entry = page.entry as Selected<S, S["pageTypes"], X>;

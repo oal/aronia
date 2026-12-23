@@ -49,7 +49,7 @@ public static class MediaTypes
             return brand switch
             {
                 "avif" or "avis" => "image/avif",
-                "heic" or "heix" or "mif1" or "msf1" => "image/heic",
+                "heic" or "heix" or "heim" or "heis" or "hevc" or "hevx" or "hevm" or "hevs" or "mif1" or "msf1" => "image/heic",
                 "qt  " => "video/quicktime",
                 "M4A " or "M4B " => "audio/mp4",
                 _ => "video/mp4",
@@ -126,6 +126,13 @@ public static class MediaTypes
         }
     }
 
+    /// <summary>
+    /// Whether content starting with <paramref name="head"/> is what a blob's row says it is: what <see cref="Sniff"/> says now, or
+    /// said when the row was made (some HEIF brands were <c>video/mp4</c>).
+    /// </summary>
+    internal static bool Agrees(string mediaType, ReadOnlySpan<byte> head) =>
+        Sniff(head) is var sniffed && (sniffed == mediaType || (sniffed == "image/heic" && mediaType == "video/mp4"));
+
     /// <summary><c>image</c>, <c>video</c>, <c>audio</c> or <c>file</c>.</summary>
     public static string Category(string mediaType) => mediaType switch
     {
@@ -137,6 +144,9 @@ public static class MediaTypes
 
     /// <summary>Whether a blob of <paramref name="mediaType"/> may be the file of an asset of <paramref name="assetKind"/> (<c>image</c>, <c>video</c>, <c>audio</c>, <c>file</c>).</summary>
     public static bool Fits(string? assetKind, string mediaType) => assetKind is null or "file" || Category(mediaType) == assetKind;
+
+    /// <summary>Raster images: probed for their size and location when they are uploaded.</summary>
+    public static bool IsRaster(string mediaType) => IsTransformable(mediaType) || mediaType == "image/heic";
 
     /// <summary>Raster images the transforms can render.</summary>
     public static bool IsTransformable(string mediaType) => mediaType is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/avif";

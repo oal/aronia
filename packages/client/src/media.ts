@@ -199,7 +199,10 @@ export function presetsOf<S extends { readonly presets: { readonly [name: string
   return presets as PresetsOf<S>;
 }
 
-/** A page's share image for the head (`pageHead`'s and `seoHead`'s `image`; its URL is made absolute on the site's origin). */
+/**
+ * A page's share image for the head (`pageHead`'s and `seoHead`'s `image`). A relative URL is made absolute on the
+ * site's origin; an absolute one (as with `Aronia:Media:BaseUrl`) is kept.
+ */
 export interface ShareImage {
   readonly url: string;
   readonly alt?: string;
@@ -212,6 +215,10 @@ export interface ShareImage {
  * not every reader of those tags takes AVIF or WebP, with the rendered size and the asset's alternative text. Any
  * other file (an SVG, a video) gives null. A preset that can't render JPEG or PNG gives null too: pass one that can,
  * or none. Spread over `TemplateHead`'s `image`.
+ *
+ * Its URL is the stub's (`/api/query/v1/assets/…`), or absolute on `Aronia:Media:BaseUrl` when set. For readers of the
+ * tags to fetch `og:image`, that address must be reachable by the public, or a proxy must send `/api/query/v1/assets`
+ * to the CMS.
  */
 export function shareImageOf(asset: (ImageSource & { alt?: string | null }) | null | undefined, preset?: NamedPreset): ShareImage | null {
   const url = asset?.url;

@@ -53,7 +53,7 @@ export type Article = Entry<"article", {
   sections: (Hero | Faq)[];             // discriminated on `type`
   seo: { title: string | null; description: string | null; noIndex: boolean };
   readingMinutes: number;               // [Computed]
-}>;
+}, Locale>;
 export type Hero = Component<"hero", { headline: string; callToAction: Link | null; background: AssetStub<"image"> | null }>;
 export type Section = Hero | Faq;
 export type AnyComponent = Hero | Faq | MenuItem;
@@ -79,7 +79,7 @@ export const schema = { /* filterable/sortable fields, selection metadata */ } a
 
 The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-this-version-supports):
 
-- Per content type, `export type Article = Aronia.Entry<"article", ArticleFields>` and an `ArticleFields`
+- Per content type, `export type Article = Aronia.Entry<"article", ArticleFields, Locale>` and an `ArticleFields`
   interface with one documented property per field (title field, required, constraints, default). The packages are
   imported as namespaces (`import type * as Aronia from "@aronia-cms/client"`, `* as AroniaRichText from
   "@aronia-cms/richtext"`), so a content type can be called anything except the module's own names (`Schema`,
@@ -99,14 +99,15 @@ The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-thi
   don't change; the runtime `schema` constant already lists each reference field's `targets`.
 - Component types are `export type Hero = Aronia.Component<"hero", HeroFields>` (`key`, `type`, `sys.ref`,
   `fields`); component fields are discriminated unions (`(Faq | Hero)[]`). A standalone component type also gets
-  `HeroEntry` (`Aronia.Entry<"hero", HeroFields>`), which is what `Schema.types.hero` and `EntryType` hold. The
+  `HeroEntry` (`Aronia.Entry<"hero", HeroFields, Locale>`), which is what `Schema.types.hero` and `EntryType` hold. The
   module also writes three unions of all its component types: `AnyComponent` (all of them, the built-in `menuItem`
   included), `AnyStandaloneComponent` and `AnyEmbeddedComponent`; a shared registry is `ComponentViews<AnyComponent>`,
   and `Exclude<AnyComponent, { type: "menuItem" }>` leaves the built-in menu item out. Retired types stay in the
   unions while they are still served. Plain objects are interfaces named after the record (`SeoMeta`). Localization
   doesn't change the published shape; field docs say `Localized.`
-- `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale`, the `Schema`
-  interface that types `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
+- `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale` (a locale the host serves
+  but the generated types don't know yet still arrives at run time), the `Schema` interface that types
+  `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
   per type its kind, title field and field kinds). `manifestHash` matches the `Aronia-Schema` header. As of M5-A the
   `Schema` interface also carries what the typed query builder needs: `filters` (per type, each `[Filterable]` field
   with its kind, which decides its operators), `sorts` (per type, the `[Sortable]` fields as a union), `singletons`
@@ -265,7 +266,7 @@ generated `Schema`, with no `any`:
 - `select` is a typed object: `{ heading: true, author: { name: true }, hero: { preset: ["card"] }, sections: { hero:
   { headline: true }, quote: true }, seo: { title: true }, "*": true, sys: true }`. The result type is inferred: only
   the selected fields (all of them with `"*"`), a reference with a sub-selection becomes the entry (`Entry<"author",
-  { name: string }> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
+  { name: string }, Locale> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
   a component field's selection names component types (unnamed ones come back with empty fields, or whole with `"*":
   true`: `sections: { "*": true, hero: { headline: true } }` is `sections{*,...hero{headline}}`), rich text that embeds
   components takes the same selection of them (`body: { factBox: { source: { name: true } } }`, the document whole and
@@ -284,6 +285,15 @@ generated `Schema`, with no `any`:
   members, ids for references), the system fields (`id` with `eq ne in nin`, `type`, `locale`, `parent`, `ancestor`, the
   timestamps) and
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
+- A result's locales come from the schema: an entry's `locale`, a resolved route's `locale`, `sys.alternates`' keys and
+  the breadcrumbs' `sys.locale` are the union of the schema's sites' locales (`LocaleOf<Sites>`), and a client bound to
+  one site with `forSite(site)` (or the site named as `createClient`'s second type argument) takes that site's locales.
+  A call that names another `site` takes that site's locales, and `resolveUrl` takes every locale of the schema since the
+  URL picks the site; locale options on calls that may name a site accept any of the schema's locales. Without the schema
+  type they are `string`; the generic parameters of `Entry`, `ResolvedEntry` and `ResolvedRoute` default to `string` so
+  hand-written ones keep working, and a schema with no sites types its locales as `string`. A locale the host serves but
+  the generated types don't know yet still arrives at run time. The adapters carry the same type through `resolvePage`,
+  `loadPage` and `pageOf`.
 - `counts` is how many entries have each value of a field ([06](06-api.md#counts)): `cms.counts("article", "tags", { where,
   limit })` is `{ items: [{ value, count }], more }`. The field is a `[Filterable]` reference, reference list, list, enum or
   boolean that every listed type has (anything else is a compile error), and `value` is typed by it: a reference's stub, with
@@ -365,7 +375,7 @@ packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Ima
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex, image })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`; the share image's `og:image`, alt,
-size and `twitter:card`).
+size and `twitter:card`, a relative URL made absolute on the site's origin and an absolute one kept).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -408,8 +418,11 @@ has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, n
 `pageHead` builds the head from it over `entry.sys.title`, cleans its text of stega marks and passes `noIndex`,
 `canonical` and `image` on to `seoHead`; `jsonLd(entry, context)` says what the page is about
 ([structured data](#structured-data)). `image` is `{ url, alt?, width?, height? }` or null: `seoHead` writes it as
-`og:image`, absolute on the site's origin (left out without one), with `og:image:alt`, `og:image:width`,
-`og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is written. `noIndex` only ever
+`og:image` (a relative URL made absolute on the site's origin, an absolute one kept; left out without an origin), with
+`og:image:alt`, `og:image:width`, `og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is
+written. `shareImageOf` gives the asset stub's URL, so `og:image` is on `Aronia:Media:BaseUrl` when it is set, an address
+the public must be able to reach; without it, `og:image` is on the site's origin, where only a proxy sending
+`/api/query/v1/assets` to the CMS serves it. `noIndex` only ever
 adds: a page in preview, or of a site that isn't indexable, stays `noindex` whatever a template says, and a route that
 passes its own preview `noIndex` keeps a template's `true` (`preview !== null || head.noIndex === true`).
 
@@ -435,12 +448,23 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
   `Host` header only for host names matched by `security.allowedDomains`, and otherwise falls back to `localhost`; the
-  `Host` header itself still arrives. When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address)
-  and `Host` names another host, the middleware takes the header's host and port on Astro's scheme; otherwise it keeps
-  Astro's URL, which `allowedDomains` has then validated. That URL is used for the preview routes (GET and HEAD wrap the
-  request with it; other methods keep their request so the page still reads its body, and pass the URL beside it),
-  `siteOfRequest`, the page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with
-  `no-store` on an indexable site, and a probe host still gets the first site. The starter's `astro.config.mjs` sets
+  `Host` header itself still arrives. The revalidate endpoint is answered before this lookup (it needs only the path).
+  When Astro's URL host is a probe host (`isProbeHost`: `localhost` or an IP address) and `Host` names another host, the
+  middleware takes the header's host and port on Astro's scheme; when the header's host is itself a probe host
+  (`docs.localhost:3000`, a bare `localhost:<port>`) it takes it only if host and port match a configured origin of a
+  served site (any locale's), and otherwise keeps Astro's URL; a header naming the same host as Astro's URL needs no
+  lookup. Probe hosts compare the port exactly, an origin without one using its scheme's default port (`80` for `http`,
+  `443` for `https`; the origin's scheme decides it behind a TLS proxy, not Astro's). Otherwise it keeps Astro's URL,
+  which `allowedDomains` has then validated. The origins come from the client's site answer (kept a minute); after that
+  the middleware uses its last known origins at once and refreshes them in the background, so only the first lookup
+  waits. The first lookup waits at most a second, then takes the failed path below while the read continues in the
+  background; after a failure or timeout, later lookups take that path at once for a few seconds, and an in-flight
+  read still supplies the origins when it succeeds. That failed path keeps Astro's URL for the request with
+  `no-store`, bypassing the page cache. That URL is used for the preview routes (GET and HEAD wrap the request with it;
+  other methods keep their request so the page still reads its body, and pass the URL beside it), `siteOfRequest`, the
+  page cache key and `resolvePage` (`Astro.locals.aronia.url`); an unknown host is a 404 with `no-store` on an
+  indexable site, and a probe host that is no configured origin still gets the first site. The starter's
+  `astro.config.mjs` sets
   `security.allowedDomains` from `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default), which still
   decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
   proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
@@ -503,8 +527,11 @@ request's client to that site with `cms.forSite(site)`, so a page's own reads (m
 GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
 (`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
 site as before. On Astro the request's public URL comes from the `Host` header when Astro's own URL is a probe host
-(the Node adapter's `localhost` without a matching `security.allowedDomains`), so a production build picks each site by
-host too, and an alias on that header redirects to its origin. A server route outside a page's server function
+(the Node adapter's `localhost` without a matching `security.allowedDomains`) and the header names a host that isn't a
+probe host or is a configured origin of a served site (host and exact port, an origin without one using its scheme's
+default port), so a production build picks each site by host too, and an alias on that header redirects to its origin;
+a probe `Host` that is no configured origin keeps Astro's URL and the first site, as before. A failed origin read keeps
+Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
 `robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
@@ -642,7 +669,10 @@ app.Run();
   `tests/fixtures/images/cases.json`): the preset in JPEG, or in PNG when it lists PNG and not JPEG; without a preset the widest of the host's
   widths up to 1200 that the file fills, in JPEG; null for a file the host doesn't transform or a preset with neither format.
   A preset the model doesn't have throws, as in `Picture`. `PageHead` writes the tags `seoHead` does (`og:image`, its alt, width and
-  height, and `twitter:card`), absolute on the origin of the page's locale, and none for a site without an origin, in development too.
+  height, and `twitter:card`): a relative URL is made absolute on the origin of the page's locale, an absolute one (as
+  `Aronia:Media:BaseUrl` gives) is kept, and there are none for a site without an origin, in development too. A Razor host
+  serves relative asset URLs itself under `/__aronia`; an absolute `Aronia:Media:BaseUrl` must be an address the public can
+  reach (or a proxy must send `/api/query/v1/assets` to the CMS).
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
   page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
   `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
@@ -881,7 +911,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
   per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
-  locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
+  locale isn't another's alternate either. If a `HiddenFromSearch` callback catches a read that failed, the sitemap is sent
+  `no-store`; so is it from a host that a newer model has left behind. It holds 50 000 URLs, the format's limit, and logs a
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable. In a
   preview both are `private, no-store`, as the pages are.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
@@ -2144,7 +2175,10 @@ against it. TipTap's own export format is not the contract.
   Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
   (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`
   for the class to land on. Nothing in the browser signs. Asset URLs are relative
-  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL. In production it must be an
+  address the public can reach, since a share image (`og:image`) on a headless front end uses `Aronia:Media:BaseUrl`;
+  without it, `og:image` is on the site's origin, and a proxy must send `/api/query/v1/assets` to the CMS (a Razor host
+  serves it under `/__aronia`).
   `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
   height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
   Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)

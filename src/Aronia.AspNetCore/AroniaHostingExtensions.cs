@@ -147,12 +147,11 @@ public static class AroniaHostingExtensions
             }
             return richText;
         });
-        services.TryAddSingleton(_ =>
-        {
-            var media = new Aronia.Media.MediaOptions();
-            builder.Configuration.GetSection("Aronia:Media").Bind(media);
-            return media;
-        });
+        services.AddOptions<Aronia.Media.MediaOptions>()
+            .BindResumable("Aronia:Media", static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<Aronia.Media.MediaOptions>, MediaOptionsValidator>());
+        services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<Aronia.Media.MediaOptions>>().Value);
         services.TryAddSingleton(_ =>
         {
             var webhooks = new Aronia.Webhooks.WebhookOptions();

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:03fa96e826fc2767f6c55fa846a0a15e02d445a1bf530cdfe470b7c8cdeec3b8"
+    "x-aronia-catalog-hash": "sha256:841e64ba83bb225078bc24149f9ef4588bb12ce5817f259ccf93ddee213d6fff"
   },
   "servers": [
     {
@@ -9704,7 +9704,7 @@
     "/status": {
       "get": {
         "operationId": "system.status",
-        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is).",
+        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50).",
         "tags": [
           "system"
         ],
@@ -10057,6 +10057,7 @@
           "not_found/syncSource",
           "conflict/schemaMismatch",
           "conflict/syncSourceChanged",
+          "conflict/concurrentChange",
           "unavailable/syncSourceUnavailable",
           "validation/fieldInvalid",
           "refused/missingPermission"
@@ -44182,6 +44183,38 @@
             "required": [
               "provider",
               "findings"
+            ]
+          },
+          "redirects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "site": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entry",
+                "site",
+                "from"
+              ]
+            }
+          },
+          "redirectsTruncated": {
+            "type": [
+              "boolean",
+              "null"
             ]
           }
         },

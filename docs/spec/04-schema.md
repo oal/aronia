@@ -769,8 +769,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   that delete) run only as an approved plan with `aronia schema apply --plan <id>`. Approval binds to the plan's
   hash.
 - **Startup never guesses.** If the code needs a step it isn't allowed to apply, the host refuses to start. The
-  message names the step and the command to run; in development it also says that `aronia dev --reset` starts over
-  with an empty database (never outside development).
+  message names the step and the command to run; in development it also says that if `aronia dev` runs this database,
+  `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (never outside development).
 - **Judged by what is stored when it writes.** Whether a step removes anything, or is refused for what is stored, is asked
   while the plan holds the publish lock and the locks of every entry it touches. A draft that a replica with older code
   writes before that counts, so a removal that began as "no stored values" is destructive by then, and waits to be

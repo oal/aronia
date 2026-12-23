@@ -394,6 +394,15 @@ public sealed class SyncTests : IDisposable
         var key = (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!;
         Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
 
+        // A file that isn't what the feed says it is (its type, its size) isn't kept or served, whatever its hash.
+        foreach (var (column, wrong, right) in new[] { ("media_type", "'image/png'", "'image/jpeg'"), ("size", "size + 1", "size - 1") })
+        {
+            await Database.ExecuteAsync(target, $"UPDATE aronia.blobs SET {column} = {wrong} WHERE sha256 = $1", sha);
+            Assert.Equal(HttpStatusCode.NotFound, (await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative), Ct)).StatusCode);
+            Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
+            await Database.ExecuteAsync(target, $"UPDATE aronia.blobs SET {column} = {right} WHERE sha256 = $1", sha);
+        }
+
         // The first request fetches them from the source (checked by their SHA-256) and keeps them.
         var original = await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, original.StatusCode);
@@ -849,43 +858,30 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
-    public async Task A_reset_waits_for_a_pull_in_flight_and_then_clears_what_it_wrote()
+    public async Task A_pull_that_read_its_source_across_a_reset_reads_again_from_the_start()
     {
-        // A pull holds its source's lock while it reads the source over HTTP; a reset committing meanwhile would let it
-        // write a sync changeset and a cursor past everything the reset deleted (#27 again).
+        // The source is read with nothing held, so a reset goes on meanwhile; the page read for the cursor it deleted isn't written.
         await using var source = await SourceAsync();
         var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
         await WaitForFeedAsync(source, items => Shows(items, author));
-        var flaky = new FlakySource { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var flaky = new FlakySource();
         await using var target = await TargetAsync(source, flaky: flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.NotNull(await CursorAsync(target));
 
+        flaky.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var pull = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
         await flaky.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        var reset = target.Authoring.PostJson("system/reset", null);
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!await TestDb.WaitsForLockAsync(target))
-        {
-            Assert.False(reset.IsCompleted, "the reset waits for the pull in flight");
-            Assert.True(DateTime.UtcNow < deadline, "the reset waits for the pull's source lock");
-            await Task.Delay(20, Ct);
-        }
-        Assert.False(reset.IsCompleted);
+        (await target.Authoring.PostJson("system/reset", null).WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK);
+        Assert.False(pull.IsCompleted);
         flaky.Hold.SetResult();
-        flaky.Hold = null;
-        (await pull).Expect(HttpStatusCode.OK);
-        (await reset).Expect(HttpStatusCode.OK);
-
-        // The pull committed first, so the reset cleared what it wrote: the next pull is a first one.
-        foreach (var table in new[] { "sync_sources", "sync_entries", "entries" })
-        {
-            Assert.Equal(0, await Database.ScalarAsync(target, $"SELECT count(*) FROM aronia.{table}"));
-        }
+        Assert.Equal(1, (int?)(await pull).Expect(HttpStatusCode.OK).Json["applied"]!.AsArray().Count);
         Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
         (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
-    public async Task Writes_commit_while_a_pull_waits_for_its_source_and_another_pull_waits_its_turn()
+    public async Task Pulls_hold_nothing_while_they_wait_for_the_source_and_one_that_read_what_another_wrote_goes_on_from_there()
     {
         await using var source = await SourceAsync();
         var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
@@ -893,30 +889,32 @@ public sealed class SyncTests : IDisposable
         var flaky = new FlakySource { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         await using var target = await TargetAsync(source, flaky: flaky);
 
-        var pull = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
-        await flaky.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var pulls = Enumerable.Range(0, 2).Select(_ => target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).ToList();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (flaky.FeedReads < 2)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "both pulls read the source");
+            await Task.Delay(20, Ct);
+        }
+        if (!SqliteTestStorage.Selected)
+        {
+            Assert.Equal(0, await Database.ScalarAsync(target,
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"));
+        }
         // The same person's writes, and a publish, go on meanwhile.
         var made = await Entries.CreateAndPublishAsync(target, Entries.Author("Nora")).WaitAsync(TimeSpan.FromSeconds(10), Ct);
         (await target.Query.GetJson($"entries/{made}?site=docs")).Expect(HttpStatusCode.OK);
-        Assert.False(pull.IsCompleted);
-
-        var second = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!await TestDb.WaitsForLockAsync(target))
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the second pull waits for the first one's source lock");
-            await Task.Delay(20, Ct);
-        }
-        // Nor does one that waits its turn stop anyone.
-        await Entries.CreateAndPublishAsync(target, Entries.Author("Ola")).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-        Assert.False(second.IsCompleted);
-        Assert.Equal(1, flaky.FeedReads);
+        Assert.All(pulls, p => Assert.False(p.IsCompleted));
 
         flaky.Hold.SetResult();
-        Assert.Equal("pulled", (string?)(await pull).Expect(HttpStatusCode.OK).Json["step"]);
-        // It went on from what the first one wrote: the changeset read to the feed's end, which it publishes.
-        Assert.Equal("published", (string?)(await second).Expect(HttpStatusCode.OK).Json["step"]);
-        Assert.Equal(1, flaky.FeedReads);
+        // One writes the page; the other finds the changeset read to the feed's end, and publishes it.
+        var steps = new List<string?>();
+        foreach (var pull in pulls)
+        {
+            steps.Add((string?)(await pull).Expect(HttpStatusCode.OK).Json["step"]);
+        }
+        Assert.Equal(["published", "pulled"], steps.Order(StringComparer.Ordinal));
+        Assert.Equal(2, flaky.FeedReads);
         (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
     }
 
@@ -1357,7 +1355,7 @@ public sealed class SyncTests : IDisposable
 
         public int FilesOpened => _opened;
 
-        /// <summary>While set, a read of the source's feed waits for it (a pull in flight, holding its source's lock).</summary>
+        /// <summary>While set, a read of the source's feed waits for it (a pull in flight).</summary>
         public TaskCompletionSource? Hold { get; set; }
 
         /// <summary>Set once a read of the feed waits for <see cref="Hold"/>.</summary>

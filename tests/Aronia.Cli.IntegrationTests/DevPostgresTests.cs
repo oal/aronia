@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Output;
 using Aronia.Testing;
@@ -124,6 +125,133 @@ public sealed class DevPostgresTests : IAsyncLifetime
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = new NpgsqlCommand("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'", connection);
         Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
+    }
+
+    [Fact]
+    public async Task Reset_probe_reads_counts_and_tokens_bind_the_state_even_when_the_container_was_not_running()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, """
+            CREATE SCHEMA aronia;
+            CREATE TABLE aronia.entries (id uuid PRIMARY KEY);
+            CREATE TABLE aronia.drafts (entry_id uuid);
+            CREATE TABLE aronia.users (id text PRIMARY KEY);
+            CREATE TABLE aronia.api_tokens (id uuid PRIMARY KEY);
+            CREATE TABLE aronia.events (position bigint PRIMARY KEY);
+            INSERT INTO aronia.entries (id) SELECT gen_random_uuid() FROM generate_series(1, 3);
+            INSERT INTO aronia.drafts (entry_id) SELECT id FROM aronia.entries LIMIT 2;
+            INSERT INTO aronia.users (id) VALUES ('a'), ('b');
+            INSERT INTO aronia.api_tokens (id) SELECT gen_random_uuid() FROM generate_series(1, 4);
+            INSERT INTO aronia.events (position) SELECT generate_series(1, 5);
+            """);
+        var absent = await DevReset.ProbeAsync(_runtime, _name + "-absent", null, TestContext.Current.CancellationToken);
+        Assert.Null(absent.Counts);
+        Assert.Contains($"there is no container {_name}-absent to count in", absent.Reason, StringComparison.Ordinal);
+        Assert.Contains("volume", absent.Reason, StringComparison.Ordinal);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var facts = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Equal([3L, 2L, 2L, 4L], facts.Counts!);
+        Assert.Null(facts.Reason);
+        var token = DevReset.IssueToken(facts, now);
+        DevReset.ValidateToken(token, facts, now);
+
+        // A lock that keeps the counts query waiting ends at statement_timeout, so the probe says it couldn't read the counts.
+        await using (var blocker = new NpgsqlConnection($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=aronia;Pooling=false"))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var lockCommand = new NpgsqlCommand("LOCK TABLE aronia.entries IN ACCESS EXCLUSIVE MODE", blocker, transaction))
+            {
+                await lockCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            var clock = Stopwatch.StartNew();
+            var blocked = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+            Assert.Null(blocked.Counts);
+            Assert.Contains("couldn't be read", blocked.Reason, StringComparison.Ordinal);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"The locked count query waited {clock.Elapsed}.");
+        }
+
+        // Content written after the dry run changes the state.
+        await ExecuteAsync(port, "INSERT INTO aronia.entries (id) VALUES (gen_random_uuid())");
+        var changed = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Equal("approvalStale", Assert.Throws<CliProblemException>(() => DevReset.ValidateToken(token, changed, now)).Problem.Reason);
+
+        // A container that isn't running is not started just to count; its identity and start time bind the token, and starting it (as a reset does) changes that state.
+        await RunAsync("stop", _name);
+        var stopped = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Null(stopped.Counts);
+        Assert.Contains("isn't running", stopped.Reason, StringComparison.Ordinal);
+        Assert.Contains("all content, local users, passkeys and API tokens (no counts:", DevReset.Note(stopped), StringComparison.Ordinal);
+        var stoppedToken = DevReset.IssueToken(stopped, now);
+        DevReset.ValidateToken(stoppedToken, stopped, now);
+        await EnsureAsync(port, "1");
+        var restarted = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Equal("approvalStale", Assert.Throws<CliProblemException>(() => DevReset.ValidateToken(stoppedToken, restarted, now)).Problem.Reason);
+
+        // After the reset the database identity and counts change, so the token cannot be used again.
+        await DevCommand.ResetPostgresAsync(_context, _runtime, _name, port, TestContext.Current.CancellationToken);
+        await ExecuteAsync(port, """
+            CREATE SCHEMA aronia;
+            CREATE TABLE aronia.entries (id uuid PRIMARY KEY);
+            CREATE TABLE aronia.drafts (entry_id uuid);
+            CREATE TABLE aronia.users (id text PRIMARY KEY);
+            CREATE TABLE aronia.api_tokens (id uuid PRIMARY KEY);
+            CREATE TABLE aronia.events (position bigint PRIMARY KEY);
+            """);
+        var reset = await DevReset.ProbeAsync(_runtime, _name, null, TestContext.Current.CancellationToken);
+        Assert.Equal([0L, 0L, 0L, 0L], reset.Counts!);
+        Assert.Equal("approvalStale", Assert.Throws<CliProblemException>(() => DevReset.ValidateToken(DevReset.IssueToken(facts, now), reset, now)).Problem.Reason);
+    }
+
+    [Fact]
+    public async Task Reset_in_a_pipe_on_a_not_running_postgres_container_stops_without_starting_it()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await RunAsync("stop", _name);
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var project = Directory.CreateDirectory(Path.Combine(parent, _name["aronia-dev-".Length..])).FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(project, Aronia.Cli.Config.ProjectConfig.FileName), """
+                { "environments": { "local": { "url": "http://localhost:5180" } }, "dev": { "host": "Site.Cms" } }
+                """);
+            Directory.CreateDirectory(Path.Combine(project, "Site.Cms"));
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var context = new CliContext
+            {
+                Out = stdout,
+                Error = stderr,
+                IsTerminal = false,
+                WorkingDirectory = project,
+                ProcessPath = "/usr/local/bin/aronia",
+                GetEnvironmentVariable = name => name switch
+                {
+                    "ARONIA_CONTAINER_CLI" => _runtime,
+                    "ARONIA_CONFIG_DIR" => configDir,
+                    "ARONIA_AGENT" => "0",
+                    _ => null,
+                },
+            };
+            var exit = await AroniaCli.RunAsync(["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString()], context, TestContext.Current.CancellationToken);
+
+            Assert.Equal(6, exit);
+            var problem = JsonNode.Parse(stdout.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+            Assert.Equal(("needs_confirmation", "confirmTokenRequired"), ((string?)problem["code"], (string?)problem["reason"]));
+            Assert.False((bool?)problem["details"]!["dryRun"]!["counted"]);
+            Assert.Contains("isn't running", (string?)problem["details"]!["dryRun"]!["countsUnavailable"], StringComparison.Ordinal);
+            Assert.Contains("no counts:", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Contains("all content, local users, passkeys and API tokens", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Equal("false", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
     }
 
     private Task EnsureAsync(int port, string hostNetwork)
