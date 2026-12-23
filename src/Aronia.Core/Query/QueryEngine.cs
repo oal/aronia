@@ -371,6 +371,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         : limit is >= 1 && limit <= options.MaxLimit ? limit.Value
         : throw Fail.Usage(UsageReason.BadInput, $"limit must be 1 to {options.MaxLimit}.", null, [new ProblemError("/limit", "badInput", "out of range")]);
 
+    /// <summary>
+    /// Refuses a read that would cost more than <see cref="QueryOptions.CostBudget"/>. The site's own code
+    /// (<see cref="Reading.SiteReader"/>) isn't a request, and what its templates include is its own to say.
+    /// </summary>
+    private void CheckCost(ReadScope scope, Selection selection, IReadOnlyList<ContentTypeSchema> types, int items, int weight = 0)
+    {
+        if (!scope.Typed && QueryCost.Over(options, [("", QueryCost.Of(scope.Schema, selection, types, items, weight))]) is { } over)
+        {
+            throw over;
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Listings and single entries
     // ---------------------------------------------------------------------------------------------------------------
@@ -389,6 +401,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var restricted = UsesRestrictedField(where, sort, types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
+        CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fingerprint = QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort));
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
@@ -507,6 +520,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         // By id, any entry can come back, a standalone component's too.
         var selection = CheckSelection(select, scope.Schema, [type], [.. scope.Schema.Types.Where(t => t.CanBeEntry)]);
+        CheckCost(scope, selection, [type], 1);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
@@ -540,6 +554,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadInput, $"'{typeKey}' is a keyed singleton; name it with key.", null, [new ProblemError("/key", "badInput", "missing")]);
         }
         var selection = CheckSelection(select, scope.Schema, [type]);
+        CheckCost(scope, selection, [type], 1);
         var fields = StoredFields(selection, [type], scope.Schema, scope.Reader);
         var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
         // A miss when the singleton is first published is purged by the publish's listing tag for the type.
@@ -585,6 +600,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var limit = Limit(request.Limit);
         var treeTypes = scope.Schema.Types.Where(t => t.IsTreePage).ToList();
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), scope.Schema, treeTypes);
+        CheckCost(scope, selection, treeTypes, limit, QueryCost.Tree);
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
@@ -1247,6 +1263,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
         }
         selection = CheckSelection(selection, scope.Schema, [type], EntryTypesOf(scope.Schema));
+        CheckCost(scope, selection, [type], 1);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         shaper.KnowRoutes(route.EntryId, routes);
@@ -1352,6 +1369,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var types = ResolveTypes(schema, request.Type, site);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
+        CheckCost(scope, selection, types, limit, QueryCost.Search);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader);
         // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
@@ -1451,7 +1469,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// kind of <c>resolve</c>, <c>resolveUrl</c> (its site picked by the URL's host, as <c>resolve.url</c> does), <c>entries</c>, <c>counts</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
     /// the single endpoint's parameters (<c>where</c> as JSON, <c>sort</c> as a string or a list). Each runs as its own
     /// engine call, concurrently, with one reference cache for the request, and yields exactly what the single endpoint
-    /// would (its body or its problem, with its cache tags). One failing doesn't fail the others. <paramref name="scopeFor"/>
+    /// would (its body or its problem, with its cache tags). One failing doesn't fail the others; together they stay within
+    /// one <see cref="QueryOptions.CostBudget"/>, or none runs. <paramref name="scopeFor"/>
     /// gives the scope for a sub-query's site (the transport checks the token there).
     /// </summary>
     public async ValueTask<IReadOnlyList<BatchItem>> BatchAsync(JsonObject batch, Func<string?, ValueTask<ReadScope>> scopeFor, DateTimeOffset now, CancellationToken ct)
@@ -1467,6 +1486,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't name a sub-query: names are letters, digits, - and _ (starting with a letter), and not 'meta'.", null,
                     [new ProblemError("/" + name, "badInput", "bad name")]);
             }
+        }
+        if (QueryCost.Over(options, [.. batch.Select(pair => (pair.Key, BatchCost(pair.Key, pair.Value)))]) is { } over)
+        {
+            throw over;
         }
         var cache = new QueryCache();
         // At most BatchConcurrency sub-queries at once, so one batch can't take most of the connection pool.
@@ -1498,6 +1521,41 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }).ToList();
         return await Task.WhenAll(tasks).ConfigureAwait(false);
     }
+
+    /// <summary>What a sub-query costs of the batch's budget; nothing when its parameters are refused, which it answers for itself when it runs.</summary>
+    private long BatchCost(string name, JsonNode? value)
+    {
+        try
+        {
+            var schema = Schema;
+            var (kind, args) = BatchArguments(name, value);
+            var types = Text(args, "type")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(schema.FindTypeOrAlias).OfType<ContentTypeSchema>().ToList() ?? [];
+            var page = QueryCost.PageSize(options, Int(args, "limit"));
+            long Cost(int items, int weight = 0) => QueryCost.Of(schema, SelectParser.Parse(Text(args, "select")), types, items, weight);
+            return kind switch
+            {
+                "entries" => Cost(page, Counted(args) ? QueryCost.Count : 0),
+                "counts" => QueryCost.Count + page,
+                "search" => Cost(page, QueryCost.Search),
+                "tree" => Cost(page, QueryCost.Tree),
+                "routes" => page,
+                _ => Cost(1),
+            };
+        }
+        catch (ProblemException)
+        {
+            return 0;
+        }
+    }
+
+    private static bool Counted(JsonObject args) => args["count"] switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        JsonValue v when v.TryGetValue<string>(out var t) && t == "exact" => true,
+        _ => throw Fail.Usage(UsageReason.BadInput, "count takes exact (or true).", null, [new ProblemError("/count", "badInput", args["count"]!.ToJsonString())]),
+    };
 
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
     {
@@ -1540,13 +1598,6 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "locale"), Text(args, "select"), now, ct).ConfigureAwait(false);
             case "entries":
                 var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(SortText)) : Text(args, "sort");
-                var count = args["count"] switch
-                {
-                    null => false,
-                    JsonValue v when v.TryGetValue<bool>(out var b) => b,
-                    JsonValue v when v.TryGetValue<string>(out var t) && t == "exact" => true,
-                    _ => throw Fail.Usage(UsageReason.BadInput, "count takes exact (or true).", null, [new ProblemError("/count", "badInput", args["count"]!.ToJsonString())]),
-                };
                 return await EntriesAsync(scope, new EntriesRequest
                 {
                     Type = Text(args, "type"),
@@ -1556,7 +1607,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     Limit = Int(args, "limit"),
                     Cursor = Text(args, "cursor"),
                     Select = Text(args, "select"),
-                    Count = count,
+                    Count = Counted(args),
                 }, ct).ConfigureAwait(false);
             case "counts":
                 return await CountsAsync(scope, new CountsRequest

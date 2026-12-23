@@ -26,6 +26,17 @@ public sealed class QueryOptions
     /// </summary>
     public int MaxWhereTerms { get; set; } = DefaultMaxWhereTerms;
 
+    /// <summary>The default <see cref="CostBudget"/>.</summary>
+    public const int DefaultCostBudget = 20_000;
+
+    /// <summary>
+    /// The most work one request may ask for (<c>Aronia:Query:CostBudget</c>, default 20 000), estimated before anything is
+    /// read (<see cref="QueryCost"/>): the entries each query may return times what each expands (1, plus each expanded
+    /// reference's own cost, times 10 in a list), and a fixed weight for counts, searches and trees. A batch's sub-queries, and a
+    /// GraphQL operation's root fields, share one budget. More is <c>usage</c>/<c>tooComplex</c>, from REST, a batch or GraphQL alike.
+    /// </summary>
+    public int CostBudget { get; set; } = DefaultCostBudget;
+
     /// <summary>
     /// The largest request body the Query API reads (<c>Aronia:Query:MaxRequestBytes</c>, default 64 KiB): a batch or a
     /// GraphQL request sent as a POST. More is <c>usage</c>/<c>tooComplex</c> before it is parsed.

@@ -1592,6 +1592,24 @@ needed; development and loopback only) issues a personal access token for the lo
 is `same-origin`: a browser's form post from the host's own sign-in page, which sends `Referrer-Policy: no-referrer`), and
 takes `Content-Type: application/json` only (so a browser must preflight, which it never answers).
 
+### The cost budget
+
+What a request may ask for is estimated before anything is read, by the same rule for REST, a batch and GraphQL
+(`QueryCost` in the engine), and refused as `usage`/`tooComplex` over `Aronia:Query:CostBudget` (20 000). A single read is
+held to it by itself, a batch by the sum of its sub-queries and a GraphQL operation by the sum of its root fields.
+
+| What | Costs |
+| --- | --- |
+| The entries a query may return | 1 each: one for `resolve`, an entry by id and a singleton; `limit` (GraphQL's `first`), or the default page size, for a listing, a search and a tree |
+| What each of them expands | The expanded entry's own cost for each reference, link or asset field, times 10 in a list. Lists of components and plain objects inside one another are one stored document, so together they count as one list |
+| A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
+| A search | 1 000: it ranks up to a thousand matches whatever its page size |
+| A page of a tree | 500: the walk may step over pages hidden from the reader |
+
+A stub costs nothing. The default has room for a page of 500 entries that each expand three lists of references, or for eight
+counts beside a page's own reads (a request of nothing but counts is refused at ten); the message names what each part cost. The host's own code reading in process
+([07](07-frontend.md#reading)) isn't a request and isn't held to it.
+
 ### Batch
 
 [ADR 0018](../adr/0018-batch-queries.md). A page shell usually needs several reads: the route, a menu, the footer, a
@@ -1606,7 +1624,8 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
 ```
 
 - The response has the same keys, each holding exactly what the single endpoint would have returned, or its problem.
-  One failing sub-query doesn't fail the others.
+  One failing sub-query doesn't fail the others. Together they share one [cost budget](#the-cost-budget): over it the
+  whole batch is refused and none runs.
 - Sub-queries run in the query engine with shared batching, so their reference expansions share SQL round trips.
 - **Caching:** `GET /batch?q=<canonical encoding>` is cacheable like any other read. The client encodes it
   deterministically, so equal batches share a CDN entry. `POST` is for batches too large for a URL and is not
@@ -1794,12 +1813,7 @@ and M9-B's plan), and since M9-B1 served:
   undefined fragment, included; every step of the walk is a counted selection, so it takes at most 1 000 steps and any
   fragment bomb costs no more than the cap, M9-B2) and depth (16); Hot Chocolate's validator then runs with its
   merge-comparison and fragment-visit caps tied to those; after variables are bound, root fields (10), page size and
-  expansion depth (the engine's checks) and a **cost budget** (10 000) summed over the root fields: each costs the
-  entries it may return (1 for `resolve`, `entry` and a singleton; `first` or the default page size for a listing or
-  search, or a tree's page) times what each expands (1, plus each expanded reference's own cost, times 10 for a
-  list of references or components). A count costs 1 000 plus the values it may return (`first` or the default page size): it reads every entry its
-  filter matches, however few values come back, and that number isn't known before it runs. 1 000 is two of the largest plain
-  pages, so a page's listings have room for a few counts beside them, and ten counts in one operation are refused. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
+  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
